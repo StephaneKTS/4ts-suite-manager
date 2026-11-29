@@ -48,7 +48,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   // Pagination et optimisation de la bande passante
   const [limiteCommandes, setLimiteCommandes] = useState(20);
-  const [nombreMaxServeur, setNombreMaxServeur] = useState(50); // Limite initiale Supabase pour économiser la data
+  const [nombreMaxServeur, setNombreMaxServeur] = useState(50);
 
   const [roleUtilisateur, setRoleUtilisateur] = useState(null);
   const [permissions, setPermissions] = useState({
@@ -72,6 +72,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [snapshotCommandeInitiale, setSnapshotCommandeInitiale] = useState(null);
   const [documentEnLectureSeule, setDocumentEnLectureSeule] = useState(false);
 
+  // État pour la modification / suppression d'une clôture existante
+  const [clotureEnEdition, setClotureEnEdition] = useState(null);
+  const [modalModificationClotureOuverte, setModalModificationClotureOuverte] = useState(false);
+  const [verseModifieCloture, setVerseModifieCloture] = useState('');
+
   const [numeroCommande, setNumeroCommande] = useState('1');
   const [dateCommande, setDateCommande] = useState(dateDuJourStr);
   const [idPartenaire, setIdPartenaire] = useState('');
@@ -94,6 +99,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const [modalPanierOuverte, setModalPanierOuverte] = useState(false);
   const [modalConfirmationOuverte, setModalConfirmationOuverte] = useState(false);
+  const [modalConfirmationSuppressionOuverte, setModalConfirmationSuppressionOuverte] = useState(false);
   const [modalPostSuccesOuverte, setModalPostSuccesOuverte] = useState(false);
   const [modalDoublonMessage, setModalDoublonMessage] = useState(null);
 
@@ -262,7 +268,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
   };
 
-  // Chargement optimisé avec pagination serveur (limité aux N enregistrements récents)
   const chargerDonnees = async (limiteSupabase = nombreMaxServeur) => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     if (!entrepriseId && currentEntId) {
@@ -299,7 +304,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       await chargerDroitsUtilisateur();
 
       const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resClotures] = await Promise.all([
-        // Optimisation bande passante : limitation de la requête Supabase aux N dernières commandes
         supabase.from('commandes_livraison_en_tete')
           .select('*')
           .eq('id_entreprise', currentEntId)
@@ -526,7 +530,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         if (matchEmpDest) totalEntrees += qte;
         if (matchEmpSrc) totalSorties += qte;
       } else {
-        // --- MISE À JOUR MAJEURE : Si aucun livreur n'est sélectionné, on calcule strictement le stock du magasin (sans emplacement source/destination) ---
         if (mEmpSrc || mEmpDest) return;
 
         if (typeMvt === 'INVENTAIRE' && mDepotSrc === String(depotCible)) {
@@ -558,7 +561,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       if (emplacementCible) {
         if (appEmpDest !== String(emplacementCible)) return;
       } else {
-        if (appEmpDest) return; // Exclure les approvisionnements directs vers les livreurs si on calcule le stock magasin
+        if (appEmpDest) return;
       }
 
       let listArt = [];
@@ -894,8 +897,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     if (!idPartenaire) return false;
 
-    // MISE À JOUR : Si l'article n'est pas suivi en stock (suivi_stock: false ou 0), 
-    // il s'affiche automatiquement chez tous les partenaires, sans restriction de dépôt ou de mouvements.
     const estSuivi = a.suivi_stock ?? a.Suivi_Stock ?? true;
     if (estSuivi === false || estSuivi === 0) {
       return matchNom;
@@ -1230,9 +1231,16 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de suppression.');
       return;
     }
-    if (!confirm(`Voulez-vous vraiment supprimer la commande ${commandeEnEdition.numero_commande} ?`)) return;
 
+    setModalConfirmationSuppressionOuverte(true);
+  };
+
+  const confirmerSuppressionCommande = async () => {
+    if (!commandeEnEdition || sauvegardeEnCours) return;
+    setModalConfirmationSuppressionOuverte(false);
     setSauvegardeEnCours(true);
+
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     try {
       const numeroComplet = commandeEnEdition.numero_commande;
 
@@ -1382,6 +1390,22 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const estLivreVerif = statutNormVerif === 'LIVRE' || statutNormVerif === 'LIVRÉ';
       const depotSourceMvt = depotSourceEffectif;
 
+      if (!partenaireSansStockage && estLivreVerif) {
+        for (const item of lignesSaisies) {
+          const articleConcerne = articles.find(a => String(a.id_article) === String(item.id_article));
+          const estSuiviArticle = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
+
+          if (estSuiviArticle !== false && estSuiviArticle !== 0) {
+            const stockEmp = await recupererStockReelRPC(item.id_article, livreurAssigne);
+            if (stockEmp < item.quantite) {
+              setModalDoublonMessage(`ACTION BLOQUÉE (RUPTURE DE STOCK) :\n\nStock insuffisant pour l'article "${item.designation}".\n(Stock disponible : ${stockEmp} | Quantité commandée : ${item.quantite})`);
+              setSauvegardeEnCours(false);
+              return;
+            }
+          }
+        }
+      }
+
       const payloadEnTete = {
         id: commandeEnEdition ? commandeEnEdition.id : null,
         id_entreprise: currentEntId,
@@ -1418,6 +1442,45 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
       if (rpcErr || (rpcRes && rpcRes.success === false)) {
         throw new Error(rpcErr?.message || rpcRes?.error || 'Erreur lors de la sauvegarde atomique.');
+      }
+
+      if (commandeEnEdition) {
+        await supabase
+          .from('mouvements_stock')
+          .delete()
+          .eq('id_entreprise', currentEntId)
+          .eq('module', moduleActuel)
+          .ilike('motif_remarque', `%${numeroComplet}%`);
+      }
+
+      if (!partenaireSansStockage && estLivreVerif) {
+        const estSuperviseurCmd = estUnSuperviseur(livreurAssigne);
+        const empIdTrouve = estSuperviseurCmd ? null : trouverIdEmplacementLivreur(livreurAssigne);
+
+        for (const item of lignesSaisies) {
+          const articleConcerne = articles.find(a => String(a.id_article) === String(item.id_article));
+          const estSuiviArticle = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
+
+          if (estSuiviArticle !== false && estSuiviArticle !== 0) {
+            const payloadMouvement = {
+              id_entreprise: currentEntId,
+              module: moduleActuel,
+              type_mouvement: 'SORTIE',
+              id_depot_source: depotSourceMvt,
+              id_emplacement_source: empIdTrouve,
+              id_depot_destination: null,
+              id_article: parseInt(item.id_article),
+              quantite: item.quantite,
+              motif_remarque: `LIVRAISON EFFECTIVE ${numeroComplet} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
+              created_at: `${dateNormalisee}T12:00:00`,
+            };
+
+            const { error: errMvt } = await supabase.from('mouvements_stock').insert([payloadMouvement]);
+            if (errMvt) {
+              localSync.ajouterFileAttente('INSERT', 'mouvements_stock', payloadMouvement);
+            }
+          }
+        }
       }
 
       setModalConfirmationOuverte(false);
@@ -1480,7 +1543,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return numA - numB;
   });
 
-  // Pagination dynamique limitée à 20 lignes par affichage
   const commandesAffichees = commandesFiltrees.slice(0, limiteCommandes);
 
   const commandesRapport = commandes.filter((cmd) => {
@@ -1540,6 +1602,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     if (!matchIntervalle || !matchLivreur) return false;
 
+    // Règle corrigée : vérifie si une clôture couvre précisément cette commande ou ce livreur pour cette période, permettant de vider l'onglet "Nouvelle clôture"
     const dejaCloturee = cloturesEffectuees.some(cl => {
       const livCloture = (cl.caissier || '').trim().toUpperCase();
       const cmdLivreur = (cmd.vendeur_livreur || '').trim().toUpperCase();
@@ -1549,13 +1612,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const dateDebutCl = cl.date_debut || cl.created_at?.split('T')[0];
       const dateFinCl = cl.date_fin || dateDebutCl;
       if (dateDebutCl && dateFinCl) {
-        const dansIntervalle = dateCmdStr >= dateDebutCl && dateCmdStr <= dateFinCl;
-        if (!dansIntervalle) return false;
-
-        if (cmd.created_at && cl.created_at) {
-          return new Date(cmd.created_at) <= new Date(cl.created_at);
-        }
-        return true;
+        return dateCmdStr >= dateDebutCl && dateCmdStr <= dateFinCl;
       }
       return false;
     });
@@ -1583,10 +1640,13 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const totalEncaisseGlobalCloture = listeResumeCloture.reduce((acc, item) => acc + item.montantTotalEncaisse, 0);
   const totalFraisLivraisonGlobalCloture = listeResumeCloture.reduce((acc, item) => acc + item.totalFraisLivraison, 0);
   
+  const totalNetGlobalCloture = totalEncaisseGlobalCloture - totalFraisLivraisonGlobalCloture;
+  const totalAttenduRecettePartenaire = totalNetGlobalCloture;
+
   const numericVerseRecette = parseFloat(totalVerseRecetteGlobal) || 0;
   const numericVerseFrais = parseFloat(totalVerseFraisLivraison) || 0;
 
-  const ecartRecetteGlobale = numericVerseRecette - totalEncaisseGlobalCloture;
+  const ecartRecetteGlobale = numericVerseRecette - totalAttenduRecettePartenaire;
   const ecartFraisLivraison = numericVerseFrais - totalFraisLivraisonGlobalCloture;
 
   const validerEtVerserCloture = async (caisseId, nomCaisse) => {
@@ -1636,29 +1696,69 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         montant_reel_verse: montantFraisVerséNum,
         ecart_caisse: ecartFraisLivraison,
         id_caisse_destination: finalCaisseId,
+        responsable: nomUtilisateurConnecteReel,
         created_at: new Date().toISOString()
       };
 
-      supabase.from('clotures_caisses').insert([payloadCloture]).then(({ error: errCloture }) => {
-        if (errCloture) localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
-      });
+      const { data: insertedData, error: errCloture } = await supabase.from('clotures_caisses').insert([payloadCloture]).select().single();
+      if (errCloture) {
+        localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
+      }
 
-      const payloadMvt = {
+      const clotureAjoutee = insertedData || { id: Date.now(), ...payloadCloture };
+      const nouvellesClotures = [clotureAjoutee, ...cloturesEffectuees];
+      setCloturesEffectuees(nouvellesClotures);
+      localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, nouvellesClotures);
+
+      const payloadMvtCaisse = {
         id_entreprise: currentEntId,
         module: moduleActuel,
         id_caisse: finalCaisseId,
         type_mouvement: 'ENTREE',
-        montant: montantFraisVerséNum,
+        montant: montantFraisVerséNum > 0 ? montantFraisVerséNum : totalFraisLivraisonGlobalCloture,
         libelle: libelleCloture.trim().toUpperCase(),
         piece_physique: codePieceCloture,
         created_at: new Date().toISOString()
       };
 
-      supabase.from('mouvements_caisse').insert([payloadMvt]).then(({ error }) => {
-        if (error) localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMvt);
-      });
+      const { error: errMvtCaisse } = await supabase.from('mouvements_caisse').insert([payloadMvtCaisse]);
+      if (errMvtCaisse) localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMvtCaisse);
 
-      setModalDoublonMessage(`Clôture enregistrée sous le numéro ${codePieceCloture}.`);
+      const payloadGrandLivreEncaisse = {
+        id_entreprise: currentEntId,
+        module: moduleActuel,
+        compte: clotureLivreur || 'LIVREUR',
+        type_mouvement: 'ENTREE',
+        montant: totalEncaisseGlobalCloture,
+        libelle: libelleCloture.trim().toUpperCase(),
+        piece_physique: codePieceCloture,
+        created_at: new Date().toISOString()
+      };
+
+      const { error: errGLEnc } = await supabase.from('grand_livre').insert([payloadGrandLivreEncaisse]);
+      if (errGLEnc) localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreEncaisse);
+
+      const totalManquantRecette = ecartRecetteGlobale < 0 ? Math.abs(ecartRecetteGlobale) : 0;
+      const totalManquantFrais = ecartFraisLivraison < 0 ? Math.abs(ecartFraisLivraison) : 0;
+      const totalEcartsManquants = totalManquantRecette + totalManquantFrais;
+
+      if (totalEcartsManquants > 0 || ecartRecetteGlobale !== 0 || ecartFraisLivraison !== 0) {
+        const payloadGrandLivreManquant = {
+          id_entreprise: currentEntId,
+          module: moduleActuel,
+          compte: clotureLivreur || 'LIVREUR',
+          type_mouvement: 'MANQUANT',
+          montant: totalEcartsManquants > 0 ? totalEcartsManquants : Math.abs(ecartRecetteGlobale + ecartFraisLivraison),
+          libelle: `MANQUANT / ÉCART CLÔTURE ${clotureLivreur ? `- ${clotureLivreur}` : ''} (${codePieceCloture})`.trim().toUpperCase(),
+          piece_physique: codePieceCloture,
+          created_at: new Date().toISOString()
+        };
+
+        const { error: errGLManq } = await supabase.from('grand_livre').insert([payloadGrandLivreManquant]);
+        if (errGLManq) localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreManquant);
+      }
+
+      setModalDoublonMessage(`Clôture enregistrée sous le numéro ${codePieceCloture}. La liste s'enrichit et les compteurs ont été réinitialisés.`);
       
       setCaisseSelectionneeCloture(caisseId);
       setModalCaisseClotureOuverte(false);
@@ -1667,6 +1767,84 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       await chargerDonnees(nombreMaxServeur);
     } catch (err) {
       setModalDoublonMessage('Erreur lors du versement : ' + err.message);
+    } finally {
+      setSauvegardeEnCours(false);
+    }
+  };
+
+  const sauvegarderModificationCloture = async () => {
+    if (!clotureEnEdition || sauvegardeEnCours) return;
+    setSauvegardeEnCours(true);
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+
+    try {
+      const nouveauVerse = parseFloat(verseModifieCloture) || 0;
+      const attendu = Number(clotureEnEdition.montant_total_encaisse || 0);
+      const nouvelEcart = nouveauVerse - attendu;
+
+      const payloadUpdate = {
+        montant_reel_verse: nouveauVerse,
+        ecart_caisse: nouvelEcart
+      };
+
+      const { error } = await supabase
+        .from('clotures_caisses')
+        .update(payloadUpdate)
+        .eq('id', clotureEnEdition.id);
+
+      if (error) {
+        localSync.ajouterFileAttente('UPDATE', 'clotures_caisses', { id: clotureEnEdition.id, ...payloadUpdate });
+      }
+
+      const cloturesMaj = cloturesEffectuees.map(cl => cl.id === clotureEnEdition.id ? { ...cl, ...payloadUpdate } : cl);
+      setCloturesEffectuees(cloturesMaj);
+      localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, cloturesMaj);
+
+      setModalModificationClotureOuverte(false);
+      setClotureEnEdition(null);
+      setModalDoublonMessage('Clôture modifiée avec succès.');
+      await chargerDonnees(nombreMaxServeur);
+    } catch (err) {
+      setModalDoublonMessage('Erreur lors de la modification de la clôture : ' + err.message);
+    } finally {
+      setSauvegardeEnCours(false);
+    }
+  };
+
+  const supprimerClotureActuelle = async () => {
+    if (!clotureEnEdition || sauvegardeEnCours) return;
+    setSauvegardeEnCours(true);
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const codePiece = clotureEnEdition.code_cloture;
+
+    try {
+      await supabase
+        .from('clotures_caisses')
+        .delete()
+        .eq('id', clotureEnEdition.id);
+
+      await supabase
+        .from('mouvements_caisse')
+        .delete()
+        .eq('id_entreprise', currentEntId)
+        .eq('piece_physique', codePiece);
+
+      await supabase
+        .from('grand_livre')
+        .delete()
+        .eq('id_entreprise', currentEntId)
+        .eq('piece_physique', codePiece);
+
+      const cloturesMaj = cloturesEffectuees.filter(cl => cl.id !== clotureEnEdition.id);
+      setCloturesEffectuees(cloturesMaj);
+      localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, cloturesMaj);
+
+      setModalModificationClotureOuverte(false);
+      setClotureEnEdition(null);
+      setModalDoublonMessage('Clôture supprimée avec succès, et les écritures associées ont été retirées du journal de caisse et du grand livre.');
+      await chargerDonnees(nombreMaxServeur);
+    } catch (err) {
+      setModalDoublonMessage('Erreur lors de la suppression de la clôture : ' + err.message);
     } finally {
       setSauvegardeEnCours(false);
     }
@@ -2079,8 +2257,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
                     <div className="bg-white p-1.5 rounded-lg border border-slate-200 flex items-center justify-between gap-1.5">
                       <div className="min-w-0 pr-1">
-                        <span className="block font-black text-[8px] text-slate-800 uppercase truncate">1. Recette Globale (Partenaire)</span>
-                        <span className="font-mono text-[8px] text-slate-500 font-bold">Attendu: {totalEncaisseGlobalCloture.toLocaleString('fr-FR')} F</span>
+                        <span className="block font-black text-[8px] text-slate-800 uppercase truncate">1. Recette Partenaire (Total Net)</span>
+                        <span className="font-mono text-[8px] text-slate-500 font-bold">Attendu: {totalAttenduRecettePartenaire.toLocaleString('fr-FR')} F</span>
                       </div>
                       
                       <div className="flex items-center gap-1 shrink-0">
@@ -2102,7 +2280,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
                     <div className="bg-white p-1.5 rounded-lg border border-slate-200 flex items-center justify-between gap-1.5">
                       <div className="min-w-0 pr-1">
-                        <span className="block font-black text-[8px] text-slate-800 uppercase truncate">2. Frais de Livraison (Entreprise)</span>
+                        <span className="block font-black text-[8px] text-slate-800 uppercase truncate">2. Frais de Livraison</span>
                         <span className="font-mono text-[8px] text-slate-500 font-bold">Attendu: {totalFraisLivraisonGlobalCloture.toLocaleString('fr-FR')} F</span>
                       </div>
                       
@@ -2145,7 +2323,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
             <div className="space-y-2">
               <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs space-y-1.5">
                 <h4 className="font-black text-slate-900 uppercase text-[9px]">
-                  📋 HISTORIQUE DES CLÔTURES ({cloturesEffectuees.length})
+                  📋 HISTORIQUE DES CLÔTURES ({cloturesEffectuees.length}) - Cliquez sur une ligne pour la modifier ou la supprimer
                 </h4>
               </div>
 
@@ -2175,7 +2353,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                           const ecart = Number(cl.ecart_caisse || cl.ecart || 0);
 
                           return (
-                            <tr key={cl.id} className="hover:bg-slate-50 transition">
+                            <tr 
+                              key={cl.id} 
+                              onClick={() => {
+                                setClotureEnEdition(cl);
+                                setVerseModifieCloture(String(verse));
+                                setModalModificationClotureOuverte(true);
+                              }}
+                              className="hover:bg-amber-50 cursor-pointer transition"
+                            >
                               <td className="p-1.5 font-bold text-slate-700 whitespace-nowrap">{dateFormatee}</td>
                               <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{cl.code_cloture || 'LIVR-00'}</td>
                               <td className="p-1.5 text-right font-mono font-bold text-slate-700">{atten.toLocaleString('fr-FR')}</td>
@@ -2193,6 +2379,59 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal de modification / suppression d'une clôture */}
+      {modalModificationClotureOuverte && clotureEnEdition && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-4 space-y-3">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs">MODIFIER OU SUPPRIMER LA CLÔTURE</h4>
+              <button type="button" onClick={() => setModalModificationClotureOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm">✕</button>
+            </div>
+            
+            <div className="space-y-2 text-[9.5px]">
+              <p className="font-bold text-slate-700">Pièce : <span className="font-mono text-orange-600 font-black">{clotureEnEdition.code_cloture}</span></p>
+              <p className="font-bold text-slate-700">Montant Attendu : <span className="font-mono font-black text-slate-900">{Number(clotureEnEdition.montant_total_encaisse || 0).toLocaleString('fr-FR')} F</span></p>
+              
+              <div>
+                <label className="block font-black mb-1 uppercase text-slate-700">Nouveau Montant Versé</label>
+                <input
+                  type="number"
+                  value={verseModifieCloture}
+                  onChange={(e) => setVerseModifieCloture(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded p-1.5 font-mono font-black text-xs text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={sauvegardeEnCours}
+                onClick={supprimerClotureActuelle}
+                className="bg-red-600 hover:bg-red-700 text-white font-black py-2 px-3 rounded-xl text-[9px] uppercase shadow-md"
+              >
+                Supprimer 🗑️
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalModificationClotureOuverte(false)}
+                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={sauvegardeEnCours}
+                onClick={sauvegarderModificationCloture}
+                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase shadow-md"
+              >
+                {sauvegardeEnCours ? 'Patientez...' : 'Enregistrer ✓'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2696,7 +2935,22 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <span className="font-black text-emerald-700 font-mono">{napGlobal.toLocaleString('fr-FR')} CFA</span>
             </div>
 
-            <div className="flex gap-1 w-full pt-0.5">
+            <div className="flex gap-1.5 w-full pt-0.5 items-center">
+              {commandeEnEdition && !documentEnLectureSeule && permissions.peut_supprimer ? (
+                <button
+                  type="button"
+                  disabled={sauvegardeEnCours}
+                  onClick={supprimerCommandeActuelle}
+                  className="bg-red-600 hover:bg-red-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] transition shadow-xs disabled:opacity-50 flex items-center justify-center gap-1 shrink-0"
+                  title="Supprimer la commande"
+                >
+                  <span>🗑️</span>
+                  <span>Supprimer</span>
+                </button>
+              ) : (
+                <div />
+              )}
+
               <button
                 type="button"
                 disabled={sauvegardeEnCours}
@@ -2708,29 +2962,17 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   setSnapshotCommandeInitiale(null);
                   setDocumentEnLectureSeule(false);
                 }}
-                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-1.5 px-1 rounded-lg text-[9px] transition text-center disabled:opacity-50"
+                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-1.5 px-2 rounded-lg text-[9px] transition text-center disabled:opacity-50"
               >
                 Fermer
               </button>
-
-              {commandeEnEdition && !documentEnLectureSeule && permissions.peut_supprimer && (
-                <button
-                  type="button"
-                  disabled={sauvegardeEnCours}
-                  onClick={supprimerCommandeActuelle}
-                  className="bg-red-600 hover:bg-red-700 text-white font-black px-2 py-1.5 rounded-lg text-[9px] transition shadow-xs disabled:opacity-50"
-                  title="Supprimer"
-                >
-                  🗑️
-                </button>
-              )}
 
               {!documentEnLectureSeule && ((commandeEnEdition && permissions.peut_modifier) || (!commandeEnEdition && permissions.peut_creer)) && (
                 <button
                   type="button"
                   disabled={sauvegardeEnCours || !enteteValide || !panierValidePourValidation || (commandeEnEdition && !aEteModifie)}
                   onClick={() => setModalConfirmationOuverte(true)}
-                  className="flex-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black py-1.5 px-3 rounded-lg text-[9px] transition shadow-xs text-center truncate"
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black py-1.5 px-2 rounded-lg text-[9px] transition shadow-xs text-center truncate"
                 >
                   {commandeEnEdition ? 'Mettre à jour ➔' : 'Valider la commande ➔'}
                 </button>
@@ -2892,6 +3134,40 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
             </div>
           )}
 
+          {modalConfirmationSuppressionOuverte && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-3 p-4 text-center">
+                <div className="w-10 h-10 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto text-lg font-black">
+                  🗑️
+                </div>
+                <div>
+                  <h4 className="font-black text-slate-900 uppercase text-xs">CONFIRMER LA SUPPRESSION</h4>
+                  <p className="text-[10px] text-slate-700 font-bold mt-1.5">
+                    Voulez-vous vraiment supprimer la commande <strong className="text-red-600">{commandeEnEdition?.numero_commande}</strong> ?
+                  </p>
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalConfirmationSuppressionOuverte(false)}
+                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={confirmerSuppressionCommande}
+                    className="flex-1 bg-red-600 hover:bg-red-700 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
+                  >
+                    {sauvegardeEnCours ? 'Suppression...' : 'Supprimer ✓'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {modalPostSuccesOuverte && (
             <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-3 p-4 text-center">
@@ -3032,7 +3308,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <input
                     type="text"
                     value={rechercheArticleInput}
-                    onChange={(e) => setRechercheArticleInput(e.target.value)}
+                    onChange={(e) => setSearchArticleInput(e.target.value)}
                     placeholder=""
                     autoFocus
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
@@ -3369,7 +3645,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 );
               })}
 
-              {/* Bouton pour charger 20 lignes d'affichage supplémentaires (Pagination client) */}
               {limiteCommandes < commandesFiltrees.length && (
                 <div className="text-center pt-1.5 pb-3">
                   <button
@@ -3382,7 +3657,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 </div>
               )}
 
-              {/* Bouton pour charger plus de données depuis le serveur Supabase si nécessaire */}
               <div className="text-center pt-1 pb-2">
                 <button
                   type="button"
@@ -3582,7 +3856,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">PARTENAIRE</h4>
               <button type="button" onClick={() => setModalFiltrePartenaireOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheFiltrePartenaireInput} onChange={(e) => setRechercheFiltrePartenaireInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheFiltrePartenaireInput} onChange={(e) => setSearchFiltrePartenaireInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
               <div onClick={() => { setFiltrePartenaire(''); setModalFiltrePartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">Tous</div>
               {filtrePartenairesFiltres.map(p => (
@@ -3600,7 +3874,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">LIVREUR</h4>
               <button type="button" onClick={() => setModalFiltreLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheFiltreLivreurInput} onChange={(e) => setRechercheFiltreLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheFiltreLivreurInput} onChange={(e) => setSearchFiltreLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
               <div onClick={() => { setFiltreLivreur(''); setModalFiltreLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">Tous</div>
               {filtreLivreursFiltres.map((nom, idx) => (
@@ -3618,7 +3892,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">ZONE / QUARTIER DE LIVRAISON</h4>
               <button type="button" onClick={() => setModalFiltreZoneOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheFiltreZoneInput} onChange={(e) => setRechercheFiltreZoneInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheFiltreZoneInput} onChange={(e) => setSearchFiltreZoneInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
               <div onClick={() => { setFiltreZone(''); setModalFiltreZoneOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">-- Toutes les zones --</div>
               {zonesFiltresFiltrees.map((zone, idx) => (
@@ -3636,7 +3910,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">LIVREUR (RAPPORT)</h4>
               <button type="button" onClick={() => setModalRapportLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheRapportLivreurInput} onChange={(e) => setRechercheRapportLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheRapportLivreurInput} onChange={(e) => setSearchRapportLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
               <div onClick={() => { setRapportLivreur(''); setModalRapportLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">-- Tous --</div>
               {rapportLivreursFiltres.map((nom, idx) => (
@@ -3654,7 +3928,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">PARTENAIRE (RAPPORT)</h4>
               <button type="button" onClick={() => setModalRapportPartenaireOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheRapportPartenaireInput} onChange={(e) => setRechercheRapportPartenaireInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheRapportPartenaireInput} onChange={(e) => setSearchRapportPartenaireInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
               <div onClick={() => { setRapportPartenaire(''); setModalRapportPartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">-- Tous --</div>
               {rapportPartenairesFiltres.map(p => (
@@ -3672,7 +3946,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">LIVREUR (CLÔTURE)</h4>
               <button type="button" onClick={() => setModalClotureLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheClotureLivreurInput} onChange={(e) => setRechercheClotureLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheClotureLivreurInput} onChange={(e) => setSearchClotureLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
               <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">-- Tous les livreurs --</div>
               {clotureLivreursFiltres.map((nom, idx) => (

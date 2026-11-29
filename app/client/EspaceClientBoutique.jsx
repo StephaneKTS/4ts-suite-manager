@@ -36,7 +36,7 @@ export default function EspaceClientBoutique() {
 
   // États pour les modales personnalisées (Table avec choix d'espace et Mode de Paiement)
   const [afficherModalTable, setAfficherModalTable] = useState(false);
-  const [espaceSelectionneModal, setEspaceSelectionneModal] = useState(null); // Pour filtrer les tables par espace dans la modale
+  const [espaceSelectionneModal, setEspaceSelectionneModal] = useState(null);
   const [afficherModalPaiement, setAfficherModalPaiement] = useState(false);
 
   // État pour la PWA (installation de l'application)
@@ -305,6 +305,7 @@ export default function EspaceClientBoutique() {
       localStorage.setItem('4ts_client_nom', client.nom.trim().toUpperCase());
       localStorage.setItem('4ts_client_telephone', client.telephone.trim());
       localStorage.setItem('4ts_client_table', (client.table || '').trim().toUpperCase());
+      localStorage.setItem('4ts_client_mode_paiement', client.modePaiement || 'ESPECES');
       setTelephoneRecherche(client.telephone.trim());
     } catch (e) {}
 
@@ -312,40 +313,46 @@ export default function EspaceClientBoutique() {
     setAfficherModalConfirmation(false);
 
     try {
+      const maintenant = new Date();
+      const annee = maintenant.getFullYear();
+      const mois = String(maintenant.getMonth() + 1).padStart(2, '0');
+      const jour = String(maintenant.getDate()).padStart(2, '0');
+      const heure = String(maintenant.getHours()).padStart(2, '0');
+      const minute = String(maintenant.getMinutes()).padStart(2, '0');
+      const seconde = String(maintenant.getSeconds()).padStart(2, '0');
+      const codeUnique = Math.floor(100 + Math.random() * 900);
+
+      const nomClientClean = client.nom.trim().replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
+      const numCmd = `${annee}${mois}${jour}-${heure}${minute}${seconde}-${nomClientClean}-${codeUnique}`;
+
       if (commandeEnCoursModification) {
         const montantTotalModif = panier.reduce((acc, item) => acc + (item.prix * item.quantite), 0);
+        
+        const payloadModif = {
+          numero_commande: numCmd,
+          nom_client: client.nom.toUpperCase(),
+          telephone_client: client.telephone.trim(),
+          numero_table: client.table || 'N/A',
+          details_articles: JSON.stringify(panier),
+          montant_total: montantTotalModif,
+          mode_paiement: client.modePaiement
+        };
+
         const { error } = await supabase
           .from('commandes_clients_qr')
-          .update({
-            details_articles: JSON.stringify(panier),
-            montant_total: montantTotalModif,
-            numero_table: client.table || 'N/A',
-            mode_paiement: client.modePaiement
-          })
+          .update(payloadModif)
           .eq('id', commandeEnCoursModification.id)
           .eq('statut', 'EN_ATTENTE');
 
         if (error) throw error;
 
         alert('Commande modifiée avec succès !');
-        setNumeroCommande(commandeEnCoursModification.numero_commande);
+        setNumeroCommande(numCmd);
         setCommandeEnCoursModification(null);
         setPanier([]);
         setValide(true);
       } else {
-        const maintenant = new Date();
-        const annee = maintenant.getFullYear();
-        const mois = String(maintenant.getMonth() + 1).padStart(2, '0');
-        const jour = String(maintenant.getDate()).padStart(2, '0');
-        const heure = String(maintenant.getHours()).padStart(2, '0');
-        const minute = String(maintenant.getMinutes()).padStart(2, '0');
-        const seconde = String(maintenant.getSeconds()).padStart(2, '0');
-        const codeUnique = Math.floor(100 + Math.random() * 900);
-
-        const nomClientClean = client.nom.trim().replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
-        const numCmd = `${annee}${mois}${jour}-${heure}${minute}${seconde}-${nomClientClean}-${codeUnique}`;
-        
-        const payloadCommande = {
+        const payloadBase = {
           id_entreprise: entrepriseId,
           numero_commande: numCmd,
           nom_client: client.nom.toUpperCase(),
@@ -359,10 +366,7 @@ export default function EspaceClientBoutique() {
           created_at: new Date().toISOString()
         };
 
-        const { error } = await supabase
-          .from('commandes_clients_qr')
-          .insert([payloadCommande]);
-
+        const { error } = await supabase.from('commandes_clients_qr').insert([payloadBase]);
         if (error) throw error;
 
         setNumeroCommande(numCmd);
@@ -414,10 +418,10 @@ export default function EspaceClientBoutique() {
       const articlesCmd = JSON.parse(cmd.details_articles || '[]');
       setPanier(articlesCmd);
       setClient({
-        nom: cmd.nom_client || '',
-        telephone: cmd.telephone_client || '',
+        nom: cmd.nom_client || cmd.nom || '',
+        telephone: cmd.telephone_client || cmd.telephone || '',
         table: cmd.numero_table || '',
-        modePaiement: cmd.mode_paiement || 'ESPECES'
+        modePaiement: cmd.mode_paiement || localStorage.getItem('4ts_client_mode_paiement') || 'ESPECES'
       });
       setCommandeEnCoursModification(cmd);
       setOngletActif('BOUTIQUE');
@@ -457,7 +461,6 @@ export default function EspaceClientBoutique() {
     return designation.includes(rechercheArticle.trim().toLowerCase());
   });
 
-  // Extraction des espaces uniques de la liste des tables
   const espacesUniques = Array.from(new Set(listeTablesResto.map(t => (t.espace || 'SALLE PRINCIPALE').toUpperCase())));
   const tablesFiltreesParEspace = espaceSelectionneModal 
     ? listeTablesResto.filter(t => (t.espace || 'SALLE PRINCIPALE').toUpperCase() === espaceSelectionneModal)
@@ -658,14 +661,13 @@ export default function EspaceClientBoutique() {
                         />
                       </div>
 
-                      {/* MODALE PERSONNALISÉE POUR LE CHOIX DE L'ESPACE ET DE LA TABLE */}
                       <div>
                         <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Numéro de Table *</label>
                         <button
                           type="button"
                           disabled={enTrainDeSauvegarder}
                           onClick={() => {
-                            setEspaceSelectionneModal(null); // Réinitialiser l'étape de l'espace à l'ouverture
+                            setEspaceSelectionneModal(null);
                             setAfficherModalTable(true);
                           }}
                           className="w-full bg-orange-50 border border-orange-300 rounded-xl p-3 text-xs font-black uppercase text-slate-900 text-left flex justify-between items-center transition cursor-pointer"
@@ -676,7 +678,6 @@ export default function EspaceClientBoutique() {
                       </div>
                     </div>
 
-                    {/* MODALE PERSONNALISÉE POUR LE MODE DE PAIEMENT */}
                     <div>
                       <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Mode de paiement *</label>
                       <button
@@ -707,7 +708,6 @@ export default function EspaceClientBoutique() {
           </div>
         </div>
 
-        {/* MODALE PERSONNALISÉE : CHOISIR L'ESPACE PUIS LA TABLE */}
         {afficherModalTable && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
             <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4 max-h-[85vh]">
@@ -720,7 +720,6 @@ export default function EspaceClientBoutique() {
               </div>
 
               {!espaceSelectionneModal ? (
-                /* ÉTAPE 1 : LISTE DES ESPACES DISPONIBLES */
                 <div className="space-y-1.5 overflow-y-auto max-h-60 pr-1">
                   {espacesUniques.length === 0 ? (
                     <p className="text-center text-slate-400 py-4 text-xs font-bold">Aucun espace disponible.</p>
@@ -739,7 +738,6 @@ export default function EspaceClientBoutique() {
                   )}
                 </div>
               ) : (
-                /* ÉTAPE 2 : LISTE DES TABLES DE L'ESPACE SÉLECTIONNÉ */
                 <div className="space-y-2">
                   <button
                     type="button"
@@ -781,7 +779,6 @@ export default function EspaceClientBoutique() {
           </div>
         )}
 
-        {/* MODALE PERSONNALISÉE : MODE DE PAIEMENT */}
         {afficherModalPaiement && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
             <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4">
@@ -1090,7 +1087,7 @@ export default function EspaceClientBoutique() {
                     <div key={cmd.id} className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-3">
                       <div className="flex justify-between items-start border-b pb-2">
                         <div>
-                          <span className="font-mono font-black text-orange-600 text-[11px] block">{cmd.numero_commande}</span>
+                          <span className="font-mono font-black text-orange-600 text-[11px] block">{cmd.numero_commande || `CMD-${cmd.id}`}</span>
                           <span className="text-[9px] text-slate-400 font-bold">
                             {new Date(cmd.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {new Date(cmd.created_at).toLocaleDateString()}
                           </span>
@@ -1262,7 +1259,7 @@ export default function EspaceClientBoutique() {
         )}
       </div>
 
-      {/* 3. PIED DE PAGE FIXE EN BAS (Toujours visible sans scroller) */}
+      {/* 3. PIED DE PAGE FIXE EN BAS */}
       <footer className="bg-slate-900 text-white p-2.5 rounded-2xl text-center space-y-1 border border-slate-800 shadow-md shrink-0 z-30">
         <p className="text-[8px] font-black uppercase tracking-wider text-orange-400">
           📱 4TS Suite Manager — Application Officielle

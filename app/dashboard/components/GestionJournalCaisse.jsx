@@ -8,7 +8,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const [modeSaisie, setModeSaisie] = useState('nouveau');
   const [sousOngletControle, setSousOngletControle] = useState('nouveau_controle');
 
-  // --- RÉSOLUTION DYNAMIQUE DE L'UTILISATEUR CONNECTÉ (COHÉRENCE EN-TÊTE & TABLE) ---
+  // --- RÉSOLUTION DYNAMIQUE DE L'UTILISATEUR CONNECTÉ ---
   const [utilisateurConnecte, setUtilisateurConnecte] = useState(() => {
     if (utilisateurActif) return utilisateurActif.toUpperCase();
     if (typeof window !== 'undefined') {
@@ -20,7 +20,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         '';
       if (userStored) return userStored.toUpperCase();
 
-      // Vérification du profil complet en cache ou de l'objet utilisateur connecté
       try {
         const profilCache = localStorage.getItem(`4ts_cache_profil_complet_${entrepriseId}`);
         if (profilCache) {
@@ -48,26 +47,22 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     }
   }, [utilisateurActif]);
 
-  // --- ÉTAT GLOBAL POUR LES MODALES DE NOTIFICATION ---
   const [modalNotification, setModalNotification] = useState(null);
 
   const afficherNotification = (titre, texte, type = 'info', onConfirm = null) => {
     setModalNotification({ titre, texte, type, onConfirm });
   };
 
-  // --- LIMITES D'AFFICHAGE ---
   const [limiteHistorique, setLimiteHistorique] = useState(20);
   const [limiteGrandLivre, setLimiteGrandLivre] = useState(20);
   const [limiteJournal, setLimiteJournal] = useState(20);
   const [limiteEtatsCaisse, setLimiteEtatsCaisse] = useState(20);
 
-  // --- MODALES DE SÉLECTION (CAISSE, COMPTE, TIERS, MOTIFS) ---
   const [modaleSelection, setModaleSelection] = useState(null); 
   const [rechercheModale, setRechercheModale] = useState('');
   const [nouveauMotifInput, setNouveauMotifInput] = useState('');
   const [motifsSauvegardes, setMotifsSauvegardes] = useState([]);
   
-  // --- ÉTATS POUR LA CRÉATION AVANCÉE D'UN COMPTE (PLAN COMPTABLE) ---
   const [afficherFormulaireNouveauCompte, setAfficherFormulaireNouveauCompte] = useState(false);
   const [formNouveauCompte, setFormNouveauCompte] = useState({
     type_compte: 'CHARGE',
@@ -75,7 +70,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     intitule: ''
   });
 
-  // --- FILTRE CAISSE POUR L'HISTORIQUE ---
   const [caisseHistoriqueId, setCaisseHistoriqueId] = useState('');
 
   const ouvrirModaleSelection = (type) => {
@@ -92,7 +86,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     setAfficherFormulaireNouveauCompte(false);
   };
 
-  // --- CRÉATION COMPLÈTE D'UN COMPTE DEPUIS LA MODALE (ALIGNÉ AVEC TYPE_COMPTE) ---
   const enregistrerNouveauCompteComptable = async (e) => {
     if (e) e.preventDefault();
     const intituleClean = (formNouveauCompte.intitule || '').trim().toUpperCase();
@@ -131,7 +124,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     }
   };
 
-  // --- DATE DU JOUR PAR DÉFAUT ---
   const obtenirDateDuJour = () => {
     const d = new Date();
     const annee = d.getFullYear();
@@ -200,7 +192,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const [dernierEtatIdValidé, setDernierEtatIdValidé] = useState(null);
   const [numeroPieceCloture, setNumeroPieceCloture] = useState('');
 
-  // --- MODALE DE CHOIX DE CAISSE DE VERSEMENT ---
   const [afficherModaleVersement, setAfficherModaleVersement] = useState(false);
   const [caisseDestinationVersement, setCaisseDestinationVersement] = useState('');
   const [etatEnCoursDeVersement, setEtatEnCoursDeVersement] = useState(null);
@@ -261,7 +252,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     });
   };
 
-  // --- RÉSOLUTION ROBUSTE DU NOM DE L'UTILISATEUR DEPUIS LA TABLE UTILISATEURS ---
   const obtenirNomAuteur = (auteurBrut) => {
     if (!auteurBrut) {
       if (utilisateurs.length > 0) {
@@ -360,7 +350,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (cloturesLocales.length > 0) setCloturesCaissesList(cloturesLocales);
 
     try {
-      // Récupération stricte de la table des utilisateurs en premier pour les associations
       const { data: dataUsers } = await supabase
         .from('utilisateurs')
         .select('*')
@@ -605,7 +594,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return totalMvts;
   };
 
-  // Résolution stricte et automatique du nom de l'auteur effectif basé sur les profils de la table utilisateurs
   const auteurEffectif = (() => {
     if (utilisateurConnecte && utilisateurConnecte !== 'UTILISATEUR') {
       const match = utilisateurs.find(u => 
@@ -633,72 +621,74 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       return;
     }
 
-    try {
-      const motifBrut = utilisateurMotif ? utilisateurMotif.trim().toUpperCase() : 'MOUV. INT.';
-      if (utilisateurMotif && motifBrut !== 'MOUV. INT.') {
-        ajouterMotifPersonnalise(motifBrut);
+    const motifBrut = utilisateurMotif ? utilisateurMotif.trim().toUpperCase() : 'MOUV. INT.';
+    if (utilisateurMotif && motifBrut !== 'MOUV. INT.') {
+      ajouterMotifPersonnalise(motifBrut);
+    }
+
+    let libelleFinal = `[${auteurEffectif}] ${motifBrut}`;
+
+    let nomTiersAssocie = '';
+    if (ligneUnique.id_utilisateur_tiers) {
+      const tiersObj = utilisateurs.find(u => String(u.id) === String(ligneUnique.id_utilisateur_tiers));
+      if (tiersObj) {
+        nomTiersAssocie = tiersObj.nom_complet || tiersObj.email || '';
+        if (nomTiersAssocie && !libelleFinal.includes(nomTiersAssocie.toUpperCase())) {
+          libelleFinal = `[${auteurEffectif}] ${motifBrut} - ${nomTiersAssocie.toUpperCase()}`;
+        }
       }
+    }
 
-      // Enregistrement avec le nom complet réel de l'utilisateur effectif
-      let libelleFinal = `[${auteurEffectif}] ${motifBrut}`;
+    const payload = {
+      id_entreprise: entrepriseId,
+      module: moduleActuel,
+      id_caisse: enteteSaisie.id_caisse,
+      type_mouvement: enteteSaisie.type_mouvement,
+      montant: Number(ligneUnique.montant),
+      libelle: libelleFinal,
+      id_compte: ligneUnique.id_compte || null,
+      piece_physique: ligneUnique.piece_physique || null,
+      id_utilisateur_tiers: ligneUnique.id_utilisateur_tiers || null,
+      created_at: new Date(enteteSaisie.date).toISOString()
+    };
 
-      let nomTiersAssocie = '';
-      if (ligneUnique.id_utilisateur_tiers) {
-        const tiersObj = utilisateurs.find(u => String(u.id) === String(ligneUnique.id_utilisateur_tiers));
-        if (tiersObj) {
-          nomTiersAssocie = tiersObj.nom_complet || tiersObj.email || '';
-          if (nomTiersAssocie && !libelleFinal.includes(nomTiersAssocie.toUpperCase())) {
-            libelleFinal = `[${auteurEffectif}] ${motifBrut} - ${nomTiersAssocie.toUpperCase()}`;
+    afficherNotification('Succès', `Opération enregistrée par ${auteurEffectif}.`, 'succes', () => {
+      setModeSaisie('historique');
+    });
+
+    setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
+    setUtilisateurMotif('');
+    const idModifActuel = idOperationEnCoursModif;
+    setIdOperationEnCoursModif(null);
+    setNumeroPieceEnCoursModif('');
+
+    (async () => {
+      try {
+        if (idModifActuel) {
+          const { error } = await supabase
+            .from('mouvements_caisse')
+            .update(payload)
+            .eq('id', idModifActuel);
+          if (error) throw error;
+
+          setMouvements(prev => prev.map(m => m.id === idModifActuel ? { ...m, ...payload } : m));
+        } else {
+          const { error, data } = await supabase.from('mouvements_caisse').insert([payload]).select().single();
+          if (error) {
+            throw new Error("Erreur Supabase : " + error.message);
+          } else if (data) {
+            setMouvements(prev => {
+              const listeMaj = fusionnerParId(prev, [data]);
+              localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
+              return listeMaj;
+            });
           }
         }
+        await chargerDonneesGlobales();
+      } catch (err) {
+        console.error("Erreur d'enregistrement en arrière-plan :", err.message);
       }
-
-      const payload = {
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        id_caisse: enteteSaisie.id_caisse,
-        type_mouvement: enteteSaisie.type_mouvement,
-        montant: Number(ligneUnique.montant),
-        libelle: libelleFinal,
-        id_compte: ligneUnique.id_compte || null,
-        piece_physique: ligneUnique.piece_physique || null,
-        id_utilisateur_tiers: ligneUnique.id_utilisateur_tiers || null,
-        created_at: new Date(enteteSaisie.date).toISOString()
-      };
-
-      if (idOperationEnCoursModif) {
-        const { error } = await supabase
-          .from('mouvements_caisse')
-          .update(payload)
-          .eq('id', idOperationEnCoursModif);
-        if (error) throw error;
-
-        setMouvements(prev => prev.map(m => m.id === idOperationEnCoursModif ? { ...m, ...payload } : m));
-        afficherNotification('Succès', 'Opération modifiée avec succès !', 'succes');
-        setIdOperationEnCoursModif(null);
-        setNumeroPieceEnCoursModif('');
-      } else {
-        const { error, data } = await supabase.from('mouvements_caisse').insert([payload]).select().single();
-
-        if (error) {
-          throw new Error("Erreur Supabase : " + error.message);
-        } else if (data) {
-          setMouvements(prev => {
-            const listeMaj = fusionnerParId(prev, [data]);
-            localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
-            return listeMaj;
-          });
-          afficherNotification('Succès', `Opération enregistrée par ${auteurEffectif}.`, 'succes');
-        }
-      }
-
-      setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
-      setUtilisateurMotif('');
-      await chargerDonneesGlobales();
-      setModeSaisie('historique');
-    } catch (err) {
-      afficherNotification('Erreur d\'enregistrement', err.message, 'erreur');
-    }
+    })();
   };
 
   const gererKeyDownFormulaire = (e) => {
@@ -730,52 +720,85 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   };
 
   const preparerModificationOperation = (mvt, indexMvt) => {
-    setIdOperationEnCoursModif(mvt.id);
-    let pieceCalc = mvt.piece_physique || `PC-${String(indexMvt + 1).padStart(2, '0')}`;
-    setNumeroPieceEnCoursModif(pieceCalc);
+    const rawId = mvt.originalId || mvt.id;
+    const idString = rawId ? String(rawId) : '';
+    const isExternaSource = idString.startsWith('vente-') || idString.startsWith('appro-') || idString.startsWith('cloture-') || String(mvt.id).startsWith('vente-') || String(mvt.id).startsWith('appro-') || String(mvt.id).startsWith('cloture-');
 
-    setEnteteSaisie({
-      date: mvt.created_at ? mvt.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
-      id_caisse: mvt.id_caisse || '',
-      type_mouvement: mvt.type_mouvement || 'SORTIE',
-    });
-    setLigneUnique({
-      id_compte: mvt.id_compte || '',
-      montant: mvt.montant || '',
-      piece_physique: mvt.piece_physique || '',
-      id_utilisateur_tiers: mvt.id_utilisateur_tiers || mvt.id_tiers || ''
-    });
-    const { motif } = extraireAuteurEtMotif(mvt.libelle);
-    setUtilisateurMotif(motif && !['MOUVEMENT INTERNE', 'MOUV. INT.', 'DEPENSE INTERNE', 'CHARGE INTERNE', '-'].includes(motif) ? motif : '');
-    setModeSaisie('nouveau');
+    if (rawId && !isExternaSource) {
+      setIdOperationEnCoursModif(rawId);
+      let pieceCalc = mvt.piece_physique || `PC-${String(indexMvt + 1).padStart(2, '0')}`;
+      setNumeroPieceEnCoursModif(pieceCalc);
+
+      setEnteteSaisie({
+        date: mvt.created_at ? mvt.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+        id_caisse: mvt.id_caisse || '',
+        type_mouvement: mvt.type_mouvement || 'SORTIE',
+      });
+      setLigneUnique({
+        id_compte: mvt.id_compte || '',
+        montant: mvt.montant || '',
+        piece_physique: mvt.piece_physique || '',
+        id_utilisateur_tiers: mvt.id_utilisateur_tiers || mvt.id_tiers || ''
+      });
+      const { motif } = extraireAuteurEtMotif(mvt.libelle);
+      setUtilisateurMotif(motif && !['MOUVEMENT INTERNE', 'MOUV. INT.', 'DEPENSE INTERNE', 'CHARGE INTERNE', '-'].includes(motif) ? motif : '');
+      setModeSaisie('nouveau');
+    } else {
+      afficherNotification('Information', 'Cette opération provient d\'un module externe (Vente, Approvisionnement ou Clôture automatique) et ne peut pas être modifiée directement depuis le journal de caisse.', 'info');
+    }
   };
 
-  const supprimerOperation = async (id) => {
+  const supprimerOperation = async (id, sourceType = 'mvt', piecePhysique = '') => {
+    const idBrut = id ? String(id).trim() : '';
+    const cleanId = idBrut.replace(/^(mvt-|vente-|appro-|cloture-|cloture-jnl-)/, '');
+
+    if (!cleanId && !piecePhysique) {
+      afficherNotification('Erreur', "Identifiant d'opération invalide.", 'erreur');
+      return;
+    }
+
     afficherNotification(
       'Confirmation de suppression',
-      'Êtes-vous sûr de vouloir supprimer cette opération ?',
+      'Êtes-vous sûr de vouloir supprimer cette opération et libérer le montant associé ?',
       'info',
       async () => {
         try {
-          const { error } = await supabase
-            .from('mouvements_caisse')
-            .delete()
-            .eq('id', id);
-          if (error) throw error;
+          if (sourceType === 'cloture' || idBrut.startsWith('cloture-') || idBrut.startsWith('cloture-jnl-')) {
+            await supabase.from('clotures_caisses').delete().eq('id', cleanId);
+            setEtatsCaisseList(prev => prev.filter(e => String(e.id) !== String(cleanId)));
+            setCloturesCaissesList(prev => prev.filter(cl => String(cl.id) !== String(cleanId)));
+          }
+
+          const estUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+          if (estUuid) {
+            await supabase.from('mouvements_caisse').delete().eq('id', cleanId);
+          }
+          if (piecePhysique && piecePhysique !== '-') {
+            await supabase.from('mouvements_caisse').delete().eq('piece_physique', piecePhysique);
+            // Suppression stricte associée dans clotures_caisses pour éviter la réinjection fantôme
+            await supabase.from('clotures_caisses').delete().eq('code_cloture', piecePhysique);
+          }
 
           setMouvements(prev => {
-            const listeMaj = prev.filter(m => m.id !== id);
+            const listeMaj = prev.filter(m => String(m.id) !== String(cleanId) && (!piecePhysique || String(m.piece_physique).trim().toUpperCase() !== String(piecePhysique).trim().toUpperCase()));
             localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
             return listeMaj;
           });
 
-          afficherNotification('Succès', 'Opération supprimée avec succès !', 'succes');
+          setCloturesCaissesList(prev => {
+            const listeMaj = prev.filter(cl => !piecePhysique || String(cl.code_cloture || '').trim().toUpperCase() !== String(piecePhysique).trim().toUpperCase());
+            localSync.sauvegarderDonneesLocales(cleCacheClotures, listeMaj);
+            return listeMaj;
+          });
+
           setIdOperationEnCoursModif(null);
           setNumeroPieceEnCoursModif('');
           setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
           setUtilisateurMotif('');
-          await chargerDonneesGlobales();
-          setModeSaisie('historique');
+
+          afficherNotification('Succès', 'Opération supprimée et caisse libérée avec succès !', 'succes', async () => {
+            await chargerDonneesGlobales();
+          });
         } catch (err) {
           afficherNotification('Erreur', 'Erreur lors de la suppression : ' + err.message, 'erreur');
         }
@@ -843,39 +866,51 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       id: `mvt-${m.id}`,
+      originalId: m.id,
       created_at: m.created_at,
       piece_physique: m.piece_physique || '-',
       id_compte: m.id_compte,
-      id_utilisateur_tiers: m.id_utilisateur_tiers || m.id_tiers || null,
-      libelle: formaterLibelleMouvement(motif),
-      auteur: auteur || 'UTILISATEUR',
+      id_caisse: m.id_caisse,
       type_mouvement: m.type_mouvement,
-      montant: Number(m.montant || 0)
+      montant: m.montant,
+      libelle: m.libelle,
+      id_utilisateur_tiers: m.id_utilisateur_tiers || m.id_tiers || null,
+      libelleAffichage: formaterLibelleMouvement(motif),
+      auteur: auteur || 'UTILISATEUR',
+      sourceType: 'mvt'
     };
   });
 
   const ventesGrandLivre = ventes.map(v => ({
     id: `vente-${v.id}`,
+    originalId: v.id,
     created_at: v.created_at,
     piece_physique: v.numero_ticket || `TICK-${v.id}`,
     id_compte: v.id_compte || null,
-    id_utilisateur_tiers: v.id_utilisateur || null,
-    libelle: `VT #${v.numero_ticket || '-'} (${v.nom_client || 'DIVERS'})`,
-    auteur: v.id_utilisateur ? obtenirNomCaissier(v.id_utilisateur) : 'UTILISATEUR',
+    id_caisse: v.id_caisse,
     type_mouvement: 'ENTREE',
-    montant: Number(v.montant_regle ?? v.total_montant ?? 0)
+    montant: Number(v.montant_regle ?? v.total_montant ?? 0),
+    libelle: `VT #${v.numero_ticket || '-'} (${v.nom_client || 'DIVERS'})`,
+    id_utilisateur_tiers: v.id_utilisateur || null,
+    libelleAffichage: `VT #${v.numero_ticket || '-'} (${v.nom_client || 'DIVERS'})`,
+    auteur: v.id_utilisateur ? obtenirNomCaissier(v.id_utilisateur) : 'UTILISATEUR',
+    sourceType: 'vente'
   }));
 
   const approsGrandLivre = approvisionnements.map(a => ({
     id: `appro-${a.id}`,
+    originalId: a.id,
     created_at: a.created_at || a.date_approvisionnement || new Date().toISOString(),
     piece_physique: a.reference || `APRO-${a.id}`,
     id_compte: a.id_compte || null,
-    id_utilisateur_tiers: null,
-    libelle: `APPRO. (${a.nom_fournisseur || 'FOURN.'})`,
-    auteur: obtenirNomAuteur(a.responsable || a.id_utilisateur),
+    id_caisse: null,
     type_mouvement: 'SORTIE',
-    montant: Number(a.montant_total || a.montant || 0)
+    montant: Number(a.montant_total || a.montant || 0),
+    libelle: `APPRO. (${a.nom_fournisseur || 'FOURN.'})`,
+    id_utilisateur_tiers: null,
+    libelleAffichage: `APPRO. (${a.nom_fournisseur || 'FOURN.'})`,
+    auteur: obtenirNomAuteur(a.responsable || a.id_utilisateur),
+    sourceType: 'appro'
   }));
 
   const tousLesMouvementsGrandLivre = [...mouvementsMvtsGrandLivre, ...ventesGrandLivre, ...approsGrandLivre];
@@ -920,8 +955,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       const cB = comptes.find(c => String(c.id) === String(b.id_compte));
       valB = cB ? cB.intitule_compte : '';
     } else if (colonneTriGrandLivre === 'libelle') {
-      valA = a.libelle || '';
-      valB = b.libelle || '';
+      valA = a.libelleAffichage || '';
+      valB = b.libelleAffichage || '';
     } else if (colonneTriGrandLivre === 'montant') {
       valA = (a.type_mouvement === 'ENTREE' ? 1 : -1) * Number(a.montant || 0);
       valB = (b.type_mouvement === 'ENTREE' ? 1 : -1) * Number(b.montant || 0);
@@ -941,8 +976,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     .filter(m => m.type_mouvement === 'SORTIE')
     .reduce((acc, m) => acc + Number(m.montant || 0), 0);
 
-  const resultatNetGrandLivre = totalEntreesGrandLivre - totalSortiesGrandLivre;
-
   const idsCaissesModuleActuel = new Set(caisses.map(c => String(c.id).trim()));
 
   const mouvementsDeCaisseFiltres = mouvements.filter(m => {
@@ -956,20 +989,24 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       ...m,
-      libelle: formaterLibelleMouvement(motif),
-      auteur: auteur || 'UTILISATEUR'
+      originalId: m.id,
+      libelleAffichage: formaterLibelleMouvement(motif),
+      auteur: auteur || 'UTILISATEUR',
+      sourceType: 'mvt'
     };
   });
 
+  // Ensemble rigoureux pour enregistrer les numéros de pièces déjà intégrés et empêcher les doublons
   const piecesDejaPresentesDansJournal = new Set(
     mouvementsDeCaisseFiltres
-      .filter(m => m.piece_physique)
+      .filter(m => m.piece_physique && m.piece_physique !== '-')
       .map(m => String(m.piece_physique).trim().toUpperCase())
   );
 
   const cloturesLivraisonSupplementairesJournal = (moduleActuel === 'LIVRAISON' ? cloturesCaissesList : [])
     .filter(cl => {
       const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
+      // Règle anti-duplication : si le code de clôture est déjà présent dans les mouvements de caisse, on l'ignore
       if (codeCl && piecesDejaPresentesDansJournal.has(codeCl)) return false;
 
       if (caisseSelectionneeJournal) {
@@ -989,19 +1026,26 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       if (dateFinJournal && dateCl > dateFinJournal) return false;
       return Number(cl.montant_reel_verse || 0) > 0;
     })
-    .map(cl => ({
-      id: `cloture-jnl-${cl.id}`,
-      id_entreprise: cl.id_entreprise,
-      module: cl.module,
-      id_caisse: cl.id_caisse_destination || caisseSelectionneeJournal,
-      type_mouvement: 'ENTREE',
-      montant: Number(cl.montant_reel_verse || 0),
-      libelle: 'Frais Livr.',
-      auteur: obtenirNomCaissier(cl.responsable),
-      id_compte: null,
-      piece_physique: cl.code_cloture || `LIVR-${cl.id}`,
-      created_at: cl.created_at || `${cl.date_debut}T12:00:00`
-    }));
+    .map(cl => {
+      const codeClClean = cl.code_cloture || `LIVR-${cl.id}`;
+      piecesDejaPresentesDansJournal.add(String(codeClClean).trim().toUpperCase());
+      return {
+        id: `cloture-jnl-${cl.id}`,
+        originalId: cl.id,
+        id_entreprise: cl.id_entreprise,
+        module: cl.module,
+        id_caisse: cl.id_caisse_destination || caisseSelectionneeJournal,
+        type_mouvement: 'ENTREE',
+        montant: Number(cl.montant_reel_verse || 0),
+        libelle: 'Frais Livr.',
+        libelleAffichage: 'Frais Livr.',
+        auteur: obtenirNomCaissier(cl.responsable),
+        id_compte: null,
+        piece_physique: codeClClean,
+        created_at: cl.created_at || `${cl.date_debut}T12:00:00`,
+        sourceType: 'cloture'
+      };
+    });
 
   const ventesTransformeesEnMouvements = ventes
     .filter(v => {
@@ -1015,25 +1059,46 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       if (dateFinJournal && dateVente > dateFinJournal) return false;
       return true;
     })
-    .map(v => ({
-      id: `vente-${v.id}`,
-      id_entreprise: v.id_entreprise,
-      module: v.module,
-      id_caisse: v.id_caisse,
-      type_mouvement: 'ENTREE',
-      montant: Number(v.montant_regle ?? v.total_montant ?? 0),
-      libelle: `VT #${v.numero_ticket || '-'} (${v.nom_client || 'DIVERS'})`,
-      auteur: v.id_utilisateur ? obtenirNomCaissier(v.id_utilisateur) : obtenirNomAuteur('UTILISATEUR'),
-      id_compte: v.id_compte || null,
-      piece_physique: v.numero_ticket || `TICK-${v.id}`,
-      created_at: v.created_at
-    }));
+    .map(v => {
+      const pieceVente = v.numero_ticket || `TICK-${v.id}`;
+      return {
+        id: `vente-${v.id}`,
+        originalId: v.id,
+        id_entreprise: v.id_entreprise,
+        module: v.module,
+        id_caisse: v.id_caisse,
+        type_mouvement: 'ENTREE',
+        montant: Number(v.montant_regle ?? v.total_montant ?? 0),
+        libelle: `VT #${v.numero_ticket || '-'} (${v.nom_client || 'DIVERS'})`,
+        libelleAffichage: `VT #${v.numero_ticket || '-'} (${v.nom_client || 'DIVERS'})`,
+        auteur: v.id_utilisateur ? obtenirNomCaissier(v.id_utilisateur) : obtenirNomAuteur('UTILISATEUR'),
+        id_compte: v.id_compte || null,
+        piece_physique: pieceVente,
+        created_at: v.created_at,
+        sourceType: 'vente'
+      };
+    });
 
-  const mouvementsJournalTries = [
+  // Application d'un filtre d'unicité global basé sur le N° de Pièce et l'ID pour bloquer définitivement les duplications (multiplication par 4)
+  const elementsBrutsJournal = [
     ...mouvementsDeCaisseFiltres,
     ...cloturesLivraisonSupplementairesJournal,
     ...ventesTransformeesEnMouvements
-  ].sort((a, b) => {
+  ];
+
+  const mapElementsUniquesJournal = new Map();
+  elementsBrutsJournal.forEach(item => {
+    const cleUnik = item.piece_physique && item.piece_physique !== '-' 
+      ? `piece_${String(item.piece_physique).trim().toUpperCase()}_${item.type_mouvement}_${item.montant}` 
+      : `id_${item.id}`;
+    
+    // On conserve le premier élément trouvé et on ignore les doublons potentiels
+    if (!mapElementsUniquesJournal.has(cleUnik)) {
+      mapElementsUniquesJournal.set(cleUnik, item);
+    }
+  });
+
+  const mouvementsJournalTries = Array.from(mapElementsUniquesJournal.values()).sort((a, b) => {
     let valA, valB;
     if (colonneTriJournal === 'created_at') {
       valA = a.created_at || '';
@@ -1047,8 +1112,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       const cB = comptes.find(c => String(c.id) === String(b.id_compte));
       valB = cB ? cB.intitule_compte : '';
     } else if (colonneTriJournal === 'libelle') {
-      valA = a.libelle || '';
-      valB = b.libelle || '';
+      valA = a.libelleAffichage || '';
+      valB = b.libelleAffichage || '';
     }
     if (valA < valB) return ordreTriJournal === 'asc' ? -1 : 1;
     if (valA > valB) return ordreTriJournal === 'asc' ? 1 : -1;
@@ -1097,8 +1162,10 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       ...m,
-      libelle: formaterLibelleMouvement(motif),
-      auteur: auteur || 'UTILISATEUR'
+      originalId: m.id,
+      libelleAffichage: formaterLibelleMouvement(motif),
+      auteur: auteur || 'UTILISATEUR',
+      sourceType: 'mvt'
     };
   });
 
@@ -1237,58 +1304,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       setCaisseDestinationVersement(caissePrin.id);
     }
     setAfficherModaleVersement(true);
-  };
-
-  const executerVersementModale = async () => {
-    if (!etatEnCoursDeVersement || !caisseDestinationVersement) {
-      afficherNotification('Champ requis', 'Veuillez sélectionner une caisse de destination valide.', 'erreur');
-      return;
-    }
-    try {
-      const etat = etatEnCoursDeVersement;
-      const numClotureAssocie = etat.code_piece || `CL-${(etat.date_debut || '').replace(/-/g, '')}-1`;
-
-      const libelleMouvement = moduleActuel === 'LIVRAISON' ? `[${auteurEffectif}] Frais Livr.` : `[${auteurEffectif}] VERS`;
-
-      const payloadMvt = {
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        id_caisse: caisseDestinationVersement,
-        type_mouvement: 'ENTREE',
-        montant: Number(etat.montant_verse),
-        libelle: libelleMouvement,
-        piece_physique: numClotureAssocie,
-        created_at: new Date().toISOString()
-      };
-
-      const { error: errMvt } = await supabase.from('mouvements_caisse').insert([payloadMvt]);
-      if (errMvt) throw errMvt;
-
-      const { error: errUpdate } = await supabase
-        .from('etats_caisse')
-        .update({ statut_versement: 'VERSE' })
-        .eq('id', etat.id);
-
-      if (errUpdate) throw errUpdate;
-
-      afficherNotification('Versement réussi', `Versement de la clôture [${numClotureAssocie}] effectué avec succès !`, 'succes');
-      setAfficherModaleVersement(false);
-      setEtatEnCoursDeVersement(null);
-      await chargerDonneesGlobales();
-    } catch (err) {
-      afficherNotification('Erreur', 'Erreur : ' + err.message, 'erreur');
-    }
-  };
-
-  const executerVersementActif = async () => {
-    if (!dernierEtatIdValidé) return;
-    const etatConcerne = etatsCaisseList.find(e => String(e.id) === String(dernierEtatIdValidé)) || {
-      id: dernierEtatIdValidé,
-      montant_verse: Number(montantVerse),
-      caissier: moduleActuel === 'LIVRAISON' ? livreurControle : caissierFiltre,
-      code_piece: numeroPieceCloture
-    };
-    declencherOuvertureModalVersement(etatConcerne);
   };
 
   const verserEtatCaisse = async (etat) => {
@@ -1551,7 +1566,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     <>
                       <button
                         type="button"
-                        onClick={() => supprimerOperation(idOperationEnCoursModif)}
+                        onClick={() => supprimerOperation(idOperationEnCoursModif, 'mvt', numeroPieceEnCoursModif)}
                         className="bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1.5 rounded-xl text-[11px]"
                       >
                         🗑️ Suppr
@@ -1631,7 +1646,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                             key={m.id}
                             onClick={() => preparerModificationOperation(m, indexMvt)}
                             className="transition cursor-pointer hover:bg-orange-50"
-                            title="Cliquer pour modifier ou supprimer"
+                            title="Cliquer pour modifier"
                           >
                             <td className="p-1.5 font-bold text-slate-800 whitespace-nowrap">{new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{numeroPieceSequence}</td>
@@ -1737,15 +1752,26 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         <td colSpan="6" className="p-3 text-center text-slate-500 font-bold text-[10px]">Aucun mouvement trouvé dans le grand livre.</td>
                       </tr>
                     ) : (
-                      resultatGrandLivreAffiches.map((m) => {
+                      resultatGrandLivreAffiches.map((m, indexGl) => {
                         const estEntree = m.type_mouvement === 'ENTREE';
                         const compteAssocie = comptes.find(c => String(c.id) === String(m.id_compte));
                         return (
-                          <tr key={m.id} className="hover:bg-slate-50">
+                          <tr
+                            key={m.id}
+                            onClick={() => {
+                              if (m.sourceType === 'mvt') {
+                                preparerModificationOperation(m, indexGl);
+                              } else {
+                                afficherNotification('Information', 'Cette opération provient d\'un module externe et ne peut être modifiée qu\'à partir de sa source.', 'info');
+                              }
+                            }}
+                            className="transition cursor-pointer hover:bg-orange-50"
+                            title={m.sourceType === 'mvt' ? 'Cliquer pour modifier' : 'Origine externe'}
+                          >
                             <td className="p-1.5 text-slate-800 font-bold whitespace-nowrap">{new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{m.piece_physique}</td>
                             <td className="p-1.5 font-bold text-slate-900 truncate uppercase">{compteAssocie ? compteAssocie.intitule_compte : 'NON LIÉ'}</td>
-                            <td className="p-1.5 font-black text-slate-900 uppercase truncate">{m.libelle}</td>
+                            <td className="p-1.5 font-black text-slate-900 uppercase truncate">{m.libelleAffichage}</td>
                             <td className={`p-1.5 font-black text-right whitespace-nowrap ${estEntree ? 'text-emerald-700' : 'text-red-600'}`}>
                               {estEntree ? `+ ${Number(m.montant).toLocaleString('fr-FR')}` : `- ${Number(m.montant).toLocaleString('fr-FR')}`}
                             </td>
@@ -1760,7 +1786,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : JOURNAL DE CAISSE */}
+          {/* CONTENU : JOURNAL DE CAISSE DÉDUPLIQUÉ */}
           {modeSaisie === 'journal_caisse' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
               <div className="flex items-center justify-between gap-1.5 border-b border-slate-100 pb-1.5">
@@ -1859,11 +1885,24 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         const pieceFinale = nomLivreurAssocie ? `${pieceAffichee} - ${nomLivreurAssocie}` : pieceAffichee;
 
                         return (
-                          <tr key={m.id} className="hover:bg-slate-50">
+                          <tr
+                            key={m.id}
+                            onClick={() => {
+                              if (m.sourceType === 'mvt') {
+                                preparerModificationOperation(m, idx);
+                              } else if (m.sourceType === 'cloture') {
+                                supprimerOperation(m.originalId || m.id, m.sourceType, m.piece_physique);
+                              } else {
+                                afficherNotification('Information', 'Cette opération provient d\'un module externe (Vente directe) et doit être gérée depuis sa source.', 'info');
+                              }
+                            }}
+                            className="transition cursor-pointer hover:bg-orange-50"
+                            title={m.sourceType === 'mvt' ? 'Cliquer pour modifier ou supprimer' : 'Cliquer pour supprimer et libérer'}
+                          >
                             <td className="p-1.5 font-bold text-slate-800 whitespace-nowrap">{new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{pieceFinale}</td>
                             <td className="p-1.5 font-bold text-slate-900 truncate max-w-[80px] uppercase">{compteObj ? compteObj.intitule_compte : 'NON LIÉ'}</td>
-                            <td className="p-1.5 font-black text-slate-900 uppercase truncate max-w-[140px]">{m.libelle}</td>
+                            <td className="p-1.5 font-black text-slate-900 uppercase truncate max-w-[140px]">{m.libelleAffichage}</td>
                             <td className="p-1.5 font-black text-emerald-700 text-right whitespace-nowrap">
                               {estEntree ? `${montantNum.toLocaleString('fr-FR')}` : '-'}
                             </td>
@@ -1876,6 +1915,27 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       })
                     )}
                   </tbody>
+                  <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-[10px] text-slate-900">
+                    <tr>
+                      <td colSpan="4" className="p-2 text-right uppercase">TOTAUX PÉRIODE :</td>
+                      <td className="p-2 text-right text-emerald-700 font-black">
+                        {totalEntreesJournal.toLocaleString('fr-FR')}
+                      </td>
+                      <td className="p-2 text-right text-red-600 font-black">
+                        {totalSortiesJournal.toLocaleString('fr-FR')}
+                      </td>
+                      <td className="p-2 text-center text-slate-800 uppercase">--</td>
+                    </tr>
+                    <tr className="bg-slate-200 border-t border-slate-300">
+                      <td colSpan="4" className="p-2 text-right uppercase">SOLDE FIN :</td>
+                      <td colSpan="2" className={`p-2 text-right font-black text-[11px] ${soldeJournal >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        {soldeJournal.toLocaleString('fr-FR')} CFA
+                      </td>
+                      <td className="p-2 text-center font-bold text-slate-700">
+                        {soldeJournal >= 0 ? 'CRÉDITEUR' : 'DÉBITEUR'}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -2011,13 +2071,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       <th onClick={() => gererTri('montant_verse')} className="p-1.5 text-right cursor-pointer">Versé ↕</th>
                       <th onClick={() => gererTri('ecart')} className="p-1.5 text-right cursor-pointer">Écart ↕</th>
                       <th onClick={() => gererTri('statut_versement')} className="p-1.5 text-center cursor-pointer">Statut ↕</th>
-                      <th className="p-1.5 text-center">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
                     {etatsCaisseAffiches.length === 0 && cloturesCaissesList.length === 0 ? (
                       <tr>
-                        <td colSpan="8" className="p-3 text-center text-slate-500 font-bold">Aucun état.</td>
+                        <td colSpan="7" className="p-3 text-center text-slate-500 font-bold">Aucun état.</td>
                       </tr>
                     ) : (
                       etatsCaisseAffiches.map((etat) => {
@@ -2034,16 +2093,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                               <span className={`px-1.5 py-0.5 rounded-full text-[8px] font-black ${estVerse ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
                                 {estVerse ? 'VERSÉ' : 'NON'}
                               </span>
-                            </td>
-                            <td className="p-1.5 text-center">
-                              {!estVerse && (
-                                <button
-                                  onClick={() => verserEtatCaisse(etat)}
-                                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-2 py-0.5 rounded-lg text-[9px]"
-                                >
-                                  Verser 🚀
-                                </button>
-                              )}
                             </td>
                           </tr>
                         );
@@ -2086,7 +2135,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
             <div className="p-3.5 space-y-2.5 max-h-[75vh] overflow-y-auto">
 
-              {/* CRÉATION COMPLÈTE D'UN COMPTE (PLAN COMPTABLE) */}
               {modaleSelection === 'compte_saisie' && afficherFormulaireNouveauCompte ? (
                 <form onSubmit={enregistrerNouveauCompteComptable} className="bg-orange-50/70 p-3.5 rounded-xl border border-orange-200 space-y-3">
                   <div className="flex justify-between items-center border-b border-orange-200 pb-2">
@@ -2213,7 +2261,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </>
               )}
 
-              {/* LISTE DES COMPTES DANS LA MODALE (SAISIE OU GRAND LIVRE) */}
               {(!afficherFormulaireNouveauCompte && (modaleSelection === 'compte_saisie' || modaleSelection === 'compte_gl')) && (
                 <div className="space-y-1.5">
                   {modaleSelection === 'compte_gl' && (
@@ -2256,7 +2303,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               )}
 
-              {/* LISTE DES MOTIFS DANS LA MODALE (AVEC CRÉATION INSTANTANÉE) */}
               {modaleSelection === 'motif_saisie' && (
                 <div className="space-y-2">
                   {rechercheModale.trim() && !listeMotifsUniques.some(m => m.toUpperCase() === rechercheModale.trim().toUpperCase()) && (
@@ -2299,7 +2345,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               )}
 
-              {/* LISTE DES TIERS DEPUIS LA TABLE UTILISATEURS (SAISIE OU GRAND LIVRE) */}
               {(modaleSelection === 'tiers_saisie' || modaleSelection === 'tiers_gl') && (
                 <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
                   <div
@@ -2344,7 +2389,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               )}
 
-              {/* LISTE DES CAISSES (SAISIE, JOURNAL OU HISTORIQUE) */}
               {(modaleSelection === 'caisse_saisie' || modaleSelection === 'caisse_journal' || modaleSelection === 'caisse_historique') && (
                 <div className="space-y-1.5">
                   {modaleSelection === 'caisse_journal' && (
@@ -2356,7 +2400,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
                     >
                       <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUTES LES CAISSES --</span>
-                      <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUTES</span>
+                      <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUS</span>
                     </div>
                   )}
                   {modaleSelection === 'caisse_historique' && (
@@ -2404,7 +2448,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             <p className="text-slate-600 font-medium text-xs leading-relaxed">{modalNotification.texte}</p>
             <button
               type="button"
-              onClick={() => setModalNotification(null)}
+              onClick={() => {
+                if (typeof modalNotification.onConfirm === 'function') {
+                  modalNotification.onConfirm();
+                }
+                setModalNotification(null);
+              }}
               className="w-full py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md"
             >
               OK
