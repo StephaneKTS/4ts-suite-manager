@@ -1602,7 +1602,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     if (!matchIntervalle || !matchLivreur) return false;
 
-    // Règle corrigée : vérifie si une clôture couvre précisément cette commande ou ce livreur pour cette période, permettant de vider l'onglet "Nouvelle clôture"
     const dejaCloturee = cloturesEffectuees.some(cl => {
       const livCloture = (cl.caissier || '').trim().toUpperCase();
       const cmdLivreur = (cmd.vendeur_livreur || '').trim().toUpperCase();
@@ -1678,13 +1677,32 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           }
         }
       });
-      const prochainNum = maxNum + 1;
-      const baseCodePiece = `LIVR-${String(prochainNum).padStart(2, '0')}`;
-      const prefixLivreur = clotureLivreur ? `${clotureLivreur.trim().toUpperCase()} - ` : '';
-      const codePieceCloture = `${prefixLivreur}${baseCodePiece}`;
+      let prochainNum = maxNum + 1;
+      let codePieceCloture = '';
+      let doublonExiste = true;
+      
+      while (doublonExiste) {
+        const baseCodePiece = `LIVR-${String(prochainNum).padStart(2, '0')}`;
+        const prefixLivreur = clotureLivreur ? `${clotureLivreur.trim().toUpperCase()} - ` : '';
+        codePieceCloture = `${prefixLivreur}${baseCodePiece}`;
+        
+        const { data: existCloture } = await supabase
+          .from('clotures_caisses')
+          .select('id')
+          .eq('id_entreprise', currentEntId)
+          .eq('code_cloture', codePieceCloture)
+          .maybeSingle();
+
+        if (!existCloture) {
+          doublonExiste = false;
+        } else {
+          prochainNum++;
+        }
+      }
 
       const libelleCloture = `VERS. CLÔTURE LIVRAISON ${clotureLivreur ? `- ${clotureLivreur}` : ''} (${clotureDateDebut === clotureDateFin ? clotureDateDebut : `Du ${clotureDateDebut} au ${clotureDateFin}`})`;
 
+      // Payload sans la colonne 'responsable' qui n'existe pas dans la table
       const payloadCloture = {
         id_entreprise: currentEntId,
         module: moduleActuel,
@@ -1696,13 +1714,14 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         montant_reel_verse: montantFraisVerséNum,
         ecart_caisse: ecartFraisLivraison,
         id_caisse_destination: finalCaisseId,
-        responsable: nomUtilisateurConnecteReel,
         created_at: new Date().toISOString()
       };
 
       const { data: insertedData, error: errCloture } = await supabase.from('clotures_caisses').insert([payloadCloture]).select().single();
+      
       if (errCloture) {
-        localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
+        console.error("Erreur détaillée Supabase Clôture :", JSON.stringify(errCloture, null, 2));
+        throw new Error(errCloture.message || "Erreur base de données lors de l'insertion de la clôture.");
       }
 
       const clotureAjoutee = insertedData || { id: Date.now(), ...payloadCloture };
@@ -1766,7 +1785,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setTotalVerseFraisLivraison('');
       await chargerDonnees(nombreMaxServeur);
     } catch (err) {
-      setModalDoublonMessage('Erreur lors du versement : ' + err.message);
+      setModalDoublonMessage('Erreur lors du versement : ' + (err.message || JSON.stringify(err)));
     } finally {
       setSauvegardeEnCours(false);
     }

@@ -775,7 +775,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           }
           if (piecePhysique && piecePhysique !== '-') {
             await supabase.from('mouvements_caisse').delete().eq('piece_physique', piecePhysique);
-            // Suppression stricte associée dans clotures_caisses pour éviter la réinjection fantôme
             await supabase.from('clotures_caisses').delete().eq('code_cloture', piecePhysique);
           }
 
@@ -996,7 +995,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     };
   });
 
-  // Ensemble rigoureux pour enregistrer les numéros de pièces déjà intégrés et empêcher les doublons
   const piecesDejaPresentesDansJournal = new Set(
     mouvementsDeCaisseFiltres
       .filter(m => m.piece_physique && m.piece_physique !== '-')
@@ -1006,7 +1004,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const cloturesLivraisonSupplementairesJournal = (moduleActuel === 'LIVRAISON' ? cloturesCaissesList : [])
     .filter(cl => {
       const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
-      // Règle anti-duplication : si le code de clôture est déjà présent dans les mouvements de caisse, on l'ignore
       if (codeCl && piecesDejaPresentesDansJournal.has(codeCl)) return false;
 
       if (caisseSelectionneeJournal) {
@@ -1079,7 +1076,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       };
     });
 
-  // Application d'un filtre d'unicité global basé sur le N° de Pièce et l'ID pour bloquer définitivement les duplications (multiplication par 4)
   const elementsBrutsJournal = [
     ...mouvementsDeCaisseFiltres,
     ...cloturesLivraisonSupplementairesJournal,
@@ -1092,7 +1088,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       ? `piece_${String(item.piece_physique).trim().toUpperCase()}_${item.type_mouvement}_${item.montant}` 
       : `id_${item.id}`;
     
-    // On conserve le premier élément trouvé et on ignore les doublons potentiels
     if (!mapElementsUniquesJournal.has(cleUnik)) {
       mapElementsUniquesJournal.set(cleUnik, item);
     }
@@ -1365,6 +1360,271 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const tiersSaisieObj = utilisateurs.find(u => String(u.id) === String(ligneUnique.id_utilisateur_tiers));
   const compteLivreObj = comptes.find(c => String(c.id) === String(compteLivreId));
   const tiersLivreObj = utilisateurs.find(u => String(u.id) === String(tiersLivreFiltre));
+
+  // --- FONCTIONS D'IMPRESSION PROFESSIONNELLES ---
+  const imprimerJournalCaisse = () => {
+    const nomCaisse = caisseSelectionneeJournal ? (caisses.find(c => String(c.id) === String(caisseSelectionneeJournal))?.nom_caisse || 'CAISSE') : 'TOUTES LES CAISSES';
+    const periodeStr = `Du ${dateDebutJournal} au ${dateFinJournal}`;
+    const utilisateurActifNom = auteurEffectif;
+
+    const fenetreImpression = window.open('', '_blank', 'width=900,height=700');
+    if (!fenetreImpression) return;
+
+    let lignesHtml = '';
+    if (reportAntérieur !== 0) {
+      lignesHtml += `
+        <tr style="background-color: #f8fafc; font-style: italic;">
+          <td style="padding: 8px; border: 1px solid #cbd5e1;">-</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; font-family: monospace;">REPORT</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1;">Report Antérieur</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1;">Solde avant ${dateDebutJournal}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: ${reportAntérieur >= 0 ? '#047857' : '#dc2626'};">${reportAntérieur >= 0 ? reportAntérieur.toLocaleString('fr-FR') + ' CFA' : '-'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: ${reportAntérieur < 0 ? '#dc2626' : '#047857'};">${reportAntérieur < 0 ? Math.abs(reportAntérieur).toLocaleString('fr-FR') + ' CFA' : '-'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1;">-</td>
+        </tr>
+      `;
+    }
+
+    mouvementsJournalTries.forEach((m, idx) => {
+      const compteObj = comptes.find(c => String(c.id) === String(m.id_compte));
+      const estEntree = m.type_mouvement === 'ENTREE';
+      const montantNum = Number(m.montant) || 0;
+      let pieceAffichee = m.piece_physique || `PC-${idx + 1}`;
+      
+      lignesHtml += `
+        <tr style="border-bottom: 1px solid #e2e8f0;">
+          <td style="padding: 8px; border: 1px solid #cbd5e1; white-space: nowrap;">${new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: bold; color: #ea580c; white-space: nowrap;">${pieceAffichee}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${compteObj ? compteObj.intitule_compte : 'NON LIÉ'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase; font-weight: bold;">${m.libelleAffichage}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #047857;">${estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #dc2626;">{!estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${m.auteur}</td>
+        </tr>
+      `;
+    });
+
+    fenetreImpression.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8">
+          <title>Journal de Caisse - ${nomCaisse}</title>
+          <style>
+            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 30px; background: #ffffff; }
+            .header { border-bottom: 3px solid #ea580c; padding-bottom: 15px; margin-bottom: 25px; display: flex; justify-content: space-between; align-items: flex-end; }
+            .header h1 { font-size: 20px; font-weight: 900; text-transform: uppercase; color: #0f172a; margin: 0 0 5px 0; }
+            .meta-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 18px; margin-bottom: 20px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
+            .meta-item span { display: block; font-size: 9px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 2px; }
+            .meta-item strong { font-size: 12px; color: #0f172a; text-transform: uppercase; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; background: #ffffff; }
+            th, td { border: 1px solid #cbd5e1; padding: 9px 10px; font-size: 11px; text-align: left; }
+            th { background-color: #f1f5f9 !important; color: #334155; font-weight: 900; text-transform: uppercase; }
+            .footer-totals { margin-top: 20px; background: #0f172a; color: white; padding: 15px 20px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+            .footer-item span { display: block; font-size: 9px; text-transform: uppercase; color: #94a3b8; font-weight: bold; }
+            .footer-item strong { font-size: 15px; font-family: monospace; font-weight: 900; }
+            @media print { body { padding: 10px; } }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>Journal de Caisse</h1>
+              <p style="margin: 0; font-size: 11px; color: #64748b; font-weight: bold;">Édition officielle et état des opérations</p>
+            </div>
+            <div style="text-align: right; font-size: 10px; color: #64748b;">
+              Imprimé le : ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}
+            </div>
+          </div>
+
+          <div class="meta-box">
+            <div class="meta-item">
+              <span>Compte / Caisse</span>
+              <strong>${nomCaisse}</strong>
+            </div>
+            <div class="meta-item">
+              <span>Période</span>
+              <strong>${periodeStr}</strong>
+            </div>
+            <div class="meta-item">
+              <span>Opérateur / Utilisateur</span>
+              <strong>${utilisateurActifNom}</strong>
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>N° Pièce</th>
+                <th>Compte</th>
+                <th>Motif / Libellé</th>
+                <th style="text-align: right;">Entrée (CFA)</th>
+                <th style="text-align: right;">Sortie (CFA)</th>
+                <th>Utilisateur</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${lignesHtml}
+            </tbody>
+          </table>
+
+          <div class="footer-totals">
+            <div class="footer-item">
+              <span>Total Entrées</span>
+              <strong style="color: #34d399;">${totalEntreesJournal.toLocaleString('fr-FR')} CFA</strong>
+            </div>
+            <div class="footer-item">
+              <span>Total Sorties</span>
+              <strong style="color: #f87171;">${totalSortiesJournal.toLocaleString('fr-FR')} CFA</strong>
+            </div>
+            <div class="footer-item" style="text-align: right;">
+              <span>Solde Fin de Période</span>
+              <strong style="color: ${soldeJournal >= 0 ? '#34d399' : '#f87171'};">${soldeJournal.toLocaleString('fr-FR')} CFA (${soldeJournal >= 0 ? 'CRÉDITEUR' : 'DÉBITEUR'})</strong>
+            </div>
+          </div>
+
+          <script>
+            window.onload = function() {
+              setTimeout(() => {
+                window.print();
+                window.close();
+              }, 300);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    fenetreImpression.document.close();
+  };
+
+  const imprimerGrandLivre = () => {
+    const nomCompte = compteLivreObj ? `${compteLivreObj.code_compte ? compteLivreObj.code_compte + ' - ' : ''}${compteLivreObj.intitule_compte}` : 'TOUS LES COMPTES';
+    const nomTiers = tiersLivreObj ? (tiersLivreObj.nom_complet || tiersLivreObj.email) : (tiersLivreFiltre || 'TOUS LES TIERS');
+    const periodeStr = `Du ${dateDebutLivre} au ${dateFinLivre}`;
+    const utilisateurActifNom = auteurEffectif;
+
+    const fenetreImpression = window.open('', '_blank', 'width=900,height=700');
+    if (!fenetreImpression) return;
+
+    let lignesHtml = '';
+    resultatGrandLivreTries.forEach((m, indexGl) => {
+      const estEntree = m.type_mouvement === 'ENTREE';
+      const compteAssocie = comptes.find(c => String(c.id) === String(m.id_compte));
+      const montantNum = Number(m.montant) || 0;
+
+      lignesHtml += `
+        <tr style="border-bottom: 1px solid #e2e8f0;">
+          <td style="padding: 8px; border: 1px solid #cbd5e1; white-space: nowrap;">${new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: bold; color: #ea580c; white-space: nowrap;">${m.piece_physique}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${compteAssocie ? compteAssocie.intitule_compte : 'NON LIÉ'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase; font-weight: bold;">${m.libelleAffichage}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #047857;">${estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #dc2626;">{!estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${m.auteur}</td>
+        </tr>
+      `;
+    });
+
+    const soldeGlNet = totalEntreesGrandLivre - totalSortiesGrandLivre;
+
+    fenetreImpression.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8">
+          <title>Grand Livre - ${nomCompte}</title>
+          <style>
+            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 30px; background: #ffffff; }
+            .header { border-bottom: 3px solid #ea580c; padding-bottom: 15px; margin-bottom: 25px; display: flex; justify-content: space-between; align-items: flex-end; }
+            .header h1 { font-size: 20px; font-weight: 900; text-transform: uppercase; color: #0f172a; margin: 0 0 5px 0; }
+            .meta-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 18px; margin-bottom: 20px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; }
+            .meta-item span { display: block; font-size: 9px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 2px; }
+            .meta-item strong { font-size: 11px; color: #0f172a; text-transform: uppercase; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; background: #ffffff; }
+            th, td { border: 1px solid #cbd5e1; padding: 9px 10px; font-size: 11px; text-align: left; }
+            th { background-color: #f1f5f9 !important; color: #334155; font-weight: 900; text-transform: uppercase; }
+            .footer-totals { margin-top: 20px; background: #0f172a; color: white; padding: 15px 20px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+            .footer-item span { display: block; font-size: 9px; text-transform: uppercase; color: #94a3b8; font-weight: bold; }
+            .footer-item strong { font-size: 14px; font-family: monospace; font-weight: 900; }
+            @media print { body { padding: 10px; } }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>Grand Livre Transversal</h1>
+              <p style="margin: 0; font-size: 11px; color: #64748b; font-weight: bold;">Rapport analytique détaillé des comptes</p>
+            </div>
+            <div style="text-align: right; font-size: 10px; color: #64748b;">
+              Imprimé le : ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}
+            </div>
+          </div>
+
+          <div class="meta-box">
+            <div class="meta-item">
+              <span>Compte Interrogé</span>
+              <strong>${nomCompte}</strong>
+            </div>
+            <div class="meta-item">
+              <span>Tiers / Bénéficiaire</span>
+              <strong>${nomTiers}</strong>
+            </div>
+            <div class="meta-item">
+              <span>Période</span>
+              <strong>${periodeStr}</strong>
+            </div>
+            <div class="meta-item">
+              <span>Établi par</span>
+              <strong>${utilisateurActifNom}</strong>
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>N° Pièce</th>
+                <th>Compte</th>
+                <th>Libellé / Source</th>
+                <th style="text-align: right;">Entrée (CFA)</th>
+                <th style="text-align: right;">Sortie (CFA)</th>
+                <th>Utilisateur</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${lignesHtml}
+            </tbody>
+          </table>
+
+          <div class="footer-totals">
+            <div class="footer-item">
+              <span>Total Entrées</span>
+              <strong style="color: #34d399;">${totalEntreesGrandLivre.toLocaleString('fr-FR')} CFA</strong>
+            </div>
+            <div class="footer-item">
+              <span>Total Sorties</span>
+              <strong style="color: #f87171;">${totalSortiesGrandLivre.toLocaleString('fr-FR')} CFA</strong>
+            </div>
+            <div class="footer-item" style="text-align: right;">
+              <span>Solde Net du Compte</span>
+              <strong style="color: ${soldeGlNet >= 0 ? '#34d399' : '#f87171'};">${soldeGlNet.toLocaleString('fr-FR')} CFA</strong>
+            </div>
+          </div>
+
+          <script>
+            window.onload = function() {
+              setTimeout(() => {
+                window.print();
+                window.close();
+              }, 300);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    fenetreImpression.document.close();
+  };
 
   return (
     <div className="space-y-2 text-[11px] font-sans max-w-full overflow-hidden px-0.5 sm:px-0 relative">
@@ -1672,7 +1932,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
                 <h4 className="font-extrabold text-slate-900 text-[10px] sm:text-[11px] uppercase">📖 GRAND LIVRE TRANSVERSAL ({resultatGrandLivreAffiches.length} / {resultatGrandLivreTries.length})</h4>
                 <button
-                  onClick={() => window.print()}
+                  onClick={imprimerGrandLivre}
                   className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-2 py-1 rounded-xl transition shadow-2xs text-[9px] shrink-0"
                 >
                   🖨️ Imprimer
@@ -1792,7 +2052,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               <div className="flex items-center justify-between gap-1.5 border-b border-slate-100 pb-1.5">
                 <h4 className="font-extrabold text-slate-900 text-[10px] sm:text-[11px] uppercase whitespace-nowrap">📋 JOURNAL DE CAISSE ({mouvementsJournalAffiches.length})</h4>
                 <button
-                  onClick={() => window.print()}
+                  onClick={imprimerJournalCaisse}
                   className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-2 py-1 rounded-xl transition shadow-2xs text-[9px]"
                 >
                   🖨️ Imprimer

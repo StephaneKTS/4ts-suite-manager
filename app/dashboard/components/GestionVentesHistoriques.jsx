@@ -151,16 +151,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const moduleActuel = obtenirModuleActuel();
   const cacheKey = `4ts_cache_ventes_historiques_${entrepriseId}_${moduleActuel}`;
 
-  // --- CORRECTION ANTI-DUPLICATION : FUSION INTELLIGENTE PAR ID ET NUMÉRO DE TICKET ---
   const fusionnerParId = (liste1 = [], liste2 = []) => {
     const map = new Map();
-    // On combine les deux listes en donnant la priorité aux objets du cloud ou récents
     [...liste2, ...liste1].forEach(item => {
       if (item) {
-        // Clé unique composite pour éviter les doublons même si les ID diffèrent (ex: local vs cloud)
         const cleUnique = item.id ? String(item.id) : `${item.numero_ticket}_${item.created_at?.split('T')[0]}_${item.id_caisse}`;
-        
-        // Si l'élément existe déjà, on privilégie celui qui n'a pas un ID temporaire 'local_'
         if (map.has(cleUnique)) {
           const existant = map.get(cleUnique);
           if (String(existant.id).startsWith('local_') && !String(item.id).startsWith('local_')) {
@@ -172,7 +167,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       }
     });
     
-    // Deuxième passe de sécurité pour fusionner par numéro de ticket exact le même jour
     const mapFinale = new Map();
     Array.from(map.values()).forEach(item => {
       const dateJourSimple = item.created_at ? item.created_at.split('T')[0] : '';
@@ -790,7 +784,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     montantCreditRestant = Math.max(0, totalFinal - montantRegleEffectif);
   }
 
-  // --- FONCTION DE VALIDATION AVEC GESTION ANTIDUPLICATION ROBUSTE ---
   const validerEtEnregistrerVente = async () => {
     if (enTrainDeSauvegarder) return;
     if (!permissions.creation) {
@@ -830,7 +823,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       let clientIdFinal = clientId ? parseInt(clientId) : null;
 
-      // ID unique basé sur le numéro de ticket, la date et la caisse pour éviter les doublons lors des synchronisations hors ligne
       const dateHeureCreation = dateJour ? `${dateJour}T${new Date().toTimeString().split(' ')[0]}` : new Date().toISOString();
       const idLocalTemp = `local_${numeroTicketSecurise}_${dateJour}_${caisseId}`;
       
@@ -862,7 +854,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         montant_remise: montantRemise
       };
 
-      // Mise à jour immédiate et propre de l'état local via fusion intelligente
       setVentes(prev => {
         const listeMaj = fusionnerParId(prev, [ticketValideFinal]);
         sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList });
@@ -889,7 +880,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setTicketDernierValide(ticketValideFinal);
       setAfficherModalSuccesTicket(true);
 
-      // Insertion sécurisée Supabase (si hors ligne, inséré dans la file d'attente Outbox)
       const { error: errVente, data: dataVenteInsert } = await supabase.from('ventes_historiques').insert([payloadVente]).select().single();
       if (errVente) {
         localSync.ajouterFileAttente('INSERT', 'ventes_historiques', payloadVente);
@@ -1163,8 +1153,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
     articlesVente.forEach((item) => {
       const qte = Number(item.quantite || 1);
-      const prixVenteU = Number(item.prix_unitaire || item.prix_vente || 0);
       const artObj = articlesStock.find(a => String(a.id_article || a.id) === String(item.id || item.id_article));
+      
+      // CORRECTION ROBUSTE DU PRIX DE VENTE (Récupération sécurisée multi-clés y compris pour les commandes QR)
+      const prixVenteU = Number(item.prix_unitaire || item.prix_vente || item.prix || artObj?.Prix_Vente || artObj?.prix_vente || 0);
       const prixAchatU = Number(item.prix_achat || item.prix_revient || artObj?.Prix_Achat || artObj?.prix_achat || 0);
       
       const montantTotalLigne = qte * prixVenteU;
@@ -1486,7 +1478,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <tbody>
                   {Array.isArray(ticketImpressionActif.details_articles) && ticketImpressionActif.details_articles.map((item, idx) => {
                     const qte = Number(item.quantite || 1);
-                    const pv = Number(item.prix_unitaire || item.prix_vente || 0);
+                    const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
                     const pt = qte * pv;
                     return (
                       <tr key={idx} style={{ borderBottom: '1px dotted #888' }}>
@@ -1586,7 +1578,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <tbody>
                   {Array.isArray(ticketImpressionActif.details_articles) && ticketImpressionActif.details_articles.map((item, idx) => {
                     const qte = Number(item.quantite || 1);
-                    const pv = Number(item.prix_unitaire || item.prix_vente || 0);
+                    const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
                     const pt = qte * pv;
                     return (
                       <tr key={idx} style={{ borderBottom: '1px solid #ccc' }}>
@@ -3096,7 +3088,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                       <tbody className="divide-y divide-slate-100 text-[9.5px]">
                         {ticketSelectionne.details_articles.map((item, idx) => {
                           const qte = Number(item.quantite || 1);
-                          const pv = Number(item.prix_unitaire || item.prix_vente || 0);
+                          const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
                           const pt = qte * pv;
 
                           return (

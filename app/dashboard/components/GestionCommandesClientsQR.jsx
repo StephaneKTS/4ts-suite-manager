@@ -382,7 +382,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     return () => {
       supabase.removeChannel(canalRealtime);
     };
-  }, [entrepriseId, audioActive]);
+  }, [entrepriseId]);
 
   const executerChangementStatutServi = async (idCommande) => {
     if (idsEnCoursDeTraitement.has(idCommande)) return;
@@ -390,32 +390,50 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     setIdsEnCoursDeTraitement(prev => new Set(prev).add(idCommande));
 
     try {
-      const idCommandeEntier = parseInt(idCommande, 10);
+      const idCommandeNettoye = String(idCommande).trim();
+      const cmdObj = commandes.find(c => String(c.id) === idCommandeNettoye);
 
-      // Tentative d'appel RPC sécurisée avec contournement automatique si la fonction RPC est absente dans le schéma
-      let rpcReussi = false;
-      try {
-        const { data, error } = await supabase.rpc('valider_et_destockage_commande_qr', {
-          p_id_commande: idCommandeEntier,
-          p_id_entreprise: String(entrepriseId).trim()
-        });
-        if (!error && (!data || data.success !== false)) {
-          rpcReussi = true;
+      const { data: cmdMaj, error: errUpdate } = await supabase
+        .from('commandes_clients_qr')
+        .update({ statut: 'SERVI' })
+        .eq('id', idCommandeNettoye)
+        .eq('id_entreprise', entrepriseId)
+        .select()
+        .single();
+
+      if (errUpdate) throw errUpdate;
+
+      if (cmdObj) {
+        let detailsArticles = [];
+        try {
+          detailsArticles = typeof cmdObj.details_articles === 'string'
+            ? JSON.parse(cmdObj.details_articles || '[]')
+            : (cmdObj.details_articles || []);
+        } catch (e) {}
+
+        const numeroElegant = formaterNumeroElegant(cmdObj.numero_commande);
+
+        for (const art of detailsArticles) {
+          const artId = art.id || art.id_article;
+          if (artId) {
+            const payloadMouvement = {
+              id_entreprise: entrepriseId,
+              module: 'BOUTIQUE',
+              type_mouvement: 'SORTIE',
+              id_depot_source: cmdObj.id_depot || null,
+              id_depot_destination: null,
+              id_article: parseInt(artId),
+              quantite: Number(art.quantite || 0),
+              motif_remarque: `VENTE COMMANDE QR ${numeroElegant} (${cmdObj.nom_client || 'CLIENT'})`
+            };
+            await supabase.from('mouvements_stock').insert([payloadMouvement]);
+          }
         }
-      } catch (e) {}
-
-      if (!rpcReussi) {
-        // Mise à jour directe de secours pour éviter tout blocage lié au cache ou à l'absence de la fonction RPC
-        const { error: errUpdate } = await supabase
-          .from('commandes_clients_qr')
-          .update({ statut: 'SERVI' })
-          .eq('id', idCommandeEntier)
-          .eq('id_entreprise', entrepriseId);
-
-        if (errUpdate) throw errUpdate;
       }
 
-      setCommandes(prev => prev.map(c => c.id === idCommande ? { ...c, statut: 'SERVI' } : c));
+      if (cmdMaj) {
+        setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
+      }
     } catch (err) {
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
     } finally {
@@ -441,14 +459,20 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (nouveauStatut === 'SERVI') {
         await executerChangementStatutServi(idCommande);
       } else {
-        const { error } = await supabase
+        const idCommandeNettoye = String(idCommande).trim();
+
+        const { data: cmdMaj, error } = await supabase
           .from('commandes_clients_qr')
           .update({ statut: nouveauStatut })
-          .eq('id', idCommande)
-          .eq('id_entreprise', entrepriseId);
+          .eq('id', idCommandeNettoye)
+          .eq('id_entreprise', entrepriseId)
+          .select()
+          .single();
 
         if (error) throw error;
-        setCommandes(prev => prev.map(c => c.id === idCommande ? { ...c, statut: nouveauStatut } : c));
+        if (cmdMaj) {
+          setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
+        }
       }
     } catch (err) {
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
@@ -487,35 +511,86 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     });
   };
 
+  // --- MISE À JOUR INSTANTANÉE DU PAIEMENT ET SYNCHRONISATION AVEC L'HISTORIQUE DES VENTES ---
   const confirmerBasculementPaiement = async () => {
     const { idCommande, statutActuel } = modalPaiement;
     fermerModalPaiement();
 
     try {
       const nouveauStatutPaiement = statutActuel === 'PAYE' ? 'NON_PAYE' : 'PAYE';
+      const idCommandeNettoye = String(idCommande).trim();
       
-      let rpcReussi = false;
-      try {
-        const { data, error } = await supabase.rpc('basculer_paiement_commande_qr', {
-          p_id_commande: parseInt(idCommande, 10),
-          p_id_entreprise: String(entrepriseId).trim()
-        });
-        if (!error && (!data || data.success !== false)) {
-          rpcReussi = true;
+      // 1. Mettre à jour le statut de paiement dans la table commandes_clients_qr
+      const { data: cmdMaj, error: errUpdate } = await supabase
+        .from('commandes_clients_qr')
+        .update({ statut_paiement: nouveauStatutPaiement })
+        .eq('id', idCommandeNettoye)
+        .eq('id_entreprise', entrepriseId)
+        .select()
+        .single();
+
+      if (errUpdate) throw errUpdate;
+
+      if (cmdMaj) {
+        setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
+
+        // 2. INTERACTION INSTANTANÉE AVEC LA TABLE DE L'HISTORIQUE DES VENTES (ventes_historiques)
+        const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
+        
+        let detailsArticlesParsed = [];
+        try {
+          detailsArticlesParsed = typeof cmdMaj.details_articles === 'string'
+            ? JSON.parse(cmdMaj.details_articles || '[]')
+            : (cmdMaj.details_articles || []);
+        } catch (e) {}
+
+        if (nouveauStatutPaiement === 'PAYE') {
+          // Si la commande devient PAYEE, on l'ajoute / l'upsert dans l'historique des ventes pour qu'elle y apparaisse instantanément
+          const payloadVenteHistorique = {
+            id_entreprise: entrepriseId,
+            module: 'BOUTIQUE',
+            numero_ticket: numeroTicketElegant,
+            mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
+            total_montant: Number(cmdMaj.montant_total || 0),
+            montant_regle: Number(cmdMaj.montant_total || 0),
+            montant_credit: 0,
+            type_reglement: 'COMPTANT',
+            details_articles: detailsArticlesParsed,
+            id_caisse: cmdMaj.id_caisse || null,
+            id_depot: cmdMaj.id_depot || null,
+            nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
+            id_client: cmdMaj.id_client || null,
+            caissier: 'CAISSE QR',
+            created_at: cmdMaj.created_at || new Date().toISOString()
+          };
+
+          // On insère ou actualise dans ventes_historiques (en cherchant par numéro de ticket et entreprise)
+          const { data: venteExistante } = await supabase
+            .from('ventes_historiques')
+            .select('id')
+            .eq('id_entreprise', entrepriseId)
+            .eq('numero_ticket', numeroTicketElegant)
+            .maybeSingle();
+
+          if (venteExistante) {
+            await supabase
+              .from('ventes_historiques')
+              .update(payloadVenteHistorique)
+              .eq('id', venteExistante.id);
+          } else {
+            await supabase
+              .from('ventes_historiques')
+              .insert([payloadVenteHistorique]);
+          }
+        } else {
+          // Si la commande redevient NON PAYEE, on la retire de l'historique des ventes si elle y figurait
+          await supabase
+            .from('ventes_historiques')
+            .delete()
+            .eq('id_entreprise', entrepriseId)
+            .eq('numero_ticket', numeroTicketElegant);
         }
-      } catch (e) {}
-
-      if (!rpcReussi) {
-        const { error: errUpdate } = await supabase
-          .from('commandes_clients_qr')
-          .update({ statut_paiement: nouveauStatutPaiement })
-          .eq('id', parseInt(idCommande, 10))
-          .eq('id_entreprise', entrepriseId);
-
-        if (errUpdate) throw errUpdate;
       }
-
-      await chargerCommandesQR();
     } catch (err) {
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du paiement : ' + err.message, type: 'erreur' });
     }
@@ -556,7 +631,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               <span className={`w-2 h-2 rounded-full ${audioActive ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
               Commandes Clients
             </h2>
-            <p className="text-[9px] text-slate-500 font-bold">Temps Réel Instantané & Déstockage sécurisé</p>
+            <p className="text-[9px] text-slate-500 font-bold">Temps Réel Instantané & Synchronisation Historique Ventes</p>
           </div>
           
           <div className="flex items-center gap-1.5 shrink-0">
@@ -752,7 +827,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                   ) : cmd.statut === 'SERVI' ? (
                     <div className="text-center py-1 bg-emerald-50 border border-emerald-200 rounded-lg">
                       <span className="font-black text-[8px] text-emerald-700 uppercase tracking-wide">
-                        🔒 Servie & Verrouillée ✅
+                        🔒 Servie & Déstockée ✅
                       </span>
                     </div>
                   ) : (
