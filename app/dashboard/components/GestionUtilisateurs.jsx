@@ -43,7 +43,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const cleCacheRoles = `roles_${entrepriseId}_${moduleActuel}`;
   const cleCacheCaisses = `caisses_${entrepriseId}_${moduleActuel}`;
 
-  // ⚡ INITIALISATION INSTANTANÉE DEPUIS LE CACHE LOCAL POUR ZÉRO LATENCE
   const [utilisateurs, setUtilisateurs] = useState(() => localSync.recupererDonneesLocales(cleCacheUtilisateurs) || []);
   const [utilisateursBruts, setUtilisateursBruts] = useState(() => localSync.recupererDonneesLocales(cleCacheUtilisateurs) || []);
   const [roles, setRoles] = useState(() => localSync.recupererDonneesLocales(cleCacheRoles) || []);
@@ -63,10 +62,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const [afficherMotDePasse, setAfficherMotDePasse] = useState(false);
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
 
-  // 🗂️ État pour gérer l'onglet actif dans la fiche utilisateur ('infos', 'modules', 'permissions')
   const [ongletFicheActif, setOngletFicheActif] = useState('infos');
 
   const [afficherModalePermissions, setAfficherModalePermissions] = useState(false);
+  const [afficherModaleRoles, setAfficherModaleRoles] = useState(false);
+  const [rechercheRoleModale, setRechercheRoleModale] = useState('');
+
   const [etatModale, setEtatModale] = useState({
     ouverte: false,
     titre: '',
@@ -147,7 +148,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     photo: '',
     statut: 'ACTIF',
     acces_application: true,
-    modules_cibles: [],
+    modules_cibles: [moduleActuel],
     permissions: initialiserPermissionsDefaut(),
   });
 
@@ -271,7 +272,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       const mapUniques = new Map();
       rawUsers.forEach((u) => {
         const cleUnique = u.id ? String(u.id) : ((u.nom_complet || '').trim().toUpperCase() + '_' + (u.prenom || '').trim().toUpperCase());
-        if (!mapUniques.has(cleUnique) || (u.module || '').toUpperCase() === moduleActuel) {
+        if (!mapUniques.has(cleUnique) || (u.module || '').toUpperCase() === moduleActuel || (u.modules_cibles && u.modules_cibles.includes(moduleActuel))) {
           mapUniques.set(cleUnique, u);
         }
       });
@@ -288,31 +289,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
   useEffect(() => {
     chargerDonnees();
-    localSync.synchroniserVersCloud(supabase);
-  }, [entrepriseId, moduleActuel]);
-
-  useEffect(() => {
-    const channelId = `sync-roles-${entrepriseId}-${moduleActuel}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-    const channelRoles = supabase
-      .channel(channelId)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'roles',
-          filter: `id_entreprise=eq.${entrepriseId}`
-        },
-        () => {
-          localStorage.removeItem(cleCacheRoles);
-          chargerDonnees();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channelRoles);
-    };
   }, [entrepriseId, moduleActuel]);
 
   const gererSaisieTelephone = (e) => {
@@ -378,6 +354,26 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     }));
   };
 
+  const basculerColonneGlobale = (action) => {
+    setNouveauUser((prev) => {
+      const nouvellesPermissions = { ...prev.permissions };
+      const toutActif = modulesApp.every((m) => nouvellesPermissions[m.id]?.[action]);
+      const nouvelleValeur = !toutActif;
+
+      modulesApp.forEach((m) => {
+        const current = nouvellesPermissions[m.id] || { lecture: false, creation: false, modification: false, suppression: false };
+        let majModule = { ...current, [action]: nouvelleValeur };
+        
+        if ((action === 'creation' || action === 'modification' || action === 'suppression') && nouvelleValeur) {
+          majModule.lecture = true;
+        }
+        nouvellesPermissions[m.id] = majModule;
+      });
+
+      return { ...prev, permissions: nouvellesPermissions };
+    });
+  };
+
   const construirePermissionsFusionnees = (roleObj, permsPerso = {}) => {
     const base = initialiserPermissionsDefaut();
     const rolePerms = roleObj?.permissions || {};
@@ -399,16 +395,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     return base;
   };
 
-  const changerRoleUtilisateur = (e) => {
-    const roleId = e.target.value;
-    const roleObj = roles.find(r => String(r.id) === String(roleId));
-    
+  const selectionnerRoleModale = (roleObj) => {
     setNouveauUser(prev => ({
       ...prev,
-      id_role: roleId,
+      id_role: roleObj ? String(roleObj.id) : '',
       nom_role: roleObj ? roleObj.nom_role : '',
       permissions: construirePermissionsFusionnees(roleObj, {})
     }));
+    setAfficherModaleRoles(false);
   };
 
   const preparerEnregistrement = (e) => {
@@ -559,18 +553,32 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         if (errUpd) throw errUpd;
       } else {
         for (const modCible of modulesPayload) {
-          await supabase.from('utilisateurs').insert([{ ...basePayload, module: modCible }]);
+          const { error: errIns } = await supabase
+            .from('utilisateurs')
+            .insert([{ ...basePayload, module: modCible }]);
+          
+          if (errIns) {
+            console.error("Erreur insertion Supabase:", errIns);
+            throw new Error(errIns.message || "Erreur lors de l'enregistrement de l'utilisateur dans Supabase.");
+          }
         }
       }
 
-      localStorage.removeItem(cleCacheUtilisateurs);
+      if (typeof window !== 'undefined') {
+        Object.keys(localStorage).forEach(key => {
+          if (key.startsWith(`utilisateurs_${entrepriseId}`)) {
+            localStorage.removeItem(key);
+          }
+        });
+      }
+
       annulerForm();
       await chargerDonnees();
 
       setEtatModale({
         ouverte: true,
         titre: 'Opération réussie',
-        message: 'Accès et permissions mis à jour avec succès !',
+        message: 'Collaborateur enregistré et affiché avec succès !',
         type: 'succes',
         onConfirmer: null
       });
@@ -688,8 +696,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           const { error } = await supabase.from('utilisateurs').delete().eq('id', userEnEdition.id);
           if (error) throw error;
 
-          setUtilisateurs(prev => prev.filter(u => u.id !== userEnEdition.id));
-          localStorage.removeItem(cleCacheUtilisateurs);
+          if (typeof window !== 'undefined') {
+            Object.keys(localStorage).forEach(key => {
+              if (key.startsWith(`utilisateurs_${entrepriseId}`)) {
+                localStorage.removeItem(key);
+              }
+            });
+          }
+
           annulerForm();
           await chargerDonnees();
 
@@ -785,6 +799,11 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const cardStyle = 'bg-white rounded-xl border border-slate-200 shadow-2xs';
   const inputStyle = 'w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none uppercase';
   const tableHeaderStyle = 'bg-slate-50 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200';
+
+  const roleSelectionneObj = roles.find(r => String(r.id) === String(nouveauUser.id_role));
+  const libelleRoleActuel = roleSelectionneObj ? roleSelectionneObj.nom_role : (nouveauUser.nom_role || 'Sélectionner un rôle...');
+
+  const rolesFiltresModale = roles.filter(r => (r.nom_role || '').toLowerCase().includes(rechercheRoleModale.toLowerCase()));
 
   return (
     <div className="space-y-2 font-sans text-[10px]">
@@ -894,7 +913,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
             </button>
           </div>
 
-          <form onSubmit={preparerEnregistrement} className="space-y-3">
+          <form onSubmit={preparerEnregistrement} className="space-y-3" autoComplete="off">
             
             {/* ONGLET 1 : INFORMATIONS */}
             {ongletFicheActif === 'infos' && (
@@ -945,39 +964,51 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   </div>
                 </div>
 
+                {/* Champ Rôle ouvert dans une modale dédiée */}
                 <div>
                   <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Rôle / Fonction ({moduleActuel}) *</label>
-                  <select required disabled={enTrainDeSauvegarder} value={nouveauUser.id_role} onChange={changerRoleUtilisateur} className={inputStyle}>
-                    <option value="">-- Sélectionner un Rôle --</option>
-                    {roles.map((r) => (<option key={r.id} value={String(r.id)}>{r.nom_role}</option>))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Type Collaborateur</label>
-                  <select disabled={enTrainDeSauvegarder} value={nouveauUser.type_collaborateur} onChange={(e) => setNouveauUser({ ...nouveauUser, type_collaborateur: e.target.value })} className={inputStyle}>
-                    <option value="EMPLOYE">Employé standard</option>
-                    <option value="LIVREUR">Livreur</option>
-                    <option value="CHAUFFEUR">Chauffeur</option>
-                  </select>
+                  <button
+                    type="button"
+                    disabled={enTrainDeSauvegarder}
+                    onClick={() => { setRechercheRoleModale(''); setAfficherModaleRoles(true); }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] text-left flex justify-between items-center uppercase cursor-pointer hover:bg-slate-100 transition"
+                  >
+                    <span className="truncate">{libelleRoleActuel}</span>
+                    <span className="text-slate-400">🔍</span>
+                  </button>
                 </div>
 
                 {nouveauUser.acces_application && (
-                  <div>
-                    <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Mot de Passe de Connexion *</label>
-                    <div className="relative flex items-center">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Mot de Passe de Connexion *</label>
+                      <div className="relative flex items-center">
+                        <input 
+                          type={afficherMotDePasse ? "text" : "password"} 
+                          disabled={enTrainDeSauvegarder}
+                          required={nouveauUser.acces_application} 
+                          value={nouveauUser.mot_de_passe} 
+                          onChange={(e) => setNouveauUser({ ...nouveauUser, mot_de_passe: e.target.value })} 
+                          placeholder="" 
+                          autoComplete="new-password"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none font-mono pr-7" 
+                        />
+                        <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setAfficherMotDePasse(!afficherMotDePasse)} className="absolute right-2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer">
+                          {afficherMotDePasse ? '🙈' : '👁️'}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Email</label>
                       <input 
-                        type={afficherMotDePasse ? "text" : "password"} 
-                        disabled={enTrainDeSauvegarder}
-                        required={nouveauUser.acces_application} 
-                        value={nouveauUser.mot_de_passe} 
-                        onChange={(e) => setNouveauUser({ ...nouveauUser, mot_de_passe: e.target.value })} 
-                        placeholder="••••••••" 
-                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none font-mono pr-7" 
+                        type="email" 
+                        disabled={enTrainDeSauvegarder} 
+                        value={nouveauUser.email} 
+                        onChange={(e) => setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })} 
+                        placeholder="" 
+                        autoComplete="off"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none lowercase" 
                       />
-                      <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setAfficherMotDePasse(!afficherMotDePasse)} className="absolute right-2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer">
-                        {afficherMotDePasse ? '🙈' : '👁️'}
-                      </button>
                     </div>
                   </div>
                 )}
@@ -993,22 +1024,25 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Téléphone ({paysActuelObj.longueur} chiffres)</label>
                     <div className="flex items-center rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
                       <span className="px-2 py-1.5 text-[9.5px] font-extrabold border-r border-slate-200 bg-slate-100 text-slate-700 shrink-0">{paysActuelObj.indicatif}</span>
-                      <input type="text" disabled={enTrainDeSauvegarder} maxLength={paysActuelObj.longueur} value={nouveauUser.telephone} onChange={gererSaisieTelephone} placeholder="6XXXXXXXX" className="w-full p-1.5 font-mono text-[10px] font-bold bg-slate-50 text-slate-900 focus:outline-none" />
+                      <input type="text" disabled={enTrainDeSauvegarder} maxLength={paysActuelObj.longueur} value={nouveauUser.telephone} onChange={gererSaisieTelephone} placeholder="" className="w-full p-1.5 font-mono text-[10px] font-bold bg-slate-50 text-slate-900 focus:outline-none" />
                     </div>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Email</label>
-                  <input 
-                    type="email" 
-                    disabled={enTrainDeSauvegarder} 
-                    value={nouveauUser.email} 
-                    onChange={(e) => setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })} 
-                    placeholder="collaborateur@keita.cm" 
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none lowercase" 
-                  />
-                </div>
+                {!nouveauUser.acces_application && (
+                  <div>
+                    <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Email</label>
+                    <input 
+                      type="email" 
+                      disabled={enTrainDeSauvegarder} 
+                      value={nouveauUser.email} 
+                      onChange={(e) => setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })} 
+                      placeholder="" 
+                      autoComplete="off"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none lowercase" 
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -1120,6 +1154,71 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         </div>
       )}
 
+      {/* MODALE DE SÉLECTION DU RÔLE */}
+      {afficherModaleRoles && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[80vh] p-4 flex flex-col space-y-3">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
+                <span>🔑</span> Sélectionner un Rôle
+              </h4>
+              <button
+                type="button"
+                onClick={() => setAfficherModaleRoles(false)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                value={rechercheRoleModale}
+                onChange={(e) => setRechercheRoleModale(e.target.value.toUpperCase())}
+                placeholder="Rechercher un rôle..."
+                autoFocus
+                className={inputStyle}
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-1.5">
+              {rolesFiltresModale.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 font-bold">Aucun rôle trouvé.</div>
+              ) : (
+                rolesFiltresModale.map((r) => {
+                  const estActif = String(nouveauUser.id_role) === String(r.id);
+                  return (
+                    <div
+                      key={r.id}
+                      onClick={() => selectionnerRoleModale(r)}
+                      className={`p-2.5 rounded-xl border transition cursor-pointer flex justify-between items-center ${
+                        estActif 
+                          ? 'bg-orange-50 border-orange-500 text-orange-900 font-black shadow-2xs' 
+                          : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800 font-bold'
+                      }`}
+                    >
+                      <span className="uppercase text-[10px]">{r.nom_role}</span>
+                      {estActif && <span className="text-orange-600 font-black">✓</span>}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pt-2 flex justify-end border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setAfficherModaleRoles(false)}
+                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-black px-4 py-1.5 rounded-lg text-[10px] cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODALE DE CONFIGURATION DES PERMISSIONS EN PLEIN ÉCRAN */}
       {afficherModalePermissions && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
@@ -1143,10 +1242,34 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                 <thead className={tableHeaderStyle}>
                   <tr>
                     <th className="p-2">Module / Table</th>
-                    <th className="p-2 text-center">Lecture</th>
-                    <th className="p-2 text-center">Création</th>
-                    <th className="p-2 text-center">Modif.</th>
-                    <th className="p-2 text-center">Suppr.</th>
+                    <th 
+                      onClick={() => basculerColonneGlobale('lecture')} 
+                      className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
+                      title="Cliquer pour tout cocher / décocher la colonne Lecture"
+                    >
+                      Lecture ↕
+                    </th>
+                    <th 
+                      onClick={() => basculerColonneGlobale('creation')} 
+                      className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
+                      title="Cliquer pour tout cocher / décocher la colonne Création"
+                    >
+                      Création ↕
+                    </th>
+                    <th 
+                      onClick={() => basculerColonneGlobale('modification')} 
+                      className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
+                      title="Cliquer pour tout cocher / décocher la colonne Modification"
+                    >
+                      Modif. ↕
+                    </th>
+                    <th 
+                      onClick={() => basculerColonneGlobale('suppression')} 
+                      className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
+                      title="Cliquer pour tout cocher / décocher la colonne Suppression"
+                    >
+                      Suppr. ↕
+                    </th>
                     <th className="p-2 text-center">Action</th>
                   </tr>
                 </thead>

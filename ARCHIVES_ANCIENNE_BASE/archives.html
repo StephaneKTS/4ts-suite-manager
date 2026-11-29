@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Consultateur - Archives Ancienne Base 4TS</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f8fafc; color: #1e293b; margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        h1 { font-size: 18px; color: #ea580c; margin-bottom: 5px; }
+        p { font-size: 12px; color: #64748b; margin-top: 0; }
+        .controls { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; }
+        select, input { padding: 8px 12px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 8px; outline: none; }
+        input { flex: 1; }
+        table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 10px; }
+        th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+        th { background: #f1f5f9; font-weight: bold; color: #334155; }
+        tr:hover { background: #fff7ed; }
+        .badge { display: inline-block; padding: 2px 6px; background: #ffedd5; color: #c2410c; border-radius: 4px; font-weight: bold; font-size: 10px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📂 Archives de l'Ancienne Base de Données 4TS</h1>
+        <p>Consultation locale instantanée des données sauvegardées.</p>
+
+        <div class="controls">
+            <select id="selectTable" onchange="changerTable()">
+                <option value="">Chargement des tables...</option>
+            </select>
+            <input type="text" id="searchInput" onkeyup="filtrerDonnees()" placeholder="🔍 Rechercher dans cette table (nom, ID, montant...)...">
+        </div>
+
+        <div style="overflow-x: auto; max-height: 70vh;">
+            <table id="dataTable">
+                <thead id="tableHead"></thead>
+                <tbody id="tableBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        let donneesCompletes = {};
+
+        // Chargement automatique du fichier JSON généré par le script
+        fetch('sauvegarde_complete_4ts.json')
+            .then(response => response.json())
+            .then(data => {
+                donneesCompletes = data.tables;
+                const select = document.getElementById('selectTable');
+                select.innerHTML = '';
+                
+                Object.keys(donneesCompletes).forEach(nomTable => {
+                    if (donneesCompletes[nomTable].length > 0) {
+                        const opt = document.createElement('option');
+                        opt.value = nomTable;
+                        opt.textContent = `${nomTable} (${donneesCompletes[nomTable].length} lignes)`;
+                        select.appendChild(opt);
+                    }
+                });
+
+                if (select.options.length > 0) {
+                    changerTable();
+                }
+            })
+            .catch(err => {
+                alert("Erreur de chargement du fichier JSON. Assurez-vous d'ouvrir cette page depuis le dossier ARCHIVES_ANCIENNE_BASE ou via un serveur local.");
+                console.error(err);
+            });
+
+        let donneesActuelles = [];
+
+        function changerTable() {
+            const nomTable = document.getElementById('selectTable').value;
+            donneesActuelles = donneesCompletes[nomTable] || [];
+            afficherTable(donneesActuelles);
+        }
+
+        function afficherTable(lignes) {
+            const thead = document.getElementById('tableHead');
+            const tbody = document.getElementById('tableBody');
+            thead.innerHTML = '';
+            tbody.innerHTML = '';
+
+            if (lignes.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="100" style="text-align:center; padding:20px; color:#64748b;">Aucune donnée dans cette table.</td></tr>';
+                return;
+            }
+
+            const colonnes = Object.keys(lignes[0]);
+            
+            // En-têtes
+            let trHead = '<tr>';
+            colonnes.forEach(col => {
+                trHead += `<th>${col}</th>`;
+            });
+            trHead += '</tr>';
+            thead.innerHTML = trHead;
+
+            // Lignes
+            lignes.forEach(ligne => {
+                let tr = '<tr>';
+                colonnes.forEach(col => {
+                    let val = ligne[col];
+                    if (val === null || val === undefined) val = '';
+                    if (typeof val === 'object') val = JSON.stringify(val);
+                    tr += `<td>${val}</td>`;
+                });
+                tr += '</tr>';
+                tbody.innerHTML += tr;
+            });
+        }
+
+        function filtrerDonnees() {
+            const query = document.getElementById('searchInput').value.toLowerCase();
+            const nomTable = document.getElementById('selectTable').value;
+            const toutesLesLignes = donneesCompletes[nomTable] || [];
+
+            const lignesFiltrees = toutesLesLignes.filter(ligne => {
+                return Object.values(ligne.ligne || ligne).some(val => 
+                    String(val).toLowerCase().includes(query)
+                );
+            });
+
+            afficherTable(lignesFiltrees);
+        }
+    </script>
+</body>
+</html>

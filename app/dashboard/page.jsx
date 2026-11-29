@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { supabaseAncien, BoutonBasculeBaseAncienneNouvelle } from '@/lib/supabaseAncien';
 import { usePermissions } from '@/lib/usePermissions'; 
 import SimulateurCadre from './components/SimulateurCadre';
 import PanneauSuperAdmin from '../components/PanneauSuperAdmin'; 
@@ -48,7 +49,18 @@ function DashboardContent() {
   const [mounted, setMounted] = useState(false);
   const [authentifie, setAuthentifie] = useState(false);
 
-  // 🌐 ÉTAT DE SURVEILLANCE DU RÉSEAU EN TEMPS RÉEL (Étape 1)
+  // 🔄 ÉTAT DE BASCULE ENTRE LA NOUVELLE ET L'ANCIENNE BASE
+  const [baseActive, setBaseActive] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('4ts_base_preferee') || 'NOUVELLE';
+    }
+    return 'NOUVELLE';
+  });
+
+  // Client Supabase actif dynamique selon le choix de l'utilisateur
+  const clientActif = baseActive === 'ANCIENNE' ? supabaseAncien : supabase;
+
+  // 🌐 ÉTAT DE SURVEILLANCE DU RÉSEAU EN TEMPS RÉEL
   const [isOnline, setIsOnline] = useState(() => (typeof window !== 'undefined' ? navigator.onLine : true));
 
   useEffect(() => {
@@ -69,7 +81,7 @@ function DashboardContent() {
 
   const [entrepriseId, setEntrepriseId] = useState(entrepriseIdUrl);
 
-  // 🚀 CHARGEMENT INSTANTANÉ DEPUIS LE CACHE LOCAL (Zéro attente réseau au démarrage)
+  // 🚀 CHARGEMENT INSTANTANÉ DEPUIS LE CACHE LOCAL
   const [infosEntreprise, setInfosEntreprise] = useState(() => {
     if (typeof window !== 'undefined' && entrepriseIdUrl) {
       const cacheVal = localStorage.getItem(`4ts_dashboard_cache_${entrepriseIdUrl}`);
@@ -96,7 +108,7 @@ function DashboardContent() {
   // 🎯 État pour le compteur en temps réel des commandes QR en attente sur la tuile d'accueil
   const [nombreCommandesEnAttente, setNombreCommandesEnAttente] = useState(0);
 
-  // 🎯 CORRECTION CLEF : Lecture prioritaire du stockage local pour éviter l'écrasement par la base
+  // 🎯 LECTURE DU MODULE COURANT
   const [moduleCourant, setModuleCourant] = useState(() => {
     if (typeof window !== 'undefined') {
       const modLocal = localStorage.getItem('module_actif') || localStorage.getItem('moduleActif');
@@ -107,6 +119,7 @@ function DashboardContent() {
   
   const [utilisateurConnecte, setUtilisateurConnecte] = useState('');
   const [emailConnecte, setEmailConnecte] = useState('');
+  const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState('');
   const [logoEntreprise, setLogoEntreprise] = useState(() => infosEntreprise.logo || '');
 
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -125,7 +138,6 @@ function DashboardContent() {
   const enTrainDeJouerAudio = useRef(false);
   const idsCommandesConnuesGlobal = useRef(new Set());
 
-  // Formateur élégant du numéro de commande
   const formaterNumeroElegant = (numeroBrut) => {
     if (!numeroBrut) return 'CMD-000';
     const parts = numeroBrut.split('-');
@@ -140,7 +152,6 @@ function DashboardContent() {
     return numeroBrut;
   };
 
-  // Gestion de la file d'attente audio globale
   const traiterFileDAbsolueGlobal = async () => {
     if (enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActiveGlobal) {
       return;
@@ -227,10 +238,9 @@ function DashboardContent() {
     }
   };
 
-  // Fonction pour actualiser le compteur des commandes en attente depuis la base
   const rafraichirCompteurEnAttente = async (idEnt) => {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await clientActif
         .from('commandes_clients_qr')
         .select('id, statut')
         .eq('id_entreprise', idEnt)
@@ -251,13 +261,11 @@ function DashboardContent() {
       declencherVibrationGlobal();
       ajouterAlerteCompleteGlobal(messageVocal);
     }
-    // Met à jour instantanément le compteur sur la tuile d'accueil
     if (entrepriseId) {
       rafraichirCompteurEnAttente(entrepriseId);
     }
   };
 
-  // --- EFFECT GLOBAL DE SURVEILLANCE DES COMMANDES QR SUR TOUTES LES PAGES ---
   useEffect(() => {
     if (!authentifie || !entrepriseId) return;
 
@@ -268,7 +276,7 @@ function DashboardContent() {
 
     async function initialiserCommandesConnues() {
       try {
-        const { data } = await supabase
+        const { data } = await clientActif
           .from('commandes_clients_qr')
           .select('id, statut')
           .eq('id_entreprise', entrepriseId);
@@ -306,7 +314,6 @@ function DashboardContent() {
               notifierNouvelleCommandeGlobal(nouvelleCmd);
             }
           }
-          // Actualise le compteur à chaque modification ou suppression
           rafraichirCompteurEnAttente(entrepriseId);
         }
       )
@@ -314,7 +321,7 @@ function DashboardContent() {
 
     const intervalSecoursGlobal = setInterval(async () => {
       try {
-        const { data } = await supabase
+        const { data } = await clientActif
           .from('commandes_clients_qr')
           .select('*')
           .eq('id_entreprise', entrepriseId)
@@ -342,9 +349,8 @@ function DashboardContent() {
       supabase.removeChannel(canalGlobal);
       clearInterval(intervalSecoursGlobal);
     };
-  }, [authentifie, entrepriseId, audioActiveGlobal]);
+  }, [authentifie, entrepriseId, audioActiveGlobal, baseActive]);
 
-  // 🔄 Synchronisation instantanée du module courant si modifié dans le localStorage
   useEffect(() => {
     const synchroniserModuleStockage = () => {
       if (typeof window !== 'undefined') {
@@ -408,7 +414,7 @@ function DashboardContent() {
     async function fetchEntrepriseData() {
       const cleCacheDashboard = `4ts_dashboard_cache_${entrepriseIdUrl}`;
       try {
-        const { data: entData } = await supabase
+        const { data: entData } = await clientActif
           .from('entreprises')
           .select('*')
           .eq('id_entreprise', entrepriseIdUrl)
@@ -426,9 +432,9 @@ function DashboardContent() {
         }
 
         if (utilisateurConnecte || emailConnecte) {
-          const { data: userData } = await supabase
+          const { data: userData } = await clientActif
             .from('utilisateurs')
-            .select('modules_cibles, module, nom_complet')
+            .select('modules_cibles, module, nom_complet, nom_role')
             .eq('id_entreprise', entrepriseIdUrl)
             .or(`email.eq.${emailConnecte},nom_complet.eq.${utilisateurConnecte}`);
 
@@ -439,11 +445,16 @@ function DashboardContent() {
               (u.nom_complet && u.nom_complet.toUpperCase() === (utilisateurConnecte || ''))
             ) || userData[0];
 
-            if (exactUser && exactUser.nom_complet) {
-              const nomDb = exactUser.nom_complet.toUpperCase();
-              setUtilisateurConnecte(nomDb);
-              if (typeof window !== 'undefined') {
-                localStorage.setItem('utilisateurConnecte', nomDb);
+            if (exactUser) {
+              if (exactUser.nom_complet) {
+                const nomDb = exactUser.nom_complet.toUpperCase();
+                setUtilisateurConnecte(nomDb);
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('utilisateurConnecte', nomDb);
+                }
+              }
+              if (exactUser.nom_role) {
+                setRoleUtilisateurConnecte(exactUser.nom_role.trim().toUpperCase());
               }
             }
 
@@ -478,7 +489,7 @@ function DashboardContent() {
     }
 
     fetchEntrepriseData();
-  }, [authentifie, entrepriseIdUrl, utilisateurConnecte, emailConnecte]);
+  }, [authentifie, entrepriseIdUrl, utilisateurConnecte, emailConnecte, baseActive]);
 
   const estModeLivraison = moduleCourant === 'LIVRAISON';
   const estModeTontine = moduleCourant === 'TONTINE';
@@ -486,6 +497,9 @@ function DashboardContent() {
   const emailActuel = emailConnecte || infosEntreprise.email || '';
   
   const estSuperAdmin = emailActuel.toLowerCase().trim() === 'stephs7352@gmail.com';
+  
+  // 🔓 CONDITION ÉLARGIE : L'utilisateur a accès au bouton s'il est Super-Admin OU s'il a le rôle ADMINISTRATEUR
+  const estAdministrateurGlobal = estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR';
 
   const { 
     verifierPermission, 
@@ -545,7 +559,13 @@ function DashboardContent() {
     }
 
     if (moduleActif === 'super_admin_panel' && estSuperAdmin) {
-      return <PanneauSuperAdmin isDarkMode={isDarkMode} />;
+      return (
+        <div className="space-y-4 w-full">
+          {/* Intégration du bouton de bascule de base dans le panneau Super-Admin */}
+          <BoutonBasculeBaseAncienneNouvelle baseActive={baseActive} setBaseActive={setBaseActive} />
+          <PanneauSuperAdmin isDarkMode={isDarkMode} />
+        </div>
+      );
     }
 
     if (estModeLivraison && moduleActif === 'module_livraison_specifique') {
@@ -776,7 +796,7 @@ function DashboardContent() {
   const contenuApp = (
     <div className={`h-full ${bgPrincipal} flex flex-col font-sans relative overflow-x-hidden w-full max-w-full text-xs`}>
       
-      {/* ⚠️ BANDEAU D'ALERTE HORS LIGNE (Étape 1) */}
+      {/* ⚠️ BANDEAU D'ALERTE HORS LIGNE */}
       {!isOnline && (
         <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between shrink-0 shadow-lg z-30 animate-pulse">
           <div className="flex items-center gap-1.5">
@@ -805,13 +825,12 @@ function DashboardContent() {
               4TS : {infosEntreprise.nom_entreprise}
             </h1>
             <p className={`text-[9px] sm:text-[10px] font-mono mt-0.5 uppercase ${subTextClass}`}>
-              {moduleCourant} | 👤 {utilisateurConnecte}
+              {moduleCourant} | 👤 {utilisateurConnecte} {baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* Indicateur visuel permanent du radar QR Code actif (Corrigé pour s'afficher aussi sur mobile) */}
           <div 
             title="Radar de commandes QR actif en arrière-plan" 
             className="flex items-center gap-1 bg-orange-500/10 border border-orange-500/30 px-2 py-1 rounded-lg text-[9px] font-black text-orange-400 shrink-0"
@@ -900,20 +919,28 @@ function DashboardContent() {
           </div>
         ) : ongletNavigation === 'profil' && !moduleActif ? (
           <div className="space-y-3 w-full">
-            {estSuperAdmin && (
+            {estAdministrateurGlobal && (
               <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60' : 'bg-white border-blue-600/30'} p-3 rounded-xl border shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full`}>
                 <div>
-                  <h3 className={`font-black uppercase text-xs ${isDarkMode ? 'text-cyan-400' : 'text-blue-700'}`}>🛡️ ESPACE SUPER-ADMIN GLOBAL</h3>
-                  <p className={`text-[10px] ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>Panneau d'administration centralisé de toutes les entreprises.</p>
+                  <h3 className={`font-black uppercase text-xs ${isDarkMode ? 'text-cyan-400' : 'text-blue-700'}`}>🛡️ ESPACE ADMINISTRATION & ARCHIVES</h3>
+                  <p className={`text-[10px] ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>Outils d'administration et bascule vers l'ancienne base pour l'inventaire.</p>
                 </div>
-                <button
-                  onClick={() => setModuleActif(moduleActif === 'super_admin_panel' ? null : 'super_admin_panel')}
-                  className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-4 py-2 rounded-xl text-xs transition shadow-md border border-amber-400/50 flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <span>🛡️</span> {moduleActif === 'super_admin_panel' ? 'Fermer le Panneau' : 'Ouvrir Super-Admin'}
-                </button>
+                {estSuperAdmin && (
+                  <button
+                    onClick={() => setModuleActif(moduleActif === 'super_admin_panel' ? null : 'super_admin_panel')}
+                    className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-4 py-2 rounded-xl text-xs transition shadow-md border border-amber-400/50 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <span>🛡️</span> {moduleActif === 'super_admin_panel' ? 'Fermer le Panneau' : 'Ouvrir Super-Admin'}
+                  </button>
+                )}
               </div>
             )}
+            
+            {/* Bouton de bascule rapide de base visible pour l'administrateur et le super-admin */}
+            {estAdministrateurGlobal && (
+              <BoutonBasculeBaseAncienneNouvelle baseActive={baseActive} setBaseActive={setBaseActive} />
+            )}
+
             <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-2 sm:p-4 border w-full flex-1`}>
               <MonProfil entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
             </div>
@@ -1053,7 +1080,7 @@ function DashboardContent() {
         ) : !moduleActif ? (
           <div className="space-y-2.5 w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
-              ACCUEIL - BOUTIQUE
+              ACCUEIL - BOUTIQUE {baseActive === 'ANCIENNE' ? ' (MODE ARCHIVE)' : ''}
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 w-full">
               
@@ -1062,7 +1089,6 @@ function DashboardContent() {
                   onClick={() => setModuleActif('commandes_clients_qr')} 
                   className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-orange-500/50 relative`}
                 >
-                  {/* 🎯 COMPTEUR VISUEL DE COMMANDES QR EN ATTENTE SUR LA TUILE */}
                   {nombreCommandesEnAttente > 0 && (
                     <span className="absolute -top-2 -right-2 bg-red-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-lg ring-2 ring-white animate-bounce">
                       {nombreCommandesEnAttente}

@@ -215,7 +215,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     chargerDonneesSuperAdmin();
   }, []);
 
-  // ⚡ ÉCOUTEUR TEMPS RÉEL (REALTIME SUPABASE) CORRIGÉ
+  // ⚡ ÉCOUTEUR TEMPS RÉEL (REALTIME SUPABASE)
   useEffect(() => {
     let canalRealtime = null;
 
@@ -239,9 +239,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       if (canalRealtime) {
         try {
           supabase.removeChannel(canalRealtime);
-        } catch (e) {
-          // Ignorer si déjà nettoyé
-        }
+        } catch (e) {}
       }
     };
   }, []);
@@ -773,8 +771,8 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </button>
       </div>
 
-      {/* BOUTONS D'ACCÈS RAPIDE */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 w-full">
+      {/* BOUTONS D'ACCÈS RAPIDE (7 boutons d'origine sans l'ancienne base) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
         <button onClick={() => setModalActive('paiements')} className={menuButtonClass}>
           <span>💳</span> Paiements
         </button>

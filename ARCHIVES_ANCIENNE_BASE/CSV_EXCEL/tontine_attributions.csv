@@ -1,0 +1,4 @@
+﻿"id";"id_entreprise";"module";"id_cycle";"numero_tour";"id_participant";"montant_cagnotte";"date_attribution";"statut_decaissement";"created_at";"montant_attribue";"montant";"cycle_id";"participant_id";"statut";"numero_part"
+"18";"4TS-290136";"TONTINE";"26";"1";"177";"0";"2026-11-16";"EN_ATTENTE";"2026-11-16T20:31:00.368425+00:00";"10000";"10000";"26";"177";"VERSE";"1"
+"19";"4TS-290136";"TONTINE";"26";"2";"179";"0";"2026-11-17";"EN_ATTENTE";"2026-11-17T21:29:23.146082+00:00";"8000";"8000";"26";"179";"VERSE";"1"
+"20";"4TS-290136";"TONTINE";"28";"1";"207";"0";"2026-11-24";"EN_ATTENTE";"2026-11-24T16:06:21.500712+00:00";"30000";"30000";"28";"207";"VERSE";"1"

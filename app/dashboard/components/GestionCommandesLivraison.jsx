@@ -19,7 +19,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
   }, [propEntrepriseId]);
 
-  // FONCTION DE GESTION DE LA DATE LOCALE EXACTE (Étape 2)
   const obtenirDateLocaleStr = () => {
     const d = new Date();
     const annee = d.getFullYear();
@@ -47,6 +46,10 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [validationEnteteEnCours, setValidationEnteteEnCours] = useState(false);
 
+  // Pagination et optimisation de la bande passante
+  const [limiteCommandes, setLimiteCommandes] = useState(20);
+  const [nombreMaxServeur, setNombreMaxServeur] = useState(50); // Limite initiale Supabase pour économiser la data
+
   const [roleUtilisateur, setRoleUtilisateur] = useState(null);
   const [permissions, setPermissions] = useState({
     peut_creer: true,
@@ -58,13 +61,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [nomUtilisateurConnecteReel, setNomUtilisateurConnecteReel] = useState('KENMOE THÉODORE STÉPHANE');
 
   const [stocksArticlesCache, setStocksArticlesCache] = useState({});
-  const [limiteCommandes, setLimiteCommandes] = useState(20);
   const [commandesAppelees, setCommandesAppelees] = useState({});
 
-  // ÉTAT POUR LA MODALE DE CHANGEMENT DE STATUT (LISTE)
   const [commandeSelectionneeStatut, setCommandeSelectionneeStatut] = useState(null);
-
-  // ÉTAT POUR LA MODALE DE STATUT DANS LE FORMULAIRE DE CRÉATION / MODIFICATION
   const [modalStatutCreationOuverte, setModalStatutCreationOuverte] = useState(false);
 
   const [vueActive, setVueActive] = useState('LISTE');
@@ -93,7 +92,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [livreurAssigne, setLivreurAssigne] = useState('');
   const [statutCommandeSaisi, setStatutCommandeSaisi] = useState('LIVRÉ');
 
-  // MODALES
   const [modalPanierOuverte, setModalPanierOuverte] = useState(false);
   const [modalConfirmationOuverte, setModalConfirmationOuverte] = useState(false);
   const [modalPostSuccesOuverte, setModalPostSuccesOuverte] = useState(false);
@@ -264,7 +262,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
   };
 
-  const chargerDonnees = async () => {
+  // Chargement optimisé avec pagination serveur (limité aux N enregistrements récents)
+  const chargerDonnees = async (limiteSupabase = nombreMaxServeur) => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     if (!entrepriseId && currentEntId) {
       setEntrepriseId(currentEntId);
@@ -300,9 +299,14 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       await chargerDroitsUtilisateur();
 
       const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resClotures] = await Promise.all([
-        supabase.from('commandes_livraison_en_tete').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false }),
+        // Optimisation bande passante : limitation de la requête Supabase aux N dernières commandes
+        supabase.from('commandes_livraison_en_tete')
+          .select('*')
+          .eq('id_entreprise', currentEntId)
+          .eq('module', moduleActuel)
+          .order('created_at', { ascending: false })
+          .limit(limiteSupabase),
         
-        // CORRECTION ÉTAPE 1 : Filtrage sécurisé des lignes par l'entreprise active pour éviter les pertes liées aux limites Supabase
         supabase.from('commandes_livraison_lignes')
           .select('*, commandes_livraison_en_tete!inner(id_entreprise)')
           .eq('commandes_livraison_en_tete.id_entreprise', currentEntId),
@@ -418,7 +422,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     if (currentEntId) {
       if (!entrepriseId) setEntrepriseId(currentEntId);
-      chargerDonnees();
+      chargerDonnees(nombreMaxServeur);
       localSync.synchroniserVersCloud(supabase);
     }
   }, [entrepriseId, propEntrepriseId]);
@@ -885,6 +889,13 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     if (!idPartenaire) return false;
 
+    // MISE À JOUR : Si l'article n'est pas suivi en stock (suivi_stock: false ou 0), 
+    // il s'affiche automatiquement chez tous les partenaires, sans restriction de dépôt ou de mouvements.
+    const estSuivi = a.suivi_stock ?? a.Suivi_Stock ?? true;
+    if (estSuivi === false || estSuivi === 0) {
+      return matchNom;
+    }
+
     const partObj = partenaires.find(p => String(p.id) === String(idPartenaire));
     if (!partObj) return false;
 
@@ -1271,7 +1282,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setDocumentEnLectureSeule(false);
       setStocksArticlesCache({});
       setVueActive('LISTE');
-      chargerDonnees();
+      chargerDonnees(nombreMaxServeur);
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
@@ -1366,7 +1377,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const estLivreVerif = statutNormVerif === 'LIVRE' || statutNormVerif === 'LIVRÉ';
       const depotSourceMvt = depotSourceEffectif;
 
-      // Construction du payload pour l'en-tête
       const payloadEnTete = {
         id: commandeEnEdition ? commandeEnEdition.id : null,
         id_entreprise: currentEntId,
@@ -1389,7 +1399,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         utilisateur_saisie: nomUtilisateurConnecteReel
       };
 
-      // Construction du payload pour les lignes
       const payloadLignes = partenaireSansStockage ? [] : lignesSaisies.map(l => ({
         id_article: l.id_article,
         designation: l.designation,
@@ -1397,7 +1406,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         prix_unitaire: l.prix_unitaire
       }));
 
-      // APPEL DE LA FONCTION RPC ATOMIQUE SUPABASE[cite: 12]
       const { data: rpcRes, error: rpcErr } = await supabase.rpc('sauvegarder_commande_livraison_atomique', {
         p_commande: payloadEnTete,
         p_lignes: payloadLignes
@@ -1410,7 +1418,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalConfirmationOuverte(false);
       setModalPostSuccesOuverte(true);
       
-      await chargerDonnees();
+      await chargerDonnees(nombreMaxServeur);
     } catch (err) {
       setModalDoublonMessage('Erreur technique : ' + (err.message || err));
     } finally {
@@ -1467,6 +1475,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return numA - numB;
   });
 
+  // Pagination dynamique limitée à 20 lignes par affichage
   const commandesAffichees = commandesFiltrees.slice(0, limiteCommandes);
 
   const commandesRapport = commandes.filter((cmd) => {
@@ -1650,7 +1659,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalCaisseClotureOuverte(false);
       setTotalVerseRecetteGlobal('');
       setTotalVerseFraisLivraison('');
-      await chargerDonnees();
+      await chargerDonnees(nombreMaxServeur);
     } catch (err) {
       setModalDoublonMessage('Erreur lors du versement : ' + err.message);
     } finally {
@@ -1694,7 +1703,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const lignesA = lignesCommandesMap[a.id] || [];
       valA = lignesA.length > 0 ? lignesA.map(l => `${l.designation} x${l.quantite}`).join(', ') : (a.nature_colis || '');
       const lignesB = lignesCommandesMap[b.id] || [];
-      valB = lignesB.length > 0 ? lignesB.map(l => `${l.designation} x${l.quantite}`).join(', ') : (b.nature_colis || '');
+      valB = lignesB.length > 0 ? lignesB.map(l => `${l.designation} x${l.quantite}`).join(', ') : (a.nature_colis || '');
       if (valA !== valB) return ordreTri === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
       return extraireNumero(a.numero_commande) - extraireNumero(b.numero_commande);
     } else if (colonneTri === 'montant') {
@@ -3355,6 +3364,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 );
               })}
 
+              {/* Bouton pour charger 20 lignes d'affichage supplémentaires (Pagination client) */}
               {limiteCommandes < commandesFiltrees.length && (
                 <div className="text-center pt-1.5 pb-3">
                   <button
@@ -3362,10 +3372,26 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     onClick={() => setLimiteCommandes(prev => prev + 20)}
                     className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold px-3 py-1.5 rounded-xl text-[9px] transition shadow-xs border border-slate-300 w-full"
                   >
-                    📥 Charger 20 commandes de plus ({commandesFiltrees.length - limiteCommandes} restantes)
+                    📥 Afficher 20 commandes de plus ({commandesFiltrees.length - limiteCommandes} restantes dans la mémoire locale)
                   </button>
                 </div>
               )}
+
+              {/* Bouton pour charger plus de données depuis le serveur Supabase si nécessaire */}
+              <div className="text-center pt-1 pb-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nouvelleLimiteServeur = nombreMaxServeur + 50;
+                    setNombreMaxServeur(nouvelleLimiteServeur);
+                    chargerDonnees(nouvelleLimiteServeur);
+                  }}
+                  className="bg-blue-50 hover:bg-blue-100 text-blue-900 font-bold px-3 py-1.5 rounded-xl text-[9px] transition shadow-xs border border-blue-200 w-full"
+                >
+                  🌐 Charger plus d'historique depuis le serveur (+50 anciennes commandes)
+                </button>
+              </div>
+
             </div>
           )}
         </div>

@@ -1,0 +1,6 @@
+﻿"id";"created_at";"id_entreprise";"nom_client";"telephone";"email";"solde_credit";"id_categorie";"pays";"module";"taxes_ristournes_associees"
+"12";"2026-10-30T16:41:29.55985+00:00";"4TS-234321";"JUNIOR BOUTIQUE";"+237666666666";"";"0";"10";"cmr";"BOUTIQUE";"[]"
+"13";"2026-11-01T20:25:58.586386+00:00";"4TS-653628";"HERVE";"+237111111111";"";"3500";"12";"cmr";"BOUTIQUE";"[]"
+"14";"2026-11-10T22:42:58.031062+00:00";"4TS-653628";"CLIENTS DIVERS";"+237666666666";"";"0";"12";"cmr";"BOUTIQUE";"[""PROMO01""]"
+"15";"2026-11-11T01:00:46.200559+00:00";"4TS-290136";"CLIENTS DIVERS";"+237000000000";"";"0";;"cmr";"BOUTIQUE";"[""RIST/CLT""]"
+"16";"2026-11-27T17:15:59.653691+00:00";"4TS-290136";"CLIENT COMPTOIR";"";"";"0";;"cmr";"BOUTIQUE";"[]"

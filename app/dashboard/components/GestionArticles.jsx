@@ -257,7 +257,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return '-';
   };
 
-  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)[cite: 28, 29]
+  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)
   const recupererInfosEntrepriseSecurise = async (idCible) => {
     if (!idCible) return null;
     const estUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idCible).trim());
@@ -271,7 +271,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           .maybeSingle();
         if (!error && data) return data;
       } else {
-        // Test de la colonne id_entreprise en priorité pour les codes textuels (ex: 4TS-704882)[cite: 28, 29]
+        // Test de la colonne id_entreprise en priorité pour les codes textuels (ex: 4TS-704882)
         const { data: dataCodeEntreprise, error: errCodeEntreprise } = await supabase
           .from('entreprises')
           .select('*')
@@ -826,10 +826,14 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           const motif = (mvt.motif_remarque || '').trim().toUpperCase();
           const estSystemeAuto = (
             motif.includes('CMD-') ||
+            motif.includes('CMD #') ||
+            motif.includes('COMMANDE') ||
+            motif.includes('QR #') ||
             motif.includes('LIVRAISON') ||
             motif.includes('RESTITUTION') ||
             motif.includes('VENTE') ||
-            motif.includes('VENTE TICKET')
+            motif.includes('VENTE TICKET') ||
+            motif.includes('TICKET')
           );
           return !estSystemeAuto;
         })
@@ -863,6 +867,28 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   const obtenirNumeroDocVisuelPourMouvement = (mvtCible) => {
     if (!mvtCible) return 'MVT';
     const motifMvt = (mvtCible.motif_remarque || '').trim().toUpperCase();
+    const refMvt = (mvtCible.reference || '').trim().toUpperCase();
+    const texteGlobal = `${motifMvt} ${refMvt}`;
+
+    // 1. Extraction propre pour les Commandes QR / CMD (ex: CMD #104, CMD #749)
+    if (texteGlobal.includes('COMMANDE') || texteGlobal.includes('CMD') || texteGlobal.includes('QR #')) {
+      const matchNum = texteGlobal.match(/(?:CMD[-#\s]*|#)(\d+)/i) || texteGlobal.match(/QR\s*#?(\d+)/i);
+      if (matchNum) {
+        return `CMD #${matchNum[1]}`;
+      }
+      const matchSub = texteGlobal.match(/([A-Z0-9]+-\d+)(?:\s|$)/);
+      if (matchSub) return matchSub[1];
+    }
+
+    // 2. Extraction propre pour les Ventes de Tickets (ex: TICKET C01-11)
+    if (texteGlobal.includes('TICKET')) {
+      const matchTicket = texteGlobal.match(/TICKET\s+([A-Z0-9-]+)/i) || texteGlobal.match(/(C\d+-\d+)/i);
+      if (matchTicket) {
+        return `TICKET ${matchTicket[1]}`;
+      }
+      return 'TICKET';
+    }
+
     if (motifMvt && mapNumerosDocsMouvements[motifMvt]) {
       return mapNumerosDocsMouvements[motifMvt];
     }
@@ -2201,11 +2227,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                               {ligne.date ? new Date(ligne.date).toLocaleDateString('fr-FR') : '-'}
                             </td>
                             <td className="p-2 font-extrabold uppercase text-slate-900">{ligne.motifLigne || '-'}</td>
-                            <td className="p-2 text-center">
+                            <td className="p-2 text-center whitespace-nowrap">
                               <span className={`px-1.5 py-0.5 rounded-full font-black text-[8.5px] border ${
                                 ligne.typeAbr === 'APP' ? 'bg-purple-50 text-purple-700 border-purple-200' :
                                 ligne.typeAbr.startsWith('ES') ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                ligne.typeAbr.startsWith('MS') ? 'bg-rose-50 text-rose-700 border-rose-200' :
+                                ligne.typeAbr.startsWith('MS') || ligne.typeAbr.startsWith('CMD') || ligne.typeAbr.startsWith('TICKET') ? 'bg-rose-50 text-rose-700 border-rose-200' :
                                 ligne.typeAbr.startsWith('TR') ? 'bg-orange-50 text-orange-700 border-orange-200' :
                                 'bg-blue-50 text-blue-700 border-blue-200'
                               }`}>

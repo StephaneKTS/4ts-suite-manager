@@ -1,0 +1,5 @@
+﻿"id";"created_at";"id_entreprise";"nom_categorie";"taux_remise_defaut";"applique_tva";"taux_tva_defaut";"mode_ristourne";"valeur_ristourne";"module"
+"10";"2026-10-30T16:30:07.408725+00:00";"4TS-234321";"DETAILLANT";"0";"false";"19.25";"POURCENTAGE";"0";"BOUTIQUE"
+"11";"2026-10-30T16:44:19.127914+00:00";"4TS-234321";"SEMI GROSSISTE";"0";"true";"19.25";"POURCENTAGE";"0";"BOUTIQUE"
+"12";"2026-11-01T20:25:40.824967+00:00";"4TS-653628";"DETAIL";"0";"false";"19.25";"POURCENTAGE";"0";"BOUTIQUE"
+"13";"2026-11-16T07:01:52.327359+00:00";"4TS-290136";"DETAIL";"0";"true";"19.25";"POURCENTAGE";"0";"BOUTIQUE"

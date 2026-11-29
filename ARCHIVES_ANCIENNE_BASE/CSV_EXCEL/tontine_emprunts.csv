@@ -1,0 +1,2 @@
+﻿"id";"id_entreprise";"id_participant";"montant_principal";"taux_interet";"montant_interet";"montant_total";"date_emprunt";"date_echeance";"motif";"statut";"date_remboursement";"created_at";"mode_paiement_interet"
+"10";"4TS-290136";"185";"25000";"5";"1250";"26250";"2026-11-24";"2026-12-24";"Prêt / Crédit tontine";"EN_COURS";;"2026-11-24T16:08:00.558298+00:00";"REMBOURSE"

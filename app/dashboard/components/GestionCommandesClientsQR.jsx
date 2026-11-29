@@ -41,18 +41,32 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   const enTrainDeJouerAudio = useRef(false);
   const idsCommandesConnues = useRef(new Set());
 
+  // 🏷️ Ajustement : Préservation stricte et homogène du numéro de commande QR d'origine
   const formaterNumeroElegant = (numeroBrut) => {
     if (!numeroBrut) return 'CMD-000';
-    const parts = numeroBrut.split('-');
+    const str = String(numeroBrut).trim();
+    
+    // Si déjà préfixé par CMD-, on le retourne en majuscules sans altération
+    if (str.toUpperCase().startsWith('CMD-')) {
+      return str.toUpperCase();
+    }
+    
+    // Si c'est uniquement numérique (ex: 739), on le formate proprement en CMD-739
+    if (!isNaN(str)) {
+      return `CMD-${str}`;
+    }
+
+    // Si format composé avec tirets (ex: QR-2026-739), on extrait le numéro final sans limite de 4 chiffres
+    const parts = str.split('-');
     if (parts.length > 1) {
       const suffixe = parts[parts.length - 1];
-      const prefixeRef = parts[parts.length - 2] || '';
-      if (suffixe.length <= 4 && !isNaN(suffixe)) {
+      if (!isNaN(suffixe)) {
         return `CMD-${suffixe}`;
       }
-      return `${prefixeRef}-${suffixe}`.toUpperCase();
+      return str.toUpperCase();
     }
-    return numeroBrut;
+
+    return str.toUpperCase();
   };
 
   useEffect(() => {
@@ -316,7 +330,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     }
   };
 
-  // 🚀 OPTIMISATION PERFORMANCES : Chargement paginé / limité pour éviter la lenteur avec des millions de lignes
   const chargerCommandesQR = async () => {
     try {
       const { data, error } = await supabase
@@ -324,7 +337,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         .select('*')
         .eq('id_entreprise', entrepriseId)
         .order('created_at', { ascending: false })
-        .limit(150); // Sécurité anti-surcharge
+        .limit(150);
 
       if (error) throw error;
       const liste = data || [];
@@ -383,16 +396,18 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     };
   }, [entrepriseId, audioActive]);
 
-  // 🛡️ SÉCURISATION DU DÉSTOCKAGE (Anti-Double Clic et verrouillage par ID)
+  // 🛡️ CORRECTION : Conversion correcte de l'ID en entier (int4) pour correspondre au type de la table
   const executerChangementStatutServi = async (idCommande) => {
-    if (idsEnCoursDeTraitement.has(idCommande)) return; // Bloque les clics simultanés
+    if (idsEnCoursDeTraitement.has(idCommande)) return;
 
     setIdsEnCoursDeTraitement(prev => new Set(prev).add(idCommande));
 
     try {
+      const idCommandeEntier = parseInt(idCommande, 10);
+
       const { data, error } = await supabase.rpc('valider_et_destockage_commande_qr', {
-        p_id_commande: idCommande,
-        p_id_entreprise: entrepriseId
+        p_id_commande: idCommandeEntier,
+        p_id_entreprise: String(entrepriseId).trim()
       });
 
       if (error) throw error;
@@ -401,7 +416,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         return;
       }
 
-      // Mise à jour instantanée de l'état local sans re-télécharger toute la table
       setCommandes(prev => prev.map(c => c.id === idCommande ? { ...c, statut: 'SERVI' } : c));
     } catch (err) {
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
@@ -460,7 +474,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       idCommande,
       statutActuel,
       montantTotal: montantTotalCommande,
-      numeroCmd
+      numeroCmd: formaterNumeroElegant(numeroCmd)
     });
   };
 
@@ -474,34 +488,25 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     });
   };
 
+  // 🛡️ MISE À JOUR : Synchronisation sécurisée via RPC entre commandes_clients_qr et ventes_historiques
   const confirmerBasculementPaiement = async () => {
-    const { idCommande, statutActuel, montantTotal, numeroCmd } = modalPaiement;
+    const { idCommande } = modalPaiement;
     fermerModalPaiement();
 
-    const nouveauStatutPaiement = statutActuel === 'PAYE' ? 'NON_PAYE' : 'PAYE';
     try {
-      const { error } = await supabase
-        .from('commandes_clients_qr')
-        .update({ statut_paiement: nouveauStatutPaiement })
-        .eq('id', idCommande);
+      const { data, error } = await supabase.rpc('basculer_paiement_commande_qr', {
+        p_id_commande: parseInt(idCommande, 10),
+        p_id_entreprise: String(entrepriseId).trim()
+      });
 
       if (error) throw error;
+      if (data && !data.success) {
+        setModalMessageInfo({ visible: true, titre: 'Erreur', texte: "Erreur : " + data.message, type: 'erreur' });
+        return;
+      }
 
-      const nouveauMontantRegle = nouveauStatutPaiement === 'PAYE' ? Number(montantTotal || 0) : 0;
-      const nouveauMontantCredit = nouveauStatutPaiement === 'PAYE' ? 0 : Number(montantTotal || 0);
-      const nouveauTypeReglement = nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT';
-
-      await supabase
-        .from('ventes_historiques')
-        .update({
-          montant_regle: nouveauMontantRegle,
-          montant_credit: nouveauMontantCredit,
-          type_reglement: nouveauTypeReglement
-        })
-        .eq('id_entreprise', entrepriseId)
-        .eq('numero_ticket', numeroCmd);
-
-      chargerCommandesQR();
+      // Recharger les commandes pour refléter instantanément le changement dans l'interface
+      await chargerCommandesQR();
     } catch (err) {
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du paiement : ' + err.message, type: 'erreur' });
     }
@@ -770,7 +775,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {/* MODALE DE CONFIRMATION AUDIO */}
+      {/* Modales diverses (Audio, Push, Messages, Paiement) */}
       {modalAudio.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
@@ -784,7 +789,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {/* MODALE DE CONFIRMATION PUSH */}
       {modalPush.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
@@ -798,7 +802,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {/* MODALE MESSAGE INFO */}
       {modalMessageInfo.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3 text-center">
@@ -809,7 +812,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {/* MODALE COMMANDE SERVIE IMPAYÉE */}
       {modalConfirmation.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
@@ -823,12 +825,14 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {/* MODALE BASCULEMENT PAIEMENT */}
       {modalPaiement.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
-            <h3 className="font-black text-slate-900 uppercase text-xs">Confirmation Paiement</h3>
-            <p className="text-slate-700 text-[11px]">Voulez-vous modifier le statut financier de cette commande ?</p>
+            <h3 className="font-black text-slate-900 uppercase text-xs">Confirmation Paiement ({modalPaiement.numeroCmd})</h3>
+            <p className="text-slate-700 text-[11px]">
+              Voulez-vous passer le statut financier de la commande <strong>{modalPaiement.numeroCmd}</strong> ({Number(modalPaiement.montantTotal).toLocaleString()} FCFA) à{' '}
+              <strong>{modalPaiement.statutActuel === 'PAYE' ? 'NON PAYÉ' : 'PAYÉ'}</strong> ?
+            </p>
             <div className="flex items-center gap-2 pt-1">
               <button type="button" onClick={fermerModalPaiement} className="flex-1 bg-slate-100 py-2 rounded-xl text-[10px] font-bold">Annuler</button>
               <button type="button" onClick={confirmerBasculementPaiement} className="flex-1 bg-emerald-600 text-white py-2 rounded-xl text-[10px] font-bold">Confirmer</button>
