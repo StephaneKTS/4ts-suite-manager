@@ -526,6 +526,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         if (matchEmpDest) totalEntrees += qte;
         if (matchEmpSrc) totalSorties += qte;
       } else {
+        // --- MISE À JOUR MAJEURE : Si aucun livreur n'est sélectionné, on calcule strictement le stock du magasin (sans emplacement source/destination) ---
+        if (mEmpSrc || mEmpDest) return;
+
         if (typeMvt === 'INVENTAIRE' && mDepotSrc === String(depotCible)) {
           totalEntrees = qte;
           totalSorties = 0;
@@ -554,6 +557,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
       if (emplacementCible) {
         if (appEmpDest !== String(emplacementCible)) return;
+      } else {
+        if (appEmpDest) return; // Exclure les approvisionnements directs vers les livreurs si on calcule le stock magasin
       }
 
       let listArt = [];

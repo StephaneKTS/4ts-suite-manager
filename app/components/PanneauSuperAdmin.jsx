@@ -1,23 +1,24 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import CentreNotificationSuperAdmin from './CentreNotificationSuperAdmin';
 
 const LISTE_MODULES_DISPONIBLES = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE'];
 
 export default function PanneauSuperAdmin({ isDarkMode = false }) {
+  const router = useRouter();
   const [modalActive, setModalActive] = useState(null);
 
   const [modeContournement, setModeContournement] = useState(false);
   const [chargementTarifs, setChargementTarifs] = useState(false);
 
-  // 📋 États pour la création et gestion de tableaux dynamiques synchronisés via Supabase
   const [listeTableaux, setListeTableaux] = useState([]);
   const [chargementTableaux, setChargementTableaux] = useState(false);
   const [chargementCreationTableau, setChargementCreationTableau] = useState(false);
 
-  const [sousVueTableau, setSousVueTableau] = useState('creer'); // 'creer' ou 'liste'
+  const [sousVueTableau, setSousVueTableau] = useState('creer');
   const [tableauEnEditionId, setTableauEnEditionId] = useState(null);
   const [nouveauTableauTitre, setNouveauTableauTitre] = useState('');
   const [avecNumerotationAutomatique, setAvecNumerotationAutomatique] = useState(true);
@@ -25,14 +26,12 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     { id: 1, nom: 'Nom et Prénom', type: 'texte' }
   ]);
   
-  // États pour la modale de remplissage/consultation et modification de ligne
   const [modalRemplissageOuverte, setModalRemplissageOuverte] = useState(false);
   const [tableauEnCoursRemplissage, setTableauEnCoursRemplissage] = useState(null);
   const [nouvelleLigneDonnees, setNouvelleLigneDonnees] = useState({});
   const [modalSaisieLigneOuverte, setModalSaisieLigneOuverte] = useState(false);
   const [indexLigneEnEdition, setIndexLigneEnEdition] = useState(null);
 
-  // 🧩 États pour la gestion dynamique des modules et comptage des souscriptions réelles
   const [listeModulesSupabase, setListeModulesSupabase] = useState([]);
   const [chargementModules, setChargementModules] = useState(false);
   const [initialisationModulesEnCours, setInitialisationModulesEnCours] = useState(false);
@@ -50,7 +49,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const [chargementEntreprises, setChargementEntreprises] = useState(false);
   const [utilisateursParEntreprise, setUtilisateursParEntreprise] = useState({});
   
-  // État pour la modale de confirmation d'accès direct à une entreprise
   const [entrepriseCibleAcces, setEntrepriseCibleAcces] = useState(null);
   
   const [utilisateursEntrepriseSelectionnee, setUtilisateursEntrepriseSelectionnee] = useState([]);
@@ -118,7 +116,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     setModalInfo({ ouverte: true, titre, message, type });
   };
 
-  // 🚀 CHARGEMENT INITIAL GLOBAL
   useEffect(() => {
     const chargerDonneesSuperAdmin = async () => {
       try {
@@ -215,7 +212,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     chargerDonneesSuperAdmin();
   }, []);
 
-  // ⚡ ÉCOUTEUR TEMPS RÉEL (REALTIME SUPABASE)
   useEffect(() => {
     let canalRealtime = null;
 
@@ -429,7 +425,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   };
 
   const executerAccesEntreprise = () => {
-    if (!entrepriseCibleAcces || typeof window === 'undefined') return;
+    if (!entrepriseCibleAcces) return;
     const ent = entrepriseCibleAcces;
     const idEnt = ent.id_entreprise || ent.id;
     if (!idEnt) return;
@@ -440,6 +436,9 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     
     if (ent.nom_entreprise) {
       localStorage.setItem('nom_entreprise', ent.nom_entreprise);
+      localStorage.setItem('utilisateurConnecte', ent.nom_entreprise);
+    } else {
+      localStorage.setItem('utilisateurConnecte', 'Super Administrateur (KTS)');
     }
     
     let moduleActifCible = ent.module_actif;
@@ -449,13 +448,17 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         : String(ent.espaces_souscrits).split(',').map(s => s.trim());
       if (espaces.length > 0) moduleActifCible = espaces[0];
     }
-    if (moduleActifCible) {
-      localStorage.setItem('module_actif', moduleActifCible);
-    }
+    if (!moduleActifCible) moduleActifCible = 'LIVRAISON';
+
+    localStorage.setItem('module_actif', moduleActifCible);
+    localStorage.setItem('moduleActif', moduleActifCible);
+    localStorage.setItem('permissions_utilisateur', JSON.stringify({ _plein_acces: true }));
 
     setEntrepriseCibleAcces(null);
     setModalActive(null);
-    window.location.reload();
+
+    // Redirection directe vers le tableau de bord avec l'ID et l'onglet d'accueil
+    router.push(`/dashboard?entreprise=${idEnt}&vue=accueil`);
   };
 
   const ouvrirDetailsEntreprise = async (ent) => {
@@ -753,7 +756,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   return (
     <div className={`w-full min-w-full space-y-4 px-2 sm:px-4 py-3 text-xs font-sans box-border overflow-x-hidden ${mainBg}`} style={{ width: '100%', maxWidth: '100%' }}>
       
-      {/* EN-TÊTE DU PANNEAU */}
       <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-3 gap-3 w-full ${isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}>
         <div>
           <h2 className={`font-black uppercase text-xs sm:text-sm tracking-wide ${titleColor}`}>
@@ -771,7 +773,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </button>
       </div>
 
-      {/* BOUTONS D'ACCÈS RAPIDE (7 boutons d'origine sans l'ancienne base) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
         <button onClick={() => setModalActive('paiements')} className={menuButtonClass}>
           <span>💳</span> Paiements
@@ -808,7 +809,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </button>
       </div>
 
-      {/* 💳 MODALE PAIEMENTS */}
       {modalActive === 'paiements' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 ${cardBg}`}>
@@ -841,7 +841,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 🏷️ MODALE TARIFS & RÉDUCTIONS */}
       {modalActive === 'tarifs' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-2xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
@@ -953,7 +952,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 🏢 MODALE ENTREPRISES */}
       {modalActive === 'entreprises' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-3xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
@@ -1034,7 +1032,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 🛡️ MODALE DE CONFIRMATION D'ACCÈS À UNE ENTREPRISE */}
       {entrepriseCibleAcces && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>
@@ -1067,7 +1064,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 📢 MODALE NOTIFICATIONS */}
       {modalActive === 'notifications' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
@@ -1084,7 +1080,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 🧩 MODALE MODULES */}
       {modalActive === 'modules' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
@@ -1191,7 +1186,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 🛡️ MODALE DE CONFIRMATION D'ACTION SUR UN MODULE */}
       {confirmModuleModal.ouverte && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>
@@ -1224,7 +1218,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* ⚙️ MODALE MAINTENANCE */}
       {modalActive === 'maintenance' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-6 space-y-4 text-center ${cardBg}`}>
@@ -1237,7 +1230,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 📋 MODALE TABLEAUX DYNAMIQUES */}
       {modalActive === 'tableaux' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-4xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
@@ -1467,7 +1459,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
 
                           <button
                             onClick={async () => {
-                              if (window.confirm(`Voulez-vous supprimer définitivement le tableau "${tab.titre}" ?`)) {
+                              if (window.confirm(`Voulez-vous vraiment supprimer le tableau "${tab.titre}" ?`)) {
                                 try {
                                   const { error } = await supabase
                                     .from('tableaux_dynamiques')
@@ -1498,7 +1490,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* MODALE DE REMPLISSAGE */}
       {modalRemplissageOuverte && tableauEnCoursRemplissage && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className={`w-full max-w-4xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
@@ -1598,7 +1589,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* SOUS-MODALE DE SAISIE */}
       {modalSaisieLigneOuverte && tableauEnCoursRemplissage && (
         <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10 sm:pt-16 overflow-y-auto">
           <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-5 space-y-4 ${cardBg}`}>
@@ -1709,7 +1699,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* 🏢 MODALE DÉTAILS ET MODIFICATION D'UNE ENTREPRISE */}
       {entrepriseSelectionnee && donneesEdition && (() => {
         const idEnt = donneesEdition.id_entreprise || donneesEdition.id;
         const nbConsommes = utilisateursParEntreprise[idEnt] || 0;
@@ -1901,7 +1890,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         );
       })()}
 
-      {/* 👥 MODALE DÉDIÉE : LISTE DU PERSONNEL */}
       {modalPersonnelOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-2xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[85vh] overflow-y-auto ${cardBg}`}>
@@ -1957,7 +1945,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* MODALE DE CONFIRMATION DE SUPPRESSION */}
       {confirmSuppressionModal && (
         <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
           <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>
@@ -1971,7 +1958,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* MODALES DE CONFIRMATION TARIFS & CONTOURNEMENT */}
       {confirmModal.ouverte && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>
@@ -2000,7 +1986,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* MODALE DE NOTIFICATION SUCCÈS / ERREUR */}
       {modalInfo.ouverte && (
         <div className="fixed inset-0 bg-slate-950/75 flex items-center justify-center z-50 p-4">
           <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>

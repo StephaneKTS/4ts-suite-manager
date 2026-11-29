@@ -648,38 +648,58 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const calculerStockPourDepotActuel = (articleId) => {
-    const emplacementCibleId = (ongletPrincipal === 'MOUVEMENTS' && typeOperation === 'TRANSFERT') ? enTeteDoc.id_emplacement_source : '';
-    if (emplacementCibleId) return calculerStockPourEmplacement(articleId, emplacementCibleId);
+    // Si un emplacement (livreur) source est spécifié, on interroge directement le stock de ce livreur spécifique
+    const emplacementSourceId = enTeteDoc.id_emplacement_source;
+    if (emplacementSourceId) {
+      return calculerStockPourEmplacement(articleId, emplacementSourceId);
+    }
 
     const depotCibleId = enTeteDoc.id_depot_source;
     if (!depotCibleId) {
       const artObj = articles.find(a => String(a.id_article || a.id) === String(articleId));
       return parseInt(artObj?.Quantite_Stock || artObj?.quantite_stock || 0);
     }
+
     let stockDepot = 0;
     const fluxArticle = obtenirTousLesFluxArticle(articleId, numeroDocOriginal || (mouvementEnEditionId ? enTeteDoc.numeroDoc : null));
+    
     fluxArticle.forEach((m) => {
       const matchDepotSource = correspondAuDepot(m.depot_source, depotCibleId);
       const matchDepotDest = correspondAuDepot(m.depot_destination, depotCibleId);
       const qte = m.quantite; 
       const typeMvt = m.type;
 
-      if (typeMvt === 'INVENTAIRE' && matchDepotSource) { stockDepot = qte; return; }
-      if (typeMvt === 'TRANSFERT') { 
-        if (matchDepotSource && matchDepotDest) return;
-        if (matchDepotDest) stockDepot += qte; 
-        if (matchDepotSource) stockDepot -= qte; 
+      if (typeMvt === 'INVENTAIRE' && matchDepotSource && !m.emplacement_source) { 
+        stockDepot = qte; 
         return; 
       }
-      if (typeMvt === 'ENTREE_STOCK' && matchDepotSource) { stockDepot += qte; return; }
+      
+      if (typeMvt === 'TRANSFERT') { 
+        // Si le stock quitte le stock général du dépôt source (même si la destination est le même dépôt mais vers un livreur)
+        if (matchDepotSource && !m.emplacement_source) {
+          stockDepot -= qte;
+        }
+        // Si le stock revient dans le stock général du dépôt destination (sans emplacement source)
+        if (matchDepotDest && !m.emplacement_destination) {
+          stockDepot += qte;
+        }
+        return; 
+      }
+
+      if (typeMvt === 'ENTREE_STOCK' && matchDepotSource && !m.emplacement_source) { 
+        stockDepot += qte; 
+        return; 
+      }
+
       if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT' || typeMvt.includes('ACHAT') || typeMvt.includes('APPRO') || typeMvt.includes('FACTURE')) {
         if (matchDepotSource || matchDepotDest) stockDepot += qte;
       } else if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES' || typeMvt === 'VENTE') {
-        if (matchDepotSource) stockDepot -= qte;
+        if (matchDepotSource && !m.emplacement_source) stockDepot -= qte;
       } else {
         if (matchDepotSource || matchDepotDest) stockDepot += qte;
       }
     });
+
     return Math.max(0, stockDepot);
   };
 
@@ -773,17 +793,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     if (ongletPrincipal === 'ACHATS' && enTeteDoc.id_fournisseur) {
       const fournNom = obtenirNomFournisseurParId(enTeteDoc.id_fournisseur).toUpperCase();
       if (artPartenaire && artPartenaire !== String(enTeteDoc.id_fournisseur).toUpperCase() && artPartenaire !== fournNom) return false;
-    }
-
-    const artId = art.id_article || art.id;
-    if (ongletPrincipal === 'MOUVEMENTS' && (typeOperation === 'SORTIE' || typeOperation === 'TRANSFERT' || typeOperation === 'AVARIES')) {
-      if (emplacementSourceId) {
-        const stockEmp = calculerStockPourEmplacement(artId, emplacementSourceId);
-        if (stockEmp <= 0) return false;
-      } else if (enTeteDoc.id_depot_source) {
-        const stockDep = calculerStockPourDepotActuel(artId);
-        if (stockDep <= 0) return false;
-      }
     }
 
     return true;
@@ -887,10 +896,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     const artId = String(articleSelectionneTemp.id_article || articleSelectionneTemp.id);
     const stockActuelDepot = calculerStockPourDepotActuel(artId);
     
-    if (ongletPrincipal === 'MOUVEMENTS' && (typeOperation === 'SORTIE' || typeOperation === 'TRANSFERT' || typeOperation === 'AVARIES') && qte > stockActuelDepot) {
-      afficherMessage(`Stock insuffisant (${stockActuelDepot} disponible(s)).`, 'erreur', 'Stock insuffisant');
-      setEnTrainDInsertion(false);
-      return;
+    const ligneExistante = lignesPanier.find(l => String(l.id_article) === artId);
+    const qteDejaDansPanier = ligneExistante ? Number(ligneExistante.quantite) : 0;
+    const quantiteTotaleDemandee = qte + qteDejaDansPanier;
+
+    // --- CONTRÔLE STRICT DU STOCK DISPONIBLE (DÉPÔT OU LIVREUR SOURCE) ---
+    if (ongletPrincipal === 'MOUVEMENTS' && (typeOperation === 'SORTIE' || typeOperation === 'TRANSFERT' || typeOperation === 'AVARIES')) {
+      if (quantiteTotaleDemandee > stockActuelDepot) {
+        const sourceLibelle = enTeteDoc.id_emplacement_source 
+          ? `du livreur ${obtenirNomEmplacementParId(enTeteDoc.id_emplacement_source)}` 
+          : `du dépôt source ${obtenirNomDepotParId(enTeteDoc.id_depot_source)}`;
+        afficherMessage(`Stock insuffisant ${sourceLibelle} ! Stock réel disponible : ${stockActuelDepot}, quantité cumulée demandée : ${quantiteTotaleDemandee}.`, 'erreur', 'Stock insuffisant');
+        setEnTrainDInsertion(false);
+        return;
+      }
     }
 
     let stockReelPrevisionnel = stockActuelDepot;
@@ -1504,7 +1523,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         </div>
 
         {modalMessage && (
-          <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
             <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-6 space-y-4 text-center">
               <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-orange-100 text-orange-600 text-xl font-black">
                 {modalMessage.type === 'erreur' ? '⚠️' : 'ℹ️'}
@@ -1614,7 +1633,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           )}
 
           {modalTypeMouvementOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2">
@@ -1943,7 +1962,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           </div>
 
           {modalFournisseurOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🤝</span> SÉLECTIONNER LE {libelleTiers.toUpperCase()}</h4>
@@ -1981,7 +2000,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           )}
 
           {modalDepotSourceOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🏢</span> SÉLECTIONNER LE DÉPÔT / PARTENAIRE</h4>
@@ -2009,7 +2028,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           )}
 
           {modalDepotDestOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🎯</span> SÉLECTIONNER LA DESTINATION</h4>
@@ -2030,7 +2049,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           )}
 
           {modalLivreurSourceOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🛵</span> SÉLECTIONNER LE {libelleLivreur.toUpperCase()} DÉPART</h4>
@@ -2052,7 +2071,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           )}
 
           {modalLivreurDestOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🛵</span> SÉLECTIONNER LE {libelleLivreur.toUpperCase()} ARRIVÉE</h4>
@@ -2170,7 +2189,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           )}
 
           {modalArticleOuvert && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🔍</span> SÉLECTIONNER UN ARTICLE</h4>
@@ -2305,7 +2324,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             )}
 
             {modalReglementOuvert && (
-              <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
                 <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-5 space-y-4">
                   <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                     <h4 className="font-black text-slate-900 uppercase text-xs">STATUT DU RÈGLEMENT</h4>
@@ -2358,12 +2377,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
             {/* BAS DU TABLEAU */}
             <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px]">
-              <div className="flex items-center gap-2 font-extrabold text-slate-700 shrink-0">
-                <span>Lignes: <strong className="text-slate-900">{lignesPanier.length}</strong></span>
-                <span>Pièces: <strong className="text-slate-900">{lignesPanier.reduce((acc, l) => acc + Number(l.quantite || 0), 0)}</strong></span>
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="shrink-0">
                 {!documentEnLectureSeule && verifierDroitSuppressionEffectif() && (
                   <button 
                     type="button" 
@@ -2371,10 +2385,17 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     onClick={supprimerDocumentActuel} 
                     className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 font-black px-2.5 py-1.5 rounded-lg text-[11px] uppercase transition shadow-2xs cursor-pointer"
                   >
-                    Réinit.
+                    Supprimer
                   </button>
                 )}
+              </div>
 
+              <div className="flex items-center gap-2 font-extrabold text-slate-700 shrink-0 text-center">
+                <span>Lignes: <strong className="text-slate-900">{lignesPanier.length}</strong></span>
+                <span>Pièces: <strong className="text-slate-900">{lignesPanier.reduce((acc, l) => acc + Number(l.quantite || 0), 0)}</strong></span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
                 <button 
                   type="button" 
                   disabled={enTrainDeSauvegarder} 
@@ -2481,7 +2502,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       )}
 
       {modalFiltrePartenaireOuvert && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h4 className="font-black text-slate-900 uppercase text-xs">FILTRER PAR {libelleTiers.toUpperCase()}</h4>
@@ -2499,7 +2520,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       )}
 
       {modalMessage && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-6 space-y-4 text-center">
             <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-orange-100 text-orange-600 text-xl font-black">ℹ️</div>
             <div className="space-y-1">
@@ -2512,7 +2533,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       )}
 
       {modalConfirmation && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-6 space-y-4 text-center">
             <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-orange-100 text-orange-600 text-xl font-black">❓</div>
             <div className="space-y-1">
