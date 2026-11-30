@@ -14,8 +14,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   const [approvisionnements, setApprovisionnements] = useState([]);
   const [entrepriseInfo, setInfosEntreprise] = useState(null);
 
-  // Pagination et limite retirées pour afficher tout l'historique directement
-  const [limiteArticles, setLimiteArticles] = useState(10000);
+  const [limiteArticles, setLimiteArticles] = useState(20);
 
   const [utilisateurConnecte, setUtilisateurConnecte] = useState('Stephane KTS');
   const [emailConnecte, setEmailConnecte] = useState('');
@@ -175,6 +174,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     suivi_stock: true,
   });
 
+  // Nettoyage des éléments obsolètes dans la file d'attente locale[cite: 35]
   const nettoyerFileAttenteSync = () => {
     if (typeof window === 'undefined') return;
     try {
@@ -195,10 +195,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         }
       }
     } catch {
-      // Ignorer silencieusement
+      // Ignorer silencieusement les erreurs de parsing
     }
   };
 
+  // Pré-parsing mémoïsé des détails JSON d'approvisionnements pour accélérer les calculs[cite: 35]
   const approvisionnementsParsed = useMemo(() => {
     return approvisionnements.map((app) => {
       let listArt = [];
@@ -261,6 +262,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return '-';
   };
 
+  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)[cite: 35]
   const recupererInfosEntrepriseSecurise = async (idCible) => {
     if (!idCible) return null;
     const estUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idCible).trim());
@@ -1495,7 +1497,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     });
   }, [articlesRapportFiltres, colonneTriRapport, ordreTriRapport]);
 
-  const articlesAffiches = articlesTries; // Affichage global direct
+  const articlesAffiches = articlesTries.slice(0, limiteArticles);
 
   const emplacementsStatDisponibles = useMemo(() => {
     if (depotStatFiltre === 'TOUS') return emplacements;
@@ -1751,6 +1753,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   return (
     <div className="space-y-1.5 font-sans text-[10px]">
       
+      {/* Barre supérieure épurée sur une seule ligne */}
       <div className={`flex justify-between items-center px-2.5 py-1.5 gap-2 flex-nowrap ${cardStyle}`}>
         <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
           <span className="font-extrabold uppercase text-slate-900 text-[10px] truncate">
@@ -1804,6 +1807,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         )}
       </div>
 
+      {/* Sous-barre de navigation */}
       <div className="grid grid-cols-3 gap-1 w-full">
         <button
           type="button"
@@ -2079,6 +2083,19 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 </tbody>
               </table>
             </div>
+
+            {limiteArticles < articlesFiltres.length && (
+              <div className="p-2 bg-slate-50 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => setLimiteArticles(prev => prev + 20)}
+                  className="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-extrabold px-4 py-1.5 rounded-xl text-[9.5px] transition shadow-2xs border border-slate-300 w-full cursor-pointer"
+                >
+                  📥 Charger 20 articles de plus ({articlesFiltres.length - limiteArticles} restants)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2802,6 +2819,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                           <span>📷 {uploadingPhoto ? 'Envoi...' : 'Modifier'} ▾</span>
                         </button>
 
+                        {/* Menu contextuel pour modifier (Galerie ou Caméra) */}
                         {afficherMenuPhoto && (
                           <div className="absolute right-0 bottom-full mb-1 w-44 bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 overflow-hidden">
                             <button
@@ -2854,6 +2872,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                         <span>📷 {uploadingPhoto ? 'Envoi...' : 'Filmer / Joindre'} ▾</span>
                       </button>
 
+                      {/* Menu contextuel pour ajouter (Galerie ou Caméra) */}
                       {afficherMenuPhoto && (
                         <div className="absolute right-0 bottom-full mb-1 w-44 bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 overflow-hidden">
                           <button
@@ -2876,6 +2895,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   </div>
                 )}
 
+                {/* Inputs de fichiers cachés pour séparer Galerie et Caméra */}
                 <input
                   ref={galerieInputRef}
                   type="file"
