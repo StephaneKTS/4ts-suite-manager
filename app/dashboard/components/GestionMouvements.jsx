@@ -648,7 +648,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const calculerStockPourDepotActuel = (articleId) => {
-    // Si un emplacement (livreur) source est spécifié, on interroge directement le stock de ce livreur spécifique
     const emplacementSourceId = enTeteDoc.id_emplacement_source;
     if (emplacementSourceId) {
       return calculerStockPourEmplacement(articleId, emplacementSourceId);
@@ -675,11 +674,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       }
       
       if (typeMvt === 'TRANSFERT') { 
-        // Si le stock quitte le stock général du dépôt source (même si la destination est le même dépôt mais vers un livreur)
         if (matchDepotSource && !m.emplacement_source) {
           stockDepot -= qte;
         }
-        // Si le stock revient dans le stock général du dépôt destination (sans emplacement source)
         if (matchDepotDest && !m.emplacement_destination) {
           stockDepot += qte;
         }
@@ -900,7 +897,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     const qteDejaDansPanier = ligneExistante ? Number(ligneExistante.quantite) : 0;
     const quantiteTotaleDemandee = qte + qteDejaDansPanier;
 
-    // --- CONTRÔLE STRICT DU STOCK DISPONIBLE (DÉPÔT OU LIVREUR SOURCE) ---
     if (ongletPrincipal === 'MOUVEMENTS' && (typeOperation === 'SORTIE' || typeOperation === 'TRANSFERT' || typeOperation === 'AVARIES')) {
       if (quantiteTotaleDemandee > stockActuelDepot) {
         const sourceLibelle = enTeteDoc.id_emplacement_source 
@@ -1150,13 +1146,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       let nouveauxMouvementsAjoutes = [];
       for (const [artId, dataLigne] of Object.entries(lignesUniquesMap)) {
-        const typeMvEff = ongletPrincipal === 'ACHATS' ? 'ENTREE' : typeOperation;
+        const typeMvEff = ongletPrincipal === 'ACHATS' ? 'APPROVISIONNEMENT' : typeOperation;
         
         const payload = {
           id_entreprise: entrepriseId,
           module: moduleActuel,
           type_mouvement: typeMvEff,
           id_depot_source: nettoyerId(enTeteDoc.id_depot_source),
+          id_fournisseur: nettoyerId(enTeteDoc.id_fournisseur),
           id_emplacement_source: (estTransfertMouvement && !estModeBoutique) ? nettoyerId(enTeteDoc.id_emplacement_source) : null,
           id_depot_destination: estTransfertMouvement ? nettoyerId(enTeteDoc.id_depot_destination) : null,
           id_emplacement_destination: (estTransfertMouvement && !estModeBoutique) ? nettoyerId(enTeteDoc.id_emplacement_destination) : null,
@@ -1549,7 +1546,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   return (
     <div className="space-y-2 font-sans text-xs max-w-5xl mx-auto p-1 overflow-x-hidden">
       
-      {/* 1. BARRE DE NAVIGATION SUPÉRIEURE ÉPURÉE */}
       <div className="bg-slate-900 text-white px-2.5 py-1.5 rounded-xl shadow-md flex flex-nowrap justify-between items-center gap-1 text-xs overflow-hidden">
         <div className="flex items-center gap-1.5 shrink-0">
           <button 
@@ -1687,7 +1683,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {/* 2. CARTE D'EN-TÊTE DOCUMENT */}
           <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-sm space-y-2">
             <div className="flex justify-between items-center pb-1.5 border-b border-slate-100 gap-2">
               <div className="flex items-center gap-2 truncate">
@@ -1717,7 +1712,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </span>
             </div>
 
-            {/* Structure spécifique selon le type d'opération */}
             {(ongletPrincipal === 'MOUVEMENTS' && typeOperation === 'TRANSFERT') ? (
               <div className="space-y-2">
                 {estModeBoutique ? (
@@ -1791,7 +1785,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                         />
                       </div>
                     </div>
-                    {/* Ligne 1 : Dépôt de départ et Dépôt d'arrivée sur la même ligne */}
                     <div className="flex flex-row items-center gap-1.5">
                       <div className="flex-1 min-w-0">
                         <button 
@@ -1816,7 +1809,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                         </button>
                       </div>
                     </div>
-                    {/* Ligne 2 : Livreurs positionnés en bas des dépôts */}
                     <div className="flex flex-row items-center gap-1.5">
                       <div className="flex-1 min-w-0">
                         <button 
@@ -2092,7 +2084,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {/* 3. CARTE D'AJOUT D'ARTICLE */}
           {!documentEnLectureSeule && (
             <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
               {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
@@ -2219,7 +2210,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {/* 4. CARTE TABLEAU & TOTAUX */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
             <div className="overflow-x-auto border border-slate-800 rounded-xl">
               {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
@@ -2375,7 +2365,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </div>
             )}
 
-            {/* BAS DU TABLEAU */}
             <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px]">
               <div className="shrink-0">
                 {!documentEnLectureSeule && verifierDroitSuppressionEffectif() && (

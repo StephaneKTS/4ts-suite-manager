@@ -511,7 +511,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     });
   };
 
-  // --- MISE À JOUR INSTANTANÉE CORRIGÉE POUR SYNCHRONISER LE TICKET UNIQUE ---
+  // --- LOGIQUE CORRIGÉE : PAS DE DUPLICATION, MISE À JOUR UNIQUE DE L'AVANCE DANS L'HISTORIQUE ---
   const confirmerBasculementPaiement = async () => {
     const { idCommande, statutActuel } = modalPaiement;
     fermerModalPaiement();
@@ -534,7 +534,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (cmdMaj) {
         setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
 
-        // 2. Synchronisation propre avec l'historique des ventes (ventes_historiques)
+        // 2. Synchronisation anti-duplication dans l'historique des ventes (ventes_historiques)
         const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
         
         let detailsArticlesParsed = [];
@@ -544,7 +544,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             : (cmdMaj.details_articles || []);
         } catch (e) {}
 
-        // On cherche si un ticket existe déjà pour cette commande dans l'historique des ventes
+        // On vérifie si un ticket existe déjà pour cette commande précise
         const { data: venteExistante } = await supabase
           .from('ventes_historiques')
           .select('id')
@@ -552,44 +552,39 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           .eq('numero_ticket', numeroTicketElegant)
           .maybeSingle();
 
-        if (nouveauStatutPaiement === 'PAYE') {
-          // Si payé : on crée ou met à jour le ticket unique sans jamais le dupliquer
-          const payloadVenteHistorique = {
-            id_entreprise: entrepriseId,
-            module: 'BOUTIQUE',
-            numero_ticket: numeroTicketElegant,
-            mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
-            total_montant: Number(cmdMaj.montant_total || 0),
-            montant_regle: Number(cmdMaj.montant_total || 0),
-            montant_credit: 0,
-            type_reglement: 'COMPTANT',
-            details_articles: detailsArticlesParsed,
-            id_caisse: cmdMaj.id_caisse || null,
-            id_depot: cmdMaj.id_depot || null,
-            nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
-            id_client: cmdMaj.id_client || null,
-            caissier: 'CAISSE QR',
-            created_at: cmdMaj.created_at || new Date().toISOString()
-          };
+        const montantTotalVal = Number(cmdMaj.montant_total || 0);
+        // Si PAYÉ, montant_regle = montant total (colonne Avancé mise à jour), sinon 0
+        const montantRegleVal = nouveauStatutPaiement === 'PAYE' ? montantTotalVal : 0;
 
-          if (venteExistante) {
-            await supabase
-              .from('ventes_historiques')
-              .update(payloadVenteHistorique)
-              .eq('id', venteExistante.id);
-          } else {
-            await supabase
-              .from('ventes_historiques')
-              .insert([payloadVenteHistorique]);
-          }
+        const payloadVenteHistorique = {
+          id_entreprise: entrepriseId,
+          module: 'BOUTIQUE',
+          numero_ticket: numeroTicketElegant,
+          mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
+          total_montant: montantTotalVal,
+          montant_regle: montantRegleVal,
+          montant_credit: montantTotalVal - montantRegleVal,
+          type_reglement: nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT',
+          details_articles: detailsArticlesParsed,
+          id_caisse: cmdMaj.id_caisse || null,
+          id_depot: cmdMaj.id_depot || null,
+          nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
+          id_client: cmdMaj.id_client || null,
+          caissier: 'CAISSE QR',
+          created_at: cmdMaj.created_at || new Date().toISOString()
+        };
+
+        if (venteExistante) {
+          // Mise à jour de la ligne existante sans en créer une nouvelle (évite la duplication)
+          await supabase
+            .from('ventes_historiques')
+            .update(payloadVenteHistorique)
+            .eq('id', venteExistante.id);
         } else {
-          // Si non payé : on supprime l'entrée correspondante de l'historique des ventes
-          if (venteExistante) {
-            await supabase
-              .from('ventes_historiques')
-              .delete()
-              .eq('id', venteExistante.id);
-          }
+          // Insertion unique si le ticket n'existait pas encore
+          await supabase
+            .from('ventes_historiques')
+            .insert([payloadVenteHistorique]);
         }
       }
     } catch (err) {

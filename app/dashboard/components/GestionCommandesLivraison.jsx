@@ -46,9 +46,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [validationEnteteEnCours, setValidationEnteteEnCours] = useState(false);
 
-  // Pagination et optimisation de la bande passante
-  const [limiteCommandes, setLimiteCommandes] = useState(20);
-  const [nombreMaxServeur, setNombreMaxServeur] = useState(50);
+  // Pagination supprimée pour l'affichage de tout l'historique sur l'ancien projet
+  const [limiteCommandes, setLimiteCommandes] = useState(10000);
 
   const [roleUtilisateur, setRoleUtilisateur] = useState(null);
   const [permissions, setPermissions] = useState({
@@ -110,7 +109,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [rechercheLivreurInput, setRechercheLivreurInput] = useState('');
 
   const [modalArticleOuverte, setModalArticleOuverte] = useState(false);
-  const [rechercheArticleInput, setRechercheArticleInput] = useState('');
+  const [rechercheArticleInput, setSearchArticleInput] = useState('');
 
   const [partenaireSansStockage, setPartenaireSansStockage] = useState(false);
 
@@ -139,18 +138,18 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const [filtrePartenaire, setFiltrePartenaire] = useState('');
   const [modalFiltrePartenaireOuverte, setModalFiltrePartenaireOuverte] = useState(false);
-  const [rechercheFiltrePartenaireInput, setRechercheFiltrePartenaireInput] = useState('');
+  const [rechercheFiltrePartenaireInput, setSearchFiltrePartenaireInput] = useState('');
 
   const [filtreLivreur, setFiltreLivreur] = useState('');
   const [modalFiltreLivreurOuverte, setModalFiltreLivreurOuverte] = useState(false);
-  const [rechercheFiltreLivreurInput, setRechercheFiltreLivreurInput] = useState('');
+  const [rechercheFiltreLivreurInput, setSearchFiltreLivreurInput] = useState('');
 
   const [filtreZone, setFiltreZone] = useState('');
   const [modalFiltreZoneOuverte, setModalFiltreZoneOuverte] = useState(false);
-  const [rechercheFiltreZoneInput, setRechercheFiltreZoneInput] = useState('');
+  const [rechercheFiltreZoneInput, setSearchFiltreZoneInput] = useState('');
 
-  const [filtreDateDebut, setFiltreDateDebut] = useState(dateDuJourStr);
-  const [filtreDateFin, setFiltreDateFin] = useState(dateDuJourStr);
+  const [filtreDateDebut, setFiltreDateDebut] = useState('');
+  const [filtreDateFin, setFiltreDateFin] = useState('');
   const [filtreStatut, setFiltreStatut] = useState('');
 
   const [rapportDateDebut, setRapportDateDebut] = useState(premierJourMoisStr);
@@ -158,17 +157,17 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   
   const [rapportLivreur, setRapportLivreur] = useState('');
   const [modalRapportLivreurOuverte, setModalRapportLivreurOuverte] = useState(false);
-  const [rechercheRapportLivreurInput, setRechercheRapportLivreurInput] = useState('');
+  const [rechercheRapportLivreurInput, setSearchRapportLivreurInput] = useState('');
 
   const [rapportPartenaire, setRapportPartenaire] = useState('');
   const [modalRapportPartenaireOuverte, setModalRapportPartenaireOuverte] = useState(false);
-  const [rechercheRapportPartenaireInput, setRechercheRapportPartenaireInput] = useState('');
+  const [rechercheRapportPartenaireInput, setSearchRapportPartenaireInput] = useState('');
 
   const [clotureDateDebut, setClotureDateDebut] = useState(dateDuJourStr);
   const [clotureDateFin, setClotureDateFin] = useState(dateDuJourStr);
   const [clotureLivreur, setClotureLivreur] = useState('');
   const [modalClotureLivreurOuverte, setModalClotureLivreurOuverte] = useState(false);
-  const [rechercheClotureLivreurInput, setRechercheClotureLivreurInput] = useState('');
+  const [rechercheClotureLivreurInput, setSearchClotureLivreurInput] = useState('');
 
   const [colonneTri, setColonneTri] = useState('numero');
   const [ordreTri, setOrdreTri] = useState('asc');
@@ -268,7 +267,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
   };
 
-  const chargerDonnees = async (limiteSupabase = nombreMaxServeur) => {
+  // Chargement sans limite (toute l'histoire depuis l'origine)
+  const chargerDonnees = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     if (!entrepriseId && currentEntId) {
       setEntrepriseId(currentEntId);
@@ -303,13 +303,13 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     try {
       await chargerDroitsUtilisateur();
 
+      // Suppression de .limit() pour récupérer l'intégralité des commandes depuis la création
       const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resClotures] = await Promise.all([
         supabase.from('commandes_livraison_en_tete')
           .select('*')
           .eq('id_entreprise', currentEntId)
           .eq('module', moduleActuel)
-          .order('created_at', { ascending: false })
-          .limit(limiteSupabase),
+          .order('created_at', { ascending: false }),
         
         supabase.from('commandes_livraison_lignes')
           .select('*, commandes_livraison_en_tete!inner(id_entreprise)')
@@ -426,7 +426,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     if (currentEntId) {
       if (!entrepriseId) setEntrepriseId(currentEntId);
-      chargerDonnees(nombreMaxServeur);
+      chargerDonnees();
       localSync.synchroniserVersCloud(supabase);
     }
   }, [entrepriseId, propEntrepriseId]);
@@ -485,9 +485,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return empObj ? empObj.id : null;
   };
 
-  // --- LOGIQUE STRICTE DE CALCUL DU STOCK ---
-  // Si un livreur avec un emplacement est sélectionné, on calcule strictement le stock présent dans son emplacement.
-  // Si c'est un superviseur ou aucun livreur, on calcule le stock du magasin/dépôt en déduisant les quantités transférées aux livreurs.
   const calculerStockStrictLivreurMagasin = (articleId, depotCible = 'TOUS', emplacementCible = null) => {
     const artObj = articles.find(a => String(a.id_article) === String(articleId));
     let stockBaseDirect = 0;
@@ -509,7 +506,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const mEmpDest = String(m.id_emplacement_destination || '');
 
       if (emplacementCible) {
-        // CAS 1 : Livreur ayant un emplacement assigné
         const matchEmpDest = mEmpDest === String(emplacementCible);
         const matchEmpSrc = mEmpSrc === String(emplacementCible);
         
@@ -523,7 +519,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         if (matchEmpDest) totalEntrees += qte;
         if (matchEmpSrc) totalSorties += qte;
       } else {
-        // CAS 2 : Superviseur ou pas de livreur (Stock magasin / dépôt)
         if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
           const matchDepotDest = mDepotDest === String(depotCible);
           const matchDepotSrc = mDepotSrc === String(depotCible);
@@ -532,11 +527,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         }
 
         if (mEmpSrc || mEmpDest) {
-          // Si le mouvement part du dépôt vers un emplacement de livreur -> Sortie du magasin
           if (mDepotSrc === String(depotCible) && mEmpDest) {
             totalSorties += qte;
           }
-          // Si restitution d'un livreur vers le dépôt -> Entrée dans le magasin
           else if (mEmpSrc && mDepotDest === String(depotCible)) {
             totalEntrees += qte;
           }
@@ -625,7 +618,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     
     const depotCibleEffectif = depotId && depotId !== 'AUCUN_DEPOT' ? depotId : (partObj?.id_depot || depotId);
 
-    // Retourne directement le calcul exact et fiable basé sur les emplacements/dépôts sans dépendre d'un RPC distant global
     const stockLocal = calculerStockStrictLivreurMagasin(articleId, depotCibleEffectif, empIdCible);
     return stockLocal;
   };
@@ -1274,7 +1266,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setDocumentEnLectureSeule(false);
       setStocksArticlesCache({});
       setVueActive('LISTE');
-      chargerDonnees(nombreMaxServeur);
+      chargerDonnees();
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
@@ -1465,7 +1457,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalConfirmationOuverte(false);
       setModalPostSuccesOuverte(true);
       
-      await chargerDonnees(nombreMaxServeur);
+      await chargerDonnees();
     } catch (err) {
       setModalDoublonMessage('Erreur technique : ' + (err.message || err));
     } finally {
@@ -1716,7 +1708,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const { data: insertedData, error: errCloture } = await supabase.from('clotures_caisses').insert([payloadCloture]).select().single();
       
       if (errCloture) {
-        console.error("Erreur détaillée Supabase Clôture :", JSON.stringify(errCloture, null, 2));
         throw new Error(errCloture.message || "Erreur base de données lors de l'insertion de la clôture.");
       }
 
@@ -1782,7 +1773,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalCaisseClotureOuverte(false);
       setTotalVerseRecetteGlobal('');
       setTotalVerseFraisLivraison('');
-      await chargerDonnees(nombreMaxServeur);
+      await chargerDonnees();
     } catch (err) {
       setModalDoublonMessage('Erreur lors du versement : ' + (err.message || JSON.stringify(err)));
     } finally {
@@ -1821,7 +1812,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalModificationClotureOuverte(false);
       setClotureEnEdition(null);
       setModalDoublonMessage('Clôture modifiée avec succès.');
-      await chargerDonnees(nombreMaxServeur);
+      await chargerDonnees();
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la modification de la clôture : ' + err.message);
     } finally {
@@ -1860,7 +1851,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalModificationClotureOuverte(false);
       setClotureEnEdition(null);
       setModalDoublonMessage('Clôture supprimée avec succès, et les écritures associées ont été retirées du journal de caisse et du grand livre.');
-      await chargerDonnees(nombreMaxServeur);
+      await chargerDonnees();
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la suppression de la clôture : ' + err.message);
     } finally {
@@ -2200,7 +2191,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Livreur</label>
                     <button
                       type="button"
-                      onClick={() => { setRechercheClotureLivreurInput(''); setModalClotureLivreurOuverte(true); }}
+                      onClick={() => { setSearchClotureLivreurInput(''); setModalClotureLivreurOuverte(true); }}
                       className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[8.5px] uppercase text-left flex justify-between items-center truncate"
                     >
                       <span className="truncate">{clotureLivreur || 'TOUS'}</span>
@@ -2504,7 +2495,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase">Livreur</label>
                   <button
                     type="button"
-                    onClick={() => { setRechercheRapportLivreurInput(''); setModalRapportLivreurOuverte(true); }}
+                    onClick={() => { setSearchRapportLivreurInput(''); setModalRapportLivreurOuverte(true); }}
                     className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[9px] uppercase text-left flex justify-between items-center truncate"
                   >
                     <span className="truncate">{rapportLivreur || 'TOUS'}</span>
@@ -2516,7 +2507,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase">Partenaire</label>
                   <button
                     type="button"
-                    onClick={() => { setRechercheRapportPartenaireInput(''); setModalRapportPartenaireOuverte(true); }}
+                    onClick={() => { setSearchRapportPartenaireInput(''); setModalRapportPartenaireOuverte(true); }}
                     className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[9px] text-left flex justify-between items-center truncate"
                   >
                     <span className="truncate">
@@ -2871,7 +2862,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 <button
                   type="button"
                   disabled={documentEnLectureSeule}
-                  onClick={() => { if (documentEnLectureSeule) return; setRechercheLivreurInput(''); setModalLivreurOuverte(true); }}
+                  onClick={() => { if (documentEnLectureSeule) return; setSearchLivreurInput(''); setModalLivreurOuverte(true); }}
                   className="w-full bg-white border border-blue-300 rounded p-1 font-extrabold text-blue-900 text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70"
                 >
                   <span className="truncate">{livreurAssigne || ''}</span>
@@ -3290,7 +3281,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <input
                     type="text"
                     value={rechercheLivreurInput}
-                    onChange={(e) => setRechercheLivreurInput(e.target.value)}
+                    onChange={(e) => setSearchLivreurInput(e.target.value)}
                     placeholder=""
                     autoFocus
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
@@ -3363,15 +3354,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <span className="font-black text-slate-900 uppercase text-[9px] flex items-center gap-1">
                 🔍 FILTRER LES COMMANDES
               </span>
-              {(filtrePartenaire || filtreLivreur || filtreZone || filtreDateDebut !== dateDuJourStr || filtreDateFin !== dateDuJourStr || filtreStatut) && (
+              {(filtrePartenaire || filtreLivreur || filtreZone || filtreDateDebut || filtreDateFin || filtreStatut) && (
                 <button
                   type="button"
                   onClick={() => {
                     setFiltrePartenaire('');
                     setFiltreLivreur('');
                     setFiltreZone('');
-                    setFiltreDateDebut(dateDuJourStr);
-                    setFiltreDateFin(dateDuJourStr);
+                    setFiltreDateDebut('');
+                    setFiltreDateFin('');
                     setFiltreStatut('');
                   }}
                   className="text-orange-600 hover:text-orange-700 font-bold text-[8.5px] underline"
@@ -3409,7 +3400,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Partenaire</label>
                   <button
                     type="button"
-                    onClick={() => { setRechercheFiltrePartenaireInput(''); setModalFiltrePartenaireOuverte(true); }}
+                    onClick={() => { setSearchFiltrePartenaireInput(''); setModalFiltrePartenaireOuverte(true); }}
                     className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[9px] text-left flex justify-between items-center truncate"
                   >
                     <span className="truncate">
@@ -3425,7 +3416,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Livreur</label>
                   <button
                     type="button"
-                    onClick={() => { setRechercheFiltreLivreurInput(''); setModalFiltreLivreurOuverte(true); }}
+                    onClick={() => { setSearchFiltreLivreurInput(''); setModalFiltreLivreurOuverte(true); }}
                     className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[9px] uppercase text-left flex justify-between items-center truncate"
                   >
                     <span className="truncate">{filtreLivreur || 'Tous'}</span>
@@ -3437,7 +3428,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Zone / Quartier</label>
                   <button
                     type="button"
-                    onClick={() => { setRechercheFiltreZoneInput(''); setModalFiltreZoneOuverte(true); }}
+                    onClick={() => { setSearchFiltreZoneInput(''); setModalFiltreZoneOuverte(true); }}
                     className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[9px] uppercase text-left flex justify-between items-center truncate"
                   >
                     <span className="truncate">{filtreZone || 'Toutes zones'}</span>
@@ -3662,33 +3653,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   </div>
                 );
               })}
-
-              {limiteCommandes < commandesFiltrees.length && (
-                <div className="text-center pt-1.5 pb-3">
-                  <button
-                    type="button"
-                    onClick={() => setLimiteCommandes(prev => prev + 20)}
-                    className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold px-3 py-1.5 rounded-xl text-[9px] transition shadow-xs border border-slate-300 w-full"
-                  >
-                    📥 Afficher 20 commandes de plus ({commandesFiltrees.length - limiteCommandes} restantes dans la mémoire locale)
-                  </button>
-                </div>
-              )}
-
-              <div className="text-center pt-1 pb-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nouvelleLimiteServeur = nombreMaxServeur + 50;
-                    setNombreMaxServeur(nouvelleLimiteServeur);
-                    chargerDonnees(nouvelleLimiteServeur);
-                  }}
-                  className="bg-blue-50 hover:bg-blue-100 text-blue-900 font-bold px-3 py-1.5 rounded-xl text-[9px] transition shadow-xs border border-blue-200 w-full"
-                >
-                  🌐 Charger plus d'historique depuis le serveur (+50 anciennes commandes)
-                </button>
-              </div>
-
             </div>
           )}
         </div>
