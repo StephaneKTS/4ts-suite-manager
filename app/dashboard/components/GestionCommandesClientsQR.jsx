@@ -511,7 +511,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     });
   };
 
-  // --- MISE À JOUR INSTANTANÉE DU PAIEMENT ET SYNCHRONISATION AVEC L'HISTORIQUE DES VENTES ---
+  // --- MISE À JOUR INSTANTANÉE CORRIGÉE POUR SYNCHRONISER LE TICKET UNIQUE ---
   const confirmerBasculementPaiement = async () => {
     const { idCommande, statutActuel } = modalPaiement;
     fermerModalPaiement();
@@ -534,7 +534,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (cmdMaj) {
         setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
 
-        // 2. INTERACTION INSTANTANÉE AVEC LA TABLE DE L'HISTORIQUE DES VENTES (ventes_historiques)
+        // 2. Synchronisation propre avec l'historique des ventes (ventes_historiques)
         const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
         
         let detailsArticlesParsed = [];
@@ -544,8 +544,16 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             : (cmdMaj.details_articles || []);
         } catch (e) {}
 
+        // On cherche si un ticket existe déjà pour cette commande dans l'historique des ventes
+        const { data: venteExistante } = await supabase
+          .from('ventes_historiques')
+          .select('id')
+          .eq('id_entreprise', entrepriseId)
+          .eq('numero_ticket', numeroTicketElegant)
+          .maybeSingle();
+
         if (nouveauStatutPaiement === 'PAYE') {
-          // Si la commande devient PAYEE, on l'ajoute / l'upsert dans l'historique des ventes pour qu'elle y apparaisse instantanément
+          // Si payé : on crée ou met à jour le ticket unique sans jamais le dupliquer
           const payloadVenteHistorique = {
             id_entreprise: entrepriseId,
             module: 'BOUTIQUE',
@@ -564,14 +572,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             created_at: cmdMaj.created_at || new Date().toISOString()
           };
 
-          // On insère ou actualise dans ventes_historiques (en cherchant par numéro de ticket et entreprise)
-          const { data: venteExistante } = await supabase
-            .from('ventes_historiques')
-            .select('id')
-            .eq('id_entreprise', entrepriseId)
-            .eq('numero_ticket', numeroTicketElegant)
-            .maybeSingle();
-
           if (venteExistante) {
             await supabase
               .from('ventes_historiques')
@@ -583,12 +583,13 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               .insert([payloadVenteHistorique]);
           }
         } else {
-          // Si la commande redevient NON PAYEE, on la retire de l'historique des ventes si elle y figurait
-          await supabase
-            .from('ventes_historiques')
-            .delete()
-            .eq('id_entreprise', entrepriseId)
-            .eq('numero_ticket', numeroTicketElegant);
+          // Si non payé : on supprime l'entrée correspondante de l'historique des ventes
+          if (venteExistante) {
+            await supabase
+              .from('ventes_historiques')
+              .delete()
+              .eq('id', venteExistante.id);
+          }
         }
       }
     } catch (err) {

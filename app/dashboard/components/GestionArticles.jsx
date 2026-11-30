@@ -35,6 +35,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   const [nomFichierImport, setNomFichierImport] = useState('');
   const importInputRef = useRef(null);
 
+  // État pour le menu déroulant du choix de la photo (Galerie vs Caméra)
+  const [afficherMenuPhoto, setAfficherMenuPhoto] = useState(false);
+  const galerieInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+
   // État pour la modale de sélection du Partenaire/Dépôt dans le rapport
   const [afficherModalSelectionDepotRapport, setAfficherModalSelectionDepotRapport] = useState(false);
   const [rechercheModalDepotRapport, setRechercheModalDepotRapport] = useState('');
@@ -169,7 +174,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     suivi_stock: true,
   });
 
-  // Nettoyage des éléments obsolètes dans la file d'attente locale
+  // Nettoyage des éléments obsolètes dans la file d'attente locale[cite: 35]
   const nettoyerFileAttenteSync = () => {
     if (typeof window === 'undefined') return;
     try {
@@ -194,7 +199,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
   };
 
-  // Pré-parsing mémoïsé des détails JSON d'approvisionnements pour accélérer les calculs
+  // Pré-parsing mémoïsé des détails JSON d'approvisionnements pour accélérer les calculs[cite: 35]
   const approvisionnementsParsed = useMemo(() => {
     return approvisionnements.map((app) => {
       let listArt = [];
@@ -257,7 +262,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return '-';
   };
 
-  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)
+  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)[cite: 35]
   const recupererInfosEntrepriseSecurise = async (idCible) => {
     if (!idCible) return null;
     const estUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idCible).trim());
@@ -271,7 +276,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           .maybeSingle();
         if (!error && data) return data;
       } else {
-        // Test de la colonne id_entreprise en priorité pour les codes textuels (ex: 4TS-704882)
         const { data: dataCodeEntreprise, error: errCodeEntreprise } = await supabase
           .from('entreprises')
           .select('*')
@@ -280,7 +284,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
         if (!errCodeEntreprise && dataCodeEntreprise) return dataCodeEntreprise;
 
-        // Fallback sur code_entreprise (si applicable selon la structure de table)
         const { data: dataCode, error: errCode } = await supabase
           .from('entreprises')
           .select('*')
@@ -289,7 +292,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
         if (!errCode && dataCode) return dataCode;
 
-        // Dernier repli si l'ID est testé en tant que texte
         const { data: dataIdText, error: errIdText } = await supabase
           .from('entreprises')
           .select('*')
@@ -299,7 +301,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         if (!errIdText && dataIdText) return dataIdText;
       }
     } catch {
-      // Tolérance silencieuse : ne bloque jamais le chargement de la page
+      // Tolérance silencieuse
     }
     return null;
   };
@@ -331,7 +333,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
 
     try {
-      // ⚡ Exécution parallèle de toutes les requêtes pour des performances optimales
       const [
         dataEnt,
         resFam,
@@ -817,7 +818,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return calculerLigneRapportStockPourDepot(articleId, depotCible);
   };
 
-  // Map mémoïsée des numéros séquentiels de documents pour éviter de recalculer sur chaque ligne
   const mapNumerosDocsMouvements = useMemo(() => {
     const mapResult = {};
     const documentsBruts = Object.values(
@@ -870,7 +870,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     const refMvt = (mvtCible.reference || '').trim().toUpperCase();
     const texteGlobal = `${motifMvt} ${refMvt}`;
 
-    // 1. Extraction propre pour les Commandes QR / CMD (ex: CMD #104, CMD #749)
     if (texteGlobal.includes('COMMANDE') || texteGlobal.includes('CMD') || texteGlobal.includes('QR #')) {
       const matchNum = texteGlobal.match(/(?:CMD[-#\s]*|#)(\d+)/i) || texteGlobal.match(/QR\s*#?(\d+)/i);
       if (matchNum) {
@@ -880,7 +879,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       if (matchSub) return matchSub[1];
     }
 
-    // 2. Extraction propre pour les Ventes de Tickets (ex: TICKET C01-11)
     if (texteGlobal.includes('TICKET')) {
       const matchTicket = texteGlobal.match(/TICKET\s+([A-Z0-9-]+)/i) || texteGlobal.match(/(C\d+-\d+)/i);
       if (matchTicket) {
@@ -1197,6 +1195,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       setEtatModale({ ouverte: true, titre: 'Erreur', message: 'Erreur chargement photo : ' + err.message, type: 'erreur', onConfirmer: null });
     } finally {
       setUploadingPhoto(false);
+      setAfficherMenuPhoto(false);
+      if (galerieInputRef.current) galerieInputRef.current.value = '';
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
     }
   };
 
@@ -1411,7 +1412,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     });
   };
 
-  // ⚡ Filtrage et tri mémoïsés pour une réactivité immédiate
   const articlesFiltres = useMemo(() => {
     const rechercheNorm = rechercheArticleInput.trim().toLowerCase();
     return articles.filter((art) => {
@@ -2809,17 +2809,37 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     </div>
 
                     <div className="flex flex-col gap-1.5 shrink-0">
-                      <label className="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg font-black text-[10px] cursor-pointer flex items-center justify-center gap-1 transition">
-                        <span>📷 {uploadingPhoto ? 'Envoi...' : 'Modifier'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={gererUploadImage}
-                          className="hidden"
+                      <div className="relative">
+                        <button
+                          type="button"
                           disabled={uploadingPhoto || enTrainDeSauvegarder}
-                        />
-                      </label>
+                          onClick={() => setAfficherMenuPhoto(!afficherMenuPhoto)}
+                          className="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg font-black text-[10px] cursor-pointer flex items-center justify-center gap-1 transition"
+                        >
+                          <span>📷 {uploadingPhoto ? 'Envoi...' : 'Modifier'} ▾</span>
+                        </button>
+
+                        {/* Menu contextuel pour modifier (Galerie ou Caméra) */}
+                        {afficherMenuPhoto && (
+                          <div className="absolute right-0 bottom-full mb-1 w-44 bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => { setAfficherMenuPhoto(false); galerieInputRef.current?.click(); }}
+                              className="w-full text-left px-3 py-2 text-[10px] font-bold text-slate-800 hover:bg-orange-50 hover:text-orange-600 flex items-center gap-2 transition cursor-pointer"
+                            >
+                              <span>📁</span> Choisir de la galerie / PC
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setAfficherMenuPhoto(false); cameraInputRef.current?.click(); }}
+                              className="w-full text-left px-3 py-2 text-[10px] font-bold text-slate-800 hover:bg-orange-50 hover:text-orange-600 flex items-center gap-2 transition cursor-pointer border-t border-slate-100"
+                            >
+                              <span>📸</span> Filmer avec la caméra
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
                       <button
                         type="button"
                         disabled={enTrainDeSauvegarder}
@@ -2831,7 +2851,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     </div>
                   </div>
                 ) : (
-                  <div className="flex gap-2 items-center">
+                  <div className="flex gap-2 items-center relative">
                     <input
                       type="text"
                       disabled={enTrainDeSauvegarder}
@@ -2842,19 +2862,55 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                       className="flex-1 bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-bold text-slate-900 truncate"
                     />
 
-                    <label className="bg-slate-800 hover:bg-slate-700 text-white px-3 py-2 rounded-xl font-black text-[10px] cursor-pointer flex items-center justify-center transition shrink-0">
-                      <span>📷 Filmer</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={gererUploadImage}
-                        className="hidden"
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
                         disabled={uploadingPhoto || enTrainDeSauvegarder}
-                      />
-                    </label>
+                        onClick={() => setAfficherMenuPhoto(!afficherMenuPhoto)}
+                        className="bg-slate-800 hover:bg-slate-700 text-white px-3.5 py-2 rounded-xl font-black text-[10px] cursor-pointer flex items-center justify-center gap-1 transition shadow-xs"
+                      >
+                        <span>📷 {uploadingPhoto ? 'Envoi...' : 'Filmer / Joindre'} ▾</span>
+                      </button>
+
+                      {/* Menu contextuel pour ajouter (Galerie ou Caméra) */}
+                      {afficherMenuPhoto && (
+                        <div className="absolute right-0 bottom-full mb-1 w-44 bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => { setAfficherMenuPhoto(false); galerieInputRef.current?.click(); }}
+                            className="w-full text-left px-3 py-2 text-[10px] font-bold text-slate-800 hover:bg-orange-50 hover:text-orange-600 flex items-center gap-2 transition cursor-pointer"
+                          >
+                            <span>📁</span> Choisir de la galerie / PC
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setAfficherMenuPhoto(false); cameraInputRef.current?.click(); }}
+                            className="w-full text-left px-3 py-2 text-[10px] font-bold text-slate-800 hover:bg-orange-50 hover:text-orange-600 flex items-center gap-2 transition cursor-pointer border-t border-slate-100"
+                          >
+                            <span>📸</span> Filmer avec la caméra
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
+
+                {/* Inputs de fichiers cachés pour séparer Galerie et Caméra */}
+                <input
+                  ref={galerieInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={gererUploadImage}
+                  className="hidden"
+                />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={gererUploadImage}
+                  className="hidden"
+                />
               </div>
 
               <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center space-x-2">

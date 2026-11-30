@@ -485,6 +485,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return empObj ? empObj.id : null;
   };
 
+  // --- LOGIQUE STRICTE DE CALCUL DU STOCK ---
+  // Si un livreur avec un emplacement est sélectionné, on calcule strictement le stock présent dans son emplacement.
+  // Si c'est un superviseur ou aucun livreur, on calcule le stock du magasin/dépôt en déduisant les quantités transférées aux livreurs.
   const calculerStockStrictLivreurMagasin = (articleId, depotCible = 'TOUS', emplacementCible = null) => {
     const artObj = articles.find(a => String(a.id_article) === String(articleId));
     let stockBaseDirect = 0;
@@ -505,41 +508,49 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const mEmpSrc = String(m.id_emplacement_source || '');
       const mEmpDest = String(m.id_emplacement_destination || '');
 
-      if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
-        const matchDepotDest = mDepotDest === String(depotCible);
-        const matchDepotSrc = mDepotSrc === String(depotCible);
-        if (!matchDepotDest && !matchDepotSrc) return;
-      }
-
       if (emplacementCible) {
+        // CAS 1 : Livreur ayant un emplacement assigné
         const matchEmpDest = mEmpDest === String(emplacementCible);
         const matchEmpSrc = mEmpSrc === String(emplacementCible);
         
         if (!matchEmpDest && !matchEmpSrc) return;
 
-        if (typeMvt === 'INVENTAIRE' && matchEmpSrc) {
+        if (typeMvt === 'INVENTAIRE' && matchEmpDest) {
           totalEntrees = qte;
           totalSorties = 0;
-          return;
-        }
-        if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
-          if (matchEmpDest) totalEntrees += qte;
-          if (matchEmpSrc) totalSorties += qte;
           return;
         }
         if (matchEmpDest) totalEntrees += qte;
         if (matchEmpSrc) totalSorties += qte;
       } else {
-        if (mEmpSrc || mEmpDest) return;
+        // CAS 2 : Superviseur ou pas de livreur (Stock magasin / dépôt)
+        if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
+          const matchDepotDest = mDepotDest === String(depotCible);
+          const matchDepotSrc = mDepotSrc === String(depotCible);
+          
+          if (!matchDepotDest && !matchDepotSrc && !mEmpSrc && !mEmpDest) return;
+        }
 
-        if (typeMvt === 'INVENTAIRE' && mDepotSrc === String(depotCible)) {
+        if (mEmpSrc || mEmpDest) {
+          // Si le mouvement part du dépôt vers un emplacement de livreur -> Sortie du magasin
+          if (mDepotSrc === String(depotCible) && mEmpDest) {
+            totalSorties += qte;
+          }
+          // Si restitution d'un livreur vers le dépôt -> Entrée dans le magasin
+          else if (mEmpSrc && mDepotDest === String(depotCible)) {
+            totalEntrees += qte;
+          }
+          return;
+        }
+
+        if (typeMvt === 'INVENTAIRE' && (mDepotSrc === String(depotCible) || !depotCible || depotCible === 'TOUS')) {
           totalEntrees = qte;
           totalSorties = 0;
           return;
         }
         if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
-          if (mDepotDest === String(depotCible)) totalEntrees += qte;
-          if (mDepotSrc === String(depotCible)) totalSorties += qte;
+          if (mDepotDest === String(depotCible) || !depotCible || depotCible === 'TOUS') totalEntrees += qte;
+          if (mDepotSrc === String(depotCible) || !depotCible || depotCible === 'TOUS') totalSorties += qte;
           return;
         }
         if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
@@ -554,14 +565,13 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const appDepotDest = String(app.id_depot_destination || app.id_depot || '');
       const appEmpDest = String(app.id_emplacement_destination || app.id_emplacement || '');
 
-      if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
-        if (appDepotDest !== String(depotCible)) return;
-      }
-
       if (emplacementCible) {
         if (appEmpDest !== String(emplacementCible)) return;
       } else {
         if (appEmpDest) return;
+        if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
+          if (appDepotDest !== String(depotCible)) return;
+        }
       }
 
       let listArt = [];
@@ -608,46 +618,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   };
 
   const recupererStockReelRPC = async (articleId, livreurNomParam = '') => {
-    const livreurActuel = livreurNomParam || livreurAssigne;
+    const livreurActuel = livreurNomParam !== undefined ? livreurNomParam : livreurAssigne;
     const estSuperviseurActuel = estUnSuperviseur(livreurActuel);
-    const empIdCible = estSuperviseurActuel ? null : trouverIdEmplacementLivreur(livreurActuel);
+    const empIdCible = (!livreurActuel || estSuperviseurActuel) ? null : trouverIdEmplacementLivreur(livreurActuel);
     const partObj = partenaires.find(p => String(p.id) === String(idPartenaire));
     
     const depotCibleEffectif = depotId && depotId !== 'AUCUN_DEPOT' ? depotId : (partObj?.id_depot || depotId);
 
+    // Retourne directement le calcul exact et fiable basé sur les emplacements/dépôts sans dépendre d'un RPC distant global
     const stockLocal = calculerStockStrictLivreurMagasin(articleId, depotCibleEffectif, empIdCible);
-
-    if (typeof window !== 'undefined' && !navigator.onLine) {
-      return stockLocal;
-    }
-
-    try {
-      const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-      const { data, error } = await supabase.rpc('calculer_stock_reel', {
-        p_article_id: parseInt(articleId),
-        p_entreprise_id: currentEntId,
-        p_depot_id: depotCibleEffectif && depotCibleEffectif !== 'AUCUN_DEPOT' ? depotCibleEffectif : null,
-        p_emplacement_id: empIdCible
-      });
-
-      if (!error && data !== null) {
-        let stockRpc = parseInt(data, 10);
-        if (commandeEnEdition) {
-          const statutCmdActuel = (commandeEnEdition.statut || commandeEnEdition.statut_commande || '').trim().toUpperCase();
-          const etaitEffectifLivre = statutCmdActuel === 'LIVRE' || statutCmdActuel === 'LIVRÉ';
-          if (etaitEffectifLivre) {
-            const lignesOrigine = (snapshotCommandeInitiale && snapshotCommandeInitiale.lignes) ? snapshotCommandeInitiale.lignes : (lignesCommandesMap[commandeEnEdition.id] || []);
-            lignesOrigine.forEach(l => {
-              if (String(l.id_article) === String(articleId)) {
-                stockRpc += Number(l.quantite || 0);
-              }
-            });
-          }
-        }
-        return stockRpc;
-      }
-    } catch (err) {}
-
     return stockLocal;
   };
 
@@ -1666,7 +1645,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     setSauvegardeEnCours(true);
     try {
-      // Recherche automatique du id_compte lié au livreur pour éviter "non lié"
       let livreurCompteId = null;
       if (clotureLivreur) {
         const { data: comptesLivreur } = await supabase
