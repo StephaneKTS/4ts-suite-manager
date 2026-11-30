@@ -334,6 +334,13 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return `CL-${dClean}-${prochainIndex}`;
   };
 
+  // Génération automatique d'un numéro de pièce séquentiel de type PC-01, PC-02, etc. pour les saisies manuelles
+  const genererPieceMouvementManuelle = (listeMvts, indexGlobal = 0) => {
+    const nbMvtsManuels = listeMvts.filter(m => !String(m.id).startsWith('vente-') && !String(m.id).startsWith('appro-')).length;
+    const indexSeq = nbMvtsManuels + indexGlobal + 1;
+    return `PC-${String(indexSeq).padStart(2, '0')}`;
+  };
+
   const chargerDonneesGlobales = async () => {
     const mouvementsLocaux = localSync.recupererDonneesLocales(cleCacheMouvements) || [];
     const etatsLocaux = localSync.recupererDonneesLocales(cleCacheEtatsCaisse) || [];
@@ -639,6 +646,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       }
     }
 
+    // Assigner un numéro de pièce s'il n'est pas renseigné manuellement
+    const piecePhysiqueFinale = (ligneUnique.piece_physique || '').trim() || genererPieceMouvementManuelle(mouvements);
+
     const payload = {
       id_entreprise: entrepriseId,
       module: moduleActuel,
@@ -647,7 +657,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       montant: Number(ligneUnique.montant),
       libelle: libelleFinal,
       id_compte: ligneUnique.id_compte || null,
-      piece_physique: ligneUnique.piece_physique || null,
+      piece_physique: piecePhysiqueFinale,
       id_utilisateur_tiers: ligneUnique.id_utilisateur_tiers || null,
       created_at: new Date(enteteSaisie.date).toISOString()
     };
@@ -726,7 +736,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
     if (rawId && !isExternaSource) {
       setIdOperationEnCoursModif(rawId);
-      let pieceCalc = mvt.piece_physique || `PC-${String(indexMvt + 1).padStart(2, '0')}`;
+      let pieceCalc = mvt.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
       setNumeroPieceEnCoursModif(pieceCalc);
 
       setEnteteSaisie({
@@ -861,13 +871,13 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return libelleAffichage;
   };
 
-  const mouvementsMvtsGrandLivre = mouvements.map(m => {
+  const mouvementsMvtsGrandLivre = mouvements.map((m, idx) => {
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       id: `mvt-${m.id}`,
       originalId: m.id,
       created_at: m.created_at,
-      piece_physique: m.piece_physique || '-',
+      piece_physique: m.piece_physique || genererPieceMouvementManuelle(mouvements, idx),
       id_compte: m.id_compte,
       id_caisse: m.id_caisse,
       type_mouvement: m.type_mouvement,
@@ -984,11 +994,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (dateDebutJournal && dateMvt < dateDebutJournal) return false;
     if (dateFinJournal && dateMvt > dateFinJournal) return false;
     return true;
-  }).map(m => {
+  }).map((m, idx) => {
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       ...m,
       originalId: m.id,
+      piece_physique: m.piece_physique || genererPieceMouvementManuelle(mouvements, idx),
       libelleAffichage: formaterLibelleMouvement(motif),
       auteur: auteur || 'UTILISATEUR',
       sourceType: 'mvt'
@@ -1153,11 +1164,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const lib = (m.libelle || '').toUpperCase();
     if (lib === 'VERSEMENT' || lib.includes('VERSEMENT ÉTAT') || lib.includes('CLÔTURE')) return false;
     return true;
-  }).map(m => {
+  }).map((m, idx) => {
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       ...m,
       originalId: m.id,
+      piece_physique: m.piece_physique || genererPieceMouvementManuelle(mouvements, idx),
       libelleAffichage: formaterLibelleMouvement(motif),
       auteur: auteur || 'UTILISATEUR',
       sourceType: 'mvt'
@@ -1380,7 +1392,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           <td style="padding: 8px; border: 1px solid #cbd5e1;">Solde avant ${dateDebutJournal}</td>
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: ${reportAntérieur >= 0 ? '#047857' : '#dc2626'};">${reportAntérieur >= 0 ? reportAntérieur.toLocaleString('fr-FR') + ' CFA' : '-'}</td>
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: ${reportAntérieur < 0 ? '#dc2626' : '#047857'};">${reportAntérieur < 0 ? Math.abs(reportAntérieur).toLocaleString('fr-FR') + ' CFA' : '-'}</td>
-          <td style="padding: 8px; border: 1px solid #cbd5e1;">-</td>
         </tr>
       `;
     }
@@ -1389,7 +1400,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       const compteObj = comptes.find(c => String(c.id) === String(m.id_compte));
       const estEntree = m.type_mouvement === 'ENTREE';
       const montantNum = Number(m.montant) || 0;
-      let pieceAffichee = m.piece_physique || `PC-${idx + 1}`;
+      let pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
       
       lignesHtml += `
         <tr style="border-bottom: 1px solid #e2e8f0;">
@@ -1398,8 +1409,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${compteObj ? compteObj.intitule_compte : 'NON LIÉ'}</td>
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase; font-weight: bold;">${m.libelleAffichage}</td>
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #047857;">${estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
-          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #dc2626;">{!estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
-          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${m.auteur}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #dc2626;">${!estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
         </tr>
       `;
     });
@@ -1461,7 +1471,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 <th>Motif / Libellé</th>
                 <th style="text-align: right;">Entrée (CFA)</th>
                 <th style="text-align: right;">Sortie (CFA)</th>
-                <th>Utilisateur</th>
               </tr>
             </thead>
             <tbody>
@@ -1508,7 +1517,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (!fenetreImpression) return;
 
     let lignesHtml = '';
-    resultatGrandLivreTries.forEach((m, indexGl) => {
+    resultatGrandLivreTries.forEach((m) => {
       const estEntree = m.type_mouvement === 'ENTREE';
       const compteAssocie = comptes.find(c => String(c.id) === String(m.id_compte));
       const montantNum = Number(m.montant) || 0;
@@ -1520,8 +1529,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${compteAssocie ? compteAssocie.intitule_compte : 'NON LIÉ'}</td>
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase; font-weight: bold;">${m.libelleAffichage}</td>
           <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #047857;">${estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
-          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #dc2626;">{!estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
-          <td style="padding: 8px; border: 1px solid #cbd5e1; text-transform: uppercase;">${m.auteur}</td>
+          <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; color: #dc2626;">${!estEntree ? montantNum.toLocaleString('fr-FR') : '-'}</td>
         </tr>
       `;
     });
@@ -1589,7 +1597,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 <th>Libellé / Source</th>
                 <th style="text-align: right;">Entrée (CFA)</th>
                 <th style="text-align: right;">Sortie (CFA)</th>
-                <th>Utilisateur</th>
               </tr>
             </thead>
             <tbody>
@@ -1771,7 +1778,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     <label className="block font-black text-slate-700 text-[9px] mb-0.5">N° pièce</label>
                     <input
                       type="text"
-                      placeholder="OPTIONNEL"
+                      placeholder="AUTO"
                       value={ligneUnique.piece_physique}
                       onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
                       className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-[10px] font-mono font-bold text-slate-900 uppercase shadow-2xs"
@@ -1897,7 +1904,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       mouvementsManuelsAffiches.map((m, indexMvt) => {
                         const compteAssocie = comptes.find(c => String(c.id) === String(m.id_compte));
                         const estEntree = m.type_mouvement === 'ENTREE';
-                        let numeroPieceSequence = m.piece_physique || `PC-${String(indexMvt + 1).padStart(2, '0')}`;
+                        let numeroPieceSequence = m.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
                         let nomCompteAffichage = compteAssocie ? compteAssocie.intitule_compte : '-';
                         const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
 
@@ -2134,7 +2141,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         const estEntree = m.type_mouvement === 'ENTREE';
                         const montantNum = Number(m.montant) || 0;
 
-                        let pieceAffichee = m.piece_physique || `PC-${idx + 1}`;
+                        let pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
                         let nomLivreurAssocie = '';
                         if (moduleActuel === 'LIVRAISON' && !pieceAffichee.includes('LIVR-')) {
                           const cmdAssociee = commandesLivraison.find(cmd => (cmd.frais_livraison && Number(cmd.frais_livraison) === montantNum) || (m.piece_physique && m.piece_physique.includes(cmd.id)));

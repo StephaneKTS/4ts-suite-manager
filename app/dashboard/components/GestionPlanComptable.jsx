@@ -26,7 +26,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
     lecture: true,
     creation: true,
     modification: true,
-    suppression: true, // Autorisé par défaut pour la gestion des comptes créés
+    suppression: true,
   });
 
   const [limiteComptes, setLimiteComptes] = useState(20);
@@ -50,11 +50,42 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
   const moduleActuel = obtenirModuleActuel();
   const cleCacheComptes = `comptes_comptables_${entrepriseId}_${moduleActuel}`;
 
+  // Compte système par défaut pour la livraison
+  const COMPTE_SYSTEME_LIVRAISON = {
+    code_compte: '705867',
+    intitule_compte: 'LIVRAISON',
+    type_compte: 'PRODUIT',
+    est_systeme: true
+  };
+
+  const verifierEtCreerCompteSysteme = async (listeActuelle) => {
+    const existe = listeActuelle.some(c => c.code_compte === COMPTE_SYSTEME_LIVRAISON.code_compte || (c.intitule_compte || '').toUpperCase() === 'LIVRAISON');
+    if (!existe) {
+      const payloadSysteme = {
+        id_entreprise: entrepriseId,
+        module: moduleActuel,
+        ...COMPTE_SYSTEME_LIVRAISON
+      };
+      try {
+        const { data, error } = await supabase.from('comptes_comptables').insert([payloadSysteme]).select().maybeSingle();
+        if (!error && data) {
+          return [data, ...listeActuelle];
+        } else {
+          localSync.ajouterFileAttente('INSERT', 'comptes_comptables', payloadSysteme);
+          return [{ ...payloadSysteme, id: 'sys_' + Date.now() }, ...listeActuelle];
+        }
+      } catch (err) {
+        return [{ ...payloadSysteme, id: 'sys_' + Date.now() }, ...listeActuelle];
+      }
+    }
+    return listeActuelle;
+  };
+
   const chargerPermissionsEtComptes = async () => {
-    // 1. Chargement instantané depuis le cache local (Zéro attente)
     const comptesLocaux = localSync.recupererDonneesLocales(cleCacheComptes);
     if (comptesLocaux && comptesLocaux.length > 0) {
-      setComptes(comptesLocaux);
+      const comptesAvecSysteme = await verifierEtCreerCompteSysteme(comptesLocaux);
+      setComptes(comptesAvecSysteme);
       setChargement(false);
     } else {
       setChargement(true);
@@ -77,29 +108,10 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
               modification: pComptable.modification ?? true,
               suppression: pComptable.suppression ?? true,
             });
-          } else {
-            const { data: roleData } = await supabase
-              .from('roles')
-              .select('*')
-              .eq('id_entreprise', entrepriseId)
-              .eq('module', moduleActuel)
-              .eq('nom_role', nomRoleUser)
-              .maybeSingle();
-
-            const rolePerm = roleData?.permissions?.['plan_comptable'] || roleData?.permissions?.['comptabilite'];
-            if (rolePerm) {
-              setPermissions({
-                lecture: rolePerm.lecture ?? true,
-                creation: rolePerm.creation ?? true,
-                modification: rolePerm.modification ?? true,
-                suppression: rolePerm.suppression ?? true,
-              });
-            }
           }
         }
       }
 
-      // 2. Charger les comptes du plan comptable de manière asynchrone
       const { data, error } = await supabase
         .from('comptes_comptables')
         .select('*')
@@ -107,14 +119,16 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
         .eq('module', moduleActuel);
 
       if (error) throw error;
-      const listComptes = data || [];
+      let listComptes = data || [];
+      listComptes = await verifierEtCreerCompteSysteme(listComptes);
+      
       setComptes(listComptes);
-
       localSync.sauvegarderDonneesLocales(cleCacheComptes, listComptes);
     } catch (err) {
       console.error('Erreur chargement plan comptable :', err.message);
       if (!comptesLocaux || comptesLocaux.length === 0) {
-        setComptes([]);
+        const initialDefaut = await verifierEtCreerCompteSysteme([]);
+        setComptes(initialDefaut);
       }
     } finally {
       setChargement(false);
@@ -210,17 +224,6 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
         return;
       }
 
-      const doublonIntitule = comptes.find(c => 
-        (c.intitule_compte || '').trim().toUpperCase() === intituleSaisi && 
-        (!compteEnEdition || c.id !== compteEnEdition.id)
-      );
-
-      if (doublonIntitule) {
-        afficherNotification('Doublon détecté', `L'intitulé de compte "${intituleSaisi}" existe déjà dans le plan comptable.`, 'erreur');
-        setEnTrainDeSauvegarder(false);
-        return;
-      }
-
       const payload = {
         id_entreprise: entrepriseId,
         module: moduleActuel,
@@ -267,6 +270,10 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
   };
 
   const ouvrirEdition = (compte) => {
+    if (compte.code_compte === '705867' || (compte.intitule_compte || '').toUpperCase() === 'LIVRAISON') {
+      afficherNotification('Compte Système', 'Le compte de livraison est un compte système et ne peut pas être modifié ou supprimé.', 'info');
+      return;
+    }
     if (!permissions.modification) {
       afficherNotification('Accès refusé', 'Vous n’avez pas le droit de modifier les comptes.', 'erreur');
       return;
@@ -293,6 +300,10 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
 
   const executerSuppressionCompte = async () => {
     if (!compteEnEdition || enTrainDeSauvegarder) return;
+    if (compteEnEdition.code_compte === '705867' || (compteEnEdition.intitule_compte || '').toUpperCase() === 'LIVRAISON') {
+      afficherNotification('Action Interdite', 'Impossible de supprimer un compte système.', 'erreur');
+      return;
+    }
     setEnTrainDeSauvegarder(true);
     try {
       const { error } = await supabase.from('comptes_comptables').delete().eq('id', compteEnEdition.id);
@@ -315,6 +326,10 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
 
   const supprimerCompte = () => {
     if (!compteEnEdition || enTrainDeSauvegarder) return;
+    if (compteEnEdition.code_compte === '705867' || (compteEnEdition.intitule_compte || '').toUpperCase() === 'LIVRAISON') {
+      afficherNotification('Action Interdite', 'Impossible de supprimer un compte système.', 'erreur');
+      return;
+    }
     if (!permissions.suppression) {
       afficherNotification('Accès refusé', 'Suppression interdite par votre profil.', 'erreur');
       return;
@@ -453,7 +468,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
             {compteEnEdition && permissions.suppression ? (
               <button
                 type="button"
-                disabled={enTrainDeSauvegarder}
+                disabled={enTrainDeSauvegarder || compteEnEdition.code_compte === '705867'}
                 onClick={supprimerCompte}
                 className="bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white font-black px-3 py-1 rounded text-[10px] shadow-xs cursor-pointer"
               >
@@ -548,13 +563,17 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
                   <tbody className="divide-y divide-slate-100 text-slate-900 font-medium">
                     {comptesAffiches.map((c) => {
                       const estCharge = c.type_compte === 'CHARGE';
+                      const estSysteme = c.code_compte === '705867' || (c.intitule_compte || '').toUpperCase() === 'LIVRAISON';
                       return (
                         <tr
                           key={c.id}
                           onClick={() => !enTrainDeSauvegarder && permissions.modification && ouvrirEdition(c)}
                           className={`transition select-none ${permissions.modification ? 'hover:bg-orange-50/70 cursor-pointer' : 'cursor-default'}`}
                         >
-                          <td className="p-2 font-mono font-black text-orange-600 whitespace-nowrap">{c.code_compte}</td>
+                          <td className="p-2 font-mono font-black text-orange-600 whitespace-nowrap flex items-center gap-1">
+                            {c.code_compte}
+                            {estSysteme && <span className="text-[7px] bg-blue-100 text-blue-800 px-1 py-0.2 rounded font-bold" title="Compte Système">SYSTÈME</span>}
+                          </td>
                           <td className="p-2 font-black uppercase text-slate-950 truncate max-w-[200px]">{c.intitule_compte}</td>
                           <td className="p-2 text-center whitespace-nowrap">
                             <span className={`inline-block px-2 py-0.5 rounded font-black text-[9px] border ${estCharge ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`}>
@@ -585,7 +604,6 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
         </>
       )}
 
-      {/* --- MODALE DE NOTIFICATION INTÉGRÉE --- */}
       {modalNotification && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-2xs p-4 animate-in fade-in duration-150">
           <div className="bg-white text-slate-900 w-full max-w-sm rounded-2xl border border-slate-200 shadow-2xl overflow-hidden p-5 space-y-4 text-center">

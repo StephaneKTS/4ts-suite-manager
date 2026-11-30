@@ -1666,6 +1666,25 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     setSauvegardeEnCours(true);
     try {
+      // Recherche automatique du id_compte lié au livreur pour éviter "non lié"
+      let livreurCompteId = null;
+      if (clotureLivreur) {
+        const { data: comptesLivreur } = await supabase
+          .from('comptes_comptables')
+          .select('id, intitule_compte')
+          .eq('id_entreprise', currentEntId)
+          .eq('module', moduleActuel);
+        
+        if (comptesLivreur) {
+          const matchCompte = comptesLivreur.find(c => 
+            (c.intitule_compte || '').toUpperCase().includes(clotureLivreur.toUpperCase())
+          );
+          if (matchCompte) {
+            livreurCompteId = matchCompte.id;
+          }
+        }
+      }
+
       let maxNum = 0;
       cloturesEffectuees.forEach(cl => {
         const code = cl.code_cloture || '';
@@ -1702,7 +1721,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
       const libelleCloture = `VERS. CLÔTURE LIVRAISON ${clotureLivreur ? `- ${clotureLivreur}` : ''} (${clotureDateDebut === clotureDateFin ? clotureDateDebut : `Du ${clotureDateDebut} au ${clotureDateFin}`})`;
 
-      // Payload sans la colonne 'responsable' qui n'existe pas dans la table
       const payloadCloture = {
         id_entreprise: currentEntId,
         module: moduleActuel,
@@ -1733,6 +1751,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         id_entreprise: currentEntId,
         module: moduleActuel,
         id_caisse: finalCaisseId,
+        id_compte: livreurCompteId,
         type_mouvement: 'ENTREE',
         montant: montantFraisVerséNum > 0 ? montantFraisVerséNum : totalFraisLivraisonGlobalCloture,
         libelle: libelleCloture.trim().toUpperCase(),
@@ -1747,6 +1766,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         id_entreprise: currentEntId,
         module: moduleActuel,
         compte: clotureLivreur || 'LIVREUR',
+        id_compte: livreurCompteId,
         type_mouvement: 'ENTREE',
         montant: totalEncaisseGlobalCloture,
         libelle: libelleCloture.trim().toUpperCase(),
@@ -1766,6 +1786,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           id_entreprise: currentEntId,
           module: moduleActuel,
           compte: clotureLivreur || 'LIVREUR',
+          id_compte: livreurCompteId,
           type_mouvement: 'MANQUANT',
           montant: totalEcartsManquants > 0 ? totalEcartsManquants : Math.abs(ecartRecetteGlobale + ecartFraisLivraison),
           libelle: `MANQUANT / ÉCART CLÔTURE ${clotureLivreur ? `- ${clotureLivreur}` : ''} (${codePieceCloture})`.trim().toUpperCase(),
