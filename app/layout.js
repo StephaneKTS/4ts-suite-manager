@@ -20,6 +20,30 @@ export const metadata = {
   title: "4TS Suite Manager",
   description: "Suite de gestion d'entreprise, logistique et commerciale",
   manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/logo-4ts.png", type: "image/png", sizes: "32x32" },
+      { url: "/logo-4ts.png", type: "image/png", sizes: "192x192" },
+    ],
+    shortcut: ["/logo-4ts.png"],
+    apple: [{ url: "/logo-4ts.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    title: "4TS Suite Manager",
+    description: "Suite de gestion d'entreprise, logistique et commerciale",
+    url: "https://4ts-suite-manager.vercel.app",
+    siteName: "4TS Suite Manager",
+    images: [
+      {
+        url: "https://4ts-suite-manager.vercel.app/logo-4ts.png",
+        width: 512,
+        height: 512,
+        alt: "Logo 4TS Suite Manager",
+      },
+    ],
+    locale: "fr_FR",
+    type: "website",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

@@ -1,7 +1,7 @@
 {
   "name": "4TS Suite Manager",
   "short_name": "4TS Suite",
-  "description": "Gestion commerciale, stock et logistique",
+  "description": "Suite de gestion d'entreprise, logistique et commerciale",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0f172a",
