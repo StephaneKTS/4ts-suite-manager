@@ -5,7 +5,8 @@ import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
 export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueInitiale = 'saisie_operations', utilisateurActif = '' }) {
-  const [modeSaisie, setModeSaisie] = useState('nouveau');
+  const [modeSaisie, setModeSaisie] = useState('historique');
+  const [modalNouveauOuverte, setModalNouveauOuverte] = useState(false);
   const [sousOngletControle, setSousOngletControle] = useState('nouveau_controle');
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
 
@@ -111,7 +112,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return fallbackType;
   };
 
-  // --- HELPER AJOUTÉ : OBTENIR LE TYPE DE MOUVEMENT EFFECTIF ---
   const obtenirTypeMouvementEffectif = (m) => {
     if (!m) return 'SORTIE';
     if (m.id_compte && comptes.length > 0) {
@@ -911,7 +911,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       });
       const { motif } = extraireAuteurEtMotif(mvt.libelle);
       setUtilisateurMotif(motif && !['MOUVEMENT INTERNE', 'MOUV. INT.', 'DEPENSE INTERNE', 'CHARGE INTERNE', '-'].includes(motif) ? motif : '');
-      setModeSaisie('nouveau');
+      setModalNouveauOuverte(true);
     } else {
       afficherNotification('Information', 'Cette opération provient d\'un module externe (Vente, Approvisionnement ou Clôture automatique) et ne peut pas être modifiée directement depuis le journal de caisse.', 'info');
     }
@@ -1873,12 +1873,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       {vueInitiale === 'saisie_operations' && (
         <div className="space-y-2">
 
-          {/* BARRE DE NAVIGATION SUPÉRIEURE */}
-          <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs space-y-1.5">
-            <h4 className="font-extrabold text-slate-900 text-[11px] uppercase leading-tight">
-              Saisie & Comptabilité
-            </h4>
-            <div className="flex flex-row items-center gap-1 w-full pt-1 border-t border-slate-100 overflow-x-auto scrollbar-none">
+          {/* BARRE DE NAVIGATION SUPÉRIEURE (Ligne 1 : Titre + Bouton Nouveau à droite | Ligne 2 : Onglets) */}
+          <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
+            <div className="flex items-center justify-between">
+              <h4 className="font-extrabold text-slate-900 text-[11px] uppercase leading-tight">
+                Saisie & Comptabilité
+              </h4>
               <button
                 type="button"
                 onClick={() => {
@@ -1886,14 +1886,14 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   setNumeroPieceEnCoursModif('');
                   setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
                   setUtilisateurMotif('');
-                  setModeSaisie('nouveau');
+                  setModalNouveauOuverte(true);
                 }}
-                className={`py-1 px-2.5 rounded-xl font-black text-[9px] transition shadow-2xs shrink-0 cursor-pointer ${
-                  modeSaisie === 'nouveau' ? 'bg-orange-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                }`}
+                className="py-1.5 px-3.5 rounded-xl font-black text-[10px] transition shadow-2xs bg-orange-600 hover:bg-orange-500 text-white cursor-pointer"
               >
                 ＋ Nouveau
               </button>
+            </div>
+            <div className="flex flex-row items-center gap-1.5 w-full pt-1.5 border-t border-slate-100 overflow-x-auto scrollbar-none">
               <button
                 type="button"
                 onClick={() => setModeSaisie('historique')}
@@ -1924,141 +1924,169 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           </div>
 
-          {/* CONTENU : FORMULAIRE NOUVEAU (STRUCTURE EN 3 LIGNES DEMANDÉE) */}
-          {modeSaisie === 'nouveau' && (
-            <form onSubmit={enregistrerOperationUnique} onKeyDown={gererKeyDownFormulaire} className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
-              
-              <div className="space-y-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                
-                {/* LIGNE 1 : Date, Caisse, N° Pièce et Solde caisse à l'extrémité droite */}
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="date"
-                    required
-                    value={enteteSaisie.date}
-                    onChange={(e) => setEnteteSaisie({ ...enteteSaisie, date: e.target.value })}
-                    className="bg-white border border-slate-300 rounded-lg px-2 py-1 font-black text-slate-900 text-[10px] shadow-2xs shrink-0"
-                  />
-
+          {/* MODALE POUR LA CRÉATION / MODIFICATION D'UNE OPÉRATION (POSITIIONNÉE EN HAUT / MOBILE FRIENDLY) */}
+          {modalNouveauOuverte && (
+            <div
+              onClick={() => setModalNouveauOuverte(false)}
+              className="fixed inset-0 z-50 flex items-start justify-center pt-6 sm:pt-12 p-3 bg-slate-950/70 backdrop-blur-2xs overflow-y-auto"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white text-slate-900 w-full max-w-2xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto"
+              >
+                <div className="flex items-center justify-between p-3.5 border-b border-slate-200 bg-slate-900 text-white">
+                  <h3 className="font-extrabold text-xs uppercase tracking-wider text-orange-400">
+                    {idOperationEnCoursModif ? '💾 Modifier l\'opération de caisse' : '➕ Nouvelle opération de caisse'}
+                  </h3>
                   <button
                     type="button"
-                    onClick={() => ouvrirModaleSelection('caisse_saisie')}
-                    className="flex-1 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2 py-1 font-black text-slate-900 text-[10px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
+                    onClick={() => setModalNouveauOuverte(false)}
+                    className="text-slate-400 hover:text-white font-bold p-1 rounded-lg transition cursor-pointer"
                   >
-                    <span className="truncate uppercase">
-                      {caisseSaisieObj ? `💵 ${caisseSaisieObj.nom_caisse || caisseSaisieObj.code_caisse}` : '-- CAISSE * --'}
-                    </span>
-                    <span className="text-slate-400 text-[9px] shrink-0">▼</span>
+                    ✕
                   </button>
-
-                  <input
-                    type="text"
-                    placeholder="N° PIÈCE"
-                    value={ligneUnique.piece_physique}
-                    onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
-                    className="w-24 sm:w-28 bg-white border border-slate-300 rounded-lg px-2 py-1 text-[10px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center shrink-0"
-                  />
-
-                  {enteteSaisie.id_caisse && (
-                    <div className={`px-2.5 py-1 rounded-lg text-right border shadow-2xs flex items-center gap-1 shrink-0 ${
-                      calculerSoldeCaisse(enteteSaisie.id_caisse) < 0
-                        ? 'bg-red-50 border-red-200 text-red-700'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    }`}>
-                      <span className="text-[8px] uppercase font-black">SOLDE</span>
-                      <span className="text-[10px] font-black">
-                        {calculerSoldeCaisse(enteteSaisie.id_caisse).toLocaleString('fr-FR')}
-                      </span>
-                    </div>
-                  )}
                 </div>
 
-                {/* LIGNE 2 : Compte et Tiers */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
-                  <div className="sm:col-span-7">
-                    <button
-                      type="button"
-                      onClick={() => ouvrirModaleSelection('compte_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1 font-black text-slate-900 text-[10px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
-                    >
-                      <span className="truncate uppercase">
-                        {compteSaisieObj ? compteSaisieObj.intitule_compte : '-- COMPTE * --'}
-                      </span>
-                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
-                    </button>
-                  </div>
-
-                  <div className="sm:col-span-5">
-                    <button
-                      type="button"
-                      onClick={() => ouvrirModaleSelection('tiers_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1 font-black text-slate-900 text-[10px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
-                    >
-                      <span className="truncate uppercase">
-                        {tiersSaisieObj ? (tiersSaisieObj.nom_complet || tiersSaisieObj.email) : '-- TIERS --'}
-                      </span>
-                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* LIGNE 3 : Motif paramétré avec modale, Montant et Valider */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
-                  <div className="sm:col-span-6">
-                    <button
-                      type="button"
-                      onClick={() => ouvrirModaleSelection('motif_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1 font-black text-slate-900 text-[10px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
-                    >
-                      <span className="truncate uppercase">
-                        {utilisateurMotif ? `📝 ${utilisateurMotif}` : '-- MOTIF * --'}
-                      </span>
-                      <span className="text-slate-400 text-[9px] shrink-0">🔍</span>
-                    </button>
-                  </div>
-
-                  <div className="sm:col-span-3">
+                <form onSubmit={async (e) => {
+                  await enregistrerOperationUnique(e);
+                  setModalNouveauOuverte(false);
+                }} onKeyDown={gererKeyDownFormulaire} className="p-4 space-y-3 bg-slate-50 max-h-[80vh] overflow-y-auto">
+                  
+                  {/* LIGNE 1 : Date, Caisse, Solde de caisse */}
+                  <div className="flex items-center gap-2">
                     <input
-                      type="number"
+                      type="date"
                       required
-                      min="1"
-                      placeholder="MONTANT *"
-                      value={ligneUnique.montant}
-                      onChange={(e) => setLigneUnique({ ...ligneUnique, montant: e.target.value })}
-                      onFocus={(e) => e.target.select()}
-                      className={`w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-[10px] font-black shadow-2xs ${
-                        sensCompteSaisie === 'ENTREE' ? 'text-emerald-600' : 'text-orange-600'
-                      }`}
+                      value={enteteSaisie.date}
+                      onChange={(e) => setEnteteSaisie({ ...enteteSaisie, date: e.target.value })}
+                      className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs shrink-0"
                     />
+
+                    <button
+                      type="button"
+                      onClick={() => ouvrirModaleSelection('caisse_saisie')}
+                      className="flex-1 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
+                    >
+                      <span className="truncate uppercase">
+                        {caisseSaisieObj ? `💵 ${caisseSaisieObj.nom_caisse || caisseSaisieObj.code_caisse}` : '-- CAISSE * --'}
+                      </span>
+                      <span className="text-slate-400 text-[10px] shrink-0">▼</span>
+                    </button>
+
+                    {enteteSaisie.id_caisse && (
+                      <div className={`px-3 py-1.5 rounded-lg text-right border shadow-2xs flex items-center gap-1.5 shrink-0 ${
+                        calculerSoldeCaisse(enteteSaisie.id_caisse) < 0
+                          ? 'bg-red-50 border-red-200 text-red-700'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      }`}>
+                        <span className="text-[9px] uppercase font-black">SOLDE</span>
+                        <span className="text-[11px] font-black">
+                          {calculerSoldeCaisse(enteteSaisie.id_caisse).toLocaleString('fr-FR')} CFA
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="sm:col-span-3 flex items-center justify-end gap-1">
-                    {idOperationEnCoursModif && (
+                  {/* LIGNE 2 : Compte, Tiers, Numéro de pièce */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <div className="sm:col-span-5">
                       <button
                         type="button"
-                        disabled={enTrainDeSauvegarder}
-                        onClick={() => supprimerOperation(idOperationEnCoursModif, 'mvt', numeroPieceEnCoursModif)}
-                        className="bg-red-600 hover:bg-red-500 text-white font-black px-2 py-1 rounded-lg text-[10px] cursor-pointer"
-                        title="Supprimer"
+                        onClick={() => ouvrirModaleSelection('compte_saisie')}
+                        className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
                       >
-                        🗑️
+                        <span className="truncate uppercase">
+                          {compteSaisieObj ? compteSaisieObj.intitule_compte : '-- COMPTE * --'}
+                        </span>
+                        <span className="text-slate-400 text-[10px] shrink-0">▼</span>
                       </button>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={enTrainDeSauvegarder}
-                      className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3 py-1 rounded-lg shadow-2xs transition text-[10px] uppercase text-center disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                    >
-                      {enTrainDeSauvegarder ? '...' : (idOperationEnCoursModif ? '💾 Mettre à jour' : '💾 Valider')}
-                    </button>
-                  </div>
-                </div>
+                    </div>
 
+                    <div className="sm:col-span-4">
+                      <button
+                        type="button"
+                        onClick={() => ouvrirModaleSelection('tiers_saisie')}
+                        className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
+                      >
+                        <span className="truncate uppercase">
+                          {tiersSaisieObj ? (tiersSaisieObj.nom_complet || tiersSaisieObj.email) : '-- TIERS --'}
+                        </span>
+                        <span className="text-slate-400 text-[10px] shrink-0">▼</span>
+                      </button>
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <input
+                        type="text"
+                        placeholder="N° PIÈCE"
+                        value={ligneUnique.piece_physique}
+                        onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
+                        className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center"
+                      />
+                    </div>
+                  </div>
+
+                  {/* LIGNE 3 : Motif, Montant, Bouton Valider à l'extrémité droite */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <div className="sm:col-span-6">
+                      <button
+                        type="button"
+                        onClick={() => ouvrirModaleSelection('motif_saisie')}
+                        className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
+                      >
+                        <span className="truncate uppercase">
+                          {utilisateurMotif ? `📝 ${utilisateurMotif}` : '-- MOTIF * --'}
+                        </span>
+                        <span className="text-slate-400 text-[10px] shrink-0">🔍</span>
+                      </button>
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <input
+                        type="number"
+                        required
+                        min="1"
+                        placeholder="MONTANT *"
+                        value={ligneUnique.montant}
+                        onChange={(e) => setLigneUnique({ ...ligneUnique, montant: e.target.value })}
+                        onFocus={(e) => e.target.select()}
+                        className={`w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-black shadow-2xs ${
+                          sensCompteSaisie === 'ENTREE' ? 'text-emerald-600' : 'text-orange-600'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
+                      {idOperationEnCoursModif && (
+                        <button
+                          type="button"
+                          disabled={enTrainDeSauvegarder}
+                          onClick={async () => {
+                            await supprimerOperation(idOperationEnCoursModif, 'mvt', numeroPieceEnCoursModif);
+                            setModalNouveauOuverte(false);
+                          }}
+                          className="bg-red-600 hover:bg-red-500 text-white font-black px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                          title="Supprimer"
+                        >
+                          🗑️
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={enTrainDeSauvegarder}
+                        className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-1.5 rounded-lg shadow-2xs transition text-[11px] uppercase cursor-pointer whitespace-nowrap"
+                      >
+                        {enTrainDeSauvegarder ? '...' : (idOperationEnCoursModif ? '💾 Mettre à jour' : '💾 Valider')}
+                      </button>
+                    </div>
+                  </div>
+
+                </form>
               </div>
-            </form>
+            </div>
           )}
 
-          {/* CONTENU : HISTORIQUE */}
+          {/* CONTENU : HISTORIQUE (AVEC DÉFILEMENT ET CHARGEMENT PAR VAGUES DE 20) */}
           {modeSaisie === 'historique' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
               <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
@@ -2077,16 +2105,16 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </button>
               </div>
 
-              <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-2xs">
+              <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
-                  <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px]">
+                  <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
-                      <th className="p-1.5 whitespace-nowrap">Date</th>
-                      <th className="p-1.5 font-mono whitespace-nowrap">N° Pièce</th>
-                      <th className="p-1.5 whitespace-nowrap">Compte</th>
-                      <th className="p-1.5 whitespace-nowrap">Motif</th>
-                      <th className="p-1.5 text-right whitespace-nowrap">Montant</th>
-                      <th className="p-1.5 whitespace-nowrap">User</th>
+                      <th className="p-1.5 whitespace-nowrap bg-slate-100">Date</th>
+                      <th className="p-1.5 font-mono whitespace-nowrap bg-slate-100">N° Pièce</th>
+                      <th className="p-1.5 whitespace-nowrap bg-slate-100">Compte</th>
+                      <th className="p-1.5 whitespace-nowrap bg-slate-100">Motif</th>
+                      <th className="p-1.5 text-right whitespace-nowrap bg-slate-100">Montant</th>
+                      <th className="p-1.5 whitespace-nowrap bg-slate-100">User</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium text-slate-900">
@@ -2124,6 +2152,19 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   </tbody>
                 </table>
               </div>
+
+              {/* BOUTON DE CHARGEMENT PAR VAGUES DE 20 */}
+              {limiteHistorique < mouvementsManuelsFiltres.length && (
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setLimiteHistorique(prev => prev + 20)}
+                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-2xs cursor-pointer"
+                  >
+                    📥 Charger 20 lignes de plus ({limiteHistorique} / {mouvementsManuelsFiltres.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
