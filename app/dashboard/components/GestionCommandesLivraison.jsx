@@ -78,6 +78,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [modalModificationClotureOuverte, setModalModificationClotureOuverte] = useState(false);
   const [verseModifieCloture, setVerseModifieCloture] = useState('');
 
+  // État pour la modale plein écran de récapitulatif de clôture
+  const [modalEtatClotureOuverte, setModalEtatClotureOuverte] = useState(false);
+
   const [numeroCommande, setNumeroCommande] = useState('1');
   const [dateCommande, setDateCommande] = useState(dateDuJourStr);
   const [idPartenaire, setIdPartenaire] = useState('');
@@ -119,6 +122,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [totalVerseFraisLivraison, setTotalVerseFraisLivraison] = useState('');
   const [modalCaisseClotureOuverte, setModalCaisseClotureOuverte] = useState(false);
   const [caisseSelectionneeCloture, setCaisseSelectionneeCloture] = useState('');
+  const [caisseEnAttenteConfirmation, setCaisseEnAttenteConfirmation] = useState(null);
   const [dateDeversementCloture, setDateDeversementCloture] = useState(dateDuJourStr);
 
   const obtenirPremierJourDuMois = () => {
@@ -1655,7 +1659,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return matchIntervalle && matchLivreur && matchPartenaire;
   });
 
-  const commandesCloture = commandes.filter((cmd) => {
+  // 1. Toutes les commandes livrées sur la période/livreur (indépendamment de la clôture déjà saisie)
+  const commandesClotureToutesJournee = commandes.filter((cmd) => {
     const statutBrut = cmd.statut || cmd.statut_commande || '';
     const statutCmd = (statutBrut).trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     if (statutCmd !== 'LIVRE') return false;
@@ -1683,9 +1688,18 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       matchLivreur = livreurCmd === livreurFiltre || livreurCmd.includes(livreurFiltre) || livreurFiltre.includes(livreurCmd);
     }
 
-    if (!matchIntervalle || !matchLivreur) return false;
+    return matchIntervalle && matchLivreur;
+  });
 
-    const dejaCloturee = cloturesEffectuees.some(cl => {
+  // Helper pour savoir si une commande a déjà été clôturée
+  const estCommandeDejaCloturee = (cmd) => {
+    let dateCmdStr = (cmd.date_commande || '').split('T')[0];
+    if (dateCmdStr.includes('/')) {
+      const p = dateCmdStr.split('/');
+      if (p.length === 3) dateCmdStr = `${p[2]}-${p[1]}-${p[0]}`;
+    }
+
+    return cloturesEffectuees.some(cl => {
       const livCloture = (cl.caissier || '').trim().toUpperCase();
       const cmdLivreur = (cmd.vendeur_livreur || '').trim().toUpperCase();
       
@@ -1698,9 +1712,10 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       }
       return false;
     });
+  };
 
-    return !dejaCloturee;
-  });
+  // 2. Commandes livrées EN ATTENTE de clôture (pour la saisie de clôture)
+  const commandesCloture = commandesClotureToutesJournee.filter((cmd) => !estCommandeDejaCloturee(cmd));
 
   const resumeClotureParLivreur = {};
   commandesCloture.forEach(cmd => {
@@ -1725,11 +1740,319 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const totalNetGlobalCloture = totalEncaisseGlobalCloture - totalFraisLivraisonGlobalCloture;
   const totalAttenduRecettePartenaire = totalNetGlobalCloture;
 
+  // 3. Résumé COMPLET de la journée pour la modale plein écran & l'impression (TOUS les livreurs, clôturés ou non)
+  const resumeEtatCompletParLivreur = {};
+  commandesClotureToutesJournee.forEach(cmd => {
+    const livreurNom = (cmd.vendeur_livreur || 'NON ASSIGNÉ').trim().toUpperCase();
+    const cmdCloturee = estCommandeDejaCloturee(cmd);
+    if (!resumeEtatCompletParLivreur[livreurNom]) {
+      resumeEtatCompletParLivreur[livreurNom] = {
+        nom: livreurNom,
+        nombreCommandes: 0,
+        montantTotalEncaisse: 0,
+        totalFraisLivraison: 0,
+        estCloture: true,
+      };
+    }
+    resumeEtatCompletParLivreur[livreurNom].nombreCommandes += 1;
+    resumeEtatCompletParLivreur[livreurNom].montantTotalEncaisse += Number(cmd.montant_commande || 0);
+    resumeEtatCompletParLivreur[livreurNom].totalFraisLivraison += Number(cmd.frais_livraison || 0);
+    if (!cmdCloturee) {
+      resumeEtatCompletParLivreur[livreurNom].estCloture = false;
+    }
+  });
+
+  const listeEtatCompletCloture = Object.values(resumeEtatCompletParLivreur);
+  const totalEncaisseCompletCloture = listeEtatCompletCloture.reduce((acc, item) => acc + item.montantTotalEncaisse, 0);
+  const totalFraisCompletCloture = listeEtatCompletCloture.reduce((acc, item) => acc + item.totalFraisLivraison, 0);
+  const totalNetCompletCloture = totalEncaisseCompletCloture - totalFraisCompletCloture;
+  const totalCommandesCompletCloture = listeEtatCompletCloture.reduce((acc, item) => acc + item.nombreCommandes, 0);
+
   const numericVerseRecette = parseFloat(totalVerseRecetteGlobal) || 0;
   const numericVerseFrais = parseFloat(totalVerseFraisLivraison) || 0;
 
   const ecartRecetteGlobale = numericVerseRecette - totalAttenduRecettePartenaire;
   const ecartFraisLivraison = numericVerseFrais - totalFraisLivraisonGlobalCloture;
+
+  // Impression de l'état récapitulatif complet des clôtures de la journée pour partage dans le groupe des livreurs
+  const imprimerEtatCloturesJournee = () => {
+    const periodeLibelle = clotureDateDebut === clotureDateFin
+      ? formaterDateJJMMAAAA(clotureDateDebut)
+      : `Du ${formaterDateJJMMAAAA(clotureDateDebut)} au ${formaterDateJJMMAAAA(clotureDateFin)}`;
+
+    const lignesLivreursHtml = listeEtatCompletCloture.map((item) => {
+      const resteAVerser = item.montantTotalEncaisse - item.totalFraisLivraison;
+      const badgeStatutHtml = item.estCloture
+        ? `<span class="status-badge status-done">✓ Clôturé</span>`
+        : `<span class="status-badge status-pending">En attente</span>`;
+      return `
+        <div class="driver-card">
+          <div class="driver-header">
+            <span class="driver-name">🛵 ${item.nom}</span>
+            <div class="driver-badges">
+              ${badgeStatutHtml}
+              <span class="driver-badge">${item.nombreCommandes} cmd(s)</span>
+            </div>
+          </div>
+          <div class="driver-grid">
+            <div class="metric-box">
+              <span class="metric-label">ENCAISSÉ</span>
+              <span class="metric-val text-green">${item.montantTotalEncaisse.toLocaleString('fr-FR')} F</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">FRAIS</span>
+              <span class="metric-val text-dark">${item.totalFraisLivraison.toLocaleString('fr-FR')} F</span>
+            </div>
+            <div class="metric-box net-box">
+              <span class="metric-label text-emerald">TOTAL / NET</span>
+              <span class="metric-val text-emerald-bold">${resteAVerser.toLocaleString('fr-FR')} F</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const fenetreImpression = window.open('', '_blank', 'width=850,height=900');
+    if (fenetreImpression) {
+      fenetreImpression.document.write(`
+        <html>
+          <head>
+            <title>État des clôtures des livraisons - ${periodeLibelle}</title>
+            <style>
+              * { box-sizing: border-box; }
+              body {
+                font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+                background: #f8fafc;
+                color: #0f172a;
+                margin: 0;
+                padding: 20px;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+              }
+              .container {
+                max-width: 680px;
+                margin: 0 auto;
+                background: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 14px;
+                padding: 20px;
+              }
+              .header {
+                border-bottom: 2px solid #065f46;
+                padding-bottom: 12px;
+                margin-bottom: 16px;
+                display: flex;
+                justify-content: space-between;
+                align-items: flex-start;
+              }
+              .header-title {
+                font-size: 16px;
+                font-weight: 900;
+                color: #064e3b;
+                text-transform: uppercase;
+                margin: 0 0 4px 0;
+              }
+              .header-sub {
+                font-size: 12px;
+                font-weight: 800;
+                color: #334155;
+                margin: 0;
+                text-transform: uppercase;
+              }
+              .header-meta {
+                text-align: right;
+                font-size: 11px;
+                font-weight: 800;
+                color: #475569;
+              }
+              .driver-card {
+                border: 1px solid #e2e8f0;
+                border-radius: 12px;
+                padding: 12px;
+                margin-bottom: 10px;
+                background: #ffffff;
+                page-break-inside: avoid;
+              }
+              .driver-header {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                border-bottom: 1px solid #f1f5f9;
+                padding-bottom: 6px;
+                margin-bottom: 8px;
+              }
+              .driver-name {
+                font-size: 13px;
+                font-weight: 900;
+                color: #1d4ed8;
+                text-transform: uppercase;
+              }
+              .driver-badges {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+              }
+              .status-badge {
+                font-size: 9.5px;
+                font-weight: 800;
+                padding: 2px 7px;
+                border-radius: 999px;
+                text-transform: uppercase;
+              }
+              .status-done {
+                background: #d1fae5;
+                color: #065f46;
+              }
+              .status-pending {
+                background: #fef3c7;
+                color: #92400e;
+              }
+              .driver-badge {
+                background: #ffedd5;
+                color: #9a3412;
+                font-size: 10px;
+                font-weight: 800;
+                padding: 2px 8px;
+                border-radius: 999px;
+              }
+              .driver-grid {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 8px;
+                text-align: center;
+              }
+              .metric-box {
+                background: #f8fafc;
+                border: 1px solid #e2e8f0;
+                border-radius: 8px;
+                padding: 8px 6px;
+              }
+              .net-box {
+                background: #ecfdf5;
+                border-color: #a7f3d0;
+              }
+              .metric-label {
+                display: block;
+                font-size: 9px;
+                font-weight: 800;
+                color: #64748b;
+                text-transform: uppercase;
+                margin-bottom: 2px;
+              }
+              .metric-val {
+                font-family: monospace;
+                font-size: 13px;
+                font-weight: 900;
+              }
+              .text-green { color: #047857; }
+              .text-dark { color: #334155; }
+              .text-emerald { color: #065f46; }
+              .text-emerald-bold { color: #064e3b; }
+              .global-band {
+                margin-top: 14px;
+                background: #e2e8f0;
+                color: #0f172a;
+                border: 1px solid #cbd5e1;
+                border-radius: 12px;
+                padding: 14px;
+                page-break-inside: avoid;
+              }
+              .global-title {
+                font-size: 10px;
+                font-weight: 900;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+                color: #1e293b;
+                margin-bottom: 10px;
+                border-bottom: 1px solid #cbd5e1;
+                padding-bottom: 6px;
+                display: flex;
+                justify-content: space-between;
+              }
+              .global-grid {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 10px;
+                text-align: center;
+              }
+              .global-item {
+                background: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 8px;
+                padding: 8px;
+              }
+              .global-item-net {
+                background: #ecfdf5;
+                border: 1px solid #6ee7b7;
+              }
+              .global-label {
+                display: block;
+                font-size: 8.5px;
+                font-weight: 800;
+                color: #475569;
+                text-transform: uppercase;
+                margin-bottom: 3px;
+              }
+              .global-val {
+                font-family: monospace;
+                font-size: 13.5px;
+                font-weight: 900;
+              }
+              .val-encaisse { color: #0369a1; }
+              .val-frais { color: #b45309; }
+              .val-net { color: #047857; }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <div class="header">
+                <div>
+                  <h1 class="header-title">CLÔTURE — ÉTAT DES CLÔTURES</h1>
+                  <p class="header-sub">État des clôtures des livraisons • ${periodeLibelle}</p>
+                </div>
+                <div class="header-meta">
+                  <div>4TS : ISMA LOGISTIQUE</div>
+                  <div>${listeEtatCompletCloture.length} livreur(s) • ${totalCommandesCompletCloture} cmd(s)</div>
+                </div>
+              </div>
+
+              ${lignesLivreursHtml}
+
+              <div class="global-band">
+                <div class="global-title">
+                  <span>SITUATION RÉCAPITULATIVE GLOBALE</span>
+                  <span>${periodeLibelle}</span>
+                </div>
+                <div class="global-grid">
+                  <div class="global-item">
+                    <span class="global-label">Total Encaissé</span>
+                    <span class="global-val val-encaisse">${totalEncaisseCompletCloture.toLocaleString('fr-FR')} F</span>
+                  </div>
+                  <div class="global-item">
+                    <span class="global-label">Total Frais</span>
+                    <span class="global-val val-frais">${totalFraisCompletCloture.toLocaleString('fr-FR')} F</span>
+                  </div>
+                  <div class="global-item global-item-net">
+                    <span class="global-label" style="color:#065f46;">Total Net à Reverser</span>
+                    <span class="global-val val-net">${totalNetCompletCloture.toLocaleString('fr-FR')} F</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <script>
+              window.onload = function() {
+                setTimeout(() => {
+                  window.print();
+                  window.close();
+                }, 350);
+              };
+            </script>
+          </body>
+        </html>
+      `);
+      fenetreImpression.document.close();
+    }
+  };
 
   const validerEtVerserCloture = async (caisseId, nomCaisse) => {
     if (sauvegardeEnCours) return;
@@ -1893,6 +2216,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       );
       
       setCaisseSelectionneeCloture(caisseId);
+      setCaisseEnAttenteConfirmation(null);
       setModalCaisseClotureOuverte(false);
       setTotalVerseRecetteGlobal('');
       setTotalVerseFraisLivraison('');
@@ -2289,8 +2613,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-1 items-end">
-                  <div>
+                {/* EN-TÊTE : DÉBUT | FIN | LIVREUR + BOUTON ÉTAT RÉCAPITULATIF */}
+                <div className="grid grid-cols-12 gap-1 items-end">
+                  <div className="col-span-4">
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Début</label>
                     <input
                       type="date"
@@ -2300,7 +2625,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     />
                   </div>
 
-                  <div>
+                  <div className="col-span-4">
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Fin</label>
                     <input
                       type="date"
@@ -2310,16 +2635,28 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     />
                   </div>
 
-                  <div>
+                  <div className="col-span-4">
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Livreur</label>
-                    <button
-                      type="button"
-                      onClick={() => { setRechercheClotureLivreurInput(''); setModalClotureLivreurOuverte(true); }}
-                      className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[8.5px] uppercase text-left flex justify-between items-center truncate"
-                    >
-                      <span className="truncate">{clotureLivreur || 'TOUS'}</span>
-                      <span className="text-slate-400 shrink-0 text-[7px]">🔍</span>
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { setRechercheClotureLivreurInput(''); setModalClotureLivreurOuverte(true); }}
+                        className="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[8.5px] uppercase text-left flex justify-between items-center truncate"
+                      >
+                        <span className="truncate">{clotureLivreur || 'TOUS'}</span>
+                        <span className="text-slate-400 shrink-0 text-[7px]">🔍</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setModalEtatClotureOuverte(true)}
+                        title="Afficher l'état récapitulatif de la clôture en plein écran"
+                        className="bg-emerald-900 hover:bg-emerald-800 text-white font-black px-1.5 py-1 rounded text-[8px] uppercase shadow-2xs shrink-0 flex items-center gap-0.5 border border-emerald-950 transition"
+                      >
+                        <span>📋</span>
+                        <span>État</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2433,29 +2770,33 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
-                      <div className="bg-white border border-slate-300 rounded-lg px-2 py-1 flex items-center justify-between gap-1.5 shadow-2xs">
-                        <label htmlFor="date-deversement-cloture" className="font-black text-[8px] text-slate-800 uppercase whitespace-nowrap flex items-center gap-1">
-                          <span>📅</span> Date déversement :
+                    {/* LIGNE FORCÉE SUR UNE SEULE LIGNE : DATE DÉVERSEMENT + BOUTON VALIDER ET CLÔTURER */}
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5 items-stretch">
+                      <div className="bg-white border border-slate-300 rounded-lg px-1.5 py-1 flex items-center justify-between gap-1 shadow-2xs min-w-0">
+                        <label htmlFor="date-deversement-cloture" className="font-black text-[7.5px] text-slate-800 uppercase truncate flex items-center gap-0.5">
+                          <span>📅</span>
+                          <span className="truncate">Date déversement :</span>
                         </label>
                         <input
                           id="date-deversement-cloture"
                           type="date"
                           value={dateDeversementCloture}
                           onChange={(e) => setDateDeversementCloture(e.target.value)}
-                          className="bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 font-mono font-black text-slate-900 text-[9px] focus:outline-none focus:border-orange-500"
+                          className="bg-slate-50 border border-slate-300 rounded px-1 py-0.5 font-mono font-black text-slate-900 text-[8.5px] focus:outline-none focus:border-orange-500 shrink-0"
                         />
                       </div>
 
                       <button
                         type="button"
                         disabled={sauvegardeEnCours}
-                        onClick={() => setModalCaisseClotureOuverte(true)}
-                        className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-black py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition shadow-sm border border-slate-900 truncate px-2"
+                        onClick={() => {
+                          const caisseInit = caisses.find(c => String(c.id) === String(caisseSelectionneeCloture)) || null;
+                          setCaisseEnAttenteConfirmation(caisseInit);
+                          setModalCaisseClotureOuverte(true);
+                        }}
+                        className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-black py-1.5 rounded-lg text-[8.5px] uppercase tracking-wider transition shadow-sm border border-slate-900 truncate px-1.5 flex items-center justify-center"
                       >
-                        {sauvegardeEnCours ? 'Enregistrement...' : (caisseSelectionneeCloture 
-                          ? `Valider vers : ${caisses.find(c => String(c.id) === String(caisseSelectionneeCloture))?.nom_caisse || 'Caisse'}` 
-                          : 'Valider et clôturer (Choisir caisse) ➔')}
+                        {sauvegardeEnCours ? 'Enregistrement...' : 'Valider et clôturer ➔'}
                       </button>
                     </div>
                   </div>
@@ -2524,6 +2865,167 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* MODALE PLEIN ÉCRAN : ÉTAT RÉCAPITULATIF DES CLÔTURES DES LIVRAISONS (ALIGNÉE DE HAUT EN BAS POUR CAPTURE D'ÉCRAN) */}
+      {modalEtatClotureOuverte && (
+        <div className="fixed inset-0 bg-slate-200 z-50 overflow-y-auto p-2.5 sm:p-4">
+          <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-300 shadow-xl overflow-hidden">
+            {/* En-tête aligné sur la bordure du conteneur */}
+            <div className="bg-slate-900 text-white px-3.5 py-3 border-b border-slate-800 flex justify-between items-center gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider">
+                    CLÔTURE
+                  </span>
+                  <span className="text-slate-300 text-[9px] font-bold truncate">
+                    {clotureDateDebut === clotureDateFin
+                      ? formaterDateJJMMAAAA(clotureDateDebut)
+                      : `Du ${formaterDateJJMMAAAA(clotureDateDebut)} au ${formaterDateJJMMAAAA(clotureDateFin)}`}
+                  </span>
+                </div>
+                <h2 className="font-black text-white text-[11px] sm:text-xs uppercase tracking-wide mt-0.5 truncate">
+                  ÉTAT DES CLÔTURES DES LIVRAISONS —{' '}
+                  <span className="text-amber-400">
+                    {clotureDateDebut === clotureDateFin
+                      ? formaterDateJJMMAAAA(clotureDateDebut)
+                      : `Du ${formaterDateJJMMAAAA(clotureDateDebut)} au ${formaterDateJJMMAAAA(clotureDateFin)}`}
+                  </span>
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={imprimerEtatCloturesJournee}
+                  disabled={listeEtatCompletCloture.length === 0}
+                  className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black px-2.5 py-1.5 rounded-lg text-[9px] uppercase flex items-center gap-1 shadow-sm border border-emerald-400/30 transition"
+                >
+                  <span>🖨️</span>
+                  <span>Imprimer</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setModalEtatClotureOuverte(false)}
+                  className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-black px-2.5 py-1.5 rounded-lg text-[9px] uppercase border border-slate-700 transition"
+                >
+                  ✕ Fermer
+                </button>
+              </div>
+            </div>
+
+            {/* Corps aligné sur la même largeur et les mêmes bordures */}
+            <div className="p-3 sm:p-4 bg-slate-50 space-y-2.5">
+              {/* Sous-bandeau d'information */}
+              <div className="bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-2xs flex justify-between items-center gap-2">
+                <div className="min-w-0">
+                  <span className="block font-black text-slate-900 uppercase text-[10px] truncate">
+                    ÉTAT DES CLÔTURES • {clotureDateDebut === clotureDateFin ? formaterDateJJMMAAAA(clotureDateDebut) : `Du ${formaterDateJJMMAAAA(clotureDateDebut)} au ${formaterDateJJMMAAAA(clotureDateFin)}`}
+                  </span>
+                  <span className="text-[8.5px] font-bold text-slate-500 block truncate">
+                    Situation complète de tous les livreurs de la journée
+                  </span>
+                </div>
+                <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full font-black text-[8.5px] shrink-0">
+                  {listeEtatCompletCloture.length} livreur(s)
+                </span>
+              </div>
+
+              {listeEtatCompletCloture.length === 0 ? (
+                <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-slate-400 font-bold italic text-[10px]">
+                  Aucune livraison enregistrée pour cette période.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {listeEtatCompletCloture.map((item, index) => {
+                    const resteAVerser = item.montantTotalEncaisse - item.totalFraisLivraison;
+                    return (
+                      <div key={index} className="bg-white rounded-xl p-3 border border-slate-200 shadow-2xs space-y-2 text-slate-900">
+                        <div className="flex justify-between items-center border-b border-slate-100 pb-1.5 gap-2">
+                          <span className="font-black text-[11px] uppercase text-blue-700 flex items-center gap-1.5 truncate">
+                            🛵 {item.nom}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {item.estCloture ? (
+                              <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 font-extrabold px-1.5 py-0.5 rounded-full text-[8px] uppercase">
+                                ✓ Clôturé
+                              </span>
+                            ) : (
+                              <span className="bg-amber-100 text-amber-800 border border-amber-200 font-extrabold px-1.5 py-0.5 rounded-full text-[8px] uppercase">
+                                En attente
+                              </span>
+                            )}
+                            <span className="bg-orange-100 text-orange-800 font-extrabold px-2 py-0.5 rounded-full text-[8.5px]">
+                              {item.nombreCommandes} cmd(s)
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div className="bg-slate-50 p-2 rounded-lg border border-slate-200/80">
+                            <span className="block text-[8px] text-slate-500 uppercase font-bold">Encaissé</span>
+                            <span className="font-mono font-black text-emerald-700 text-[11px]">
+                              {item.montantTotalEncaisse.toLocaleString('fr-FR')} F
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 p-2 rounded-lg border border-slate-200/80">
+                            <span className="block text-[8px] text-slate-500 uppercase font-bold">Frais</span>
+                            <span className="font-mono font-bold text-slate-700 text-[11px]">
+                              {item.totalFraisLivraison.toLocaleString('fr-FR')} F
+                            </span>
+                          </div>
+                          <div className="bg-emerald-50 p-2 rounded-lg border border-emerald-200">
+                            <span className="block text-[8px] text-emerald-800 uppercase font-bold">Total / Net</span>
+                            <span className="font-mono font-black text-emerald-900 text-[11px]">
+                              {resteAVerser.toLocaleString('fr-FR')} F
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Bande récapitulative globale en gris clair, ramenée juste sous les détails des livreurs et alignée sur les mêmes bordures */}
+              <div className="bg-slate-200/90 text-slate-900 p-3 rounded-xl border border-slate-300 shadow-2xs space-y-2 mt-1">
+                <div className="flex justify-between items-center text-[8.5px] font-black uppercase tracking-wider text-slate-800 border-b border-slate-300 pb-1.5">
+                  <span className="flex items-center gap-1">
+                    <span>📊</span>
+                    <span>SITUATION RÉCAPITULATIVE GLOBALE</span>
+                  </span>
+                  <span className="bg-white text-slate-800 border border-slate-300 px-2 py-0.5 rounded-full font-mono text-[8.5px]">
+                    {totalCommandesCompletCloture} CMD(S)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="bg-white border border-slate-300/90 rounded-lg p-2">
+                    <span className="block text-[7.5px] text-slate-500 uppercase font-bold">Total Encaissé</span>
+                    <span className="font-mono font-black text-sky-700 text-[11px] sm:text-xs">
+                      {totalEncaisseCompletCloture.toLocaleString('fr-FR')} F
+                    </span>
+                  </div>
+
+                  <div className="bg-white border border-slate-300/90 rounded-lg p-2">
+                    <span className="block text-[7.5px] text-slate-500 uppercase font-bold">Total Frais</span>
+                    <span className="font-mono font-black text-amber-700 text-[11px] sm:text-xs">
+                      {totalFraisCompletCloture.toLocaleString('fr-FR')} F
+                    </span>
+                  </div>
+
+                  <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-2">
+                    <span className="block text-[7.5px] text-emerald-800 uppercase font-bold">Net à Reverser</span>
+                    <span className="font-mono font-black text-emerald-900 text-[11px] sm:text-xs">
+                      {totalNetCompletCloture.toLocaleString('fr-FR')} F
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -3956,14 +4458,25 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         </div>
       )}
 
+      {/* MODALE DE VALIDATION DE LA CLÔTURE AVEC SÉLECTION DE CAISSE, CONFIRMATION ET ANNULATION */}
       {modalCaisseClotureOuverte && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🏧</span> CHOISIR LA CAISSE ET LA DATE DE DÉVERSEMENT
+                <span>🏧</span> VALIDATION DE LA CLÔTURE & CAISSE
               </h4>
-              <button type="button" onClick={() => setModalCaisseClotureOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+              <button
+                type="button"
+                disabled={sauvegardeEnCours}
+                onClick={() => {
+                  setCaisseEnAttenteConfirmation(null);
+                  setModalCaisseClotureOuverte(false);
+                }}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
             </div>
 
             <div className="bg-orange-50/70 p-2.5 rounded-xl border border-orange-200 flex items-center justify-between gap-2">
@@ -3974,6 +4487,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 id="modal-date-deversement"
                 type="date"
                 required
+                disabled={sauvegardeEnCours}
                 value={dateDeversementCloture}
                 onChange={(e) => setDateDeversementCloture(e.target.value)}
                 className="bg-white border border-orange-300 rounded-lg px-2.5 py-1 font-mono font-black text-slate-900 text-xs shadow-2xs focus:outline-none focus:ring-2 focus:ring-orange-500"
@@ -3986,30 +4500,87 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 <span className="font-black uppercase">🛵 {clotureLivreur}</span>
               </div>
             )}
-            
-            <div className={`max-h-[320px] overflow-y-auto grid grid-cols-1 gap-2 pr-1 ${sauvegardeEnCours ? 'pointer-events-none opacity-50' : ''}`}>
-              {caisses.filter(c => !c.module || c.module.toUpperCase() === moduleActuel).length === 0 ? (
-                <div className="p-6 text-center text-slate-500 font-bold text-xs">Aucune caisse enregistrée.</div>
-              ) : (
-                caisses
-                  .filter(c => !c.module || c.module.toUpperCase() === moduleActuel)
-                  .map((c) => (
-                    <div 
-                      key={c.id} 
-                      onClick={() => {
-                        if (!sauvegardeEnCours) {
-                          validerEtVerserCloture(c.id, c.nom_caisse);
-                        }
-                      }} 
-                      className="p-3 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 cursor-pointer flex justify-between items-center shadow-2xs transition"
-                    >
-                      <div>
-                        <span className="font-black text-slate-900 text-xs uppercase">{c.nom_caisse}</span>
-                      </div>
-                      <span className="text-[9px] bg-slate-100 text-slate-700 font-bold px-2 py-1 rounded border">{c.nature || 'CAISSE'}</span>
-                    </div>
-                  ))
-              )}
+
+            <div className="space-y-1">
+              <span className="block font-black text-slate-700 uppercase text-[9px]">
+                1. Cliquez sur la caisse de destination :
+              </span>
+              <div className={`max-h-[240px] overflow-y-auto grid grid-cols-1 gap-2 pr-1 ${sauvegardeEnCours ? 'pointer-events-none opacity-50' : ''}`}>
+                {caisses.filter(c => !c.module || c.module.toUpperCase() === moduleActuel).length === 0 ? (
+                  <div className="p-6 text-center text-slate-500 font-bold text-xs">Aucune caisse enregistrée.</div>
+                ) : (
+                  caisses
+                    .filter(c => !c.module || c.module.toUpperCase() === moduleActuel)
+                    .map((c) => {
+                      const estSelectionnee = caisseEnAttenteConfirmation && String(caisseEnAttenteConfirmation.id) === String(c.id);
+                      return (
+                        <div 
+                          key={c.id} 
+                          onClick={() => setCaisseEnAttenteConfirmation(c)} 
+                          className={`p-3 rounded-xl border cursor-pointer flex justify-between items-center shadow-2xs transition ${
+                            estSelectionnee
+                              ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500/30'
+                              : 'border-slate-200 hover:border-slate-900 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black border ${
+                              estSelectionnee ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-300 text-transparent'
+                            }`}>
+                              ✓
+                            </span>
+                            <span className="font-black text-slate-900 text-xs uppercase">{c.nom_caisse}</span>
+                          </div>
+                          <span className={`text-[9px] font-bold px-2 py-1 rounded border ${
+                            estSelectionnee ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {c.nature || 'CAISSE'}
+                          </span>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+
+            {caisseEnAttenteConfirmation && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-[9.5px] text-emerald-950 font-bold space-y-1">
+                <div className="flex justify-between">
+                  <span>Caisse sélectionnée :</span>
+                  <span className="font-black uppercase text-emerald-800">{caisseEnAttenteConfirmation.nom_caisse}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Montant Frais versé :</span>
+                  <span className="font-mono font-black text-emerald-800">{(parseFloat(totalVerseFraisLivraison) || 0).toLocaleString('fr-FR')} F</span>
+                </div>
+              </div>
+            )}
+
+            {/* BOUTONS DE VALIDATION EFFECTIVE AVEC CONFIRMATION ET D'ANNULATION */}
+            <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={sauvegardeEnCours}
+                onClick={() => {
+                  setCaisseEnAttenteConfirmation(null);
+                  setModalCaisseClotureOuverte(false);
+                }}
+                className="flex-1 bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-black py-2.5 rounded-xl text-[9.5px] uppercase transition"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={sauvegardeEnCours || !caisseEnAttenteConfirmation}
+                onClick={() => {
+                  if (caisseEnAttenteConfirmation && !sauvegardeEnCours) {
+                    validerEtVerserCloture(caisseEnAttenteConfirmation.id, caisseEnAttenteConfirmation.nom_caisse);
+                  }
+                }}
+                className="flex-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-2.5 px-3 rounded-xl text-[9.5px] uppercase transition shadow-md"
+              >
+                {sauvegardeEnCours ? 'Validation en cours...' : 'Confirmer et valider ✓'}
+              </button>
             </div>
           </div>
         </div>
@@ -4112,11 +4683,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <h4 className="font-black text-slate-900 uppercase text-xs">LIVREUR (CLÔTURE)</h4>
               <button type="button" onClick={() => setModalClotureLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
-            <input type="text" value={rechercheClotureLivreurInput} onChange={(e) => setRechercheClotureLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500" />
+            <input type="text" value={rechercheClotureLivreurInput} onChange={(e) => setRechercheClotureLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-emerald-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">-- Tous les livreurs --</div>
+              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">TOUS</div>
               {clotureLivreursFiltres.map((nom, idx) => (
-                <div key={idx} onClick={() => { setClotureLivreur(nom); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-black text-xs text-slate-900 uppercase truncate">{nom}</div>
+                <div key={idx} onClick={() => { setClotureLivreur(nom); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-black text-xs text-slate-900 uppercase truncate">{nom}</div>
               ))}
             </div>
           </div>
@@ -4128,73 +4699,96 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 }
 
 function ArticleItemStockCard({ art, onSelect, chargerStock }) {
-  const [stock, setStock] = useState(0);
-  const [chargementStock, setChargementStock] = useState(true);
+  const [stock, setStock] = useState(null);
+  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
 
   useEffect(() => {
-    let isMounted = true;
-    setChargementStock(true);
-    chargerStock().then((val) => {
-      if (isMounted) {
-        setStock(val);
-        setChargementStock(false);
-      }
-    });
-    return () => { isMounted = false; };
-  }, [chargerStock]);
+    let actif = true;
+    if (estSuivi === false || estSuivi === 0) {
+      setStock(999999);
+    } else {
+      chargerStock().then(val => {
+        if (actif) setStock(val);
+      });
+    }
+    return () => { actif = false; };
+  }, [art, chargerStock, estSuivi]);
 
-  const designation = art.Designation || art.designation || art.nom;
-  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
-  const estEpuise = estSuivi !== false && estSuivi !== 0 && !chargementStock && stock <= 0;
+  const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
+  const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
+  const estEpuise = (estSuivi !== false && estSuivi !== 0) && (stock === 0);
 
   return (
     <div
-      onClick={onSelect}
-      className={`p-1.5 rounded-lg border transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+      onClick={() => !estEpuise && stock !== null && onSelect()}
+      className={`p-1.5 rounded-lg border flex justify-between items-center text-[8.5px] transition ${
         estEpuise 
-          ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed' 
-          : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
+          ? 'border-red-200 bg-red-50/50 opacity-60 cursor-not-allowed' 
+          : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
       }`}
     >
-      <h5 className={`font-black uppercase text-[9px] truncate ${estEpuise ? 'text-slate-500 line-through' : 'text-slate-900'}`}>{designation}</h5>
-      <span className={`font-black text-[8px] mt-0.5 ${estEpuise ? 'text-rose-600' : 'text-emerald-700'}`}>
-        {estSuivi === false || estSuivi === 0 ? 'Stock : Illimité' : `Stock : ${chargementStock ? '...' : stock}`}
-      </span>
+      <div className="truncate pr-1">
+        <p className="font-black text-slate-900 truncate">{designation}</p>
+        <span className="font-mono font-bold text-slate-500">{prixVente} F</span>
+      </div>
+      
+      {estSuivi === false || estSuivi === 0 ? (
+        <span className="font-black px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
+          ∞
+        </span>
+      ) : (
+        <span className={`font-black px-1.5 py-0.5 rounded shrink-0 ${stock === null ? 'bg-slate-100 text-slate-400' : (stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700')}`}>
+          {stock === null ? '...' : `${stock} disp.`}
+        </span>
+      )}
     </div>
   );
 }
 
 function ArticleModalItemCard({ art, onSelect, chargerStock }) {
-  const [stock, setStock] = useState(0);
-  const [chargementStock, setChargementStock] = useState(true);
+  const [stock, setStock] = useState(null);
+  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
 
   useEffect(() => {
-    let isMounted = true;
-    setChargementStock(true);
-    chargerStock().then((val) => {
-      if (isMounted) {
-        setStock(val);
-        setChargementStock(false);
-      }
-    });
-    return () => { isMounted = false; };
-  }, [chargerStock]);
+    let actif = true;
+    if (estSuivi === false || estSuivi === 0) {
+      setStock(999999);
+    } else {
+      chargerStock().then(val => {
+        if (actif) setStock(val);
+      });
+    }
+    return () => { actif = false; };
+  }, [art, chargerStock, estSuivi]);
 
-  const designation = art.Designation || art.designation || art.nom;
-  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
-  const estEpuise = estSuivi !== false && estSuivi !== 0 && !chargementStock && stock <= 0;
+  const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
+  const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
+  const estEpuise = (estSuivi !== false && estSuivi !== 0) && (stock === 0);
 
   return (
     <div 
-      onClick={onSelect} 
-      className={`p-3 rounded-xl border transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-        estEpuise ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed' : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/50'
+      onClick={() => !estEpuise && stock !== null && onSelect()} 
+      className={`p-3 rounded-xl border transition shadow-2xs flex flex-col justify-between ${
+        estEpuise 
+          ? 'border-red-200 bg-red-50/60 opacity-60 cursor-not-allowed' 
+          : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
       }`}
     >
-      <span className="font-black text-xs text-slate-900 uppercase truncate">{designation}</span>
-      <span className="font-black text-[10px] mt-1 text-slate-700">
-        {estSuivi === false || estSuivi === 0 ? 'Stock : Illimité (Service)' : `Stock : ${chargementStock ? '...' : stock}`}
-      </span>
+      <div>
+        <span className="font-black text-xs text-slate-900 uppercase block leading-tight">{designation}</span>
+        <span className="font-mono text-[10px] font-bold text-slate-500 mt-1 block">{prixVente.toLocaleString('fr-FR')} F</span>
+      </div>
+      <div className="mt-2 text-right">
+        {estSuivi === false || estSuivi === 0 ? (
+          <span className="inline-block px-2 py-0.5 rounded font-black text-[9px] bg-slate-100 text-slate-700">
+            Non suivi
+          </span>
+        ) : (
+          <span className={`inline-block px-2 py-0.5 rounded font-black text-[9px] ${stock === null ? 'bg-slate-100 text-slate-400' : (stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700')}`}>
+            {stock === null ? 'Calcul...' : (stock > 0 ? `Stock : ${stock}` : 'Épuisé (0)')}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

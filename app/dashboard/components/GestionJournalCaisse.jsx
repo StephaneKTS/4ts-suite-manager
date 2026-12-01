@@ -50,8 +50,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const [modalNotification, setModalNotification] = useState(null);
 
-  const afficherNotification = (titre, texte, type = 'info', onConfirm = null) => {
-    setModalNotification({ titre, texte, type, onConfirm });
+  const afficherNotification = (titre, texte, type = 'info', onConfirm = null, avecAnnulation = false) => {
+    setModalNotification({ titre, texte, type, onConfirm, avecAnnulation });
   };
 
   const [limiteHistorique, setLimiteHistorique] = useState(20);
@@ -59,11 +59,11 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const [limiteJournal, setLimiteJournal] = useState(20);
   const [limiteEtatsCaisse, setLimiteEtatsCaisse] = useState(20);
 
-  const [modaleSelection, setModaleSelection] = useState(null); 
+  const [modaleSelection, setModaleSelection] = useState(null);
   const [rechercheModale, setRechercheModale] = useState('');
   const [nouveauMotifInput, setNouveauMotifInput] = useState('');
   const [motifsSauvegardes, setMotifsSauvegardes] = useState([]);
-  
+
   const [afficherFormulaireNouveauCompte, setAfficherFormulaireNouveauCompte] = useState(false);
   const [formNouveauCompte, setFormNouveauCompte] = useState({
     type_compte: 'CHARGE',
@@ -231,10 +231,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const [dernierEtatIdValidé, setDernierEtatIdValidé] = useState(null);
   const [numeroPieceCloture, setNumeroPieceCloture] = useState('');
 
-  const [afficherModaleVersement, setAfficherModaleVersement] = useState(false);
-  const [caisseDestinationVersement, setCaisseDestinationVersement] = useState('');
-  const [etatEnCoursDeVersement, setEtatEnCoursDeVersement] = useState(null);
-
   const [idOperationEnCoursModif, setIdOperationEnCoursModif] = useState(null);
   const [numeroPieceEnCoursModif, setNumeroPieceEnCoursModif] = useState('');
   const [enteteSaisie, setEnteteSaisie] = useState({
@@ -301,8 +297,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const clean = String(auteurBrut).trim();
     if (clean === '' || clean.toUpperCase() === 'UTILISATEUR') {
       if (utilisateurConnecte && utilisateurConnecte !== 'UTILISATEUR') {
-        const matchConnecte = utilisateurs.find(u => 
-          String(u.id) === String(utilisateurConnecte) || 
+        const matchConnecte = utilisateurs.find(u =>
+          String(u.id) === String(utilisateurConnecte) ||
           (u.email && u.email.toUpperCase() === utilisateurConnecte) ||
           (u.nom_complet && u.nom_complet.toUpperCase() === utilisateurConnecte)
         );
@@ -315,8 +311,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       return 'UTILISATEUR';
     }
 
-    const userMatch = utilisateurs.find(u => 
-      String(u.id) === String(clean) || 
+    const userMatch = utilisateurs.find(u =>
+      String(u.id) === String(clean) ||
       (u.email && u.email.toUpperCase() === clean.toUpperCase()) ||
       (u.nom_complet && u.nom_complet.toUpperCase() === clean.toUpperCase()) ||
       (u.prenom && u.prenom.toUpperCase() === clean.toUpperCase())
@@ -422,11 +418,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
       if (caisseEntrepriseObj && !enteteSaisie.id_caisse) {
         setEnteteSaisie(prev => ({ ...prev, id_caisse: caisseEntrepriseObj.id }));
-      }
-
-      const caissesPrincipales = caissesModule.filter(c => (c.nature || '').toUpperCase() === 'PRINCIPALE' || (c.nature || '').toUpperCase() === 'CAISSE ENTREPRISE' || (c.nom_caisse || '').toUpperCase().includes('PRINCIPALE'));
-      if (caissesPrincipales.length > 0 && !caisseDestinationVersement) {
-        setCaisseDestinationVersement(caissesPrincipales[0].id);
       }
 
       const { data: dataComptes } = await supabase
@@ -557,15 +548,24 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     setNumeroPieceCloture(prochainNum);
   }, [dateControle, etatsCaisseList, cloturesCaissesList]);
 
+  // --- HELPER : COMMANDES LIVRAISON NON ENCORE CLÔTURÉES ---
+  const obtenirCommandesNonCloturees = (dateCible, livreurCible) => {
+    const dateNorm = (dateCible || '').trim();
+    const livreurNorm = (livreurCible || '').trim().toUpperCase();
+
+    return commandesLivraison.filter(cmd => {
+      if (dateNorm && cmd.date_commande !== dateNorm) return false;
+      if (livreurNorm && (cmd.vendeur_livreur || '').trim().toUpperCase() !== livreurNorm) return false;
+      if (cmd.statut_cloture === 'CLOTURE' || cmd.id_cloture || cmd.code_cloture) return false;
+      return true;
+    });
+  };
+
   useEffect(() => {
     if (moduleActuel === 'LIVRAISON' && livreurControle) {
-      const totalFraisLivraisonLivreur = commandesLivraison
-        .filter(cmd => {
-          if ((cmd.statut_commande || 'EN ATTENTE') !== 'LIVRÉ') return false;
-          if (dateControle && cmd.date_commande !== dateControle) return false;
-          if (livreurControle && (cmd.vendeur_livreur || '').trim().toUpperCase() !== livreurControle.trim().toUpperCase()) return false;
-          return true;
-        })
+      const cmdsEligibles = obtenirCommandesNonCloturees(dateControle, livreurControle);
+      const totalFraisLivraisonLivreur = cmdsEligibles
+        .filter(cmd => (cmd.statut_commande || 'EN ATTENTE') === 'LIVRÉ')
         .reduce((sum, cmd) => sum + (Number(cmd.frais_livraison) || 0), 0);
 
       setMontantVerse(totalFraisLivraisonLivreur > 0 ? String(totalFraisLivraisonLivreur) : '');
@@ -613,6 +613,22 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return false;
   };
 
+  // --- DÉDUPLICATION GLOBALE DES PIÈCES (EXACTE ET PAR PRÉFIXE EX: LIVR-03 vs LIVR-03-POH) ---
+  const listePiecesMouvements = mouvements
+    .filter(m => m.piece_physique && m.piece_physique !== '-')
+    .map(m => String(m.piece_physique).trim().toUpperCase());
+
+  const toutesPiecesDansMouvements = new Set(listePiecesMouvements);
+
+  const pieceExisteDejaDansMouvements = (codePiece) => {
+    const codeClean = String(codePiece || '').trim().toUpperCase();
+    if (!codeClean) return false;
+    if (toutesPiecesDansMouvements.has(codeClean)) return true;
+    return listePiecesMouvements.some(
+      p => p.startsWith(`${codeClean}-`) || codeClean.startsWith(`${p}-`)
+    );
+  };
+
   const calculerSoldeCaisse = (caisseId) => {
     if (!caisseId) return 0;
 
@@ -627,16 +643,25 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       }, 0);
 
     if (estCaissePrin) {
-      const piecesDejaDansMvts = new Set(
-        mouvements
-          .filter(m => mouvementCorrespondCaisse(m, caisseId) && m.piece_physique)
-          .map(m => String(m.piece_physique).trim().toUpperCase())
-      );
+      const listePiecesCaisse = mouvements
+        .filter(m => mouvementCorrespondCaisse(m, caisseId) && m.piece_physique)
+        .map(m => String(m.piece_physique).trim().toUpperCase());
+
+      const piecesDejaDansMvts = new Set(listePiecesCaisse);
+
+      const pieceDejaDansCaisse = (codePiece) => {
+        const codeClean = String(codePiece || '').trim().toUpperCase();
+        if (!codeClean) return false;
+        if (piecesDejaDansMvts.has(codeClean)) return true;
+        return listePiecesCaisse.some(
+          p => p.startsWith(`${codeClean}-`) || codeClean.startsWith(`${p}-`)
+        );
+      };
 
       const totalVersementsEtats = etatsCaisseList
         .filter(e => {
           const codeE = String(e.code_piece || '').trim().toUpperCase();
-          return e.statut_versement === 'VERSE' && (!codeE || !piecesDejaDansMvts.has(codeE));
+          return e.statut_versement === 'VERSE' && (!codeE || !pieceDejaDansCaisse(codeE));
         })
         .reduce((acc, e) => acc + Number(e.montant_verse || 0), 0);
 
@@ -644,7 +669,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         .filter(cl => {
           const destOk = !cl.id_caisse_destination || String(cl.id_caisse_destination).trim() === String(caisseId).trim();
           const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
-          return destOk && (!codeCl || !piecesDejaDansMvts.has(codeCl));
+          return destOk && (!codeCl || !pieceDejaDansCaisse(codeCl));
         })
         .reduce((acc, cl) => acc + Number((cl.montant_reel_verse ?? cl.montant_attendu ?? cl.montant_total_encaisse) || 0), 0);
 
@@ -661,8 +686,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const auteurEffectif = (() => {
     if (utilisateurConnecte && utilisateurConnecte !== 'UTILISATEUR') {
-      const match = utilisateurs.find(u => 
-        String(u.id) === String(utilisateurConnecte) || 
+      const match = utilisateurs.find(u =>
+        String(u.id) === String(utilisateurConnecte) ||
         (u.email && u.email.toUpperCase() === utilisateurConnecte) ||
         (u.nom_complet && u.nom_complet.toUpperCase() === utilisateurConnecte)
       );
@@ -769,6 +794,26 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             })
             .eq('id_entreprise', entrepriseId)
             .eq('code_piece', piecePhysiqueFinale);
+
+          setEtatsCaisseList(prev => {
+            const maj = prev.map(e =>
+              String(e.code_piece || '').trim().toUpperCase() === piecePhysiqueFinale.toUpperCase()
+                ? { ...e, date_debut: enteteSaisie.date, date_fin: enteteSaisie.date, created_at: dateIsoChoisie }
+                : e
+            );
+            localSync.sauvegarderDonneesLocales(cleCacheEtatsCaisse, maj);
+            return maj;
+          });
+
+          setCloturesCaissesList(prev => {
+            const maj = prev.map(cl =>
+              String(cl.code_cloture || '').trim().toUpperCase() === piecePhysiqueFinale.toUpperCase()
+                ? { ...cl, date_debut: enteteSaisie.date, date_fin: enteteSaisie.date, created_at: dateIsoChoisie }
+                : cl
+            );
+            localSync.sauvegarderDonneesLocales(cleCacheClotures, maj);
+            return maj;
+          });
         }
 
         setMouvements(prev => {
@@ -905,6 +950,11 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             await supabase.from('mouvements_caisse').delete().eq('piece_physique', piecePhysique);
             await supabase.from('clotures_caisses').delete().eq('code_cloture', piecePhysique);
             await supabase.from('etats_caisse').delete().eq('code_piece', piecePhysique);
+            await supabase
+              .from('commandes_livraison_en_tete')
+              .update({ statut_cloture: null, id_cloture: null, code_cloture: null })
+              .eq('id_entreprise', entrepriseId)
+              .eq('code_cloture', piecePhysique);
           }
 
           setMouvements(prev => {
@@ -919,6 +969,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             return listeMaj;
           });
 
+          setEtatsCaisseList(prev => {
+            const listeMaj = prev.filter(e => !piecePhysique || String(e.code_piece || '').trim().toUpperCase() !== String(piecePhysique).trim().toUpperCase());
+            localSync.sauvegarderDonneesLocales(cleCacheEtatsCaisse, listeMaj);
+            return listeMaj;
+          });
+
           setIdOperationEnCoursModif(null);
           setNumeroPieceEnCoursModif('');
           setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
@@ -930,7 +986,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         } catch (err) {
           afficherNotification('Erreur', 'Erreur lors de la suppression : ' + err.message, 'erreur');
         }
-      }
+      },
+      true
     );
   };
 
@@ -1126,16 +1183,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     };
   });
 
-  // DÉDUPLICATION GLOBALE SUR TOUS LES MOUVEMENTS (PEU IMPORTE LEUR DATE)
-  // Empêche qu'une clôture déplacée à une date antérieure dans mouvements_caisse réapparaisse à l'ancienne date depuis clotures_caisses
-  const toutesPiecesDansMouvements = new Set(
-    mouvements
-      .filter(m => m.piece_physique && m.piece_physique !== '-')
-      .map(m => String(m.piece_physique).trim().toUpperCase())
-  );
-
   const piecesDejaPresentesDansJournal = new Set([
-    ...toutesPiecesDansMouvements,
+    ...listePiecesMouvements,
     ...mouvementsDeCaisseFiltres
       .filter(m => m.piece_physique && m.piece_physique !== '-')
       .map(m => String(m.piece_physique).trim().toUpperCase())
@@ -1144,7 +1193,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const cloturesLivraisonSupplementairesJournal = (moduleActuel === 'LIVRAISON' ? cloturesCaissesList : [])
     .filter(cl => {
       const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
-      if (codeCl && piecesDejaPresentesDansJournal.has(codeCl)) return false;
+      if (codeCl && (piecesDejaPresentesDansJournal.has(codeCl) || pieceExisteDejaDansMouvements(codeCl))) {
+        return false;
+      }
 
       if (caisseSelectionneeJournal) {
         const destStr = cl.id_caisse_destination !== null && cl.id_caisse_destination !== undefined ? String(cl.id_caisse_destination).trim() : '';
@@ -1272,7 +1323,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const reportAnterieurCloturesNonDoublonnees = (moduleActuel === 'LIVRAISON' ? cloturesCaissesList : [])
     .filter(cl => {
       const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
-      if (codeCl && toutesPiecesDansMouvements.has(codeCl)) return false;
+      if (codeCl && pieceExisteDejaDansMouvements(codeCl)) return false;
 
       if (caisseSelectionneeJournal) {
         const destStr = cl.id_caisse_destination !== null && cl.id_caisse_destination !== undefined ? String(cl.id_caisse_destination).trim() : '';
@@ -1334,16 +1385,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const mouvementsManuelsAffiches = mouvementsManuelsFiltres.slice(0, limiteHistorique);
 
+  const commandesLivreurNonCloturees = moduleActuel === 'LIVRAISON' && livreurControle
+    ? obtenirCommandesNonCloturees(dateControle, livreurControle)
+    : [];
+
   const montantTotalFacture = moduleActuel === 'LIVRAISON'
-    ? (livreurControle
-        ? commandesLivraison
-            .filter(cmd => {
-              if (dateControle && cmd.date_commande !== dateControle) return false;
-              if (livreurControle && (cmd.vendeur_livreur || '').trim().toUpperCase() !== livreurControle.trim().toUpperCase()) return false;
-              return true;
-            })
-            .reduce((sum, cmd) => sum + (Number(cmd.montant_commande) || 0), 0)
-        : 0)
+    ? commandesLivreurNonCloturees.reduce((sum, cmd) => sum + (Number(cmd.montant_commande) || 0), 0)
     : (caisseControleId
         ? ventes
             .filter(v => {
@@ -1357,16 +1404,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         : 0);
 
   const montantTotalEncaisse = moduleActuel === 'LIVRAISON'
-    ? (livreurControle
-        ? commandesLivraison
-            .filter(cmd => {
-              if ((cmd.statut_commande || 'EN ATTENTE') !== 'LIVRÉ') return false;
-              if (dateControle && cmd.date_commande !== dateControle) return false;
-              if (livreurControle && (cmd.vendeur_livreur || '').trim().toUpperCase() !== livreurControle.trim().toUpperCase()) return false;
-              return true;
-            })
-            .reduce((sum, cmd) => sum + (Number(cmd.frais_livraison) || 0), 0)
-        : 0)
+    ? commandesLivreurNonCloturees
+        .filter(cmd => (cmd.statut_commande || 'EN ATTENTE') === 'LIVRÉ')
+        .reduce((sum, cmd) => sum + (Number(cmd.frais_livraison) || 0), 0)
     : montantTotalFacture;
 
   const montantAttenduCaisse = montantTotalEncaisse;
@@ -1397,6 +1437,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const validerClotureCaisse = async () => {
     if (!validerFormulaireControle()) return;
+    if (enTrainDeSauvegarder) return;
+    setEnTrainDeSauvegarder(true);
+
     try {
       const montantV = Number(montantVerse);
       const codePieceActuel = genererCodePieceSequentiel(dateControle, etatsCaisseList, cloturesCaissesList);
@@ -1427,6 +1470,23 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       const { data, error } = await supabase.from('etats_caisse').insert([payloadEtat]).select().single();
       if (error) throw error;
 
+      if (moduleActuel === 'LIVRAISON' && commandesLivreurNonCloturees.length > 0) {
+        const idsCommandesLivrees = commandesLivreurNonCloturees
+          .filter(cmd => (cmd.statut_commande || 'EN ATTENTE') === 'LIVRÉ')
+          .map(cmd => cmd.id);
+
+        if (idsCommandesLivrees.length > 0) {
+          await supabase
+            .from('commandes_livraison_en_tete')
+            .update({
+              statut_cloture: 'CLOTURE',
+              id_cloture: data?.id || null,
+              code_cloture: codePieceActuel
+            })
+            .in('id', idsCommandesLivrees);
+        }
+      }
+
       if (caissePrincipaleObj) {
         const payloadMvt = {
           id_entreprise: entrepriseId,
@@ -1434,7 +1494,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           id_caisse: caissePrincipaleObj.id,
           type_mouvement: 'ENTREE',
           montant: montantV,
-          libelle: moduleActuel === 'LIVRAISON' ? `[${auteurEffectif}] Frais Livr. - ${codePieceActuel}` : `[${auteurEffectif}] VERS. CLÔTURE ${codePieceActuel}`,
+          libelle: moduleActuel === 'LIVRAISON'
+            ? `[${auteurEffectif}] Frais Livr. (${livreurControle}) - ${codePieceActuel}`
+            : `[${auteurEffectif}] VERS. CLÔTURE ${codePieceActuel}`,
           piece_physique: codePieceActuel,
           created_at: dateIsoCloture
         };
@@ -1458,20 +1520,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       await chargerDonneesGlobales();
     } catch (err) {
       afficherNotification('Erreur de clôture', err.message, 'erreur');
+    } finally {
+      setEnTrainDeSauvegarder(false);
     }
-  };
-
-  const declencherOuvertureModalVersement = (etat) => {
-    setEtatEnCoursDeVersement(etat);
-    const caissePrin = caisses.find(c => (c.nature || '').toUpperCase() === 'PRINCIPALE' || (c.nature || '').toUpperCase() === 'CAISSE ENTREPRISE' || (c.nom_caisse || '').toUpperCase().includes('PRINCIPALE')) || caisses[0];
-    if (caissePrin) {
-      setCaisseDestinationVersement(caissePrin.id);
-    }
-    setAfficherModaleVersement(true);
-  };
-
-  const verserEtatCaisse = async (etat) => {
-    declencherOuvertureModalVersement(etat);
   };
 
   const gererTri = (colonne) => {
@@ -1483,7 +1534,37 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     }
   };
 
-  const etatsCaisseFiltres = etatsCaisseList.filter(etat => {
+  // --- FUSION DES ÉTATS DE CAISSE ET DES CLÔTURES LIVRAISON SANS DOUBLONS ---
+  const codesEtatsExistants = new Set(
+    etatsCaisseList
+      .filter(e => e.code_piece)
+      .map(e => String(e.code_piece).trim().toUpperCase())
+  );
+
+  const etatsIssusDesClotures = cloturesCaissesList
+    .filter(cl => {
+      const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
+      return !codeCl || !codesEtatsExistants.has(codeCl);
+    })
+    .map(cl => {
+      const attendu = Number(cl.montant_attendu ?? cl.montant_total_encaisse ?? 0);
+      const verse = Number(cl.montant_reel_verse ?? attendu);
+      return {
+        id: `cl-${cl.id}`,
+        id_caisse: cl.id_caisse_destination || null,
+        date_debut: cl.date_debut || (cl.created_at ? cl.created_at.split('T')[0] : ''),
+        code_piece: cl.code_cloture || `LIVR-${cl.id}`,
+        caissier: cl.livreur || cl.responsable || '-',
+        montant_attendu: attendu,
+        montant_verse: verse,
+        ecart: verse - attendu,
+        statut_versement: verse > 0 ? 'VERSE' : 'NON_VERSE'
+      };
+    });
+
+  const tousLesEtatsCaisse = [...etatsCaisseList, ...etatsIssusDesClotures];
+
+  const etatsCaisseFiltres = tousLesEtatsCaisse.filter(etat => {
     if (etat.id_caisse && !idsCaissesModuleActuel.has(String(etat.id_caisse).trim())) return false;
     const dateEtat = etat.date_debut || '';
     if (filtreDateDebut && dateEtat < filtreDateDebut) return false;
@@ -1559,7 +1640,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       const estEntree = m.type_mouvement === 'ENTREE';
       const montantNum = Number(m.montant) || 0;
       let pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
-      
+
       lignesHtml += `
         <tr style="border-bottom: 1px solid #e2e8f0;">
           <td style="padding: 8px; border: 1px solid #cbd5e1; white-space: nowrap;">${new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
@@ -1615,7 +1696,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               <strong>${periodeStr}</strong>
             </div>
             <div class="meta-item">
-              <span>Opérateur / Utilisateur</span>
+              <span>Opérateur / User</span>
               <strong>${utilisateurActifNom}</strong>
             </div>
           </div>
@@ -1926,7 +2007,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   </div>
 
                   <div>
-                    <label className="block font-black text-slate-700 mb-0.5 text-[9px]">Tiers (Utilisateur)</label>
+                    <label className="block font-black text-slate-700 mb-0.5 text-[9px]">Tiers</label>
                     <button
                       type="button"
                       onClick={() => ouvrirModaleSelection('tiers_saisie')}
@@ -2059,12 +2140,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px]">
                     <tr>
-                      <th className="p-1.5">Date</th>
-                      <th className="p-1.5 font-mono">N° Pièce</th>
-                      <th className="p-1.5">Compte</th>
-                      <th className="p-1.5">Motif</th>
-                      <th className="p-1.5 text-right">Montant</th>
-                      <th className="p-1.5">Utilisateur</th>
+                      <th className="p-1.5 whitespace-nowrap">Date</th>
+                      <th className="p-1.5 font-mono whitespace-nowrap">N° Pièce</th>
+                      <th className="p-1.5 whitespace-nowrap">Compte</th>
+                      <th className="p-1.5 whitespace-nowrap">Motif</th>
+                      <th className="p-1.5 text-right whitespace-nowrap">Montant</th>
+                      <th className="p-1.5 whitespace-nowrap">User</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium text-slate-900">
@@ -2089,8 +2170,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                           >
                             <td className="p-1.5 font-bold text-slate-800 whitespace-nowrap">{new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{numeroPieceSequence}</td>
-                            <td className="p-1.5 font-bold text-slate-900 truncate uppercase">{nomCompteAffichage}</td>
-                            <td className="p-1.5 font-extrabold uppercase truncate">{motif}</td>
+                            <td className="p-1.5 font-bold text-slate-900 uppercase whitespace-nowrap">{nomCompteAffichage}</td>
+                            <td className="p-1.5 font-extrabold uppercase whitespace-nowrap">{motif}</td>
                             <td className={`p-1.5 font-black text-right whitespace-nowrap ${estEntree ? 'text-emerald-600' : 'text-red-600'}`}>
                               {estEntree ? `+ ${Number(m.montant).toLocaleString('fr-FR')}` : `- ${Number(m.montant).toLocaleString('fr-FR')}`}
                             </td>
@@ -2177,12 +2258,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase">
                     <tr>
-                      <th onClick={() => gererTriGrandLivre('created_at')} className="p-1.5 cursor-pointer">Date ↕</th>
-                      <th onClick={() => gererTriGrandLivre('piece')} className="p-1.5 cursor-pointer font-mono">N° Pièce ↕</th>
-                      <th onClick={() => gererTriGrandLivre('compte')} className="p-1.5 cursor-pointer">Compte ↕</th>
-                      <th onClick={() => gererTriGrandLivre('libelle')} className="p-1.5 cursor-pointer">Libellé / Source ↕</th>
-                      <th onClick={() => gererTriGrandLivre('montant')} className="p-1.5 text-right cursor-pointer">Montant ↕</th>
-                      <th className="p-1.5">Utilisateur</th>
+                      <th onClick={() => gererTriGrandLivre('created_at')} className="p-1.5 cursor-pointer whitespace-nowrap">Date ↕</th>
+                      <th onClick={() => gererTriGrandLivre('piece')} className="p-1.5 cursor-pointer font-mono whitespace-nowrap">N° Pièce ↕</th>
+                      <th onClick={() => gererTriGrandLivre('compte')} className="p-1.5 cursor-pointer whitespace-nowrap">Compte ↕</th>
+                      <th onClick={() => gererTriGrandLivre('libelle')} className="p-1.5 cursor-pointer whitespace-nowrap">Libellé / Source ↕</th>
+                      <th onClick={() => gererTriGrandLivre('montant')} className="p-1.5 text-right cursor-pointer whitespace-nowrap">Montant ↕</th>
+                      <th className="p-1.5 whitespace-nowrap">User</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
@@ -2209,8 +2290,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                           >
                             <td className="p-1.5 text-slate-800 font-bold whitespace-nowrap">{new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{m.piece_physique}</td>
-                            <td className="p-1.5 font-bold text-slate-900 truncate uppercase">{compteAssocie ? compteAssocie.intitule_compte : 'NON LIÉ'}</td>
-                            <td className="p-1.5 font-black text-slate-900 uppercase truncate">{m.libelleAffichage}</td>
+                            <td className="p-1.5 font-bold text-slate-900 uppercase whitespace-nowrap">{compteAssocie ? compteAssocie.intitule_compte : 'NON LIÉ'}</td>
+                            <td className="p-1.5 font-black text-slate-900 uppercase whitespace-nowrap">{m.libelleAffichage}</td>
                             <td className={`p-1.5 font-black text-right whitespace-nowrap ${estEntree ? 'text-emerald-700' : 'text-red-600'}`}>
                               {estEntree ? `+ ${Number(m.montant).toLocaleString('fr-FR')}` : `- ${Number(m.montant).toLocaleString('fr-FR')}`}
                             </td>
@@ -2278,29 +2359,29 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase">
                     <tr>
-                      <th className="p-1.5">Date</th>
-                      <th className="p-1.5 font-mono">N° Pièce</th>
-                      <th className="p-1.5">Compte</th>
-                      <th className="p-1.5">Motif</th>
-                      <th className="p-1.5 text-right">Entrée</th>
-                      <th className="p-1.5 text-right">Sortie</th>
-                      <th className="p-1.5">Utilisateur</th>
+                      <th className="p-1.5 whitespace-nowrap">Date</th>
+                      <th className="p-1.5 font-mono whitespace-nowrap">N° Pièce</th>
+                      <th className="p-1.5 whitespace-nowrap">Compte</th>
+                      <th className="p-1.5 whitespace-nowrap">Motif</th>
+                      <th className="p-1.5 text-right whitespace-nowrap">Entrée</th>
+                      <th className="p-1.5 text-right whitespace-nowrap">Sortie</th>
+                      <th className="p-1.5 whitespace-nowrap">User</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium text-slate-900">
                     {reportAntérieur !== 0 && (
                       <tr className="bg-slate-50 italic text-[10px]">
-                        <td className="p-1.5 font-bold text-slate-600">-</td>
-                        <td className="p-1.5 font-mono font-bold text-slate-600">REPORT</td>
-                        <td className="p-1.5 font-bold text-slate-600">Report Antérieur</td>
-                        <td className="p-1.5 font-bold text-slate-600">Solde avant {dateDebutJournal}</td>
-                        <td className={`p-1.5 font-black text-right ${reportAntérieur >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        <td className="p-1.5 font-bold text-slate-600 whitespace-nowrap">-</td>
+                        <td className="p-1.5 font-mono font-bold text-slate-600 whitespace-nowrap">REPORT</td>
+                        <td className="p-1.5 font-bold text-slate-600 whitespace-nowrap">Report Antérieur</td>
+                        <td className="p-1.5 font-bold text-slate-600 whitespace-nowrap">Solde avant {dateDebutJournal}</td>
+                        <td className={`p-1.5 font-black text-right whitespace-nowrap ${reportAntérieur >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
                           {reportAntérieur >= 0 ? `${reportAntérieur.toLocaleString('fr-FR')}` : '-'}
                         </td>
-                        <td className={`p-1.5 font-black text-right ${reportAntérieur >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        <td className={`p-1.5 font-black text-right whitespace-nowrap ${reportAntérieur >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
                           {reportAntérieur < 0 ? `${Math.abs(reportAntérieur).toLocaleString('fr-FR')}` : '-'}
                         </td>
-                        <td className="p-1.5 font-bold text-slate-600">-</td>
+                        <td className="p-1.5 font-bold text-slate-600 whitespace-nowrap">-</td>
                       </tr>
                     )}
                     {mouvementsJournalAffiches.length === 0 && reportAntérieur === 0 ? (
@@ -2315,8 +2396,10 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
                         let pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
                         let nomLivreurAssocie = '';
-                        if (moduleActuel === 'LIVRAISON' && !pieceAffichee.includes('LIVR-')) {
-                          const cmdAssociee = commandesLivraison.find(cmd => (cmd.frais_livraison && Number(cmd.frais_livraison) === montantNum) || (m.piece_physique && m.piece_physique.includes(cmd.id)));
+                        if (moduleActuel === 'LIVRAISON' && pieceAffichee.toUpperCase().startsWith('LIVR-') && !pieceAffichee.includes(' - ')) {
+                          const cmdAssociee = commandesLivraison.find(cmd =>
+                            cmd.code_cloture && String(cmd.code_cloture).trim().toUpperCase() === pieceAffichee.trim().toUpperCase()
+                          );
                           if (cmdAssociee && cmdAssociee.vendeur_livreur) {
                             nomLivreurAssocie = cmdAssociee.vendeur_livreur;
                           }
@@ -2340,8 +2423,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                           >
                             <td className="p-1.5 font-bold text-slate-800 whitespace-nowrap">{new Date(m.created_at).toLocaleDateString('fr-FR')}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{pieceFinale}</td>
-                            <td className="p-1.5 font-bold text-slate-900 truncate max-w-[80px] uppercase">{compteObj ? compteObj.intitule_compte : 'NON LIÉ'}</td>
-                            <td className="p-1.5 font-black text-slate-900 uppercase truncate max-w-[140px]">{m.libelleAffichage}</td>
+                            <td className="p-1.5 font-bold text-slate-900 uppercase whitespace-nowrap">{compteObj ? compteObj.intitule_compte : 'NON LIÉ'}</td>
+                            <td className="p-1.5 font-black text-slate-900 uppercase whitespace-nowrap">{m.libelleAffichage}</td>
                             <td className="p-1.5 font-black text-emerald-700 text-right whitespace-nowrap">
                               {estEntree ? `${montantNum.toLocaleString('fr-FR')}` : '-'}
                             </td>
@@ -2357,20 +2440,20 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-[10px] text-slate-900">
                     <tr>
                       <td colSpan="4" className="p-2 text-right uppercase">TOTAUX PÉRIODE :</td>
-                      <td className="p-2 text-right text-emerald-700 font-black">
+                      <td className="p-2 text-right text-emerald-700 font-black whitespace-nowrap">
                         {totalEntreesJournal.toLocaleString('fr-FR')}
                       </td>
-                      <td className="p-2 text-right text-red-600 font-black">
+                      <td className="p-2 text-right text-red-600 font-black whitespace-nowrap">
                         {totalSortiesJournal.toLocaleString('fr-FR')}
                       </td>
                       <td className="p-2 text-center text-slate-800 uppercase">--</td>
                     </tr>
                     <tr className="bg-slate-200 border-t border-slate-300">
                       <td colSpan="4" className="p-2 text-right uppercase">SOLDE FIN :</td>
-                      <td colSpan="2" className={`p-2 text-right font-black text-[11px] ${soldeJournal >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                      <td colSpan="2" className={`p-2 text-right font-black text-[11px] whitespace-nowrap ${soldeJournal >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
                         {soldeJournal.toLocaleString('fr-FR')} CFA
                       </td>
-                      <td className="p-2 text-center font-bold text-slate-700">
+                      <td className="p-2 text-center font-bold text-slate-700 whitespace-nowrap">
                         {soldeJournal >= 0 ? 'CRÉDITEUR' : 'DÉBITEUR'}
                       </td>
                     </tr>
@@ -2401,7 +2484,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 sousOngletControle === 'etats_caisse' ? 'bg-slate-900 text-white shadow-2xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              📋 États ({etatsCaisseList.length + cloturesCaissesList.length})
+              📋 États ({tousLesEtatsCaisse.length})
             </button>
           </div>
 
@@ -2495,6 +2578,64 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     </div>
                   </div>
                 )}
+
+                {/* RÉCAPITULATIF FINANCIER & SAISIE DU VERSEMENT */}
+                <div className="grid grid-cols-3 gap-1.5 pt-1">
+                  <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <span className="block text-[8px] font-black text-slate-500 uppercase">
+                      {moduleActuel === 'LIVRAISON' ? 'Frais Attendus' : 'Attendu Caisse'}
+                    </span>
+                    <span className="text-xs font-black text-slate-900">
+                      {montantAttenduCaisse.toLocaleString('fr-FR')} CFA
+                    </span>
+                  </div>
+
+                  <div className="bg-white p-2 rounded-lg border border-slate-200">
+                    <label className="block text-[8px] font-black text-slate-700 uppercase mb-0.5">
+                      Montant Versé *
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      disabled={Boolean(dernierEtatIdValidé)}
+                      placeholder="0"
+                      value={montantVerse}
+                      onChange={(e) => setMontantVerse(e.target.value)}
+                      onFocus={(e) => e.target.select()}
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 text-[11px] font-black text-emerald-700 disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className={`p-2 rounded-lg border ${
+                    ecartCaisse === 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : ecartCaisse > 0
+                        ? 'bg-blue-50 border-blue-200 text-blue-800'
+                        : 'bg-red-50 border-red-200 text-red-800'
+                  }`}>
+                    <span className="block text-[8px] font-black uppercase">Écart</span>
+                    <span className="text-xs font-black">
+                      {ecartCaisse > 0 ? `+${ecartCaisse.toLocaleString('fr-FR')}` : ecartCaisse.toLocaleString('fr-FR')} CFA
+                    </span>
+                  </div>
+                </div>
+
+                {!dernierEtatIdValidé ? (
+                  <div className="pt-1 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={enTrainDeSauvegarder}
+                      onClick={validerClotureCaisse}
+                      className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-2 rounded-xl shadow-2xs transition text-[11px] uppercase disabled:opacity-50"
+                    >
+                      {enTrainDeSauvegarder ? 'Validation...' : '✅ Valider la Clôture'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl p-2 text-center font-black text-[10px] uppercase">
+                    ✅ Clôture validée et enregistrée en caisse principale
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -2505,7 +2646,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     <tr>
                       <th onClick={() => gererTri('date_debut')} className="p-1.5 cursor-pointer">Date ↕</th>
                       <th onClick={() => gererTri('code_piece')} className="p-1.5 cursor-pointer font-mono">N° ↕</th>
-                      <th onClick={() => gererTri('caissier')} className="p-1.5 cursor-pointer">Caissier ↕</th>
+                      <th onClick={() => gererTri('caissier')} className="p-1.5 cursor-pointer">
+                        {moduleActuel === 'LIVRAISON' ? 'Livreur ↕' : 'Caissier ↕'}
+                      </th>
                       <th onClick={() => gererTri('montant_attendu')} className="p-1.5 text-right cursor-pointer">Attendu ↕</th>
                       <th onClick={() => gererTri('montant_verse')} className="p-1.5 text-right cursor-pointer">Versé ↕</th>
                       <th onClick={() => gererTri('ecart')} className="p-1.5 text-right cursor-pointer">Écart ↕</th>
@@ -2513,7 +2656,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {etatsCaisseAffiches.length === 0 && cloturesCaissesList.length === 0 ? (
+                    {etatsCaisseAffiches.length === 0 ? (
                       <tr>
                         <td colSpan="7" className="p-3 text-center text-slate-500 font-bold">Aucun état.</td>
                       </tr>
@@ -2524,7 +2667,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                           <tr key={etat.id} className="hover:bg-slate-50">
                             <td className="p-1.5 font-bold text-slate-800 whitespace-nowrap">{etat.date_debut}</td>
                             <td className="p-1.5 font-mono font-black text-orange-600 whitespace-nowrap">{etat.code_piece}</td>
-                            <td className="p-1.5 uppercase font-bold text-slate-900 truncate">{obtenirNomCaissier(etat.caissier)}</td>
+                            <td className="p-1.5 uppercase font-bold text-slate-900 whitespace-nowrap">{obtenirNomCaissier(etat.caissier)}</td>
                             <td className="p-1.5 text-right font-bold text-slate-700">{Number(etat.montant_attendu || 0).toLocaleString('fr-FR')}</td>
                             <td className="p-1.5 text-right font-black text-emerald-700">{Number(etat.montant_verse || 0).toLocaleString('fr-FR')}</td>
                             <td className="p-1.5 text-right font-black text-slate-600">{Number(etat.ecart || 0).toLocaleString('fr-FR')}</td>
@@ -2559,7 +2702,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               <h3 className="font-extrabold text-xs uppercase tracking-wider text-orange-400">
                 {(modaleSelection === 'caisse_saisie' || modaleSelection === 'caisse_journal' || modaleSelection === 'caisse_historique') && '💵 SÉLECTIONNER UNE CAISSE'}
                 {(modaleSelection === 'compte_saisie' || modaleSelection === 'compte_gl') && '📒 SÉLECTIONNER UN COMPTE'}
-                {modaleSelection === 'tiers_saisie' && '👤 SÉLECTIONNER UN TIERS (UTILISATEUR)'}
+                {modaleSelection === 'tiers_saisie' && '👤 SÉLECTIONNER UN TIERS'}
                 {modaleSelection === 'tiers_gl' && '🔍 SÉLECTIONNER UN TIERS'}
                 {modaleSelection === 'motif_saisie' && '📝 CHOISIR OU CRÉER UN MOTIF'}
               </h3>
@@ -2734,7 +2877,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                           }}
                           className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-white hover:bg-orange-50/60 border-slate-200"
                         >
-                          <div className="truncate pr-2">
+                          <div className="pr-2">
                             <span className="font-mono font-black text-orange-600 text-[10px] mr-1.5">{c.code_compte}</span>
                             <span className="font-black text-slate-900 text-[11px] uppercase">{c.intitule_compte}</span>
                           </div>
@@ -2894,18 +3037,30 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           <div className="bg-white text-slate-900 w-full max-w-sm rounded-2xl border border-slate-200 shadow-2xl overflow-hidden p-5 space-y-4 text-center">
             <h3 className="font-black text-slate-900 text-sm uppercase">{modalNotification.titre}</h3>
             <p className="text-slate-600 font-medium text-xs leading-relaxed">{modalNotification.texte}</p>
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof modalNotification.onConfirm === 'function') {
-                  modalNotification.onConfirm();
-                }
-                setModalNotification(null);
-              }}
-              className="w-full py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md"
-            >
-              OK
-            </button>
+            <div className="flex gap-2">
+              {modalNotification.avecAnnulation && (
+                <button
+                  type="button"
+                  onClick={() => setModalNotification(null)}
+                  className="flex-1 py-2.5 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition"
+                >
+                  Annuler
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const callback = modalNotification.onConfirm;
+                  setModalNotification(null);
+                  if (typeof callback === 'function') {
+                    callback();
+                  }
+                }}
+                className="flex-1 py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md"
+              >
+                {modalNotification.avecAnnulation ? 'Confirmer' : 'OK'}
+              </button>
+            </div>
           </div>
         </div>
       )}
