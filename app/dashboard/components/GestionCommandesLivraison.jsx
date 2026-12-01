@@ -1,4 +1,4 @@
-// 'use client';
+'use client';
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -41,6 +41,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [mouvements, setMouvements] = useState([]);
   const [approvisionnements, setApprovisionnements] = useState([]);
   const [caisses, setCaisses] = useState([]);
+  const [comptesComptables, setComptesComptables] = useState([]);
   const [cloturesEffectuees, setCloturesEffectuees] = useState([]);
   const [chargement, setChargement] = useState(false);
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
@@ -118,6 +119,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [totalVerseFraisLivraison, setTotalVerseFraisLivraison] = useState('');
   const [modalCaisseClotureOuverte, setModalCaisseClotureOuverte] = useState(false);
   const [caisseSelectionneeCloture, setCaisseSelectionneeCloture] = useState('');
+  const [dateDeversementCloture, setDateDeversementCloture] = useState(dateDuJourStr);
 
   const obtenirPremierJourDuMois = () => {
     const d = new Date();
@@ -303,7 +305,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     try {
       await chargerDroitsUtilisateur();
 
-      const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resClotures] = await Promise.all([
+      const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resComptes, resClotures] = await Promise.all([
         supabase.from('commandes_livraison_en_tete')
           .select('*')
           .eq('id_entreprise', currentEntId)
@@ -325,6 +327,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         supabase.from('mouvements_stock').select('*').eq('id_entreprise', currentEntId),
         supabase.from('approvisionnements').select('*').eq('id_entreprise', currentEntId),
         supabase.from('caisses').select('*').eq('id_entreprise', currentEntId),
+        supabase.from('comptes_comptables').select('*').eq('id_entreprise', currentEntId),
         supabase.from('clotures_caisses').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false })
       ]);
 
@@ -379,6 +382,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       if (resCaisses.data) {
         setCaisses(resCaisses.data);
         localSync.sauvegarderDonneesLocales(`caisses_${currentEntId}_${moduleActuel}`, resCaisses.data);
+      }
+      if (resComptes.data) {
+        setComptesComptables(resComptes.data);
       }
       if (resClotures.data) {
         setCloturesEffectuees(resClotures.data);
@@ -483,6 +489,66 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       return nomEmp === nomLivreurNorm || respEmp === nomLivreurNorm || nomEmp.includes(nomLivreurNorm);
     });
     return empObj ? empObj.id : null;
+  };
+
+  // --- RÉSOLUTION DU COMPTE TIERS (ID UTILISATEUR) DU LIVREUR SÉLECTIONNÉ ---
+  const trouverIdUtilisateurLivreur = (nomLivreur) => {
+    if (!nomLivreur || nomLivreur.trim().toUpperCase() === 'TOUS') return null;
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const nomNorm = nomLivreur.trim().toUpperCase();
+
+    const userMatch = utilisateurs.find(u => {
+      if (u.id_entreprise && String(u.id_entreprise).trim() !== String(currentEntId).trim()) return false;
+      const candidats = [
+        u.nom_complet,
+        u.nom_utilisateur,
+        `${u.nom || ''} ${u.prenom || ''}`,
+        `${u.prenom || ''} ${u.nom || ''}`,
+        u.nom,
+        u.prenom,
+        u.email ? u.email.split('@')[0] : ''
+      ]
+        .filter(Boolean)
+        .map(s => String(s).trim().toUpperCase());
+
+      return candidats.some(c => c === nomNorm || c.includes(nomNorm) || nomNorm.includes(c));
+    });
+
+    return userMatch ? userMatch.id : null;
+  };
+
+  // --- RÉSOLUTION DU COMPTE GÉNÉRAL SYSTÈME "LIVRAISON" ---
+  const trouverCompteSystemeLivraison = async (currentEntId) => {
+    const chercherDansListe = (liste) => {
+      if (!Array.isArray(liste) || liste.length === 0) return null;
+      const comptesModule = liste.filter(c => !c.module || String(c.module).toUpperCase() === moduleActuel);
+      const pool = comptesModule.length > 0 ? comptesModule : liste;
+
+      return (
+        pool.find(c => (c.intitule_compte || '').trim().toUpperCase() === 'LIVRAISON') ||
+        pool.find(c => Boolean(c.est_systeme || c.systeme) && (c.intitule_compte || '').toUpperCase().includes('LIVRAISON')) ||
+        pool.find(c => (c.intitule_compte || '').toUpperCase().includes('LIVRAISON')) ||
+        null
+      );
+    };
+
+    let compteTrouve = chercherDansListe(comptesComptables);
+    if (compteTrouve) return compteTrouve;
+
+    try {
+      const { data: comptesCloud } = await supabase
+        .from('comptes_comptables')
+        .select('*')
+        .eq('id_entreprise', currentEntId);
+
+      if (comptesCloud && comptesCloud.length > 0) {
+        setComptesComptables(comptesCloud);
+        compteTrouve = chercherDansListe(comptesCloud);
+        if (compteTrouve) return compteTrouve;
+      }
+    } catch (e) {}
+
+    return null;
   };
 
   const calculerStockStrictLivreurMagasin = (articleId, depotCible = 'TOUS', emplacementCible = null) => {
@@ -626,7 +692,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     const empIdCible = estSuperviseurActuel ? null : trouverIdEmplacementLivreur(livreurActuel);
     const partObj = partenaires.find(p => String(p.id) === String(idPartenaire));
     
-    // Détermination sécurisée du dépôt effectif pour éviter les erreurs 400
     const depotCibleEffectif = (depotId && depotId !== 'AUCUN_DEPOT') 
       ? depotId 
       : (partObj?.id_depot || (depots.length > 0 ? depots[0]?.id : null));
@@ -639,7 +704,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     try {
       const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-      // Appel RPC Supabase avec nettoyage strict des identifiants (null si 'AUCUN_DEPOT')
       const { data, error } = await supabase.rpc('calculer_stock_reel', {
         p_article_id: String(articleId),
         p_entreprise_id: currentEntId,
@@ -1679,12 +1743,35 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalDoublonMessage('Veuillez sélectionner une caisse de destination.');
       return;
     }
+    if (!dateDeversementCloture) {
+      setModalDoublonMessage('Veuillez sélectionner la date de déversement en comptabilité.');
+      return;
+    }
 
     const parsedBigInt = parseInt(caisseId, 10);
     const finalCaisseId = isNaN(parsedBigInt) ? caisseId : parsedBigInt;
 
+    // Date de déversement comptable sélectionnée par l'utilisateur
+    const dateDeversementNorm = dateDeversementCloture.split('T')[0];
+    const dateDeversementIso = `${dateDeversementNorm}T12:00:00.000Z`;
+
+    // Détermination du livreur effectif (sélectionné ou unique dans le résumé)
+    const livreurEffectifNom = clotureLivreur
+      ? clotureLivreur.trim().toUpperCase()
+      : (listeResumeCloture.length === 1 && listeResumeCloture[0].nom !== 'NON ASSIGNÉ'
+          ? listeResumeCloture[0].nom
+          : '');
+
+    // Compte tiers (utilisateur) correspondant au livreur
+    const idTiersLivreur = trouverIdUtilisateurLivreur(livreurEffectifNom);
+
     setSauvegardeEnCours(true);
     try {
+      // Compte général système par défaut "LIVRAISON"
+      const compteLivraisonSysteme = await trouverCompteSystemeLivraison(currentEntId);
+      const idCompteLivraison = compteLivraisonSysteme ? compteLivraisonSysteme.id : null;
+      const intituleCompteLivraison = compteLivraisonSysteme ? compteLivraisonSysteme.intitule_compte : 'LIVRAISON';
+
       let maxNum = 0;
       cloturesEffectuees.forEach(cl => {
         const code = cl.code_cloture || '';
@@ -1702,7 +1789,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       
       while (doublonExiste) {
         const baseCodePiece = `LIVR-${String(prochainNum).padStart(2, '0')}`;
-        const prefixLivreur = clotureLivreur ? `${clotureLivreur.trim().toUpperCase()} - ` : '';
+        const prefixLivreur = livreurEffectifNom ? `${livreurEffectifNom} - ` : '';
         codePieceCloture = `${prefixLivreur}${baseCodePiece}`;
         
         const { data: existCloture } = await supabase
@@ -1719,7 +1806,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         }
       }
 
-      const libelleCloture = `VERS. CLÔTURE LIVRAISON ${clotureLivreur ? `- ${clotureLivreur}` : ''} (${clotureDateDebut === clotureDateFin ? clotureDateDebut : `Du ${clotureDateDebut} au ${clotureDateFin}`})`;
+      const periodeTxt = clotureDateDebut === clotureDateFin ? clotureDateDebut : `Du ${clotureDateDebut} au ${clotureDateFin}`;
+      const libelleCloture = `[${nomUtilisateurConnecteReel}] VERS. CLÔTURE LIVRAISON ${livreurEffectifNom ? `- ${livreurEffectifNom}` : ''} (${periodeTxt})`.trim().toUpperCase();
 
       const payloadCloture = {
         id_entreprise: currentEntId,
@@ -1727,12 +1815,12 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         code_cloture: codePieceCloture,
         date_debut: clotureDateDebut,
         date_fin: clotureDateFin,
-        caissier: clotureLivreur || 'TOUS',
+        caissier: livreurEffectifNom || 'TOUS',
         montant_total_encaisse: totalEncaisseGlobalCloture,
         montant_reel_verse: montantFraisVerséNum,
         ecart_caisse: ecartFraisLivraison,
         id_caisse_destination: finalCaisseId,
-        created_at: new Date().toISOString()
+        created_at: dateDeversementIso
       };
 
       const { data: insertedData, error: errCloture } = await supabase.from('clotures_caisses').insert([payloadCloture]).select().single();
@@ -1746,15 +1834,18 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setCloturesEffectuees(nouvellesClotures);
       localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, nouvellesClotures);
 
+      // Écriture en comptabilité (Journal de caisse & Grand Livre) liée au compte système LIVRAISON et au compte tiers du livreur
       const payloadMvtCaisse = {
         id_entreprise: currentEntId,
         module: moduleActuel,
         id_caisse: finalCaisseId,
+        id_compte: idCompteLivraison,
+        id_utilisateur_tiers: idTiersLivreur,
         type_mouvement: 'ENTREE',
         montant: montantFraisVerséNum > 0 ? montantFraisVerséNum : totalFraisLivraisonGlobalCloture,
-        libelle: libelleCloture.trim().toUpperCase(),
+        libelle: libelleCloture,
         piece_physique: codePieceCloture,
-        created_at: new Date().toISOString()
+        created_at: dateDeversementIso
       };
 
       const { error: errMvtCaisse } = await supabase.from('mouvements_caisse').insert([payloadMvtCaisse]);
@@ -1763,12 +1854,12 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const payloadGrandLivreEncaisse = {
         id_entreprise: currentEntId,
         module: moduleActuel,
-        compte: clotureLivreur || 'LIVREUR',
+        compte: intituleCompteLivraison,
         type_mouvement: 'ENTREE',
         montant: totalEncaisseGlobalCloture,
-        libelle: libelleCloture.trim().toUpperCase(),
+        libelle: libelleCloture,
         piece_physique: codePieceCloture,
-        created_at: new Date().toISOString()
+        created_at: dateDeversementIso
       };
 
       const { error: errGLEnc } = await supabase.from('grand_livre').insert([payloadGrandLivreEncaisse]);
@@ -1782,19 +1873,24 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         const payloadGrandLivreManquant = {
           id_entreprise: currentEntId,
           module: moduleActuel,
-          compte: clotureLivreur || 'LIVREUR',
+          compte: intituleCompteLivraison,
           type_mouvement: 'MANQUANT',
           montant: totalEcartsManquants > 0 ? totalEcartsManquants : Math.abs(ecartRecetteGlobale + ecartFraisLivraison),
-          libelle: `MANQUANT / ÉCART CLÔTURE ${clotureLivreur ? `- ${clotureLivreur}` : ''} (${codePieceCloture})`.trim().toUpperCase(),
+          libelle: `MANQUANT / ÉCART CLÔTURE ${livreurEffectifNom ? `- ${livreurEffectifNom}` : ''} (${codePieceCloture})`.trim().toUpperCase(),
           piece_physique: codePieceCloture,
-          created_at: new Date().toISOString()
+          created_at: dateDeversementIso
         };
 
         const { error: errGLManq } = await supabase.from('grand_livre').insert([payloadGrandLivreManquant]);
         if (errGLManq) localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreManquant);
       }
 
-      setModalDoublonMessage(`Clôture enregistrée sous le numéro ${codePieceCloture}. La liste s'enrichit et les compteurs ont été réinitialisés.`);
+      setModalDoublonMessage(
+        `Clôture enregistrée sous le numéro ${codePieceCloture}.\n` +
+        `Date de déversement comptable : ${formaterDateJJMMAAAA(dateDeversementNorm)}\n` +
+        `Compte général : ${intituleCompteLivraison}` +
+        (livreurEffectifNom ? `\nCompte tiers : ${livreurEffectifNom}` : '')
+      );
       
       setCaisseSelectionneeCloture(caisseId);
       setModalCaisseClotureOuverte(false);
@@ -2337,12 +2433,25 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                       </div>
                     </div>
 
-                    <div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                      <div className="bg-white border border-slate-300 rounded-lg px-2 py-1 flex items-center justify-between gap-1.5 shadow-2xs">
+                        <label htmlFor="date-deversement-cloture" className="font-black text-[8px] text-slate-800 uppercase whitespace-nowrap flex items-center gap-1">
+                          <span>📅</span> Date déversement :
+                        </label>
+                        <input
+                          id="date-deversement-cloture"
+                          type="date"
+                          value={dateDeversementCloture}
+                          onChange={(e) => setDateDeversementCloture(e.target.value)}
+                          className="bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 font-mono font-black text-slate-900 text-[9px] focus:outline-none focus:border-orange-500"
+                        />
+                      </div>
+
                       <button
                         type="button"
                         disabled={sauvegardeEnCours}
                         onClick={() => setModalCaisseClotureOuverte(true)}
-                        className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-black py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition shadow-sm border border-slate-900 truncate px-1"
+                        className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-black py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition shadow-sm border border-slate-900 truncate px-2"
                       >
                         {sauvegardeEnCours ? 'Enregistrement...' : (caisseSelectionneeCloture 
                           ? `Valider vers : ${caisses.find(c => String(c.id) === String(caisseSelectionneeCloture))?.nom_caisse || 'Caisse'}` 
@@ -3852,12 +3961,33 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🏧</span> CHOISIR LA CAISSE DE VERSEMENT DES FRAIS
+                <span>🏧</span> CHOISIR LA CAISSE ET LA DATE DE DÉVERSEMENT
               </h4>
               <button type="button" onClick={() => setModalCaisseClotureOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
             </div>
+
+            <div className="bg-orange-50/70 p-2.5 rounded-xl border border-orange-200 flex items-center justify-between gap-2">
+              <label htmlFor="modal-date-deversement" className="font-black text-orange-950 text-[10px] uppercase flex items-center gap-1.5">
+                <span>📅</span> Date de déversement en comptabilité * :
+              </label>
+              <input
+                id="modal-date-deversement"
+                type="date"
+                required
+                value={dateDeversementCloture}
+                onChange={(e) => setDateDeversementCloture(e.target.value)}
+                className="bg-white border border-orange-300 rounded-lg px-2.5 py-1 font-mono font-black text-slate-900 text-xs shadow-2xs focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+
+            {clotureLivreur && (
+              <div className="bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-200 text-[9.5px] font-bold text-blue-900 flex justify-between items-center">
+                <span>Compte tiers affecté :</span>
+                <span className="font-black uppercase">🛵 {clotureLivreur}</span>
+              </div>
+            )}
             
-            <div className={`max-h-[350px] overflow-y-auto grid grid-cols-1 gap-2 pr-1 ${sauvegardeEnCours ? 'pointer-events-none opacity-50' : ''}`}>
+            <div className={`max-h-[320px] overflow-y-auto grid grid-cols-1 gap-2 pr-1 ${sauvegardeEnCours ? 'pointer-events-none opacity-50' : ''}`}>
               {caisses.filter(c => !c.module || c.module.toUpperCase() === moduleActuel).length === 0 ? (
                 <div className="p-6 text-center text-slate-500 font-bold text-xs">Aucune caisse enregistrée.</div>
               ) : (

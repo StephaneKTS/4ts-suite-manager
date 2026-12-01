@@ -627,15 +627,18 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       }, 0);
 
     if (estCaissePrin) {
-      const totalVersementsEtats = etatsCaisseList
-        .filter(e => e.statut_versement === 'VERSE')
-        .reduce((acc, e) => acc + Number(e.montant_verse || 0), 0);
-
       const piecesDejaDansMvts = new Set(
         mouvements
           .filter(m => mouvementCorrespondCaisse(m, caisseId) && m.piece_physique)
           .map(m => String(m.piece_physique).trim().toUpperCase())
       );
+
+      const totalVersementsEtats = etatsCaisseList
+        .filter(e => {
+          const codeE = String(e.code_piece || '').trim().toUpperCase();
+          return e.statut_versement === 'VERSE' && (!codeE || !piecesDejaDansMvts.has(codeE));
+        })
+        .reduce((acc, e) => acc + Number(e.montant_verse || 0), 0);
 
       const totalVersementsCloturesNonDoublonnes = cloturesCaissesList
         .filter(cl => {
@@ -719,6 +722,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const piecePhysiqueFinale = (ligneUnique.piece_physique || '').trim() ||
       (idModifNettoye && numeroPieceEnCoursModif ? numeroPieceEnCoursModif : genererPieceMouvementManuelle(mouvements));
 
+    const dateIsoChoisie = `${enteteSaisie.date}T12:00:00.000Z`;
+
     const payload = {
       id_entreprise: entrepriseId,
       module: moduleActuel,
@@ -729,7 +734,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       id_compte: ligneUnique.id_compte || null,
       piece_physique: piecePhysiqueFinale,
       id_utilisateur_tiers: ligneUnique.id_utilisateur_tiers || null,
-      created_at: new Date(enteteSaisie.date).toISOString()
+      created_at: dateIsoChoisie
     };
 
     try {
@@ -742,6 +747,29 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           .maybeSingle();
 
         if (error) throw error;
+
+        // SYNCHRONISATION DE LA DATE SUR LES TABLES DE CLÔTURE ASSOCIÉES À LA MÊME PIÈCE
+        if (piecePhysiqueFinale && piecePhysiqueFinale !== '-') {
+          await supabase
+            .from('clotures_caisses')
+            .update({
+              date_debut: enteteSaisie.date,
+              date_fin: enteteSaisie.date,
+              created_at: dateIsoChoisie
+            })
+            .eq('id_entreprise', entrepriseId)
+            .eq('code_cloture', piecePhysiqueFinale);
+
+          await supabase
+            .from('etats_caisse')
+            .update({
+              date_debut: enteteSaisie.date,
+              date_fin: enteteSaisie.date,
+              created_at: dateIsoChoisie
+            })
+            .eq('id_entreprise', entrepriseId)
+            .eq('code_piece', piecePhysiqueFinale);
+        }
 
         setMouvements(prev => {
           const listeMaj = prev.map(m =>
@@ -876,6 +904,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           if (piecePhysique && piecePhysique !== '-') {
             await supabase.from('mouvements_caisse').delete().eq('piece_physique', piecePhysique);
             await supabase.from('clotures_caisses').delete().eq('code_cloture', piecePhysique);
+            await supabase.from('etats_caisse').delete().eq('code_piece', piecePhysique);
           }
 
           setMouvements(prev => {
@@ -1097,11 +1126,20 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     };
   });
 
-  const piecesDejaPresentesDansJournal = new Set(
-    mouvementsDeCaisseFiltres
+  // DÉDUPLICATION GLOBALE SUR TOUS LES MOUVEMENTS (PEU IMPORTE LEUR DATE)
+  // Empêche qu'une clôture déplacée à une date antérieure dans mouvements_caisse réapparaisse à l'ancienne date depuis clotures_caisses
+  const toutesPiecesDansMouvements = new Set(
+    mouvements
       .filter(m => m.piece_physique && m.piece_physique !== '-')
       .map(m => String(m.piece_physique).trim().toUpperCase())
   );
+
+  const piecesDejaPresentesDansJournal = new Set([
+    ...toutesPiecesDansMouvements,
+    ...mouvementsDeCaisseFiltres
+      .filter(m => m.piece_physique && m.piece_physique !== '-')
+      .map(m => String(m.piece_physique).trim().toUpperCase())
+  ]);
 
   const cloturesLivraisonSupplementairesJournal = (moduleActuel === 'LIVRAISON' ? cloturesCaissesList : [])
     .filter(cl => {
@@ -1120,7 +1158,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         }
       }
 
-      const dateCl = (cl.created_at || cl.date_debut || '').split('T')[0];
+      const dateCl = (cl.date_debut || cl.created_at || '').split('T')[0];
       if (dateDebutJournal && dateCl < dateDebutJournal) return false;
       if (dateFinJournal && dateCl > dateFinJournal) return false;
       return Number(cl.montant_reel_verse || 0) > 0;
@@ -1128,6 +1166,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     .map(cl => {
       const codeClClean = cl.code_cloture || `LIVR-${cl.id}`;
       piecesDejaPresentesDansJournal.add(String(codeClClean).trim().toUpperCase());
+      const dateEffective = cl.date_debut ? `${cl.date_debut}T12:00:00` : cl.created_at;
       return {
         id: `cloture-jnl-${cl.id}`,
         originalId: cl.id,
@@ -1141,7 +1180,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         auteur: obtenirNomCaissier(cl.responsable),
         id_compte: null,
         piece_physique: codeClClean,
-        created_at: cl.created_at || `${cl.date_debut}T12:00:00`,
+        created_at: dateEffective,
         sourceType: 'cloture'
       };
     });
@@ -1230,6 +1269,28 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return typeEff === 'ENTREE' ? acc + Number(m.montant) : acc - Number(m.montant);
   }, 0);
 
+  const reportAnterieurCloturesNonDoublonnees = (moduleActuel === 'LIVRAISON' ? cloturesCaissesList : [])
+    .filter(cl => {
+      const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
+      if (codeCl && toutesPiecesDansMouvements.has(codeCl)) return false;
+
+      if (caisseSelectionneeJournal) {
+        const destStr = cl.id_caisse_destination !== null && cl.id_caisse_destination !== undefined ? String(cl.id_caisse_destination).trim() : '';
+        const cibleStr = String(caisseSelectionneeJournal).trim();
+        const caisseCibleObj = caisses.find(c => String(c.id).trim() === cibleStr);
+        if (destStr && destStr !== cibleStr && !(estCaissePrincipale(caisseCibleObj) && !idsCaissesModuleActuel.has(destStr))) {
+          return false;
+        }
+        if (!destStr && !estCaissePrincipale(caisseCibleObj)) {
+          return false;
+        }
+      }
+
+      const dateCl = (cl.date_debut || cl.created_at || '').split('T')[0];
+      return dateDebutJournal && dateCl < dateDebutJournal && Number(cl.montant_reel_verse || 0) > 0;
+    })
+    .reduce((acc, cl) => acc + Number(cl.montant_reel_verse || 0), 0);
+
   const reportAnterieurVentes = ventes.filter(v => {
     if (v.id_caisse && !idsCaissesModuleActuel.has(String(v.id_caisse).trim())) return false;
     if (caisseSelectionneeJournal && String(v.id_caisse).trim() !== String(caisseSelectionneeJournal).trim()) return false;
@@ -1239,7 +1300,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return acc + Number(v.montant_regle ?? v.total_montant ?? 0);
   }, 0);
 
-  const reportAntérieur = reportAnterieurMouvements + reportAnterieurVentes;
+  const reportAntérieur = reportAnterieurMouvements + reportAnterieurCloturesNonDoublonnees + reportAnterieurVentes;
 
   const totalEntreesJournal = mouvementsJournalTries
     .filter(m => m.type_mouvement === 'ENTREE')
@@ -1339,6 +1400,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     try {
       const montantV = Number(montantVerse);
       const codePieceActuel = genererCodePieceSequentiel(dateControle, etatsCaisseList, cloturesCaissesList);
+      const dateIsoCloture = `${dateControle}T12:00:00.000Z`;
 
       const caissePrincipaleObj = caisses.find(c =>
         (c.nature || '').toUpperCase() === 'PRINCIPALE' ||
@@ -1359,7 +1421,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         statut_versement: 'VERSE',
         responsable: auteurEffectif,
         code_piece: codePieceActuel,
-        created_at: new Date().toISOString()
+        created_at: dateIsoCloture
       };
 
       const { data, error } = await supabase.from('etats_caisse').insert([payloadEtat]).select().single();
@@ -1374,7 +1436,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           montant: montantV,
           libelle: moduleActuel === 'LIVRAISON' ? `[${auteurEffectif}] Frais Livr. - ${codePieceActuel}` : `[${auteurEffectif}] VERS. CLÔTURE ${codePieceActuel}`,
           piece_physique: codePieceActuel,
-          created_at: new Date().toISOString()
+          created_at: dateIsoCloture
         };
 
         const { error: errMvt } = await supabase.from('mouvements_caisse').insert([payloadMvt]);
@@ -1392,7 +1454,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         setDernierEtatIdValidé(data.id);
       }
 
-      afficherNotification('Clôture validée', `Clôture [${codePieceActuel}] validée avec succès ! Montant de ${montantV.toLocaleString('fr-FR')} CFA versé automatiquement dans la caisse principale.`, 'succes');
+      afficherNotification('Clôture validée', `Clôture [${codePieceActuel}] validée avec succès ! Montant de ${montantV.toLocaleString('fr-FR')} CFA versé automatiquement dans la caisse principale à la date du ${dateControle}.`, 'succes');
       await chargerDonneesGlobales();
     } catch (err) {
       afficherNotification('Erreur de clôture', err.message, 'erreur');
