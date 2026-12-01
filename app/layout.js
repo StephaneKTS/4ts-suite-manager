@@ -13,6 +13,11 @@ const geistMono = Geist_Mono({
 });
 
 export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  viewportFit: "cover",
   themeColor: "#0f172a",
 };
 
@@ -55,11 +60,11 @@ export default function RootLayout({ children }) {
   return (
     <html
       lang="fr"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased overflow-x-hidden`}
     >
-      <body className="min-h-full flex flex-col p-0 bg-slate-100 m-0">
+      <body className="min-h-full w-full max-w-full overflow-x-hidden flex flex-col p-0 bg-slate-100 m-0">
         <PwaUpdater />
-        <main className="flex-1 w-full max-w-full flex flex-col">
+        <main className="app-shell-container flex-1 w-full max-w-full overflow-x-hidden flex flex-col">
           {children}
         </main>
       </body>

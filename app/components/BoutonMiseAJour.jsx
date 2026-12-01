@@ -1,32 +1,99 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+
+const DUREE_INACTIVITE_MS = 20 * 60 * 1000; // 20 minutes en millisecondes
 
 export default function BoutonMiseAJour() {
-  const versionLocale = process.env.NEXT_PUBLIC_APP_VERSION;
+  const router = useRouter();
+  const versionEnv = process.env.NEXT_PUBLIC_APP_VERSION || '';
+
   const [miseAJourDisponible, setMiseAJourDisponible] = useState(false);
   const [notificationVisible, setNotificationVisible] = useState(false);
   const [modalOuverte, setModalOuverte] = useState(false);
   const [actualisationEnCours, setActualisationEnCours] = useState(false);
 
-  // Permet de n'afficher la notification flottante qu'une seule fois par version détectée
+  // Mémorise la version exacte chargée à l'ouverture de la session
+  const versionInitialeRef = useRef(versionEnv);
   const dejaNotifieRef = useRef(false);
+  const derniereActiviteRef = useRef(Date.now());
 
+  // 1. NETTOYAGE COMPLET DU CACHE & RECHARGEMENT FORCÉ
+  const purgerCachesNavigateur = async () => {
+    try {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const nomsCaches = await caches.keys();
+        await Promise.all(nomsCaches.map((nom) => caches.delete(nom)));
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        for (const reg of registrations) {
+          await reg.update();
+        }
+      }
+    } catch (e) {
+      // Ignorer si non supporté
+    }
+  };
+
+  const appliquerMiseAJour = async () => {
+    setActualisationEnCours(true);
+    await purgerCachesNavigateur();
+    // Force le rechargement complet depuis le serveur Vercel (sans cache)
+    window.location.reload();
+  };
+
+  // 2. DÉCONNEXION AUTOMATIQUE APRÈS 20 MINUTES D'INACTIVITÉ
+  const deconnecterPourInactivite = async () => {
+    try {
+      // Sauvegarde uniquement les préférences visuelles non sensibles
+      const themeSauvegarde = localStorage.getItem('4ts_theme_mode');
+      const baseSauvegardee = localStorage.getItem('4ts_base_preferee');
+
+      localStorage.clear();
+      sessionStorage.clear();
+
+      if (themeSauvegarde) localStorage.setItem('4ts_theme_mode', themeSauvegarde);
+      if (baseSauvegardee) localStorage.setItem('4ts_base_preferee', baseSauvegardee);
+
+      await purgerCachesNavigateur();
+    } catch (e) {}
+
+    // Redirection vers la page de connexion avec rechargement propre pour appliquer toute MÀJ en attente
+    window.location.href = '/connexion?raison=inactivite';
+  };
+
+  // 3. VÉRIFICATION EN TEMPS RÉEL DES NOUVEAUX DÉPLOIEMENTS
   const verifierVersion = async () => {
     try {
       const res = await fetch(`/api/version?t=${Date.now()}`, {
         cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache' },
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
+        },
       });
-      if (!res.ok) return;
 
-      const data = await res.json();
-      if (data.version && versionLocale && data.version !== versionLocale) {
-        setMiseAJourDisponible(true);
+      if (res.ok) {
+        const data = await res.json();
+        const versionServeur = String(data.version || data.buildId || data.timestamp || '').trim();
 
-        if (!dejaNotifieRef.current) {
-          dejaNotifieRef.current = true;
-          setNotificationVisible(true);
+        if (versionServeur) {
+          // Si aucune version initiale n'était définie, on enregistre celle du premier appel
+          if (!versionInitialeRef.current) {
+            versionInitialeRef.current = versionServeur;
+            return;
+          }
+
+          // Dès que le serveur renvoie une version différente de celle en cours d'exécution :
+          if (versionServeur !== versionInitialeRef.current) {
+            setMiseAJourDisponible(true);
+            if (!dejaNotifieRef.current) {
+              dejaNotifieRef.current = true;
+              setNotificationVisible(true);
+            }
+          }
         }
       }
     } catch (err) {
@@ -34,33 +101,59 @@ export default function BoutonMiseAJour() {
     }
   };
 
+  // Surveillance des déploiements (au démarrage, toutes les 15s, et au retour sur l'application)
   useEffect(() => {
-    const timerInit = setTimeout(verifierVersion, 5000);
-    const intervalle = setInterval(verifierVersion, 60000);
+    const timerInit = setTimeout(verifierVersion, 2000);
+    const intervalleVersion = setInterval(verifierVersion, 15000);
 
-    const onFocus = () => verifierVersion();
-    window.addEventListener('focus', onFocus);
+    const onFocusOuVisible = () => {
+      if (document.visibilityState === 'visible') {
+        // Vérifie d'abord si les 20 minutes d'inactivité ont été dépassées en arrière-plan
+        if (Date.now() - derniereActiviteRef.current >= DUREE_INACTIVITE_MS) {
+          deconnecterPourInactivite();
+          return;
+        }
+        verifierVersion();
+      }
+    };
+
+    window.addEventListener('focus', onFocusOuVisible);
+    document.addEventListener('visibilitychange', onFocusOuVisible);
 
     return () => {
       clearTimeout(timerInit);
-      clearInterval(intervalle);
-      window.removeEventListener('focus', onFocus);
+      clearInterval(intervalleVersion);
+      window.removeEventListener('focus', onFocusOuVisible);
+      document.removeEventListener('visibilitychange', onFocusOuVisible);
     };
-  }, [versionLocale]);
+  }, []);
 
-  const appliquerMiseAJour = async () => {
-    setActualisationEnCours(true);
-    try {
-      if (typeof window !== 'undefined' && 'caches' in window) {
-        const nomsCaches = await caches.keys();
-        await Promise.all(nomsCaches.map((nom) => caches.delete(nom)));
+  // Surveillance de l'inactivité utilisateur (20 minutes)
+  useEffect(() => {
+    const enregistrerActivite = () => {
+      derniereActiviteRef.current = Date.now();
+    };
+
+    const evenementsActivite = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click'];
+    evenementsActivite.forEach((evt) =>
+      window.addEventListener(evt, enregistrerActivite, { passive: true })
+    );
+
+    const verifInactiviteInterval = setInterval(() => {
+      const tempsInactif = Date.now() - derniereActiviteRef.current;
+      if (tempsInactif >= DUREE_INACTIVITE_MS) {
+        clearInterval(verifInactiviteInterval);
+        deconnecterPourInactivite();
       }
-    } catch (e) {
-      // Ignorer si non supporté
-    }
+    }, 10000); // Vérifie toutes les 10 secondes
 
-    window.location.reload();
-  };
+    return () => {
+      evenementsActivite.forEach((evt) =>
+        window.removeEventListener(evt, enregistrerActivite)
+      );
+      clearInterval(verifInactiviteInterval);
+    };
+  }, [router]);
 
   if (!miseAJourDisponible) return null;
 
@@ -74,7 +167,7 @@ export default function BoutonMiseAJour() {
           setModalOuverte(true);
         }}
         title="Nouvelle mise à jour disponible"
-        className="relative h-6 flex items-center justify-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 border border-amber-500/40 px-2 py-0 rounded-md transition shadow-2xs cursor-pointer"
+        className="relative h-6 flex items-center justify-center gap-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 border border-amber-500/50 px-2 py-0 rounded-md transition shadow-2xs cursor-pointer"
       >
         <span className="text-[10px]">🚀</span>
         <span className="hidden sm:inline font-black text-[9px] uppercase tracking-wide">
@@ -87,7 +180,7 @@ export default function BoutonMiseAJour() {
 
       {/* 2. NOTIFICATION FLOTTANTE NON-BLOQUANTE SUR L'ÉCRAN */}
       {notificationVisible && !modalOuverte && (
-        <div className="fixed top-14 right-3 left-3 sm:left-auto sm:w-88 bg-slate-900 text-white border border-amber-500/50 rounded-2xl shadow-2xl z-50 p-3.5 transition-all">
+        <div className="fixed top-14 right-3 left-3 sm:left-auto sm:w-88 bg-slate-900 text-white border border-amber-500/60 rounded-2xl shadow-2xl z-50 p-3.5 transition-all">
           <div className="flex items-start gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-lg shrink-0">
               🚀
@@ -96,7 +189,7 @@ export default function BoutonMiseAJour() {
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-black text-[11px] uppercase tracking-wide text-amber-400">
-                  Nouvelle mise à jour
+                  Nouvelle mise à jour déployée
                 </span>
                 <button
                   type="button"
@@ -109,7 +202,7 @@ export default function BoutonMiseAJour() {
               </div>
 
               <p className="text-[11px] text-slate-200 leading-snug mt-1">
-                Une nouvelle version de <span className="font-bold text-white">4TS Suite Manager</span> est disponible. Voulez-vous actualiser maintenant ou terminer votre saisie d'abord ?
+                Une nouvelle version de <span className="font-bold text-white">4TS Suite Manager</span> vient d'être déployée. Actualisez maintenant ou terminez votre saisie en cours.
               </p>
 
               <div className="flex items-center gap-2 mt-3">

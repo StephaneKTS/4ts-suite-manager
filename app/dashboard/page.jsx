@@ -561,7 +561,7 @@ function DashboardContent() {
 
     if (moduleActif === 'super_admin_panel' && estSuperAdmin) {
       return (
-        <div className="space-y-4 w-full">
+        <div className="space-y-4 w-full min-w-full">
           {/* Intégration du bouton de bascule de base dans le panneau Super-Admin */}
           <BoutonBasculeBaseAncienneNouvelle baseActive={baseActive} setBaseActive={setBaseActive} />
           <PanneauSuperAdmin isDarkMode={isDarkMode} />
@@ -795,11 +795,11 @@ function DashboardContent() {
     : 'bg-white hover:bg-blue-50/50 border-blue-600/30 hover:border-blue-500 text-slate-900 shadow-2xs';
 
   const contenuApp = (
-    <div className={`h-full ${bgPrincipal} flex flex-col font-sans relative overflow-x-hidden w-full max-w-full text-xs`}>
+    <div className={`h-full ${bgPrincipal} flex flex-col font-sans relative overflow-x-hidden w-full min-w-full max-w-full text-xs`}>
       
       {/* ⚠️ BANDEAU D'ALERTE HORS LIGNE */}
       {!isOnline && (
-        <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between shrink-0 shadow-lg z-30 animate-pulse">
+        <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between shrink-0 shadow-lg z-30 animate-pulse w-full">
           <div className="flex items-center gap-1.5">
             <span className="text-sm">📡</span>
             <span>MODE HORS LIGNE : Connexion Internet perdue. Navigation locale active.</span>
@@ -811,7 +811,7 @@ function DashboardContent() {
       )}
 
       {/* 1. BARRE SUPÉRIEURE (HEADER) */}
-      <div className={`top-0 z-20 ${bgHeaderNav} border-b px-2.5 py-2 shrink-0 flex items-center justify-between gap-2 w-full`}>
+      <div className={`top-0 z-20 ${bgHeaderNav} border-b px-2.5 py-2 shrink-0 flex items-center justify-between gap-2 w-full min-w-full`}>
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <div className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center shrink-0 rounded-lg border p-1 ${logoBoxClass}`}>
             <img 
@@ -869,14 +869,14 @@ function DashboardContent() {
         </div>
       </div>
 
-      {/* 2. ZONE CENTRALE */}
-      <div className="p-1 sm:p-2 space-y-4 flex-1 overflow-y-auto w-full max-w-full mx-auto flex flex-col min-h-0">
+      {/* 2. ZONE CENTRALE : VERROUILLAGE LARGEUR 100% QUEL QUE SOIT LE MODULE OUVERT */}
+      <div className="p-1.5 sm:p-2.5 space-y-4 flex-1 overflow-y-auto overflow-x-hidden w-full min-w-full max-w-full flex flex-col items-stretch min-h-0">
         {ongletNavigation === 'explorer' && !moduleActif ? (
-          <div className="w-full flex-1">
+          <div className="w-full min-w-full flex-1">
             <MenuExplorer entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
           </div>
         ) : ongletNavigation === 'rapports' && !moduleActif ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full min-w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               COMPTABILITÉ
             </h2>
@@ -911,7 +911,7 @@ function DashboardContent() {
             </div>
           </div>
         ) : ongletNavigation === 'profil' && !moduleActif ? (
-          <div className="space-y-3 w-full">
+          <div className="space-y-3 w-full min-w-full">
             {estAdministrateurGlobal && (
               <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60' : 'bg-white border-blue-600/30'} p-3 rounded-xl border shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full`}>
                 <div>
@@ -934,20 +934,20 @@ function DashboardContent() {
               <BoutonBasculeBaseAncienneNouvelle baseActive={baseActive} setBaseActive={setBaseActive} />
             )}
 
-            <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-2 sm:p-4 border w-full flex-1`}>
+            <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-2 sm:p-4 border w-full min-w-full flex-1`}>
               <MonProfil entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
             </div>
           </div>
         ) : moduleActif === 'super_admin_panel' && estSuperAdmin ? (
-          <div className="w-full flex-1">
+          <div className="w-full min-w-full flex-1">
             {rendreModuleActif()}
           </div>
         ) : moduleActif === 'souscription' ? (
-          <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-3 sm:p-6 border w-full flex-1`}>
+          <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-3 sm:p-6 border w-full min-w-full flex-1 [&>*]:w-full [&>*]:min-w-full`}>
             {rendreModuleActif()}
           </div>
         ) : !moduleActif && moduleCourant === 'TONTINE' ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full min-w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE TONTINE
             </h2>
@@ -991,7 +991,7 @@ function DashboardContent() {
             </div>
           </div>
         ) : !moduleActif && moduleCourant === 'LIVRAISON' ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full min-w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE LIVRAISON
             </h2>
@@ -1071,7 +1071,7 @@ function DashboardContent() {
             </div>
           </div>
         ) : !moduleActif ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full min-w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - BOUTIQUE {baseActive === 'ANCIENNE' ? ' (MODE ARCHIVE)' : ''}
             </h2>
@@ -1180,14 +1180,14 @@ function DashboardContent() {
             </div>
           </div>
         ) : (
-          <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-3 sm:p-6 border w-full flex-1`}>
+          <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-2 sm:p-4 border w-full min-w-full max-w-full flex-1 flex flex-col min-h-0 overflow-x-hidden [&>*]:w-full [&>*]:min-w-full [&>*]:max-w-full`}>
             {rendreModuleActif()}
           </div>
         )}
       </div>
 
       {/* 3. BARRE DE NAVIGATION INFÉRIEURE */}
-      <div className={`bottom-0 left-0 right-0 z-30 ${bgHeaderNav} border-t py-2.5 px-6 flex justify-around items-center shadow-2xl shrink-0 w-full`}>
+      <div className={`bottom-0 left-0 right-0 z-30 ${bgHeaderNav} border-t py-2.5 px-6 flex justify-around items-center shadow-2xl shrink-0 w-full min-w-full`}>
         <button
           onClick={() => { setOngletNavigation('accueil'); setModuleActif(null); }}
           className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
