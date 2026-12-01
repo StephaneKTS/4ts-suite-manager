@@ -17,7 +17,9 @@ export default function BoutonMiseAJour() {
   // Mémorise la version exacte chargée à l'ouverture de la session
   const versionInitialeRef = useRef(versionEnv);
   const dejaNotifieRef = useRef(false);
-  const derniereActiviteRef = useRef(Date.now());
+  
+  // Enregistre l'horodatage du moment où l'application passe en arrière-plan (hors utilisation)
+  const tempsAbsenceRef = useRef(Date.now());
 
   // 1. NETTOYAGE COMPLET DU CACHE & RECHARGEMENT FORCÉ
   const purgerCachesNavigateur = async () => {
@@ -44,7 +46,7 @@ export default function BoutonMiseAJour() {
     window.location.reload();
   };
 
-  // 2. DÉCONNEXION AUTOMATIQUE APRÈS 20 MINUTES D'INACTIVITÉ
+  // 2. DÉCONNEXION AUTOMATIQUE APRÈS 20 MINUTES HORS UTILISATION (EN ARRIÈRE-PLAN)
   const deconnecterPourInactivite = async () => {
     try {
       // Sauvegarde uniquement les préférences visuelles non sensibles
@@ -101,15 +103,20 @@ export default function BoutonMiseAJour() {
     }
   };
 
-  // Surveillance des déploiements (au démarrage, toutes les 15s, et au retour sur l'application)
+  // Surveillance des déploiements et de la durée d'absence en arrière-plan
   useEffect(() => {
     const timerInit = setTimeout(verifierVersion, 2000);
     const intervalleVersion = setInterval(verifierVersion, 15000);
 
-    const onFocusOuVisible = () => {
-      if (document.visibilityState === 'visible') {
-        // Vérifie d'abord si les 20 minutes d'inactivité ont été dépassées en arrière-plan
-        if (Date.now() - derniereActiviteRef.current >= DUREE_INACTIVITE_MS) {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        // L'application n'est plus affichée à l'écran (onglet masqué / réduit)
+        tempsAbsenceRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        // L'utilisateur revient sur l'application
+        const tempsEcoule = Date.now() - tempsAbsenceRef.current;
+        if (tempsEcoule >= DUREE_INACTIVITE_MS) {
+          // Absent / hors utilisation depuis 20 minutes ou plus : déconnexion requise pour recharger le cache
           deconnecterPourInactivite();
           return;
         }
@@ -117,43 +124,25 @@ export default function BoutonMiseAJour() {
       }
     };
 
-    window.addEventListener('focus', onFocusOuVisible);
-    document.addEventListener('visibilitychange', onFocusOuVisible);
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        const tempsEcoule = Date.now() - tempsAbsenceRef.current;
+        if (tempsEcoule >= DUREE_INACTIVITE_MS) {
+          deconnecterPourInactivite();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
 
     return () => {
       clearTimeout(timerInit);
       clearInterval(intervalleVersion);
-      window.removeEventListener('focus', onFocusOuVisible);
-      document.removeEventListener('visibilitychange', onFocusOuVisible);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
-
-  // Surveillance de l'inactivité utilisateur (20 minutes)
-  useEffect(() => {
-    const enregistrerActivite = () => {
-      derniereActiviteRef.current = Date.now();
-    };
-
-    const evenementsActivite = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click'];
-    evenementsActivite.forEach((evt) =>
-      window.addEventListener(evt, enregistrerActivite, { passive: true })
-    );
-
-    const verifInactiviteInterval = setInterval(() => {
-      const tempsInactif = Date.now() - derniereActiviteRef.current;
-      if (tempsInactif >= DUREE_INACTIVITE_MS) {
-        clearInterval(verifInactiviteInterval);
-        deconnecterPourInactivite();
-      }
-    }, 10000); // Vérifie toutes les 10 secondes
-
-    return () => {
-      evenementsActivite.forEach((evt) =>
-        window.removeEventListener(evt, enregistrerActivite)
-      );
-      clearInterval(verifInactiviteInterval);
-    };
-  }, [router]);
 
   if (!miseAJourDisponible) return null;
 
