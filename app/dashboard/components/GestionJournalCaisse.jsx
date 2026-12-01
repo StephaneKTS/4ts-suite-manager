@@ -7,6 +7,7 @@ import { localSync } from '../../lib/localSync';
 export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueInitiale = 'saisie_operations', utilisateurActif = '' }) {
   const [modeSaisie, setModeSaisie] = useState('nouveau');
   const [sousOngletControle, setSousOngletControle] = useState('nouveau_controle');
+  const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
 
   // --- RÉSOLUTION DYNAMIQUE DE L'UTILISATEUR CONNECTÉ ---
   const [utilisateurConnecte, setUtilisateurConnecte] = useState(() => {
@@ -86,6 +87,41 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     setAfficherFormulaireNouveauCompte(false);
   };
 
+  // --- HELPER : DÉTERMINER LE SENS RÉEL D'UN COMPTE (ENTREE vs SORTIE) ---
+  const determinerTypeMouvementDepuisCompte = (compteObj, fallbackType = 'SORTIE') => {
+    if (!compteObj) return fallbackType;
+    const natureCompte = (compteObj.nature || compteObj.type_compte || compteObj.classe || '').trim().toUpperCase();
+    const codeCompte = String(compteObj.code_compte || '').trim();
+    if (
+      natureCompte.includes('PRODUIT') ||
+      natureCompte.includes('RECETTE') ||
+      natureCompte.includes('VENTE') ||
+      codeCompte.startsWith('7')
+    ) {
+      return 'ENTREE';
+    }
+    if (
+      natureCompte.includes('CHARGE') ||
+      natureCompte.includes('DEPENSE') ||
+      natureCompte.includes('ACHAT') ||
+      codeCompte.startsWith('6')
+    ) {
+      return 'SORTIE';
+    }
+    return fallbackType;
+  };
+
+  // --- HELPER : RÉSOUDRE LE TYPE DE MOUVEMENT EFFECTIF D'UNE LIGNE ---
+  const obtenirTypeMouvementEffectif = (mvt) => {
+    if (mvt?.id_compte) {
+      const compteObj = comptes.find(c => String(c.id) === String(mvt.id_compte));
+      if (compteObj) {
+        return determinerTypeMouvementDepuisCompte(compteObj, mvt.type_mouvement || 'SORTIE');
+      }
+    }
+    return mvt?.type_mouvement || 'SORTIE';
+  };
+
   const enregistrerNouveauCompteComptable = async (e) => {
     if (e) e.preventDefault();
     const intituleClean = (formNouveauCompte.intitule || '').trim().toUpperCase();
@@ -115,7 +151,10 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
       if (data) {
         setComptes(prev => [...prev, data]);
-        selectionnerCompteSaisie(data.id);
+        const sensAuto = determinerTypeMouvementDepuisCompte(data, 'SORTIE');
+        setLigneUnique(prev => ({ ...prev, id_compte: data.id }));
+        setEnteteSaisie(prev => ({ ...prev, type_mouvement: sensAuto }));
+        fermerModaleSelection();
         afficherNotification('Succès', `Compte [${codeClean} - ${intituleClean}] créé et sélectionné avec succès !`, 'succes');
         setAfficherFormulaireNouveauCompte(false);
       }
@@ -334,7 +373,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return `CL-${dClean}-${prochainIndex}`;
   };
 
-  // Génération automatique d'un numéro de pièce séquentiel de type PC-01, PC-02, etc. pour les saisies manuelles
   const genererPieceMouvementManuelle = (listeMvts, indexGlobal = 0) => {
     const nbMvtsManuels = listeMvts.filter(m => !String(m.id).startsWith('vente-') && !String(m.id).startsWith('appro-')).length;
     const indexSeq = nbMvtsManuels + indexGlobal + 1;
@@ -396,7 +434,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         .select('*')
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel);
-      setComptes(dataComptes || []);
+      const listeComptesChargés = dataComptes || [];
+      setComptes(listeComptesChargés);
 
       const { data: dataRoles } = await supabase
         .from('roles')
@@ -413,7 +452,22 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         .order('created_at', { ascending: true });
 
       const listMvtsCloud = dataMvts || [];
-      const listMvtsFinal = fusionnerParId(listMvtsCloud, mouvementsLocaux);
+      const listMvtsBruts = listMvtsCloud.length > 0 ? listMvtsCloud : mouvementsLocaux;
+
+      // Normalisation automatique du type_mouvement selon la nature actuelle du compte
+      const listMvtsFinal = listMvtsBruts.map(m => {
+        if (m.id_compte && listeComptesChargés.length > 0) {
+          const cObj = listeComptesChargés.find(c => String(c.id) === String(m.id_compte));
+          if (cObj) {
+            const sensCorrect = determinerTypeMouvementDepuisCompte(cObj, m.type_mouvement);
+            if (sensCorrect !== m.type_mouvement) {
+              return { ...m, type_mouvement: sensCorrect };
+            }
+          }
+        }
+        return m;
+      });
+
       setMouvements(listMvtsFinal);
       localSync.sauvegarderDonneesLocales(cleCacheMouvements, listMvtsFinal);
 
@@ -568,7 +622,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     let totalMvts = mouvements
       .filter(m => mouvementCorrespondCaisse(m, caisseId))
       .reduce((acc, m) => {
-        return m.type_mouvement === 'ENTREE' ? acc + Number(m.montant) : acc - Number(m.montant);
+        const typeEff = obtenirTypeMouvementEffectif(m);
+        return typeEff === 'ENTREE' ? acc + Number(m.montant) : acc - Number(m.montant);
       }, 0);
 
     if (estCaissePrin) {
@@ -619,6 +674,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const enregistrerOperationUnique = async (e) => {
     if (e) e.preventDefault();
+    if (enTrainDeSauvegarder) return;
+
     if (!enteteSaisie.id_caisse) {
       afficherNotification('Champ requis', 'Veuillez obligatoirement sélectionner une caisse pour effectuer une saisie.', 'erreur');
       return;
@@ -627,6 +684,15 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       afficherNotification('Champ requis', 'Veuillez obligatoirement sélectionner un compte.', 'erreur');
       return;
     }
+
+    // VERROUILLAGE STRICT DU TYPE DE MOUVEMENT SELON LA NATURE DU COMPTE
+    const compteSelectionne = comptes.find(c => String(c.id) === String(ligneUnique.id_compte));
+    const typeMouvementVerifie = determinerTypeMouvementDepuisCompte(
+      compteSelectionne,
+      enteteSaisie.type_mouvement
+    );
+
+    setEnTrainDeSauvegarder(true);
 
     const motifBrut = utilisateurMotif ? utilisateurMotif.trim().toUpperCase() : 'MOUV. INT.';
     if (utilisateurMotif && motifBrut !== 'MOUV. INT.') {
@@ -646,15 +712,19 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       }
     }
 
-    // Assigner un numéro de pièce s'il n'est pas renseigné manuellement
-    const piecePhysiqueFinale = (ligneUnique.piece_physique || '').trim() || genererPieceMouvementManuelle(mouvements);
+    const idModifNettoye = idOperationEnCoursModif
+      ? String(idOperationEnCoursModif).replace(/^(mvt-|vente-|appro-|cloture-|cloture-jnl-)/, '').trim()
+      : null;
+
+    const piecePhysiqueFinale = (ligneUnique.piece_physique || '').trim() ||
+      (idModifNettoye && numeroPieceEnCoursModif ? numeroPieceEnCoursModif : genererPieceMouvementManuelle(mouvements));
 
     const payload = {
       id_entreprise: entrepriseId,
       module: moduleActuel,
       id_caisse: enteteSaisie.id_caisse,
-      type_mouvement: enteteSaisie.type_mouvement,
-      montant: Number(ligneUnique.montant),
+      type_mouvement: typeMouvementVerifie,
+      montant: Math.abs(Number(ligneUnique.montant)),
       libelle: libelleFinal,
       id_compte: ligneUnique.id_compte || null,
       piece_physique: piecePhysiqueFinale,
@@ -662,49 +732,69 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       created_at: new Date(enteteSaisie.date).toISOString()
     };
 
-    afficherNotification('Succès', `Opération enregistrée par ${auteurEffectif}.`, 'succes', () => {
-      setModeSaisie('historique');
-    });
+    try {
+      if (idModifNettoye) {
+        const { data: updatedData, error } = await supabase
+          .from('mouvements_caisse')
+          .update(payload)
+          .eq('id', idModifNettoye)
+          .select()
+          .maybeSingle();
 
-    setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
-    setUtilisateurMotif('');
-    const idModifActuel = idOperationEnCoursModif;
-    setIdOperationEnCoursModif(null);
-    setNumeroPieceEnCoursModif('');
+        if (error) throw error;
 
-    (async () => {
-      try {
-        if (idModifActuel) {
-          const { error } = await supabase
-            .from('mouvements_caisse')
-            .update(payload)
-            .eq('id', idModifActuel);
-          if (error) throw error;
+        setMouvements(prev => {
+          const listeMaj = prev.map(m =>
+            String(m.id) === String(idModifNettoye) ? (updatedData || { ...m, ...payload }) : m
+          );
+          localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
+          return listeMaj;
+        });
 
-          setMouvements(prev => prev.map(m => m.id === idModifActuel ? { ...m, ...payload } : m));
-        } else {
-          const { error, data } = await supabase.from('mouvements_caisse').insert([payload]).select().single();
-          if (error) {
-            throw new Error("Erreur Supabase : " + error.message);
-          } else if (data) {
-            setMouvements(prev => {
-              const listeMaj = fusionnerParId(prev, [data]);
-              localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
-              return listeMaj;
-            });
-          }
+        afficherNotification('Succès', `Opération mise à jour avec succès par ${auteurEffectif}.`, 'succes', () => {
+          setModeSaisie('historique');
+        });
+      } else {
+        const { error, data } = await supabase
+          .from('mouvements_caisse')
+          .insert([payload])
+          .select()
+          .single();
+
+        if (error) throw error;
+
+        if (data) {
+          setMouvements(prev => {
+            const listeMaj = fusionnerParId(prev, [data]);
+            localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
+            return listeMaj;
+          });
         }
-        await chargerDonneesGlobales();
-      } catch (err) {
-        console.error("Erreur d'enregistrement en arrière-plan :", err.message);
+
+        afficherNotification('Succès', `Opération enregistrée par ${auteurEffectif}.`, 'succes', () => {
+          setModeSaisie('historique');
+        });
       }
-    })();
+
+      setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
+      setUtilisateurMotif('');
+      setIdOperationEnCoursModif(null);
+      setNumeroPieceEnCoursModif('');
+
+      await chargerDonneesGlobales();
+    } catch (err) {
+      afficherNotification('Erreur', "Erreur lors de l'enregistrement : " + err.message, 'erreur');
+    } finally {
+      setEnTrainDeSauvegarder(false);
+    }
   };
 
   const gererKeyDownFormulaire = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      enregistrerOperationUnique();
+      if (!enTrainDeSauvegarder) {
+        enregistrerOperationUnique();
+      }
     }
   };
 
@@ -713,12 +803,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (compteId) {
       const compteObj = comptes.find(c => String(c.id) === String(compteId));
       if (compteObj) {
-        const natureCompte = (compteObj.nature || compteObj.type_compte || compteObj.classe || '').toUpperCase();
-        if (natureCompte.includes('PRODUIT') || natureCompte.includes('RECETTE') || natureCompte.includes('VENTE')) {
-          setEnteteSaisie(prev => ({ ...prev, type_mouvement: 'ENTREE' }));
-        } else if (natureCompte.includes('CHARGE') || natureCompte.includes('DEPENSE') || natureCompte.includes('ACHAT')) {
-          setEnteteSaisie(prev => ({ ...prev, type_mouvement: 'SORTIE' }));
-        }
+        const sens = determinerTypeMouvementDepuisCompte(compteObj, enteteSaisie.type_mouvement);
+        setEnteteSaisie(prev => ({ ...prev, type_mouvement: sens }));
       }
     }
     fermerModaleSelection();
@@ -735,14 +821,18 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const isExternaSource = idString.startsWith('vente-') || idString.startsWith('appro-') || idString.startsWith('cloture-') || String(mvt.id).startsWith('vente-') || String(mvt.id).startsWith('appro-') || String(mvt.id).startsWith('cloture-');
 
     if (rawId && !isExternaSource) {
-      setIdOperationEnCoursModif(rawId);
+      const cleanId = idString.replace(/^mvt-/, '').trim();
+      setIdOperationEnCoursModif(cleanId);
       let pieceCalc = mvt.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
       setNumeroPieceEnCoursModif(pieceCalc);
+
+      const compteLie = comptes.find(c => String(c.id) === String(mvt.id_compte));
+      const sensCorrige = determinerTypeMouvementDepuisCompte(compteLie, mvt.type_mouvement || 'SORTIE');
 
       setEnteteSaisie({
         date: mvt.created_at ? mvt.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
         id_caisse: mvt.id_caisse || '',
-        type_mouvement: mvt.type_mouvement || 'SORTIE',
+        type_mouvement: sensCorrige,
       });
       setLigneUnique({
         id_compte: mvt.id_compte || '',
@@ -880,7 +970,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       piece_physique: m.piece_physique || genererPieceMouvementManuelle(mouvements, idx),
       id_compte: m.id_compte,
       id_caisse: m.id_caisse,
-      type_mouvement: m.type_mouvement,
+      type_mouvement: obtenirTypeMouvementEffectif(m),
       montant: m.montant,
       libelle: m.libelle,
       id_utilisateur_tiers: m.id_utilisateur_tiers || m.id_tiers || null,
@@ -998,6 +1088,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       ...m,
+      type_mouvement: obtenirTypeMouvementEffectif(m),
       originalId: m.id,
       piece_physique: m.piece_physique || genererPieceMouvementManuelle(mouvements, idx),
       libelleAffichage: formaterLibelleMouvement(motif),
@@ -1095,10 +1186,12 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const mapElementsUniquesJournal = new Map();
   elementsBrutsJournal.forEach(item => {
-    const cleUnik = item.piece_physique && item.piece_physique !== '-' 
-      ? `piece_${String(item.piece_physique).trim().toUpperCase()}_${item.type_mouvement}_${item.montant}` 
-      : `id_${item.id}`;
-    
+    const cleUnik = item.originalId
+      ? `orig_${item.sourceType}_${item.originalId}`
+      : (item.piece_physique && item.piece_physique !== '-'
+          ? `piece_${String(item.piece_physique).trim().toUpperCase()}_${item.type_mouvement}_${item.montant}`
+          : `id_${item.id}`);
+
     if (!mapElementsUniquesJournal.has(cleUnik)) {
       mapElementsUniquesJournal.set(cleUnik, item);
     }
@@ -1133,7 +1226,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const dateMvt = m.created_at ? m.created_at.split('T')[0] : '';
     return dateDebutJournal && dateMvt < dateDebutJournal;
   }).reduce((acc, m) => {
-    return m.type_mouvement === 'ENTREE' ? acc + Number(m.montant) : acc - Number(m.montant);
+    const typeEff = obtenirTypeMouvementEffectif(m);
+    return typeEff === 'ENTREE' ? acc + Number(m.montant) : acc - Number(m.montant);
   }, 0);
 
   const reportAnterieurVentes = ventes.filter(v => {
@@ -1168,6 +1262,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
     return {
       ...m,
+      type_mouvement: obtenirTypeMouvementEffectif(m),
       originalId: m.id,
       piece_physique: m.piece_physique || genererPieceMouvementManuelle(mouvements, idx),
       libelleAffichage: formaterLibelleMouvement(motif),
@@ -1369,6 +1464,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const caisseSaisieObj = caisses.find(c => String(c.id) === String(enteteSaisie.id_caisse));
   const compteSaisieObj = comptes.find(c => String(c.id) === String(ligneUnique.id_compte));
+  const sensCompteSaisie = determinerTypeMouvementDepuisCompte(compteSaisieObj, enteteSaisie.type_mouvement);
   const tiersSaisieObj = utilisateurs.find(u => String(u.id) === String(ligneUnique.id_utilisateur_tiers));
   const compteLivreObj = comptes.find(c => String(c.id) === String(compteLivreId));
   const tiersLivreObj = utilisateurs.find(u => String(u.id) === String(tiersLivreFiltre));
@@ -1705,6 +1801,15 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   <span className="font-extrabold text-slate-800 uppercase text-[10px] tracking-wide">
                     {idOperationEnCoursModif ? 'Modifier' : 'Formulaire'}
                   </span>
+                  {compteSaisieObj && (
+                    <span className={`px-2 py-0.5 rounded-full font-black text-[9px] uppercase border ${
+                      sensCompteSaisie === 'ENTREE'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-red-50 text-red-700 border-red-200'
+                    }`}>
+                      {sensCompteSaisie === 'ENTREE' ? '🟢 ENTRÉE (+)' : '🔴 SORTIE (-)'}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -1821,7 +1926,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       value={ligneUnique.montant}
                       onChange={(e) => setLigneUnique({ ...ligneUnique, montant: e.target.value })}
                       onFocus={(e) => e.target.select()}
-                      className="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-[10px] font-black text-orange-600 shadow-2xs"
+                      className={`w-full bg-white border border-slate-300 rounded-lg p-1.5 text-[10px] font-black shadow-2xs ${
+                        sensCompteSaisie === 'ENTREE' ? 'text-emerald-600' : 'text-orange-600'
+                      }`}
                     />
                   </div>
                 </div>
@@ -1833,13 +1940,15 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     <>
                       <button
                         type="button"
+                        disabled={enTrainDeSauvegarder}
                         onClick={() => supprimerOperation(idOperationEnCoursModif, 'mvt', numeroPieceEnCoursModif)}
-                        className="bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1.5 rounded-xl text-[11px]"
+                        className="bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1.5 rounded-xl text-[11px] disabled:opacity-50"
                       >
                         🗑️ Suppr
                       </button>
                       <button
                         type="button"
+                        disabled={enTrainDeSauvegarder}
                         onClick={() => {
                           setIdOperationEnCoursModif(null);
                           setNumeroPieceEnCoursModif('');
@@ -1847,7 +1956,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                           setUtilisateurMotif('');
                           setModeSaisie('historique');
                         }}
-                        className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-black px-3 py-1.5 rounded-xl text-[11px]"
+                        className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-black px-3 py-1.5 rounded-xl text-[11px] disabled:opacity-50"
                       >
                         Annuler
                       </button>
@@ -1856,9 +1965,10 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
                 <button
                   type="submit"
-                  className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-1.5 rounded-xl shadow-2xs transition text-[11px] text-center"
+                  disabled={enTrainDeSauvegarder}
+                  className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-1.5 rounded-xl shadow-2xs transition text-[11px] text-center disabled:opacity-50"
                 >
-                  {idOperationEnCoursModif ? '💾 Mettre à jour' : '💾 Valider'}
+                  {enTrainDeSauvegarder ? 'Enregistrement...' : (idOperationEnCoursModif ? '💾 Mettre à jour' : '💾 Valider')}
                 </button>
               </div>
             </form>
@@ -2547,26 +2657,35 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       (c.intitule_compte || '').toUpperCase().includes(rechercheModale.toUpperCase()) ||
                       (c.code_compte || '').toUpperCase().includes(rechercheModale.toUpperCase())
                     )
-                    .map(c => (
-                      <div
-                        key={c.id}
-                        onClick={() => {
-                          if (modaleSelection === 'compte_gl') {
-                            setCompteLivreId(c.id);
-                            fermerModaleSelection();
-                          } else {
-                            selectionnerCompteSaisie(c.id);
-                          }
-                        }}
-                        className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-white hover:bg-orange-50/60 border-slate-200"
-                      >
-                        <div className="truncate pr-2">
-                          <span className="font-mono font-black text-orange-600 text-[10px] mr-1.5">{c.code_compte}</span>
-                          <span className="font-black text-slate-900 text-[11px] uppercase">{c.intitule_compte}</span>
+                    .map(c => {
+                      const estProduit = determinerTypeMouvementDepuisCompte(c) === 'ENTREE';
+                      return (
+                        <div
+                          key={c.id}
+                          onClick={() => {
+                            if (modaleSelection === 'compte_gl') {
+                              setCompteLivreId(c.id);
+                              fermerModaleSelection();
+                            } else {
+                              selectionnerCompteSaisie(c.id);
+                            }
+                          }}
+                          className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-white hover:bg-orange-50/60 border-slate-200"
+                        >
+                          <div className="truncate pr-2">
+                            <span className="font-mono font-black text-orange-600 text-[10px] mr-1.5">{c.code_compte}</span>
+                            <span className="font-black text-slate-900 text-[11px] uppercase">{c.intitule_compte}</span>
+                          </div>
+                          <span className={`text-[9px] font-black border px-2 py-0.5 rounded-lg shrink-0 ${
+                            estProduit
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-red-50 text-red-700 border-red-200'
+                          }`}>
+                            {estProduit ? 'PRODUIT (+)' : 'CHARGE (-)'}
+                          </span>
                         </div>
-                        <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">CHOISIR</span>
-                      </div>
-                    ))}
+                      );
+                    })}
                 </div>
               )}
 
