@@ -162,7 +162,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const [modalMessage, setModalMessage] = useState(null); 
   const [modalConfirmation, setModalConfirmation] = useState(null); 
 
-  // --- ÉTATS POUR LA DÉROGATION ADMINISTRATEUR ---
   const [modalAdminOverrideOuvert, setModalAdminOverrideOuvert] = useState(false);
   const [adminEmailSaisi, setAdminEmailSaisi] = useState('stephs7352@gmail.com');
   const [adminPasswordSaisi, setAdminPasswordSaisi] = useState('');
@@ -709,6 +708,17 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     return '-';
   };
 
+  const obtenirNomLivreurPourDoc = (mvt) => {
+    if (!mvt) return '-';
+    if (mvt.id_emplacement_destination) {
+      return obtenirNomEmplacementParId(mvt.id_emplacement_destination);
+    }
+    if (mvt.id_emplacement_source) {
+      return obtenirNomEmplacementParId(mvt.id_emplacement_source);
+    }
+    return '-';
+  };
+
   const obtenirTousLesFluxArticle = (articleId, numeroDocExclu = null) => {
     let flux = [];
     mouvements
@@ -840,6 +850,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               date: mvt.created_at || '', 
               type: (mvt.type_mouvement || 'TRANSFERT').toUpperCase(), 
               partenaireNom: obtenirNomPartenairePourDoc(mvt),
+              livreurNom: obtenirNomLivreurPourDoc(mvt),
               id_depot_source: mvt.id_depot_source,
               id_fournisseur: mvt.id_fournisseur,
               id_emplacement_source: mvt.id_emplacement_source,
@@ -1637,7 +1648,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   return (
     <div className="space-y-2 font-sans text-xs max-w-5xl mx-auto p-1 overflow-x-hidden">
       
-      {/* 1. BARRE DE NAVIGATION SUPÉRIEURE ÉPURÉE */}
       <div className="bg-slate-900 text-white px-2.5 py-1.5 rounded-xl shadow-md flex flex-nowrap justify-between items-center gap-1 text-xs overflow-hidden">
         <div className="flex items-center gap-1.5 shrink-0">
           <button 
@@ -1776,7 +1786,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {/* 2. CARTE D'EN-TÊTE DOCUMENT */}
           <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-sm space-y-2">
             <div className="flex justify-between items-center pb-1.5 border-b border-slate-100 gap-2">
               <div className="flex items-center gap-2 truncate">
@@ -2178,7 +2187,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {/* 3. CARTE D'AJOUT D'ARTICLE */}
           {(!documentEnLectureSeule || estUtilisateurAdminActuel()) && (
             <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
               {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
@@ -2305,7 +2313,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {/* 4. CARTE TABLEAU & TOTAUX */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
             <div className="overflow-x-auto border border-slate-800 rounded-xl">
               {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
@@ -2461,7 +2468,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </div>
             )}
 
-            {/* BAS DU TABLEAU */}
             <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px]">
               <div className="shrink-0">
                 {(verifierDroitSuppressionEffectif() || estUtilisateurAdminActuel()) && (
@@ -2515,7 +2521,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
           <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
             <span className="font-extrabold uppercase text-slate-800">
-              {ongletPrincipal === 'ACHATS' ? 'Achats Enregistrés' : 'Mouvements Enregistrés'} [{moduleActuel}] ({documentsAffiches.length} / {documentsTries.length})
+              {ongletPrincipal === 'ACHATS' ? 'Achats Enregistrés' : 'Mouvements Enregistrés'} ({documentsAffiches.length} / {documentsTries.length})
             </span>
             <span className={`${ongletPrincipal === 'ACHATS' ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-orange-800'} px-2 py-0.5 rounded-lg font-black`}>{documentsTries.length}</span>
           </div>
@@ -2554,14 +2560,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <tr>
                   <th onClick={() => gererTri('date')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">Date</th>
                   <th onClick={() => gererTri('numeroDoc')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">N° DOC</th>
-                  <th onClick={() => gererTri('motifSaisi')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">MOTIF / RÉFÉRENCE</th>
+                  <th onClick={() => gererTri('motifSaisi')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">MOTIF</th>
                   <th onClick={() => gererTri('partenaireNom')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">{libelleTiers.toUpperCase()}</th>
+                  {!estModeBoutique && <th className="p-2.5">LIVREUR</th>}
                   <th onClick={() => gererTri('operateur')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">OPÉRATEUR</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                 {documentsAffiches.length === 0 ? (
-                  <tr><td colSpan="5" className="p-6 text-center text-slate-400 font-medium">Aucun document trouvé.</td></tr>
+                  <tr><td colSpan={!estModeBoutique ? "6" : "5"} className="p-6 text-center text-slate-400 font-medium">Aucun document trouvé.</td></tr>
                 ) : (
                   documentsAffiches.map((doc, idx) => (
                     <tr key={idx} onClick={() => ouvrirDocumentDepuisListe(doc.numeroDocBrut)} className="hover:bg-orange-50/70 cursor-pointer transition">
@@ -2569,6 +2576,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <td className={`p-2.5 font-mono font-black whitespace-nowrap ${ongletPrincipal === 'ACHATS' ? 'text-emerald-700' : 'text-orange-600'}`}>{doc.numeroDoc}</td>
                       <td className="p-2.5 font-bold text-slate-700 uppercase truncate max-w-[200px]" title={doc.motifSaisi}>{doc.motifSaisi || '-'}</td>
                       <td className="p-2.5 font-bold text-slate-700 truncate max-w-[150px]" title={doc.partenaireNom}>{doc.partenaireNom}</td>
+                      {!estModeBoutique && (
+                        <td className="p-2.5 font-extrabold text-blue-800 truncate max-w-[130px]" title={doc.livreurNom}>{doc.livreurNom || '-'}</td>
+                      )}
                       <td className="p-2.5 font-extrabold uppercase text-slate-900 truncate max-w-[120px]" title={doc.operateur}>{doc.operateur}</td>
                     </tr>
                   ))
@@ -2605,7 +2615,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* --- MODALE DE DÉROGATION ADMINISTRATEUR --- */}
       {modalAdminOverrideOuvert && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-6 space-y-4">
