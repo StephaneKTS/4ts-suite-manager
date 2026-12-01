@@ -2594,28 +2594,40 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           {sousOngletCloture === 'nouveau' && (
             <div className="space-y-2">
               <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs space-y-1.5">
-                <div className="flex justify-between items-center border-b border-slate-100 pb-1">
-                  <span className="font-black text-emerald-900 uppercase text-[8.5px] flex items-center gap-1">
+                <div className="flex justify-between items-center border-b border-slate-100 pb-1 gap-1.5">
+                  <span className="font-black text-emerald-900 uppercase text-[8.5px] flex items-center gap-1 truncate">
                     🔐 CLÔTURE DE CAISSE DES LIVREURS
                   </span>
-                  {(clotureDateDebut !== dateDuJourStr || clotureDateFin !== dateDuJourStr || clotureLivreur) && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {(clotureDateDebut !== dateDuJourStr || clotureDateFin !== dateDuJourStr || clotureLivreur) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClotureDateDebut(dateDuJourStr);
+                          setClotureDateFin(dateDuJourStr);
+                          setClotureLivreur('');
+                        }}
+                        className="text-emerald-600 hover:text-emerald-700 font-bold text-[8px] underline"
+                      >
+                        Réinitialiser
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => {
-                        setClotureDateDebut(dateDuJourStr);
-                        setClotureDateFin(dateDuJourStr);
-                        setClotureLivreur('');
-                      }}
-                      className="text-emerald-600 hover:text-emerald-700 font-bold text-[8px] underline"
+                      onClick={() => setModalEtatClotureOuverte(true)}
+                      title="Afficher l'état récapitulatif de la clôture en plein écran"
+                      className="bg-emerald-900 hover:bg-emerald-800 text-white font-black px-2 py-0.5 rounded text-[8px] uppercase shadow-2xs shrink-0 flex items-center gap-0.5 border border-emerald-950 transition"
                     >
-                      Réinitialiser
+                      <span>📋</span>
+                      <span>État</span>
                     </button>
-                  )}
+                  </div>
                 </div>
 
-                {/* EN-TÊTE : DÉBUT | FIN | LIVREUR + BOUTON ÉTAT RÉCAPITULATIF */}
-                <div className="grid grid-cols-12 gap-1 items-end">
-                  <div className="col-span-4">
+                {/* EN-TÊTE : DÉBUT | FIN | LIVREUR */}
+                <div className="grid grid-cols-3 gap-1.5 items-end">
+                  <div>
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Début</label>
                     <input
                       type="date"
@@ -2625,7 +2637,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     />
                   </div>
 
-                  <div className="col-span-4">
+                  <div>
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Fin</label>
                     <input
                       type="date"
@@ -2635,28 +2647,16 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     />
                   </div>
 
-                  <div className="col-span-4">
+                  <div>
                     <label className="block font-black mb-0.5 text-[7.5px] text-slate-700 uppercase truncate">Livreur</label>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => { setRechercheClotureLivreurInput(''); setModalClotureLivreurOuverte(true); }}
-                        className="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[8.5px] uppercase text-left flex justify-between items-center truncate"
-                      >
-                        <span className="truncate">{clotureLivreur || 'TOUS'}</span>
-                        <span className="text-slate-400 shrink-0 text-[7px]">🔍</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setModalEtatClotureOuverte(true)}
-                        title="Afficher l'état récapitulatif de la clôture en plein écran"
-                        className="bg-emerald-900 hover:bg-emerald-800 text-white font-black px-1.5 py-1 rounded text-[8px] uppercase shadow-2xs shrink-0 flex items-center gap-0.5 border border-emerald-950 transition"
-                      >
-                        <span>📋</span>
-                        <span>État</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setRechercheClotureLivreurInput(''); setModalClotureLivreurOuverte(true); }}
+                      className="w-full bg-slate-50 border border-slate-300 rounded p-1 font-bold text-slate-900 text-[8.5px] uppercase text-left flex justify-between items-center truncate"
+                    >
+                      <span className="truncate">{clotureLivreur || 'TOUS'}</span>
+                      <span className="text-slate-400 shrink-0 text-[7px]">🔍</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -4680,12 +4680,12 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <h4 className="font-black text-slate-900 uppercase text-xs">LIVREUR (CLÔTURE)</h4>
+              <h4 className="font-black text-slate-900 uppercase text-xs">SÉLECTIONNER LE LIVREUR</h4>
               <button type="button" onClick={() => setModalClotureLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100">✕</button>
             </div>
             <input type="text" value={rechercheClotureLivreurInput} onChange={(e) => setRechercheClotureLivreurInput(e.target.value)} placeholder="" autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-emerald-500" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">TOUS</div>
+              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">-- Tous les livreurs --</div>
               {clotureLivreursFiltres.map((nom, idx) => (
                 <div key={idx} onClick={() => { setClotureLivreur(nom); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-black text-xs text-slate-900 uppercase truncate">{nom}</div>
               ))}
@@ -4693,99 +4693,102 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           </div>
         </div>
       )}
-
     </div>
   );
 }
 
 function ArticleItemStockCard({ art, onSelect, chargerStock }) {
-  const [stock, setStock] = useState(null);
   const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
+  const [stockDispo, setStockDispo] = useState(estSuivi === false || estSuivi === 0 ? 999999 : null);
 
   useEffect(() => {
-    let actif = true;
+    let estMonte = true;
     if (estSuivi === false || estSuivi === 0) {
-      setStock(999999);
-    } else {
-      chargerStock().then(val => {
-        if (actif) setStock(val);
-      });
+      setStockDispo(999999);
+      return;
     }
-    return () => { actif = false; };
-  }, [art, chargerStock, estSuivi]);
+    chargerStock().then(val => {
+      if (estMonte) setStockDispo(val);
+    });
+    return () => { estMonte = false; };
+  }, [art.id_article, estSuivi, chargerStock]);
 
   const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
   const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
-  const estEpuise = (estSuivi !== false && estSuivi !== 0) && (stock === 0);
+  const estSuiviEffectif = estSuivi !== false && estSuivi !== 0;
+  const epuise = estSuiviEffectif && stockDispo !== null && stockDispo <= 0;
 
   return (
-    <div
-      onClick={() => !estEpuise && stock !== null && onSelect()}
-      className={`p-1.5 rounded-lg border flex justify-between items-center text-[8.5px] transition ${
-        estEpuise 
-          ? 'border-red-200 bg-red-50/50 opacity-60 cursor-not-allowed' 
-          : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={epuise || stockDispo === null}
+      className={`w-full text-left p-1.5 rounded-lg border text-[9px] flex justify-between items-center transition ${
+        epuise 
+          ? 'bg-red-50/50 border-red-200 opacity-60 cursor-not-allowed' 
+          : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50'
       }`}
     >
       <div className="truncate pr-1">
-        <p className="font-black text-slate-900 truncate">{designation}</p>
-        <span className="font-mono font-bold text-slate-500">{prixVente} F</span>
+        <p className="font-black text-slate-900 uppercase truncate">{designation}</p>
+        <div className="flex items-center gap-1 mt-0.5">
+          <span className="font-mono font-bold text-slate-500">{prixVente} F</span>
+          {!estSuiviEffectif ? (
+            <span className="text-[7px] font-black px-1 rounded bg-blue-100 text-blue-700 uppercase">Non suivi</span>
+          ) : stockDispo === null ? (
+            <span className="text-[7.5px] font-bold px-1 rounded bg-slate-100 text-slate-500">...</span>
+          ) : (
+            <span className={`text-[7.5px] font-black px-1 rounded ${epuise ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>
+              Stock: {stockDispo}
+            </span>
+          )}
+        </div>
       </div>
-      
-      {estSuivi === false || estSuivi === 0 ? (
-        <span className="font-black px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
-          ∞
-        </span>
-      ) : (
-        <span className={`font-black px-1.5 py-0.5 rounded shrink-0 ${stock === null ? 'bg-slate-100 text-slate-400' : (stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700')}`}>
-          {stock === null ? '...' : `${stock} disp.`}
-        </span>
-      )}
-    </div>
+      <span className="font-black text-orange-600 text-xs shrink-0">+</span>
+    </button>
   );
 }
 
 function ArticleModalItemCard({ art, onSelect, chargerStock }) {
-  const [stock, setStock] = useState(null);
   const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
+  const [stockDispo, setStockDispo] = useState(estSuivi === false || estSuivi === 0 ? 999999 : null);
 
   useEffect(() => {
-    let actif = true;
+    let estMonte = true;
     if (estSuivi === false || estSuivi === 0) {
-      setStock(999999);
-    } else {
-      chargerStock().then(val => {
-        if (actif) setStock(val);
-      });
+      setStockDispo(999999);
+      return;
     }
-    return () => { actif = false; };
-  }, [art, chargerStock, estSuivi]);
+    chargerStock().then(val => {
+      if (estMonte) setStockDispo(val);
+    });
+    return () => { estMonte = false; };
+  }, [art.id_article, estSuivi, chargerStock]);
 
   const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
   const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
-  const estEpuise = (estSuivi !== false && estSuivi !== 0) && (stock === 0);
+  const estSuiviEffectif = estSuivi !== false && estSuivi !== 0;
+  const epuise = estSuiviEffectif && stockDispo !== null && stockDispo <= 0;
 
   return (
     <div 
-      onClick={() => !estEpuise && stock !== null && onSelect()} 
-      className={`p-3 rounded-xl border transition shadow-2xs flex flex-col justify-between ${
-        estEpuise 
-          ? 'border-red-200 bg-red-50/60 opacity-60 cursor-not-allowed' 
+      onClick={() => { if (!epuise && stockDispo !== null) onSelect(); }} 
+      className={`p-3 rounded-xl border flex flex-col justify-between shadow-2xs transition ${
+        epuise 
+          ? 'border-red-200 bg-red-50/40 opacity-60 cursor-not-allowed' 
           : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
       }`}
     >
-      <div>
-        <span className="font-black text-xs text-slate-900 uppercase block leading-tight">{designation}</span>
-        <span className="font-mono text-[10px] font-bold text-slate-500 mt-1 block">{prixVente.toLocaleString('fr-FR')} F</span>
-      </div>
-      <div className="mt-2 text-right">
-        {estSuivi === false || estSuivi === 0 ? (
-          <span className="inline-block px-2 py-0.5 rounded font-black text-[9px] bg-slate-100 text-slate-700">
-            Non suivi
-          </span>
+      <span className="font-black text-xs text-slate-900 uppercase line-clamp-2">{designation}</span>
+      <div className="flex justify-between items-center mt-2 pt-2 border-t border-slate-100">
+        <span className="font-mono font-bold text-slate-600 text-xs">{prixVente} CFA</span>
+        {!estSuiviEffectif ? (
+          <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 uppercase">Non suivi</span>
+        ) : stockDispo === null ? (
+          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">...</span>
         ) : (
-          <span className={`inline-block px-2 py-0.5 rounded font-black text-[9px] ${stock === null ? 'bg-slate-100 text-slate-400' : (stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700')}`}>
-            {stock === null ? 'Calcul...' : (stock > 0 ? `Stock : ${stock}` : 'Épuisé (0)')}
+          <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${epuise ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>
+            Stock: {stockDispo}
           </span>
         )}
       </div>

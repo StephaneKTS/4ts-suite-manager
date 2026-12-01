@@ -7,6 +7,7 @@ import { supabaseAncien, BoutonBasculeBaseAncienneNouvelle } from '@/lib/supabas
 import { usePermissions } from '@/lib/usePermissions'; 
 import SimulateurCadre from './components/SimulateurCadre';
 import PanneauSuperAdmin from '../components/PanneauSuperAdmin'; 
+import BoutonMiseAJour from '../components/BoutonMiseAJour';
 
 import GestionCaisses from './components/GestionCaisses';
 import GestionEmplacements from './components/GestionEmplacements';
@@ -810,9 +811,9 @@ function DashboardContent() {
       )}
 
       {/* 1. BARRE SUPÉRIEURE (HEADER) */}
-      <div className={`top-0 z-20 ${bgHeaderNav} border-b px-3 py-2.5 shrink-0 flex items-center justify-between w-full`}>
-        <div className="flex items-center space-x-2.5">
-          <div className={`w-8 h-8 flex items-center justify-center shrink-0 rounded-lg border p-1 ${logoBoxClass}`}>
+      <div className={`top-0 z-20 ${bgHeaderNav} border-b px-2.5 py-2 shrink-0 flex items-center justify-between gap-2 w-full`}>
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center shrink-0 rounded-lg border p-1 ${logoBoxClass}`}>
             <img 
               src={logoEntreprise || "/logo-4ts.png"} 
               alt="4TS" 
@@ -820,23 +821,27 @@ function DashboardContent() {
               onError={(e) => { e.target.style.display = 'none'; }}
             />
           </div>
-          <div>
-            <h1 className="text-xs sm:text-sm font-black tracking-tight uppercase leading-none">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[10px] sm:text-xs font-black tracking-tight uppercase leading-none whitespace-nowrap truncate">
               4TS : {infosEntreprise.nom_entreprise}
             </h1>
-            <p className={`text-[9px] sm:text-[10px] font-mono mt-0.5 uppercase ${subTextClass}`}>
+            <p className={`text-[8.5px] sm:text-[10px] font-mono mt-0.5 uppercase leading-none whitespace-nowrap truncate ${subTextClass}`}>
               {moduleCourant} | 👤 {utilisateurConnecte} {baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <WidgetNotificationsUtilisateur isDarkMode={isDarkMode} />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <BoutonMiseAJour />
+
+          <div className="flex items-center [&_button]:!h-6 [&_button]:!min-h-0 [&_button]:!px-2 [&_button]:!py-0 [&_button]:!rounded-md [&_button]:!text-[10px] [&_button]:!flex [&_button]:!items-center [&_button]:!justify-center">
+            <WidgetNotificationsUtilisateur isDarkMode={isDarkMode} />
+          </div>
 
           <button
             onClick={basculerTheme}
             title={isDarkMode ? "Passer en mode Jour" : "Passer en mode Nuit"}
-            className={`px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-black transition flex items-center gap-1 border shadow-2xs cursor-pointer ${
+            className={`h-6 px-2 py-0 rounded-md text-[10px] font-black transition flex items-center justify-center border shadow-2xs cursor-pointer ${
               isDarkMode 
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30' 
                 : 'bg-slate-800 text-cyan-200 border-slate-700 hover:bg-slate-700'
@@ -845,7 +850,7 @@ function DashboardContent() {
             <span>{isDarkMode ? '☀️' : '🌙'}</span>
           </button>
 
-          {(moduleActif || ongletNavigation !== 'accueil') ? (
+          {(moduleActif || ongletNavigation !== 'accueil') && (
             <button
               onClick={() => {
                 if (['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(moduleActif)) {
@@ -856,14 +861,10 @@ function DashboardContent() {
                   setOngletNavigation('accueil');
                 }
               }}
-              className={`${isDarkMode ? 'bg-sky-900/65 text-cyan-200 border-cyan-500/40 hover:bg-sky-800' : 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'} font-bold px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] transition border shadow-2xs flex items-center gap-1 cursor-pointer`}
+              className={`${isDarkMode ? 'bg-sky-900/65 text-cyan-200 border-cyan-500/40 hover:bg-sky-800' : 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'} h-6 font-bold px-2 py-0 rounded-md text-[10px] transition border shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap`}
             >
               {['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(moduleActif) ? '← Comptabilité' : '← Accueil'}
             </button>
-          ) : (
-            <span className={`text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full border shadow-2xs ${isDarkMode ? 'bg-cyan-950 text-cyan-300 border-cyan-500/40' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
-              ● En ligne
-            </span>
           )}
         </div>
       </div>

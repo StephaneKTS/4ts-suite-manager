@@ -5,27 +5,16 @@ import { useEffect } from 'react';
 export default function PwaUpdater() {
   useEffect(() => {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      // Vérifie toutes les 5 minutes si une nouvelle version est disponible en ligne
+      // Vérifie toutes les 60 secondes si un nouveau Service Worker est disponible en ligne
+      // Sans recharger brutalement la page : c'est BoutonMiseAJour qui alerte l'utilisateur
       const interval = setInterval(() => {
         navigator.serviceWorker.getRegistration().then((reg) => {
           if (reg) reg.update();
         });
-      }, 5 * 60 * 1000);
-
-      // Recharge automatiquement l'application dès que la mise à jour est prête
-      let refreshing = false;
-      const handleControllerChange = () => {
-        if (!refreshing) {
-          refreshing = true;
-          window.location.reload();
-        }
-      };
-
-      navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+      }, 60 * 1000);
 
       return () => {
         clearInterval(interval);
-        navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
       };
     }
   }, []);
