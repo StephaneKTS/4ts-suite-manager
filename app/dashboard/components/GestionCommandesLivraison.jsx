@@ -626,7 +626,10 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     const empIdCible = estSuperviseurActuel ? null : trouverIdEmplacementLivreur(livreurActuel);
     const partObj = partenaires.find(p => String(p.id) === String(idPartenaire));
     
-    const depotCibleEffectif = depotId && depotId !== 'AUCUN_DEPOT' ? depotId : (partObj?.id_depot || depotId);
+    // Détermination sécurisée du dépôt effectif pour éviter les erreurs 400
+    const depotCibleEffectif = (depotId && depotId !== 'AUCUN_DEPOT') 
+      ? depotId 
+      : (partObj?.id_depot || (depots.length > 0 ? depots[0]?.id : null));
 
     const stockLocal = calculerStockStrictLivreurMagasin(articleId, depotCibleEffectif, empIdCible);
 
@@ -636,10 +639,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     try {
       const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+      // Appel RPC Supabase avec nettoyage strict des identifiants (null si 'AUCUN_DEPOT')
       const { data, error } = await supabase.rpc('calculer_stock_reel', {
         p_article_id: String(articleId),
         p_entreprise_id: currentEntId,
-        p_depot_id: depotCibleEffectif && depotCibleEffectif !== 'AUCUN_DEPOT' ? depotCibleEffectif : null,
+        p_depot_id: (depotCibleEffectif && depotCibleEffectif !== 'AUCUN_DEPOT') ? depotCibleEffectif : null,
         p_emplacement_id: empIdCible
       });
 
@@ -816,24 +820,20 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         setPointADepart(partObj.adresse);
       }
 
-      if (!conserverNumero) {
-        const partDepotId = partObj.id_depot || '';
-        if (partDepotId) {
-          setDepotId(partDepotId);
-        } else {
-          const nomPartenaireClean = (partObj.nom_fournisseur || partObj.nom || '').trim().toUpperCase();
-          const depotAssocie = depots.find(d => {
-            const nomDep = (d.nom_depot || d.Nom_Depot || d.nom || '').trim().toUpperCase();
-            return nomDep === nomPartenaireClean;
-          });
-          if (depotAssocie) {
-            setDepotId(depotAssocie.id || depotAssocie.ID);
-          } else if (depots.length > 0) {
-            setDepotId(depots[0].id);
-          } else {
-            setDepotId('AUCUN_DEPOT');
-          }
-        }
+      const nomPartenaireClean = (partObj.nom_fournisseur || partObj.nom || '').trim().toUpperCase();
+      const depotAssocie = depots.find(d => {
+        const nomDep = (d.nom_depot || d.Nom_Depot || d.nom || '').trim().toUpperCase();
+        return nomDep === nomPartenaireClean || String(d.id) === String(partObj.id_depot);
+      });
+
+      if (depotAssocie && !conserverNumero) {
+        setDepotId(depotAssocie.id || depotAssocie.ID);
+      } else if (partObj.id_depot && !conserverNumero) {
+        setDepotId(partObj.id_depot);
+      } else if (depots.length > 0 && !conserverNumero) {
+        setDepotId(depots[0].id);
+      } else if (!conserverNumero) {
+        setDepotId('AUCUN_DEPOT');
       }
     } else {
       setPartenaireSansStockage(false);

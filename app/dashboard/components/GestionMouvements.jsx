@@ -1106,67 +1106,81 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     const motifSuppr = (mouvementEnEditionId && numeroDocOriginal) ? numeroDocOriginal : enTeteDoc.numeroDoc;
 
-    setModalConfirmation({
-      titre: 'Confirmation de suppression',
-      texte: `Voulez-vous vraiment supprimer définitivement ce document (${enTeteDoc.numeroAffichage || enTeteDoc.numeroDoc}) ?`,
-      onConfirm: async () => {
-        setModalConfirmation(null);
-        setEnTrainDeSauvegarder(true);
-        try {
-          if (motifSuppr) {
-            libererVerrouDoc(motifSuppr);
-            nettoyerFileAttenteSync(motifSuppr);
-            const { error } = await supabase
-              .from('mouvements_stock')
-              .delete()
-              .eq('id_entreprise', entrepriseId)
-              .eq('module', moduleActuel)
-              .eq('motif_remarque', motifSuppr);
+    const actionSuppression = () => {
+      setModalConfirmation({
+        titre: 'Confirmation de suppression',
+        texte: `Voulez-vous vraiment supprimer définitivement ce document (${enTeteDoc.numeroAffichage || enTeteDoc.numeroDoc}) ?`,
+        onConfirm: async () => {
+          setModalConfirmation(null);
+          setEnTrainDeSauvegarder(true);
+          try {
+            if (motifSuppr) {
+              libererVerrouDoc(motifSuppr);
+              nettoyerFileAttenteSync(motifSuppr);
+              const { error } = await supabase
+                .from('mouvements_stock')
+                .delete()
+                .eq('id_entreprise', entrepriseId)
+                .eq('module', moduleActuel)
+                .eq('motif_remarque', motifSuppr);
 
-            if (error && localSync && typeof localSync.ajouterFileAttente === 'function') {
-              localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { motif_remarque: motifSuppr });
+              if (error && localSync && typeof localSync.ajouterFileAttente === 'function') {
+                localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { motif_remarque: motifSuppr });
+              }
+
+              const listeMaj = mouvements.filter(m => m.motif_remarque !== motifSuppr);
+              setMouvements(listeMaj);
+              if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+                localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
+              }
+              localStorage.removeItem(cleCacheMouvements);
             }
 
-            const listeMaj = mouvements.filter(m => m.motif_remarque !== motifSuppr);
-            setMouvements(listeMaj);
-            if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-              localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
-            }
-            localStorage.removeItem(cleCacheMouvements);
+            afficherMessage('Document supprimé avec succès.', 'succès', 'Suppression réussie');
+            setLignesPanier([]);
+            setMouvementEnEditionId(null);
+            setNumeroDocOriginal(null);
+            setDocumentEnLectureSeule(false);
+            setEtatInitialEdition(null);
+            setArticleSelectionneTemp(null);
+            setQuantiteSaisie(1);
+            setPrixUnitaireSaisi(0);
+            setStatutReglement('SOLDE');
+            setMontantPayeAchat(0);
+            setEnTeteDoc(prev => ({
+              ...prev,
+              id_depot_source: '',
+              id_emplacement_source: '',
+              id_depot_destination: '',
+              id_emplacement_destination: '',
+              id_fournisseur: '',
+              referenceDoc: '',
+              numeroDoc: genererNumeroDocSecurise(typeOperation),
+              numeroAffichage: '',
+              operateur: obtenirNomOperateurConnecte()
+            }));
+            await chargerDonnees(true);
+            setModeAffichage('LISTE_DOCS');
+          } catch (err) { 
+            afficherMessage('Erreur : ' + err.message, 'erreur', 'Erreur système'); 
+          } finally {
+            setEnTrainDeSauvegarder(false);
           }
-
-          afficherMessage('Document supprimé avec succès.', 'succès', 'Suppression réussie');
-          setLignesPanier([]);
-          setMouvementEnEditionId(null);
-          setNumeroDocOriginal(null);
-          setDocumentEnLectureSeule(false);
-          setEtatInitialEdition(null);
-          setArticleSelectionneTemp(null);
-          setQuantiteSaisie(1);
-          setPrixUnitaireSaisi(0);
-          setStatutReglement('SOLDE');
-          setMontantPayeAchat(0);
-          setEnTeteDoc(prev => ({
-            ...prev,
-            id_depot_source: '',
-            id_emplacement_source: '',
-            id_depot_destination: '',
-            id_emplacement_destination: '',
-            id_fournisseur: '',
-            referenceDoc: '',
-            numeroDoc: genererNumeroDocSecurise(typeOperation),
-            numeroAffichage: '',
-            operateur: obtenirNomOperateurConnecte()
-          }));
-          await chargerDonnees(true);
-          setModeAffichage('LISTE_DOCS');
-        } catch (err) { 
-          afficherMessage('Erreur : ' + err.message, 'erreur', 'Erreur système'); 
-        } finally {
+        },
+        onCancel: () => {
+          setModalConfirmation(null);
           setEnTrainDeSauvegarder(false);
         }
-      }
-    });
+      });
+    };
+
+    // Restriction administrateur appliquée uniquement sur le bouton Supprimer
+    if (!estUtilisateurAdminActuel()) {
+      demanderValidationAdmin(actionSuppression);
+      return;
+    }
+
+    actionSuppression();
   };
 
   const executerValidationDocument = async () => {
@@ -1380,12 +1394,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       });
     };
 
-    // Modification ici : la vérification admin / blocage n'intervient que si le document est en lecture seule (journée clôturée) ET que l'utilisateur essaie de le modifier ou de valider les changements
-    if (mouvementEnEditionId && documentEnLectureSeule && documentModifie && !estUtilisateurAdminActuel()) {
-      demanderValidationAdmin(actionEnregistrement);
-      return;
-    }
-
+    // Modification : suppression de la restriction admin pour l'ouverture/modification des lignes des journées passées
     actionEnregistrement();
   };
 
@@ -1410,7 +1419,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     const estAchat = typeDoc === 'ENTREE' || typeDoc === 'APPROVISIONNEMENT';
 
     setOngletPrincipal(estAchat ? 'ACHATS' : 'MOUVEMENTS');
-    // On autorise l'ouverture en lecture simple même si estVerrouille est vrai
     setDocumentEnLectureSeule(estVerrouille);
     setTypeOperation(typeDoc);
     
@@ -1552,7 +1560,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   });
 
   const documentsAffiches = documentsTries.slice(0, limiteDocuments);
-  const enTeteVerrouille = lignesPanier.length > 0 || enTrainDeSauvegarder || (documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel());
+  const enTeteVerrouille = lignesPanier.length > 0 || enTrainDeSauvegarder;
 
   const nomPartenaireSelectionne = obtenirNomFournisseurParId(enTeteDoc.id_fournisseur) || (obtenirNomDepotParId(enTeteDoc.id_depot_source) !== '-' ? obtenirNomDepotParId(enTeteDoc.id_depot_source) : '');
 
@@ -1631,7 +1639,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <button
                 type="button"
                 onClick={() => setModalMessage(null)}
-                className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md"
+                className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md cursor-pointer"
               >
                 OK
               </button>
@@ -1723,8 +1731,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         <div className="space-y-2">
           {documentEnLectureSeule && (
             <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4">
-              <span>🔒 DOCUMENT OUVERT EN CONSULTATION (Journée clôturée - modification restreinte)</span>
-              {estUtilisateurAdminActuel() && <span className="text-[10px] bg-amber-200 px-2 py-0.5 rounded text-amber-900">Mode Admin Actif</span>}
+              <span>🔒 DOCUMENT OUVERT EN CONSULTATION (Journée clôturée)</span>
             </div>
           )}
 
@@ -1735,7 +1742,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2">
                     <span>🔀</span> SÉLECTIONNER LE TYPE DE MOUVEMENT
                   </h4>
-                  <button type="button" onClick={() => setModalTypeMouvementOuvert(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalTypeMouvementOuvert(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 
                 <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
@@ -1820,20 +1827,18 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="w-[32%] shrink-0">
                         <input 
                           type="date" 
-                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.dateDoc} 
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
-                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
+                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer" 
                         />
                       </div>
                       <div className="flex-1 min-w-0">
                         <input 
                           type="text" 
-                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.referenceDoc} 
                           placeholder="Motif / Référence..."
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
-                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-extrabold uppercase text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 truncate" 
+                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-extrabold uppercase text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none truncate" 
                         />
                       </div>
                     </div>
@@ -1868,20 +1873,18 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="w-[32%] shrink-0">
                         <input 
                           type="date" 
-                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.dateDoc} 
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
-                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
+                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer" 
                         />
                       </div>
                       <div className="flex-1 min-w-0">
                         <input 
                           type="text" 
-                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.referenceDoc} 
                           placeholder="Motif / Référence..."
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
-                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-extrabold uppercase text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 truncate" 
+                          className="w-full bg-white border border-slate-300 rounded-xl p-2 font-extrabold uppercase text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none truncate" 
                         />
                       </div>
                     </div>
@@ -1943,10 +1946,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="w-[24%] shrink-0">
                       <input 
                         type="date" 
-                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.dateDoc} 
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
-                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
+                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer" 
                       />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -1974,11 +1976,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="flex-1 min-w-0">
                       <input 
                         type="text" 
-                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.referenceDoc} 
                         placeholder="MOTIF..."
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
-                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-extrabold uppercase text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 truncate" 
+                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-extrabold uppercase text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none truncate" 
                       />
                     </div>
                   </div>
@@ -1987,10 +1988,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="w-[28%] shrink-0">
                       <input 
                         type="date" 
-                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.dateDoc} 
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
-                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
+                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer" 
                       />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -2007,11 +2007,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="flex-1 min-w-0">
                       <input 
                         type="text" 
-                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.referenceDoc} 
                         placeholder="MOTIF..."
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
-                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-extrabold uppercase text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 truncate" 
+                        className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-extrabold uppercase text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none truncate" 
                       />
                     </div>
                   </div>
@@ -2022,10 +2021,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <div className="w-[30%] shrink-0">
                   <input 
                     type="date" 
-                    disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                     value={enTeteDoc.dateDoc} 
                     onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
-                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer" 
                   />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -2042,11 +2040,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <div className="flex-1 min-w-0">
                   <input 
                     type="text" 
-                    disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                     value={enTeteDoc.referenceDoc} 
                     placeholder="Motif / Référence..."
                     onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
-                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-extrabold uppercase text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 truncate" 
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-extrabold uppercase text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none truncate" 
                   />
                 </div>
               </div>
@@ -2058,7 +2055,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🤝</span> SÉLECTIONNER LE {libelleTiers.toUpperCase()}</h4>
-                  <button type="button" onClick={() => setModalFournisseurOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalFournisseurOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 <div>
                   <input type="text" value={rechercheModalPopup} onChange={(e) => setRechercheModalPopup(e.target.value.toUpperCase())} placeholder="RECHERCHER..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs" />
@@ -2096,7 +2093,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🏢</span> SÉLECTIONNER LE DÉPÔT / PARTENAIRE</h4>
-                  <button type="button" onClick={() => setModalDepotSourceOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalDepotSourceOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 <div>
                   <input type="text" value={rechercheModalPopup} onChange={(e) => setRechercheModalPopup(e.target.value.toUpperCase())} placeholder="RECHERCHER..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs" />
@@ -2124,7 +2121,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🎯</span> SÉLECTIONNER LA DESTINATION</h4>
-                  <button type="button" onClick={() => setModalDepotDestOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalDepotDestOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 <div>
                   <input type="text" value={rechercheModalPopup} onChange={(e) => setRechercheModalPopup(e.target.value.toUpperCase())} placeholder="RECHERCHER..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs" />
@@ -2145,7 +2142,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🛵</span> SÉLECTIONNER LE {libelleLivreur.toUpperCase()} DÉPART</h4>
-                  <button type="button" onClick={() => setModalLivreurSourceOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalLivreurSourceOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 <div>
                   <input type="text" value={rechercheModalPopup} onChange={(e) => setRechercheModalPopup(e.target.value.toUpperCase())} placeholder="RECHERCHER..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs" />
@@ -2167,7 +2164,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🛵</span> SÉLECTIONNER LE {libelleLivreur.toUpperCase()} ARRIVÉE</h4>
-                  <button type="button" onClick={() => setModalLivreurDestOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalLivreurDestOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 <div>
                   <input type="text" value={rechercheModalPopup} onChange={(e) => setRechercheModalPopup(e.target.value.toUpperCase())} placeholder="RECHERCHER..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs" />
@@ -2184,107 +2181,105 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && (
-            <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
-              {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
-                <div className="flex flex-row items-end gap-1.5 w-full">
-                  <div className="flex-1 min-w-0">
-                    <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">ARTICLE*</label>
-                    <button ref={boutonSelectionArticleRef} type="button" disabled={enTrainDeSauvegarder} onClick={() => { if (enTrainDeSauvegarder) return; if (!verifierEnTeteRempli()) return; setModalArticleOuvert(true); }} className="w-full bg-white border border-orange-400 rounded-xl p-2 text-left font-extrabold text-orange-600 text-xs flex justify-between items-center shadow-2xs hover:bg-orange-50/35 transition cursor-pointer truncate">
-                      <span className="truncate">{articleSelectionneTemp ? `${articleSelectionneTemp.Designation || articleSelectionneTemp.designation}` : 'CHOISIR...'}</span>
-                      <span className="shrink-0 ml-0.5">▼</span>
-                    </button>
-                  </div>
-
-                  <div className="w-16 shrink-0">
-                    <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">QTÉ*</label>
-                    <input 
-                      ref={inputQuantiteRef} 
-                      type="number" 
-                      min="1" 
-                      value={quantiteSaisie} 
-                      disabled={enTrainDeSauvegarder}
-                      onFocus={(e) => e.target.select()} 
-                      onChange={(e) => setQuantiteSaisie(e.target.value)} 
-                      onKeyDown={gererKeyDownQuantite}
-                      className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none" 
-                    />
-                  </div>
-
-                  <div className="w-20 shrink-0">
-                    <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">P.U.*</label>
-                    <input 
-                      ref={inputPrixRef}
-                      type="number" 
-                      min="0" 
-                      value={prixUnitaireSaisi} 
-                      disabled={enTrainDeSauvegarder}
-                      onFocus={(e) => e.target.select()} 
-                      onChange={(e) => setPrixUnitaireSaisi(e.target.value)} 
-                      onKeyDown={gererKeyDownPrix}
-                      className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none" 
-                    />
-                  </div>
-
-                  <div className="w-24 shrink-0">
-                    <label className="block font-black text-[9px] text-transparent uppercase mb-0.5">&nbsp;</label>
-                    <button 
-                      type="button" 
-                      disabled={enTrainDeSauvegarder || enTrainDInsertion || (!permissions.peut_creer && !mouvementEnEditionId && !estUtilisateurAdminActuel())} 
-                      onClick={ajouterArticleAuPanier} 
-                      className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2 rounded-xl text-center text-[11px] uppercase shadow-md transition cursor-pointer truncate"
-                    >
-                      {enTrainDInsertion ? '...' : '+ AJOUTER'}
-                    </button>
-                  </div>
+          <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
+            {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
+              <div className="flex flex-row items-end gap-1.5 w-full">
+                <div className="flex-1 min-w-0">
+                  <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">ARTICLE*</label>
+                  <button ref={boutonSelectionArticleRef} type="button" disabled={enTrainDeSauvegarder} onClick={() => { if (enTrainDeSauvegarder) return; if (!verifierEnTeteRempli()) return; setModalArticleOuvert(true); }} className="w-full bg-white border border-orange-400 rounded-xl p-2 text-left font-extrabold text-orange-600 text-xs flex justify-between items-center shadow-2xs hover:bg-orange-50/35 transition cursor-pointer truncate">
+                    <span className="truncate">{articleSelectionneTemp ? `${articleSelectionneTemp.Designation || articleSelectionneTemp.designation}` : 'CHOISIR...'}</span>
+                    <span className="shrink-0 ml-0.5">▼</span>
+                  </button>
                 </div>
-              ) : (
-                <div className="flex flex-row items-end gap-1.5 w-full">
-                  <div className="flex-1 min-w-0">
-                    <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">ARTICLE*</label>
-                    <button ref={boutonSelectionArticleRef} type="button" disabled={enTrainDeSauvegarder} onClick={() => { if (enTrainDeSauvegarder) return; if (!verifierEnTeteRempli()) return; setModalArticleOuvert(true); }} className="w-full bg-white border border-orange-400 rounded-xl p-2 text-left font-extrabold text-orange-600 text-xs flex justify-between items-center shadow-2xs hover:bg-orange-50/35 transition cursor-pointer truncate">
-                      <span className="truncate">{articleSelectionneTemp ? `${articleSelectionneTemp.Designation || articleSelectionneTemp.designation}` : 'CHOISIR UN ARTICLE...'}</span>
-                      <span className="shrink-0 ml-0.5">▼</span>
-                    </button>
-                  </div>
-                  
-                  <div className="w-16 shrink-0">
-                    <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">QTÉ*</label>
-                    <input 
-                      ref={inputQuantiteRef} 
-                      type="number" 
-                      min="1" 
-                      value={quantiteSaisie} 
-                      disabled={enTrainDeSauvegarder}
-                      onFocus={(e) => e.target.select()} 
-                      onChange={(e) => setQuantiteSaisie(e.target.value)} 
-                      onKeyDown={gererKeyDownQuantite}
-                      className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none" 
-                    />
-                  </div>
 
-                  <div className="w-24 shrink-0">
-                    <label className="block font-black text-[9px] text-transparent uppercase mb-0.5">&nbsp;</label>
-                    <button 
-                      type="button" 
-                      disabled={enTrainDeSauvegarder || enTrainDInsertion || (!permissions.peut_creer && !mouvementEnEditionId && !estUtilisateurAdminActuel())} 
-                      onClick={ajouterArticleAuPanier} 
-                      className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2 rounded-xl text-center text-[11px] uppercase shadow-md transition cursor-pointer truncate"
-                    >
-                      {enTrainDInsertion ? '...' : '+ AJOUTER'}
-                    </button>
-                  </div>
+                <div className="w-16 shrink-0">
+                  <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">QTÉ*</label>
+                  <input 
+                    ref={inputQuantiteRef} 
+                    type="number" 
+                    min="1" 
+                    value={quantiteSaisie} 
+                    disabled={enTrainDeSauvegarder}
+                    onFocus={(e) => e.target.select()} 
+                    onChange={(e) => setQuantiteSaisie(e.target.value)} 
+                    onKeyDown={gererKeyDownQuantite}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none" 
+                  />
                 </div>
-              )}
-            </div>
-          )}
+
+                <div className="w-20 shrink-0">
+                  <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">P.U.*</label>
+                  <input 
+                    ref={inputPrixRef}
+                    type="number" 
+                    min="0" 
+                    value={prixUnitaireSaisi} 
+                    disabled={enTrainDeSauvegarder}
+                    onFocus={(e) => e.target.select()} 
+                    onChange={(e) => setPrixUnitaireSaisi(e.target.value)} 
+                    onKeyDown={gererKeyDownPrix}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none" 
+                  />
+                </div>
+
+                <div className="w-24 shrink-0">
+                  <label className="block font-black text-[9px] text-transparent uppercase mb-0.5">&nbsp;</label>
+                  <button 
+                    type="button" 
+                    disabled={enTrainDeSauvegarder || enTrainDInsertion || (!permissions.peut_creer && !mouvementEnEditionId && !estUtilisateurAdminActuel())} 
+                    onClick={ajouterArticleAuPanier} 
+                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2 rounded-xl text-center text-[11px] uppercase shadow-md transition cursor-pointer truncate"
+                  >
+                    {enTrainDInsertion ? '...' : '+ AJOUTER'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-row items-end gap-1.5 w-full">
+                <div className="flex-1 min-w-0">
+                  <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">ARTICLE*</label>
+                  <button ref={boutonSelectionArticleRef} type="button" disabled={enTrainDeSauvegarder} onClick={() => { if (enTrainDeSauvegarder) return; if (!verifierEnTeteRempli()) return; setModalArticleOuvert(true); }} className="w-full bg-white border border-orange-400 rounded-xl p-2 text-left font-extrabold text-orange-600 text-xs flex justify-between items-center shadow-2xs hover:bg-orange-50/35 transition cursor-pointer truncate">
+                    <span className="truncate">{articleSelectionneTemp ? `${articleSelectionneTemp.Designation || articleSelectionneTemp.designation}` : 'CHOISIR UN ARTICLE...'}</span>
+                    <span className="shrink-0 ml-0.5">▼</span>
+                  </button>
+                </div>
+                
+                <div className="w-16 shrink-0">
+                  <label className="block font-black text-[9px] text-slate-700 uppercase mb-0.5 truncate">QTÉ*</label>
+                  <input 
+                    ref={inputQuantiteRef} 
+                    type="number" 
+                    min="1" 
+                    value={quantiteSaisie} 
+                    disabled={enTrainDeSauvegarder}
+                    onFocus={(e) => e.target.select()} 
+                    onChange={(e) => setQuantiteSaisie(e.target.value)} 
+                    onKeyDown={gererKeyDownQuantite}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none" 
+                  />
+                </div>
+
+                <div className="w-24 shrink-0">
+                  <label className="block font-black text-[9px] text-transparent uppercase mb-0.5">&nbsp;</label>
+                  <button 
+                    type="button" 
+                    disabled={enTrainDeSauvegarder || enTrainDInsertion || (!permissions.peut_creer && !mouvementEnEditionId && !estUtilisateurAdminActuel())} 
+                    onClick={ajouterArticleAuPanier} 
+                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2 rounded-xl text-center text-[11px] uppercase shadow-md transition cursor-pointer truncate"
+                  >
+                    {enTrainDInsertion ? '...' : '+ AJOUTER'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           {modalArticleOuvert && (
             <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2"><span>🔍</span> SÉLECTIONNER UN ARTICLE</h4>
-                  <button type="button" onClick={() => setModalArticleOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+                  <button type="button" onClick={() => setModalArticleOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
                 </div>
                 <div>
                   <input type="text" value={recherchePopup} onChange={(e) => setRecherchePopup(e.target.value.toUpperCase())} placeholder="RECHERCHER UN ARTICLE..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs" />
@@ -2321,29 +2316,27 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <th className="p-2.5 w-[15%] text-center">QTÉ</th>
                       <th className="p-2.5 w-[15%] text-right">P.U.</th>
                       <th className="p-2.5 w-[20%] text-right">TOTAL</th>
-                      {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && <th className="p-2.5 w-[10%] text-center">ACT</th>}
+                      <th className="p-2.5 w-[10%] text-center">ACT</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
-                        <td colSpan={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel() ? 5 : 6} className="p-6 text-center text-slate-400 font-medium italic">
+                        <td colSpan={6} className="p-6 text-center text-slate-400 font-medium italic">
                           Aucun article ajouté.
                         </td>
                       </tr>
                     ) : (
                       lignesPanier.map((ligne, index) => (
-                        <tr key={index} onClick={() => (!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && !enTrainDeSauvegarder && modifierLignePanier(ligne)} className={(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) ? "hover:bg-orange-50/70 cursor-pointer transition" : "transition"}>
+                        <tr key={index} onClick={() => !enTrainDeSauvegarder && modifierLignePanier(ligne)} className="hover:bg-orange-50/70 cursor-pointer transition">
                           <td className="p-2.5 text-center text-slate-500">{index + 1}</td>
                           <td className="p-2.5 font-black uppercase text-slate-900 truncate">{ligne.designation}</td>
                           <td className="p-2.5 text-center font-black text-emerald-600">{ligne.quantite}</td>
                           <td className="p-2.5 text-right font-mono font-bold text-slate-700">{Number(ligne.prix_unitaire).toLocaleString()}</td>
                           <td className="p-2.5 text-right font-mono font-black text-slate-900">{Number(ligne.montant_total).toLocaleString()}</td>
-                          {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && (
-                            <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                              <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLignesPanier(lignesPanier.filter((_, i) => i !== index))} className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer">🗑️</button>
-                            </td>
-                          )}
+                          <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLignesPanier(lignesPanier.filter((_, i) => i !== index))} className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer">🗑️</button>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -2356,27 +2349,25 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <th className="p-2.5 w-[10%] text-center">#</th>
                       <th className="p-2.5 w-[60%]">DÉSIGNATION</th>
                       <th className="p-2.5 w-[20%] text-center">QTÉ</th>
-                      {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && <th className="p-2.5 w-[10%] text-center">ACT</th>}
+                      <th className="p-2.5 w-[10%] text-center">ACT</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
-                        <td colSpan={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel() ? 3 : 4} className="p-6 text-center text-slate-400 font-medium italic">
+                        <td colSpan={4} className="p-6 text-center text-slate-400 font-medium italic">
                           Aucun article ajouté.
                         </td>
                       </tr>
                     ) : (
                       lignesPanier.map((ligne, index) => (
-                        <tr key={index} onClick={() => (!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && !enTrainDeSauvegarder && modifierLignePanier(ligne)} className={(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) ? "hover:bg-orange-50/70 cursor-pointer transition" : "transition"}>
+                        <tr key={index} onClick={() => !enTrainDeSauvegarder && modifierLignePanier(ligne)} className="hover:bg-orange-50/70 cursor-pointer transition">
                           <td className="p-2.5 text-center text-slate-500">{index + 1}</td>
                           <td className="p-2.5 font-black uppercase text-slate-900 truncate">{ligne.designation}</td>
                           <td className="p-2.5 text-center font-black text-emerald-600">{ligne.quantite}</td>
-                          {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && (
-                            <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                              <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLignesPanier(lignesPanier.filter((_, i) => i !== index))} className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer">🗑️</button>
-                            </td>
-                          )}
+                          <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                            <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLignesPanier(lignesPanier.filter((_, i) => i !== index))} className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer">🗑️</button>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -2397,7 +2388,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <span className="font-extrabold text-slate-700">Règlement :</span>
                     <button
                       type="button"
-                      disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()}
                       onClick={() => setModalReglementOuvert(true)}
                       className="bg-white border border-emerald-400 px-2.5 py-1 rounded-lg font-black text-emerald-800 text-xs uppercase shadow-2xs flex items-center gap-1 cursor-pointer"
                     >
@@ -2418,7 +2408,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-5 space-y-4">
                   <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                     <h4 className="font-black text-slate-900 uppercase text-xs">STATUT DU RÈGLEMENT</h4>
-                    <button type="button" onClick={() => setModalReglementOuvert(false)} className="text-slate-400 font-bold text-sm">✕</button>
+                    <button type="button" onClick={() => setModalReglementOuvert(false)} className="text-slate-400 font-bold text-sm cursor-pointer">✕</button>
                   </div>
                   <div className="space-y-2">
                     {[
@@ -2467,16 +2457,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
             <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px]">
               <div className="shrink-0">
-                {(verifierDroitSuppressionEffectif() || estUtilisateurAdminActuel()) && (
-                  <button 
-                    type="button" 
-                    disabled={enTrainDeSauvegarder} 
-                    onClick={supprimerDocumentActuel} 
-                    className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 font-black px-2.5 py-1.5 rounded-lg text-[11px] uppercase transition shadow-2xs cursor-pointer"
-                  >
-                    Supprimer
-                  </button>
-                )}
+                <button 
+                  type="button" 
+                  disabled={enTrainDeSauvegarder} 
+                  onClick={supprimerDocumentActuel} 
+                  className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 font-black px-2.5 py-1.5 rounded-lg text-[11px] uppercase transition shadow-2xs cursor-pointer"
+                >
+                  Supprimer
+                </button>
               </div>
 
               <div className="flex items-center gap-2 font-extrabold text-slate-700 shrink-0 text-center">
@@ -2494,20 +2482,18 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   🖨️
                 </button>
                 
-                {((mouvementEnEditionId && (permissions.peut_modifier || estUtilisateurAdminActuel())) || (!mouvementEnEditionId && (permissions.peut_creer || estUtilisateurAdminActuel()))) && (permissions.peut_valider || estUtilisateurAdminActuel()) && (
-                  <button 
-                    type="button" 
-                    onClick={validerDocumentMouvement} 
-                    disabled={lignesPanier.length === 0 || enTrainDeSauvegarder || (mouvementEnEditionId && !documentModifie)} 
-                    className={`font-black px-3 py-1.5 rounded-lg text-[11px] uppercase transition shadow-md cursor-pointer ${
-                      lignesPanier.length > 0 && !enTrainDeSauvegarder && (!mouvementEnEditionId || documentModifie) 
-                        ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border border-slate-300' 
-                        : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                    }`}
-                  >
-                    {enTrainDeSauvegarder ? 'Enreg...' : (mouvementEnEditionId ? (documentModifie ? '✅ Mettre à jour' : '🔒 Inchangé') : '✅ Valider')}
-                  </button>
-                )}
+                <button 
+                  type="button" 
+                  onClick={validerDocumentMouvement} 
+                  disabled={lignesPanier.length === 0 || enTrainDeSauvegarder || (mouvementEnEditionId && !documentModifie)} 
+                  className={`font-black px-3 py-1.5 rounded-lg text-[11px] uppercase transition shadow-md cursor-pointer ${
+                    lignesPanier.length > 0 && !enTrainDeSauvegarder && (!mouvementEnEditionId || documentModifie) 
+                      ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border border-slate-300' 
+                      : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
+                  }`}
+                >
+                  {enTrainDeSauvegarder ? 'Enreg...' : (mouvementEnEditionId ? (documentModifie ? '✅ Mettre à jour' : '🔒 Inchangé') : '✅ Valider')}
+                </button>
               </div>
             </div>
           </div>
@@ -2599,7 +2585,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h4 className="font-black text-slate-900 uppercase text-xs">FILTRER PAR {libelleTiers.toUpperCase()}</h4>
-              <button type="button" onClick={() => setModalFiltrePartenaireOuvert(false)} className="text-slate-400 font-black text-sm p-1">✕</button>
+              <button type="button" onClick={() => setModalFiltrePartenaireOuvert(false)} className="text-slate-400 font-black text-sm p-1 cursor-pointer">✕</button>
             </div>
             <input type="text" value={rechercheFiltreModal} onChange={(e) => setRechercheFiltreModal(e.target.value.toUpperCase())} placeholder="RECHERCHER..." autoFocus className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-xs" />
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2621,7 +2607,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             <div className="space-y-1 text-center">
               <h3 className="font-black text-slate-900 text-sm uppercase">Autorisation Administrateur</h3>
               <p className="text-slate-600 font-medium text-xs leading-relaxed">
-                Cette journée est clôturée. Veuillez saisir les identifiants administrateur pour autoriser cette modification.
+                Veuillez saisir les identifiants administrateur pour autoriser la suppression.
               </p>
             </div>
             <div className="space-y-3 pt-2">
@@ -2691,8 +2677,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <p className="text-slate-600 font-medium text-xs leading-relaxed">{modalConfirmation.texte}</p>
             </div>
             <div className="grid grid-cols-2 gap-2.5 pt-2">
-              {/* Bouton Annuler activé : ferme la modale de confirmation */}
-              <button type="button" onClick={() => setModalConfirmation(null)} className="py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer">Annuler</button>
+              <button 
+                type="button" 
+                onClick={() => { 
+                  if (modalConfirmation.onCancel) modalConfirmation.onCancel(); 
+                  else setModalConfirmation(null); 
+                }} 
+                className="py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer"
+              >
+                Annuler
+              </button>
               <button type="button" onClick={modalConfirmation.onConfirm} className="py-3 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md cursor-pointer">Confirmer</button>
             </div>
           </div>
