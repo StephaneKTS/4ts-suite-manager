@@ -1,4 +1,4 @@
-'use client';
+// 'use client';
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -485,14 +485,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return empObj ? empObj.id : null;
   };
 
-  /**
-   * Logique rigoureuse de calcul du stock :
-   * - Si emplacementCible est fourni (livreur avec emplacement) : calcule le stock propre à cet emplacement.
-   * - Si emplacementCible est null (superviseur) : calcule le stock du dépôt principal,
-   *   en déduisant automatiquement les stocks transférés aux livreurs (mouvements de type TRANSFERT/TR sortant du dépôt principal).
-   */
   const calculerStockStrictLivreurMagasin = (articleId, depotCible = 'TOUS', emplacementCible = null) => {
     const artObj = articles.find(a => String(a.id_article) === String(articleId));
+    
     let stockBaseDirect = 0;
     if (artObj && !emplacementCible) {
       stockBaseDirect = Number(artObj.Quantite_Stock ?? artObj.quantite_stock ?? artObj.stock_actuel ?? artObj.stock ?? 0);
@@ -512,7 +507,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const mEmpDest = String(m.id_emplacement_destination || '');
 
       if (emplacementCible) {
-        // Stock spécifique à l'emplacement du livreur
         const matchEmpDest = mEmpDest === String(emplacementCible);
         const matchEmpSrc = mEmpSrc === String(emplacementCible);
         
@@ -531,38 +525,37 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         if (matchEmpDest) totalEntrees += qte;
         if (matchEmpSrc) totalSorties += qte;
       } else {
-        // Stock du dépôt principal pour le superviseur (déduit des transferts vers les livreurs)
-        if (mEmpSrc || mEmpDest) {
-          if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
-            if (mDepotSrc === String(depotCible)) {
-              totalSorties += qte; // Transfert sortant du dépôt principal vers un livreur (déduit du stock principal)
-            } else if (mDepotDest === String(depotCible)) {
-              totalEntrees += qte; // Retour / entrée au dépôt principal
-            }
-          }
-          return;
-        }
-
         if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
           const matchDepotDest = mDepotDest === String(depotCible);
           const matchDepotSrc = mDepotSrc === String(depotCible);
-          if (!matchDepotDest && !matchDepotSrc) return;
+          
+          if (!matchDepotDest && !matchDepotSrc) {
+            const artPartId = String(artObj?.id_partenaire || artObj?.id_fournisseur || '').trim();
+            const partId = String(idPartenaire || '').trim();
+            if (partId && artPartId && artPartId === partId) {
+              if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT' || mDepotDest) {
+                totalEntrees += qte;
+              } else {
+                totalSorties += qte;
+              }
+            }
+            return;
+          }
+
+          if (matchDepotSrc && mEmpDest) {
+            totalSorties += qte;
+            return;
+          }
+
+          if (matchDepotDest) totalEntrees += qte;
+          if (matchDepotSrc) totalSorties += qte;
+          return;
         }
 
-        if (typeMvt === 'INVENTAIRE' && mDepotSrc === String(depotCible)) {
-          totalEntrees = qte;
-          totalSorties = 0;
-          return;
-        }
-        if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
-          if (mDepotDest === String(depotCible)) totalEntrees += qte;
-          if (mDepotSrc === String(depotCible)) totalSorties += qte;
-          return;
-        }
         if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
-          if (mDepotDest === String(depotCible) || !depotCible || depotCible === 'TOUS') totalEntrees += qte;
+          totalEntrees += qte;
         } else if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES') {
-          if (mDepotSrc === String(depotCible) || !depotCible || depotCible === 'TOUS') totalSorties += qte;
+          totalSorties += qte;
         }
       }
     });
@@ -572,13 +565,16 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const appEmpDest = String(app.id_emplacement_destination || app.id_emplacement || '');
 
       if (depotCible && depotCible !== 'TOUS' && depotCible !== 'AUCUN_DEPOT') {
-        if (!emplacementCible && appDepotDest !== String(depotCible)) return;
+        if (!emplacementCible && appDepotDest !== String(depotCible)) {
+          const artPartId = String(artObj?.id_partenaire || '').trim();
+          if (!(idPartenaire && artPartId && artPartId === String(idPartenaire))) {
+            return;
+          }
+        }
       }
 
       if (emplacementCible) {
         if (appEmpDest !== String(emplacementCible)) return;
-      } else {
-        if (appEmpDest) return;
       }
 
       let listArt = [];
@@ -641,7 +637,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     try {
       const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
       const { data, error } = await supabase.rpc('calculer_stock_reel', {
-        p_article_id: parseInt(articleId, 10),
+        p_article_id: String(articleId),
         p_entreprise_id: currentEntId,
         p_depot_id: depotCibleEffectif && depotCibleEffectif !== 'AUCUN_DEPOT' ? depotCibleEffectif : null,
         p_emplacement_id: empIdCible
@@ -820,18 +816,24 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         setPointADepart(partObj.adresse);
       }
 
-      const nomPartenaireClean = (partObj.nom_fournisseur || partObj.nom || '').trim().toUpperCase();
-      const depotAssocie = depots.find(d => {
-        const nomDep = (d.nom_depot || d.Nom_Depot || d.nom || '').trim().toUpperCase();
-        return nomDep === nomPartenaireClean || String(d.id) === String(partObj.id_depot);
-      });
-
-      if (depotAssocie && !conserverNumero) {
-        setDepotId(depotAssocie.id || depotAssocie.ID);
-      } else if (partObj.id_depot && !conserverNumero) {
-        setDepotId(partObj.id_depot);
-      } else if (!conserverNumero) {
-        setDepotId('AUCUN_DEPOT');
+      if (!conserverNumero) {
+        const partDepotId = partObj.id_depot || '';
+        if (partDepotId) {
+          setDepotId(partDepotId);
+        } else {
+          const nomPartenaireClean = (partObj.nom_fournisseur || partObj.nom || '').trim().toUpperCase();
+          const depotAssocie = depots.find(d => {
+            const nomDep = (d.nom_depot || d.Nom_Depot || d.nom || '').trim().toUpperCase();
+            return nomDep === nomPartenaireClean;
+          });
+          if (depotAssocie) {
+            setDepotId(depotAssocie.id || depotAssocie.ID);
+          } else if (depots.length > 0) {
+            setDepotId(depots[0].id);
+          } else {
+            setDepotId('AUCUN_DEPOT');
+          }
+        }
       }
     } else {
       setPartenaireSansStockage(false);
@@ -1266,7 +1268,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         .delete()
         .eq('id_entreprise', currentEntId)
         .eq('module', moduleActuel)
-        .ilike('motif_remarque', `%${numeroComplet}%`)
+        .ilike('motif_remarque', `LIVRAISON EFFECTIVE ${numeroComplet} (%`)
         .then(({ error: errMvt }) => {
           if (errMvt) {
             localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { 
@@ -1467,7 +1469,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           .delete()
           .eq('id_entreprise', currentEntId)
           .eq('module', moduleActuel)
-          .ilike('motif_remarque', `%${numeroComplet}%`);
+          .ilike('motif_remarque', `LIVRAISON EFFECTIVE ${numeroComplet} (%`);
       }
 
       if (!partenaireSansStockage && estLivreVerif) {
@@ -1920,7 +1922,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       const lignesA = lignesCommandesMap[a.id] || [];
       valA = lignesA.length > 0 ? lignesA.map(l => `${l.designation} x${l.quantite}`).join(', ') : (a.nature_colis || '');
       const lignesB = lignesCommandesMap[b.id] || [];
-      valB = lignesB.length > 0 ? lignesB.map(l => `${l.designation} x${l.quantite}`).join(', ') : (a.nature_colis || '');
+      valB = lignesB.length > 0 ? lignesB.map(l => `${l.designation} x${l.quantite}`).join(', ') : (b.nature_colis || '');
       if (valA !== valB) return ordreTri === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
       return extraireNumero(a.numero_commande) - extraireNumero(b.numero_commande);
     } else if (colonneTri === 'montant') {
