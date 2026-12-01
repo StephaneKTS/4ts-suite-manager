@@ -1363,128 +1363,125 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const validerDocumentMouvement = () => {
     if (enTrainDeSauvegarder) return;
-    setEnTrainDeSauvegarder(true);
-    setModalConfirmation({
-      titre: 'Confirmation de validation',
-      texte: `Voulez-vous valider et enregistrer ce document (${enTeteDoc.numeroAffichage || enTeteDoc.numeroDoc}) ?`,
-      onConfirm: async () => {
-        setModalConfirmation(null);
-        await executerValidationDocument();
-      },
-      onCancel: () => {
-        setModalConfirmation(null);
-        setEnTrainDeSauvegarder(false);
-      }
-    });
+
+    const actionEnregistrement = () => {
+      setEnTrainDeSauvegarder(true);
+      setModalConfirmation({
+        titre: 'Confirmation de validation',
+        texte: `Voulez-vous valider et enregistrer ce document (${enTeteDoc.numeroAffichage || enTeteDoc.numeroDoc}) ?`,
+        onConfirm: async () => {
+          setModalConfirmation(null);
+          await executerValidationDocument();
+        },
+        onCancel: () => {
+          setModalConfirmation(null);
+          setEnTrainDeSauvegarder(false);
+        }
+      });
+    };
+
+    // Modification ici : la vérification admin / blocage n'intervient que si le document est en lecture seule (journée clôturée) ET que l'utilisateur essaie de le modifier ou de valider les changements
+    if (mouvementEnEditionId && documentEnLectureSeule && documentModifie && !estUtilisateurAdminActuel()) {
+      demanderValidationAdmin(actionEnregistrement);
+      return;
+    }
+
+    actionEnregistrement();
   };
 
   const ouvrirDocumentDepuisListe = (numeroDocUnique) => {
     if (enTrainDeSauvegarder) return;
 
-    const ouvrirDocAction = () => {
-      const lignesAssociees = mouvements.filter(m => m.motif_remarque === numeroDocUnique);
-      if (lignesAssociees.length === 0) {
-        afficherMessage('Document introuvable dans le cache local.', 'erreur', 'Erreur');
-        return;
-      }
-      const premier = lignesAssociees[0];
-      
-      const docGroupeTrouve = documentsGroupes.find(d => String(d.numeroDocBrut) === String(numeroDocUnique));
-      const numeroAffichageEffectif = docGroupeTrouve ? docGroupeTrouve.numeroDoc : '';
-      
-      const dateDocStr = premier.created_at ? premier.created_at.split('T')[0] : new Date().toISOString().split('T')[0];
-      const dateDuJour = new Date().toISOString().split('T')[0];
-      const estVerrouille = dateDocStr < dateDuJour;
+    const lignesAssociees = mouvements.filter(m => m.motif_remarque === numeroDocUnique);
+    if (lignesAssociees.length === 0) {
+      afficherMessage('Document introuvable dans le cache local.', 'erreur', 'Erreur');
+      return;
+    }
+    const premier = lignesAssociees[0];
+    
+    const docGroupeTrouve = documentsGroupes.find(d => String(d.numeroDocBrut) === String(numeroDocUnique));
+    const numeroAffichageEffectif = docGroupeTrouve ? docGroupeTrouve.numeroDoc : '';
+    
+    const dateDocStr = premier.created_at ? premier.created_at.split('T')[0] : new Date().toISOString().split('T')[0];
+    const dateDuJour = new Date().toISOString().split('T')[0];
+    const estVerrouille = dateDocStr < dateDuJour;
 
-      const typeDoc = (premier.type_mouvement || 'TRANSFERT').toUpperCase();
-      const estAchat = typeDoc === 'ENTREE' || typeDoc === 'APPROVISIONNEMENT';
+    const typeDoc = (premier.type_mouvement || 'TRANSFERT').toUpperCase();
+    const estAchat = typeDoc === 'ENTREE' || typeDoc === 'APPROVISIONNEMENT';
 
-      setOngletPrincipal(estAchat ? 'ACHATS' : 'MOUVEMENTS');
-      setDocumentEnLectureSeule(estVerrouille);
-      setTypeOperation(typeDoc);
-      
-      const operateurDoc = premier.operateur && String(premier.operateur).trim() !== '' && String(premier.operateur).trim().toLowerCase() !== 'utilisateur' && String(premier.operateur).trim() !== 'Utilisateur Inconnu' 
-        ? String(premier.operateur).trim().toUpperCase() 
-        : obtenirNomOperateurConnecte();
+    setOngletPrincipal(estAchat ? 'ACHATS' : 'MOUVEMENTS');
+    // On autorise l'ouverture en lecture simple même si estVerrouille est vrai
+    setDocumentEnLectureSeule(estVerrouille);
+    setTypeOperation(typeDoc);
+    
+    const operateurDoc = premier.operateur && String(premier.operateur).trim() !== '' && String(premier.operateur).trim().toLowerCase() !== 'utilisateur' && String(premier.operateur).trim() !== 'Utilisateur Inconnu' 
+      ? String(premier.operateur).trim().toUpperCase() 
+      : obtenirNomOperateurConnecte();
 
-      const refEnregistree = premier.reference || premier.motif || '';
+    const refEnregistree = premier.reference || premier.motif || '';
 
-      const depotSourceDoc = premier.id_depot_source || '';
-      const fournisseurDoc = premier.id_fournisseur || '';
-      const nomDepotDoc = obtenirNomDepotParId(depotSourceDoc).trim().toUpperCase();
-      const tiersAssocie = fournisseurs.find(
-        f => String(f.id) === String(fournisseurDoc) || String(f.id_depot) === String(depotSourceDoc) || (f.nom_fournisseur || f.nom || '').trim().toUpperCase() === nomDepotDoc
-      );
+    const depotSourceDoc = premier.id_depot_source || '';
+    const fournisseurDoc = premier.id_fournisseur || '';
+    const nomDepotDoc = obtenirNomDepotParId(depotSourceDoc).trim().toUpperCase();
+    const tiersAssocie = fournisseurs.find(
+      f => String(f.id) === String(fournisseurDoc) || String(f.id_depot) === String(depotSourceDoc) || (f.nom_fournisseur || f.nom || '').trim().toUpperCase() === nomDepotDoc
+    );
 
-      const nouvelEnTete = { 
-        ...enTeteDoc, 
-        numeroDoc: numeroDocUnique, 
-        numeroAffichage: numeroAffichageEffectif,
-        dateDoc: dateDocStr, 
-        id_depot_source: depotSourceDoc, 
-        id_emplacement_source: premier.id_emplacement_source || '',
-        id_depot_destination: premier.id_depot_destination || '', 
-        id_emplacement_destination: premier.id_emplacement_destination || '',
-        id_fournisseur: fournisseurDoc || (tiersAssocie ? tiersAssocie.id : ''),
-        referenceDoc: refEnregistree,
-        operateur: operateurDoc
-      };
-
-      const mapArticlesAgreges = {};
-      lignesAssociees.forEach(mvt => {
-        const artId = String(mvt.id_article);
-        const art = articles.find((a) => String(a.id_article || a.id) === artId);
-        const qte = Number(mvt.quantite || 0);
-        const pu = (estAchat && estModeBoutique) ? Number(mvt.prix_unitaire || art?.Prix_Achat || art?.prix_achat || art?.Prix_Vente || art?.prix_vente || 0) : 0;
-        
-        if (!mapArticlesAgreges[artId]) {
-          mapArticlesAgreges[artId] = {
-            id_article: artId,
-            designation: art ? (art.Designation || art.designation) : `Article #${mvt.id_article}`,
-            quantite: 0,
-            prix_unitaire: pu,
-            montant_total: 0,
-            stockActuel: 0,
-            stockReel: 0
-          };
-        }
-        mapArticlesAgreges[artId].quantite += qte;
-        mapArticlesAgreges[artId].montant_total = mapArticlesAgreges[artId].quantite * mapArticlesAgreges[artId].prix_unitaire;
-        mapArticlesAgreges[artId].stockReel = mapArticlesAgreges[artId].quantite;
-      });
-
-      const nouvellesLignes = Object.values(mapArticlesAgreges);
-
-      setNumeroDocOriginal(numeroDocUnique);
-      setEnTeteDoc(nouvelEnTete);
-      setLignesPanier(nouvellesLignes);
-      setMouvementEnEditionId(premier.id);
-      setStatutReglement('SOLDE');
-      setMontantPayeAchat(nouvellesLignes.reduce((acc, l) => acc + l.montant_total, 0));
-      
-      setEtatInitialEdition({
-        enTete: JSON.parse(JSON.stringify(nouvelEnTete)),
-        lignes: JSON.parse(JSON.stringify(nouvellesLignes)),
-        typeOp: typeDoc
-      });
-
-      setModeAffichage('SAISIE');
-
-      acquerirVerrouDoc(numeroDocUnique).catch(() => {});
+    const nouvelEnTete = { 
+      ...enTeteDoc, 
+      numeroDoc: numeroDocUnique, 
+      numeroAffichage: numeroAffichageEffectif,
+      dateDoc: dateDocStr, 
+      id_depot_source: depotSourceDoc, 
+      id_emplacement_source: premier.id_emplacement_source || '',
+      id_depot_destination: premier.id_depot_destination || '', 
+      id_emplacement_destination: premier.id_emplacement_destination || '',
+      id_fournisseur: fournisseurDoc || (tiersAssocie ? tiersAssocie.id : ''),
+      referenceDoc: refEnregistree,
+      operateur: operateurDoc
     };
 
-    const lignesAssocieesTest = mouvements.filter(m => m.motif_remarque === numeroDocUnique);
-    if (lignesAssocieesTest.length > 0) {
-      const premierTest = lignesAssocieesTest[0];
-      const dateDocStr = premierTest.created_at ? premierTest.created_at.split('T')[0] : new Date().toISOString().split('T')[0];
-      const dateDuJour = new Date().toISOString().split('T')[0];
-      if (dateDocStr < dateDuJour && !estUtilisateurAdminActuel()) {
-        demanderValidationAdmin(ouvrirDocAction);
-        return;
+    const mapArticlesAgreges = {};
+    lignesAssociees.forEach(mvt => {
+      const artId = String(mvt.id_article);
+      const art = articles.find((a) => String(a.id_article || a.id) === artId);
+      const qte = Number(mvt.quantite || 0);
+      const pu = (estAchat && estModeBoutique) ? Number(mvt.prix_unitaire || art?.Prix_Achat || art?.prix_achat || art?.Prix_Vente || art?.prix_vente || 0) : 0;
+      
+      if (!mapArticlesAgreges[artId]) {
+        mapArticlesAgreges[artId] = {
+          id_article: artId,
+          designation: art ? (art.Designation || art.designation) : `Article #${mvt.id_article}`,
+          quantite: 0,
+          prix_unitaire: pu,
+          montant_total: 0,
+          stockActuel: 0,
+          stockReel: 0
+        };
       }
-    }
+      mapArticlesAgreges[artId].quantite += qte;
+      mapArticlesAgreges[artId].montant_total = mapArticlesAgreges[artId].quantite * mapArticlesAgreges[artId].prix_unitaire;
+      mapArticlesAgreges[artId].stockReel = mapArticlesAgreges[artId].quantite;
+    });
 
-    ouvrirDocAction();
+    const nouvellesLignes = Object.values(mapArticlesAgreges);
+
+    setNumeroDocOriginal(numeroDocUnique);
+    setEnTeteDoc(nouvelEnTete);
+    setLignesPanier(nouvellesLignes);
+    setMouvementEnEditionId(premier.id);
+    setStatutReglement('SOLDE');
+    setMontantPayeAchat(nouvellesLignes.reduce((acc, l) => acc + l.montant_total, 0));
+    
+    setEtatInitialEdition({
+      enTete: JSON.parse(JSON.stringify(nouvelEnTete)),
+      lignes: JSON.parse(JSON.stringify(nouvellesLignes)),
+      typeOp: typeDoc
+    });
+
+    setModeAffichage('SAISIE');
+
+    acquerirVerrouDoc(numeroDocUnique).catch(() => {});
   };
 
   const documentModifie = useMemo(() => {
@@ -1555,7 +1552,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   });
 
   const documentsAffiches = documentsTries.slice(0, limiteDocuments);
-  const enTeteVerrouille = lignesPanier.length > 0 || enTrainDeSauvegarder || (documentEnLectureSeule && !estUtilisateurAdminActuel());
+  const enTeteVerrouille = lignesPanier.length > 0 || enTrainDeSauvegarder || (documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel());
 
   const nomPartenaireSelectionne = obtenirNomFournisseurParId(enTeteDoc.id_fournisseur) || (obtenirNomDepotParId(enTeteDoc.id_depot_source) !== '-' ? obtenirNomDepotParId(enTeteDoc.id_depot_source) : '');
 
@@ -1726,7 +1723,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         <div className="space-y-2">
           {documentEnLectureSeule && (
             <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4">
-              <span>🔒 DOCUMENT EN CONSULTATION SEULE (Journée clôturée)</span>
+              <span>🔒 DOCUMENT OUVERT EN CONSULTATION (Journée clôturée - modification restreinte)</span>
               {estUtilisateurAdminActuel() && <span className="text-[10px] bg-amber-200 px-2 py-0.5 rounded text-amber-900">Mode Admin Actif</span>}
             </div>
           )}
@@ -1823,7 +1820,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="w-[32%] shrink-0">
                         <input 
                           type="date" 
-                          disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.dateDoc} 
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
                           className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
@@ -1832,7 +1829,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="flex-1 min-w-0">
                         <input 
                           type="text" 
-                          disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.referenceDoc} 
                           placeholder="Motif / Référence..."
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
@@ -1871,7 +1868,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="w-[32%] shrink-0">
                         <input 
                           type="date" 
-                          disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.dateDoc} 
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
                           className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
@@ -1880,7 +1877,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="flex-1 min-w-0">
                         <input 
                           type="text" 
-                          disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                          disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                           value={enTeteDoc.referenceDoc} 
                           placeholder="Motif / Référence..."
                           onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
@@ -1946,7 +1943,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="w-[24%] shrink-0">
                       <input 
                         type="date" 
-                        disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.dateDoc} 
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
                         className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
@@ -1977,7 +1974,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="flex-1 min-w-0">
                       <input 
                         type="text" 
-                        disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.referenceDoc} 
                         placeholder="MOTIF..."
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
@@ -1990,7 +1987,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="w-[28%] shrink-0">
                       <input 
                         type="date" 
-                        disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.dateDoc} 
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
                         className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
@@ -2010,7 +2007,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="flex-1 min-w-0">
                       <input 
                         type="text" 
-                        disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                        disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                         value={enTeteDoc.referenceDoc} 
                         placeholder="MOTIF..."
                         onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
@@ -2025,7 +2022,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <div className="w-[30%] shrink-0">
                   <input 
                     type="date" 
-                    disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                    disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                     value={enTeteDoc.dateDoc} 
                     onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })} 
                     className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none disabled:opacity-70 cursor-pointer" 
@@ -2045,7 +2042,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <div className="flex-1 min-w-0">
                   <input 
                     type="text" 
-                    disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()} 
+                    disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()} 
                     value={enTeteDoc.referenceDoc} 
                     placeholder="Motif / Référence..."
                     onChange={(e) => setEnTeteDoc({ ...enTeteDoc, referenceDoc: e.target.value })} 
@@ -2187,7 +2184,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          {(!documentEnLectureSeule || estUtilisateurAdminActuel()) && (
+          {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && (
             <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
               {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
                 <div className="flex flex-row items-end gap-1.5 w-full">
@@ -2324,25 +2321,25 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <th className="p-2.5 w-[15%] text-center">QTÉ</th>
                       <th className="p-2.5 w-[15%] text-right">P.U.</th>
                       <th className="p-2.5 w-[20%] text-right">TOTAL</th>
-                      {(!documentEnLectureSeule || estUtilisateurAdminActuel()) && <th className="p-2.5 w-[10%] text-center">ACT</th>}
+                      {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && <th className="p-2.5 w-[10%] text-center">ACT</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
-                        <td colSpan={documentEnLectureSeule && !estUtilisateurAdminActuel() ? 5 : 6} className="p-6 text-center text-slate-400 font-medium italic">
+                        <td colSpan={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel() ? 5 : 6} className="p-6 text-center text-slate-400 font-medium italic">
                           Aucun article ajouté.
                         </td>
                       </tr>
                     ) : (
                       lignesPanier.map((ligne, index) => (
-                        <tr key={index} onClick={() => (!documentEnLectureSeule || estUtilisateurAdminActuel()) && !enTrainDeSauvegarder && modifierLignePanier(ligne)} className={(!documentEnLectureSeule || estUtilisateurAdminActuel()) ? "hover:bg-orange-50/70 cursor-pointer transition" : "transition"}>
+                        <tr key={index} onClick={() => (!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && !enTrainDeSauvegarder && modifierLignePanier(ligne)} className={(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) ? "hover:bg-orange-50/70 cursor-pointer transition" : "transition"}>
                           <td className="p-2.5 text-center text-slate-500">{index + 1}</td>
                           <td className="p-2.5 font-black uppercase text-slate-900 truncate">{ligne.designation}</td>
                           <td className="p-2.5 text-center font-black text-emerald-600">{ligne.quantite}</td>
                           <td className="p-2.5 text-right font-mono font-bold text-slate-700">{Number(ligne.prix_unitaire).toLocaleString()}</td>
                           <td className="p-2.5 text-right font-mono font-black text-slate-900">{Number(ligne.montant_total).toLocaleString()}</td>
-                          {(!documentEnLectureSeule || estUtilisateurAdminActuel()) && (
+                          {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && (
                             <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                               <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLignesPanier(lignesPanier.filter((_, i) => i !== index))} className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer">🗑️</button>
                             </td>
@@ -2359,23 +2356,23 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <th className="p-2.5 w-[10%] text-center">#</th>
                       <th className="p-2.5 w-[60%]">DÉSIGNATION</th>
                       <th className="p-2.5 w-[20%] text-center">QTÉ</th>
-                      {(!documentEnLectureSeule || estUtilisateurAdminActuel()) && <th className="p-2.5 w-[10%] text-center">ACT</th>}
+                      {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && <th className="p-2.5 w-[10%] text-center">ACT</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
-                        <td colSpan={documentEnLectureSeule && !estUtilisateurAdminActuel() ? 3 : 4} className="p-6 text-center text-slate-400 font-medium italic">
+                        <td colSpan={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel() ? 3 : 4} className="p-6 text-center text-slate-400 font-medium italic">
                           Aucun article ajouté.
                         </td>
                       </tr>
                     ) : (
                       lignesPanier.map((ligne, index) => (
-                        <tr key={index} onClick={() => (!documentEnLectureSeule || estUtilisateurAdminActuel()) && !enTrainDeSauvegarder && modifierLignePanier(ligne)} className={(!documentEnLectureSeule || estUtilisateurAdminActuel()) ? "hover:bg-orange-50/70 cursor-pointer transition" : "transition"}>
+                        <tr key={index} onClick={() => (!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && !enTrainDeSauvegarder && modifierLignePanier(ligne)} className={(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) ? "hover:bg-orange-50/70 cursor-pointer transition" : "transition"}>
                           <td className="p-2.5 text-center text-slate-500">{index + 1}</td>
                           <td className="p-2.5 font-black uppercase text-slate-900 truncate">{ligne.designation}</td>
                           <td className="p-2.5 text-center font-black text-emerald-600">{ligne.quantite}</td>
-                          {(!documentEnLectureSeule || estUtilisateurAdminActuel()) && (
+                          {(!documentEnLectureSeule || documentModifie || estUtilisateurAdminActuel()) && (
                             <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                               <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLignesPanier(lignesPanier.filter((_, i) => i !== index))} className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer">🗑️</button>
                             </td>
@@ -2400,7 +2397,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <span className="font-extrabold text-slate-700">Règlement :</span>
                     <button
                       type="button"
-                      disabled={documentEnLectureSeule && !estUtilisateurAdminActuel()}
+                      disabled={documentEnLectureSeule && !documentModifie && !estUtilisateurAdminActuel()}
                       onClick={() => setModalReglementOuvert(true)}
                       className="bg-white border border-emerald-400 px-2.5 py-1 rounded-lg font-black text-emerald-800 text-xs uppercase shadow-2xs flex items-center gap-1 cursor-pointer"
                     >
@@ -2563,7 +2560,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   <th onClick={() => gererTri('motifSaisi')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">MOTIF</th>
                   <th onClick={() => gererTri('partenaireNom')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">{libelleTiers.toUpperCase()}</th>
                   {!estModeBoutique && <th className="p-2.5">LIVREUR</th>}
-                  <th onClick={() => gererTri('operateur')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">OPÉRATEUR</th>
+                  <th onClick={() => gererTri('operateur')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">USER</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
@@ -2624,7 +2621,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             <div className="space-y-1 text-center">
               <h3 className="font-black text-slate-900 text-sm uppercase">Autorisation Administrateur</h3>
               <p className="text-slate-600 font-medium text-xs leading-relaxed">
-                Cette journée est clôturée. Veuillez saisir les identifiants administrateur pour autoriser cette modification ou suppression.
+                Cette journée est clôturée. Veuillez saisir les identifiants administrateur pour autoriser cette modification.
               </p>
             </div>
             <div className="space-y-3 pt-2">
@@ -2694,7 +2691,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               <p className="text-slate-600 font-medium text-xs leading-relaxed">{modalConfirmation.texte}</p>
             </div>
             <div className="grid grid-cols-2 gap-2.5 pt-2">
-              <button type="button" onClick={modalConfirmation.onCancel} className="py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer">Annuler</button>
+              {/* Bouton Annuler activé : ferme la modale de confirmation */}
+              <button type="button" onClick={() => setModalConfirmation(null)} className="py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer">Annuler</button>
               <button type="button" onClick={modalConfirmation.onConfirm} className="py-3 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md cursor-pointer">Confirmer</button>
             </div>
           </div>
