@@ -831,14 +831,6 @@ function DashboardContent() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div 
-            title="Radar de commandes QR actif en arrière-plan" 
-            className="flex items-center gap-1 bg-orange-500/10 border border-orange-500/30 px-2 py-1 rounded-lg text-[9px] font-black text-orange-400 shrink-0"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-ping"></span>
-            <span>Radar QR Actif</span>
-          </div>
-
           <WidgetNotificationsUtilisateur isDarkMode={isDarkMode} />
 
           <button
