@@ -17,9 +17,11 @@ export default function BoutonMiseAJour() {
   // Mémorise la version exacte chargée à l'ouverture de la session
   const versionInitialeRef = useRef(versionEnv);
   const dejaNotifieRef = useRef(false);
-  
-  // Enregistre l'horodatage du moment où l'application passe en arrière-plan (hors utilisation)
-  const tempsAbsenceRef = useRef(Date.now());
+
+  // null = l'application est actuellement ouverte et affichée à l'écran (aucune déconnexion possible)
+  // number = horodatage exact du moment où l'application a été masquée / mise en arrière-plan
+  const tempsAbsenceRef = useRef(null);
+  const deconnexionEnCoursRef = useRef(false);
 
   // 1. NETTOYAGE COMPLET DU CACHE & RECHARGEMENT FORCÉ
   const purgerCachesNavigateur = async () => {
@@ -46,8 +48,11 @@ export default function BoutonMiseAJour() {
     window.location.reload();
   };
 
-  // 2. DÉCONNEXION AUTOMATIQUE APRÈS 20 MINUTES HORS UTILISATION (EN ARRIÈRE-PLAN)
+  // 2. DÉCONNEXION AUTOMATIQUE APRÈS 20 MINUTES UNIQUEMENT LORSQUE L'APPLICATION N'EST PAS AFFICHÉE
   const deconnecterPourInactivite = async () => {
+    if (deconnexionEnCoursRef.current) return;
+    deconnexionEnCoursRef.current = true;
+
     try {
       // Sauvegarde uniquement les préférences visuelles non sensibles
       const themeSauvegarde = localStorage.getItem('4ts_theme_mode');
@@ -62,7 +67,7 @@ export default function BoutonMiseAJour() {
       await purgerCachesNavigateur();
     } catch (e) {}
 
-    // Redirection vers la page de connexion avec rechargement propre pour appliquer toute MÀJ en attente
+    // Redirection vers la page de connexion avec rechargement propre
     window.location.href = '/connexion?raison=inactivite';
   };
 
@@ -82,13 +87,11 @@ export default function BoutonMiseAJour() {
         const versionServeur = String(data.version || data.buildId || data.timestamp || '').trim();
 
         if (versionServeur) {
-          // Si aucune version initiale n'était définie, on enregistre celle du premier appel
           if (!versionInitialeRef.current) {
             versionInitialeRef.current = versionServeur;
             return;
           }
 
-          // Dès que le serveur renvoie une version différente de celle en cours d'exécution :
           if (versionServeur !== versionInitialeRef.current) {
             setMiseAJourDisponible(true);
             if (!dejaNotifieRef.current) {
@@ -103,44 +106,71 @@ export default function BoutonMiseAJour() {
     }
   };
 
-  // Surveillance des déploiements et de la durée d'absence en arrière-plan
+  // Surveillance des déploiements et de l'absence stricte hors écran
   useEffect(() => {
     const timerInit = setTimeout(verifierVersion, 2000);
     const intervalleVersion = setInterval(verifierVersion, 15000);
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        // L'application n'est plus affichée à l'écran (onglet masqué / réduit)
+    // Si au montage l'onglet est déjà masqué (ouverture en arrière-plan), on démarre le chrono
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      tempsAbsenceRef.current = Date.now();
+    } else {
+      tempsAbsenceRef.current = null;
+    }
+
+    const marquerCommeMasquee = () => {
+      // On n'enregistre l'heure de départ que si elle n'est pas déjà enregistrée
+      if (tempsAbsenceRef.current === null) {
         tempsAbsenceRef.current = Date.now();
-      } else if (document.visibilityState === 'visible') {
-        // L'utilisateur revient sur l'application
+      }
+    };
+
+    const verifierRetourAEcran = () => {
+      // Ne rien faire si l'application n'est pas réellement affichée à l'écran
+      if (document.visibilityState !== 'visible') return;
+
+      // Vérifie uniquement si l'application était précédemment masquée/fermée en arrière-plan
+      if (tempsAbsenceRef.current !== null) {
         const tempsEcoule = Date.now() - tempsAbsenceRef.current;
+        // Réinitialise immédiatement : l'application est de nouveau ouverte à l'écran
+        tempsAbsenceRef.current = null;
+
         if (tempsEcoule >= DUREE_INACTIVITE_MS) {
-          // Absent / hors utilisation depuis 20 minutes ou plus : déconnexion requise pour recharger le cache
           deconnecterPourInactivite();
           return;
         }
-        verifierVersion();
+      }
+
+      verifierVersion();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        marquerCommeMasquee();
+      } else if (document.visibilityState === 'visible') {
+        verifierRetourAEcran();
       }
     };
 
-    const handleFocus = () => {
-      if (document.visibilityState === 'visible') {
-        const tempsEcoule = Date.now() - tempsAbsenceRef.current;
-        if (tempsEcoule >= DUREE_INACTIVITE_MS) {
-          deconnecterPourInactivite();
-        }
-      }
+    // Sécurité complémentaire pour mobile / Safari / mise en veille PWA
+    const handlePageHide = () => {
+      marquerCommeMasquee();
+    };
+
+    const handlePageShow = () => {
+      verifierRetourAEcran();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
 
     return () => {
       clearTimeout(timerInit);
       clearInterval(intervalleVersion);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
