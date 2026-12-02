@@ -1873,7 +1873,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       {vueInitiale === 'saisie_operations' && (
         <div className="space-y-2">
 
-          {/* BARRE DE NAVIGATION SUPÉRIEURE (Ligne 1 : Titre + Bouton Imprimer + Bouton Nouveau | Ligne 2 : Onglets) */}
+          {/* BARRE DE NAVIGATION SUPÉRIEURE */}
           <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="font-extrabold text-slate-900 text-[11px] uppercase leading-tight">
@@ -1970,7 +1970,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   setModalNouveauOuverte(false);
                 }} onKeyDown={gererKeyDownFormulaire} className="p-4 space-y-3 bg-slate-50 max-h-[80vh] overflow-y-auto">
                   
-                  {/* LIGNE 1 : Date (réduite) | Caisse | Solde caisse à l'extrême droite avec 'SOLDE' au-dessus */}
+                  {/* LIGNE 1 : Date | Caisse | Solde caisse à sa place exacte */}
                   <div className="flex items-center gap-2">
                     <input
                       type="date"
@@ -2005,8 +2005,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     )}
                   </div>
 
-                  {/* LIGNE 2 : Compte et Tiers sur la même ligne */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                  {/* LIGNE 2 : Compte et Tiers forcés sur la même ligne */}
+                  <div className="grid grid-cols-2 gap-2 items-center">
                     <button
                       type="button"
                       onClick={() => ouvrirModaleSelection('compte_saisie')}
@@ -2030,19 +2030,19 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     </button>
                   </div>
 
-                  {/* LIGNE 3 : N° Pièces et Motif sur la même ligne */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <div className="sm:col-span-4">
+                  {/* LIGNE 3 : N° Pièce et Motif forcés sur la même ligne */}
+                  <div className="grid grid-cols-12 gap-2 items-center">
+                    <div className="col-span-4 sm:col-span-4">
                       <input
                         type="text"
                         placeholder="N° PIÈCE"
                         value={ligneUnique.piece_physique}
                         onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
-                        className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center"
+                        className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center"
                       />
                     </div>
 
-                    <div className="sm:col-span-8">
+                    <div className="col-span-8 sm:col-span-8">
                       <button
                         type="button"
                         onClick={() => ouvrirModaleSelection('motif_saisie')}
@@ -2056,9 +2056,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     </div>
                   </div>
 
-                  {/* LIGNE 4 : Montant et Bouton Valider sur la même ligne */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <div className="sm:col-span-6">
+                  {/* LIGNE 4 : Montant et Bouton Valider forcés sur la même ligne */}
+                  <div className="grid grid-cols-12 gap-2 items-center">
+                    <div className="col-span-6 sm:col-span-6">
                       <input
                         type="number"
                         required
@@ -2073,7 +2073,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       />
                     </div>
 
-                    <div className="sm:col-span-6 flex items-center justify-end gap-1.5">
+                    <div className="col-span-6 sm:col-span-6 flex items-center justify-end gap-1.5">
                       {idOperationEnCoursModif && (
                         <button
                           type="button"
@@ -2091,7 +2091,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       <button
                         type="submit"
                         disabled={enTrainDeSauvegarder}
-                        className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-1.5 rounded-lg shadow-2xs transition text-[11px] uppercase cursor-pointer whitespace-nowrap text-center"
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3 py-1.5 rounded-lg shadow-2xs transition text-[10px] uppercase cursor-pointer whitespace-nowrap text-center"
                       >
                         {enTrainDeSauvegarder ? '...' : (idOperationEnCoursModif ? '💾 Mettre à jour' : '💾 Valider')}
                       </button>
@@ -2103,7 +2103,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : HISTORIQUE */}
+          {/* CONTENU : HISTORIQUE (étiré pour remplir l'espace vertical tout en conservant les vagues de 20 lignes) */}
           {modeSaisie === 'historique' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
               <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
@@ -2122,7 +2122,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </button>
               </div>
 
-              <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[70vh] sm:max-h-[580px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
@@ -2232,7 +2232,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[70vh] sm:max-h-[580px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2333,7 +2333,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[70vh] sm:max-h-[580px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
