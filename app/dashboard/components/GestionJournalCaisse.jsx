@@ -55,10 +55,40 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     setModalNotification({ titre, texte, type, onConfirm, avecAnnulation });
   };
 
+  const obtenirDateDuJour = () => {
+    const d = new Date();
+    const annee = d.getFullYear();
+    const mois = String(d.getMonth() + 1).padStart(2, '0');
+    const jour = String(d.getDate()).padStart(2, '0');
+    return `${annee}-${mois}-${jour}`;
+  };
+
+  const dateDuJourStr = obtenirDateDuJour();
+
+  const obtenirPremierJourDuMois = () => {
+    const d = new Date();
+    const annee = d.getFullYear();
+    const mois = String(d.getMonth() + 1).padStart(2, '0');
+    return `${annee}-${mois}-01`;
+  };
+
+  const obtenirDernierJourDuMois = () => {
+    const d = new Date();
+    const annee = d.getFullYear();
+    const mois = d.getMonth() + 1;
+    const dernierJour = new Date(annee, mois, 0).getDate();
+    return `${annee}-${String(mois).padStart(2, '0')}-${String(dernierJour).padStart(2, '0')}`;
+  };
+
+  const premierJourMoisStr = obtenirPremierJourDuMois();
+  const dernierJourMoisStr = obtenirDernierJourDuMois();
+
+  // --- DÉCLARATION DE TOUS LES ÉTATS EN AMONT ---
   const [limiteHistorique, setLimiteHistorique] = useState(20);
   const [limiteGrandLivre, setLimiteGrandLivre] = useState(20);
   const [limiteJournal, setLimiteJournal] = useState(20);
   const [limiteEtatsCaisse, setLimiteEtatsCaisse] = useState(20);
+  const [limiteModal, setLimiteModal] = useState(20);
 
   const [modaleSelection, setModaleSelection] = useState(null);
   const [rechercheModale, setRechercheModale] = useState('');
@@ -73,6 +103,46 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   });
 
   const [caisseHistoriqueId, setCaisseHistoriqueId] = useState('');
+  const [dateDebutJournal, setDateDebutJournal] = useState(dateDuJourStr);
+  const [dateFinJournal, setDateFinJournal] = useState(dateDuJourStr);
+  const [caisseSelectionneeJournal, setCaisseSelectionneeJournal] = useState('');
+
+  const [colonneTriJournal, setColonneTriJournal] = useState('created_at');
+  const [ordreTriJournal, setOrdreTriJournal] = useState('asc');
+
+  const [colonneTriGrandLivre, setColonneTriGrandLivre] = useState('created_at');
+  const [ordreTriGrandLivre, setOrdreTriGrandLivre] = useState('asc');
+
+  const [dateDebutLivre, setDateDebutLivre] = useState(premierJourMoisStr);
+  const [dateFinLivre, setDateFinLivre] = useState(dernierJourMoisStr);
+  const [compteLivreId, setCompteLivreId] = useState('');
+  const [tiersLivreFiltre, setTiersLivreFiltre] = useState('');
+
+  const [filtreDateDebut, setFiltreDateDebut] = useState(premierJourMoisStr);
+  const [filtreDateFin, setFiltreDateFin] = useState(dernierJourMoisStr);
+  const [filtreCaisseId, setFiltreCaisseId] = useState('');
+  const [filtreCaissierId, setFiltreCaissierId] = useState('');
+
+  // --- EFFETS DE RÉINITIALISATION DE PAGINATION ---
+  useEffect(() => {
+    setLimiteHistorique(20);
+  }, [caisseHistoriqueId]);
+
+  useEffect(() => {
+    setLimiteGrandLivre(20);
+  }, [dateDebutLivre, dateFinLivre, compteLivreId, tiersLivreFiltre]);
+
+  useEffect(() => {
+    setLimiteJournal(20);
+  }, [dateDebutJournal, dateFinJournal, caisseSelectionneeJournal]);
+
+  useEffect(() => {
+    setLimiteEtatsCaisse(20);
+  }, [filtreDateDebut, filtreDateFin, filtreCaisseId, filtreCaissierId]);
+
+  useEffect(() => {
+    setLimiteModal(20);
+  }, [modaleSelection, rechercheModale]);
 
   const ouvrirModaleSelection = (type) => {
     setRechercheModale('');
@@ -164,62 +234,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     }
   };
 
-  const obtenirDateDuJour = () => {
-    const d = new Date();
-    const annee = d.getFullYear();
-    const mois = String(d.getMonth() + 1).padStart(2, '0');
-    const jour = String(d.getDate()).padStart(2, '0');
-    return `${annee}-${mois}-${jour}`;
-  };
-
-  const dateDuJourStr = obtenirDateDuJour();
-
-  const obtenirPremierJourDuMois = () => {
-    const d = new Date();
-    const annee = d.getFullYear();
-    const mois = String(d.getMonth() + 1).padStart(2, '0');
-    return `${annee}-${mois}-01`;
-  };
-
-  const obtenirDernierJourDuMois = () => {
-    const d = new Date();
-    const annee = d.getFullYear();
-    const mois = d.getMonth() + 1;
-    const dernierJour = new Date(annee, mois, 0).getDate();
-    return `${annee}-${String(mois).padStart(2, '0')}-${String(dernierJour).padStart(2, '0')}`;
-  };
-
-  const premierJourMoisStr = obtenirPremierJourDuMois();
-  const dernierJourMoisStr = obtenirDernierJourDuMois();
-
-  const [dateDebutJournal, setDateDebutJournal] = useState(dateDuJourStr);
-  const [dateFinJournal, setDateFinJournal] = useState(dateDuJourStr);
-  const [caisseSelectionneeJournal, setCaisseSelectionneeJournal] = useState('');
-
-  const [colonneTriJournal, setColonneTriJournal] = useState('created_at');
-  const [ordreTriJournal, setOrdreTriJournal] = useState('asc');
-
-  const [colonneTriGrandLivre, setColonneTriGrandLivre] = useState('created_at');
-  const [ordreTriGrandLivre, setOrdreTriGrandLivre] = useState('asc');
-
-  const [caisses, setCaisses] = useState([]);
-  const [comptes, setComptes] = useState([]);
-  const [mouvements, setMouvements] = useState([]);
-  const [ventes, setVentes] = useState([]);
-  const [approvisionnements, setApprovisionnements] = useState([]);
-  const [commandesLivraison, setCommandesLivraison] = useState([]);
-  const [emplacementsStock, setEmplacementsStock] = useState([]);
-  const [utilisateurs, setUtilisateurs] = useState([]);
-  const [roles, setRoles] = useState([]);
-  const [etatsCaisseList, setEtatsCaisseList] = useState([]);
-  const [cloturesCaissesList, setCloturesCaissesList] = useState([]);
-  const [chargement, setChargement] = useState(false);
-
-  const [filtreDateDebut, setFiltreDateDebut] = useState(premierJourMoisStr);
-  const [filtreDateFin, setFiltreDateFin] = useState(dernierJourMoisStr);
-  const [filtreCaisseId, setFiltreCaisseId] = useState('');
-  const [filtreCaissierId, setFiltreCaissierId] = useState('');
-
   const [colonneTri, setColonneTri] = useState('date_debut');
   const [ordreTri, setOrdreTri] = useState('desc');
 
@@ -247,10 +261,18 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   });
   const [utilisateurMotif, setUtilisateurMotif] = useState('');
 
-  const [dateDebutLivre, setDateDebutLivre] = useState(premierJourMoisStr);
-  const [dateFinLivre, setDateFinLivre] = useState(dernierJourMoisStr);
-  const [compteLivreId, setCompteLivreId] = useState('');
-  const [tiersLivreFiltre, setTiersLivreFiltre] = useState('');
+  const [caisses, setCaisses] = useState([]);
+  const [comptes, setComptes] = useState([]);
+  const [mouvements, setMouvements] = useState([]);
+  const [ventes, setVentes] = useState([]);
+  const [approvisionnements, setApprovisionnements] = useState([]);
+  const [commandesLivraison, setCommandesLivraison] = useState([]);
+  const [emplacementsStock, setEmplacementsStock] = useState([]);
+  const [utilisateurs, setUtilisateurs] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const [etatsCaisseList, setEtatsCaisseList] = useState([]);
+  const [cloturesCaissesList, setCloturesCaissesList] = useState([]);
+  const [chargement, setChargement] = useState(false);
 
   const obtenirModuleActuel = () => {
     if (typeof window !== 'undefined') {
@@ -2103,7 +2125,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : HISTORIQUE (étiré pour remplir l'espace vertical tout en conservant les vagues de 20 lignes) */}
+          {/* CONTENU : HISTORIQUE (chargement par vagues de 20 lignes) */}
           {modeSaisie === 'historique' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
               <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
@@ -2122,7 +2144,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </button>
               </div>
 
-              <div className="overflow-x-auto max-h-[70vh] sm:max-h-[580px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur réduite ici pour garder le bouton de chargement accessible */}
+              <div className="overflow-x-auto max-h-[60vh] sm:max-h-[470px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
@@ -2184,7 +2207,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : GRAND LIVRE */}
+          {/* CONTENU : GRAND LIVRE (chargement par vagues de 20 lignes) */}
           {modeSaisie === 'grand_livre' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
               
@@ -2232,7 +2255,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[70vh] sm:max-h-[580px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur réduite ici pour garder le bouton de chargement accessible */}
+              <div className="overflow-x-auto max-h-[45vh] sm:max-h-[380px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2296,7 +2320,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : JOURNAL DE CAISSE */}
+          {/* CONTENU : JOURNAL DE CAISSE (chargement par vagues de 20 lignes) */}
           {modeSaisie === 'journal_caisse' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
               
@@ -2333,7 +2357,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[70vh] sm:max-h-[580px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur réduite ici pour garder le bouton de chargement accessible */}
+              <div className="overflow-x-auto max-h-[45vh] sm:max-h-[380px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2672,12 +2697,24 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   </tbody>
                 </table>
               </div>
+
+              {limiteEtatsCaisse < etatsCaisseTries.length && (
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setLimiteEtatsCaisse(prev => prev + 20)}
+                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-2xs cursor-pointer"
+                  >
+                    📥 Charger 20 lignes de plus ({limiteEtatsCaisse} / {etatsCaisseTries.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* --- MODALE UNIVERSELLE DE SÉLECTION --- */}
+      {/* --- MODALE UNIVERSELLE DE SÉLECTION (AVEC PAGINATION PAR VAGUES DE 20) --- */}
       {modaleSelection && (
         <div
           onClick={fermerModaleSelection}
@@ -2852,26 +2889,27 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </>
               )}
 
-              {(!afficherFormulaireNouveauCompte && (modaleSelection === 'compte_saisie' || modaleSelection === 'compte_gl')) && (
-                <div className="space-y-1.5">
-                  {modaleSelection === 'compte_gl' && (
-                    <div
-                      onClick={() => {
-                        setCompteLivreId('');
-                        fermerModaleSelection();
-                      }}
-                      className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
-                    >
-                      <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUS LES COMPTES --</span>
-                      <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUS</span>
-                    </div>
-                  )}
-                  {comptes
-                    .filter(c =>
-                      (c.intitule_compte || '').toUpperCase().includes(rechercheModale.toUpperCase()) ||
-                      (c.code_compte || '').toUpperCase().includes(rechercheModale.toUpperCase())
-                    )
-                    .map(c => {
+              {(!afficherFormulaireNouveauCompte && (modaleSelection === 'compte_saisie' || modaleSelection === 'compte_gl')) && (() => {
+                const comptesFiltres = comptes.filter(c =>
+                  (c.intitule_compte || '').toUpperCase().includes(rechercheModale.toUpperCase()) ||
+                  (c.code_compte || '').toUpperCase().includes(rechercheModale.toUpperCase())
+                );
+                const comptesAffiches = comptesFiltres.slice(0, limiteModal);
+                return (
+                  <div className="space-y-1.5">
+                    {modaleSelection === 'compte_gl' && (
+                      <div
+                        onClick={() => {
+                          setCompteLivreId('');
+                          fermerModaleSelection();
+                        }}
+                        className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
+                      >
+                        <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUS LES COMPTES --</span>
+                        <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUS</span>
+                      </div>
+                    )}
+                    {comptesAffiches.map(c => {
                       const estProduit = determinerTypeMouvementDepuisCompte(c) === 'ENTREE';
                       return (
                         <div
@@ -2900,14 +2938,27 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         </div>
                       );
                     })}
-                </div>
-              )}
+                    {limiteModal < comptesFiltres.length && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setLimiteModal(prev => prev + 20)}
+                          className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-black text-[9px] rounded-xl uppercase transition cursor-pointer"
+                        >
+                          📥 Charger 20 de plus ({limiteModal} / {comptesFiltres.length})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
-              {modaleSelection === 'motif_saisie' && (
-                <div className="space-y-1.5 max-h-[50vh] overflow-y-auto">
-                  {listeMotifsUniques
-                    .filter(m => m.toUpperCase().includes(rechercheModale.toUpperCase()))
-                    .map((motif, idx) => (
+              {modaleSelection === 'motif_saisie' && (() => {
+                const motifsFiltres = listeMotifsUniques.filter(m => m.toUpperCase().includes(rechercheModale.toUpperCase()));
+                const motifsAffiches = motifsFiltres.slice(0, limiteModal);
+                return (
+                  <div className="space-y-1.5 max-h-[50vh] overflow-y-auto">
+                    {motifsAffiches.map((motif, idx) => (
                       <div
                         key={idx}
                         onClick={() => {
@@ -2920,31 +2971,44 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">CHOISIR</span>
                       </div>
                     ))}
-                </div>
-              )}
-
-              {(modaleSelection === 'tiers_saisie' || modaleSelection === 'tiers_gl') && (
-                <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
-                  <div
-                    onClick={() => {
-                      if (modaleSelection === 'tiers_gl') {
-                        setTiersLivreFiltre('');
-                      } else {
-                        selectionnerTiersSaisie('');
-                      }
-                      fermerModaleSelection();
-                    }}
-                    className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
-                  >
-                    <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUS / AUCUN TIERS --</span>
-                    <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">RÉINITIALISER</span>
+                    {limiteModal < motifsFiltres.length && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setLimiteModal(prev => prev + 20)}
+                          className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-black text-[9px] rounded-xl uppercase transition cursor-pointer"
+                        >
+                          📥 Charger 20 de plus ({limiteModal} / {motifsFiltres.length})
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {utilisateurs
-                    .filter(u => {
-                      const nom = `${u.nom_complet || ''} ${u.prenom || ''} ${u.email || ''}`.toUpperCase();
-                      return nom.includes(rechercheModale.toUpperCase());
-                    })
-                    .map(u => (
+                );
+              })()}
+
+              {(modaleSelection === 'tiers_saisie' || modaleSelection === 'tiers_gl') && (() => {
+                const tiersFiltres = utilisateurs.filter(u => {
+                  const nom = `${u.nom_complet || ''} ${u.prenom || ''} ${u.email || ''}`.toUpperCase();
+                  return nom.includes(rechercheModale.toUpperCase());
+                });
+                const tiersAffiches = tiersFiltres.slice(0, limiteModal);
+                return (
+                  <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
+                    <div
+                      onClick={() => {
+                        if (modaleSelection === 'tiers_gl') {
+                          setTiersLivreFiltre('');
+                        } else {
+                          selectionnerTiersSaisie('');
+                        }
+                        fermerModaleSelection();
+                      }}
+                      className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
+                    >
+                      <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUS / AUCUN TIERS --</span>
+                      <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">RÉINITIALISER</span>
+                    </div>
+                    {tiersAffiches.map(u => (
                       <div
                         key={u.id}
                         onClick={() => {
@@ -2964,55 +3028,82 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">CHOISIR</span>
                       </div>
                     ))}
-                </div>
-              )}
+                    {limiteModal < tiersFiltres.length && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setLimiteModal(prev => prev + 20)}
+                          className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-black text-[9px] rounded-xl uppercase transition cursor-pointer"
+                        >
+                          📥 Charger 20 de plus ({limiteModal} / {tiersFiltres.length})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
-              {(modaleSelection === 'caisse_saisie' || modaleSelection === 'caisse_journal' || modaleSelection === 'caisse_historique') && (
-                <div className="space-y-1.5">
-                  {modaleSelection === 'caisse_journal' && (
-                    <div
-                      onClick={() => {
-                        setCaisseSelectionneeJournal('');
-                        fermerModaleSelection();
-                      }}
-                      className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
-                    >
-                      <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUTES LES CAISSES --</span>
-                      <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUS</span>
-                    </div>
-                  )}
-                  {modaleSelection === 'caisse_historique' && (
-                    <div
-                      onClick={() => {
-                        setCaisseHistoriqueId('');
-                        fermerModaleSelection();
-                      }}
-                      className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
-                    >
-                      <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUTES LES CAISSES --</span>
-                      <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUTES</span>
-                    </div>
-                  )}
-                  {caisses.map(c => (
-                    <div
-                      key={c.id}
-                      onClick={() => {
-                        if (modaleSelection === 'caisse_journal') {
-                          setCaisseSelectionneeJournal(c.id);
-                        } else if (modaleSelection === 'caisse_historique') {
-                          setCaisseHistoriqueId(c.id);
-                        } else {
-                          setEnteteSaisie(prev => ({ ...prev, id_caisse: c.id }));
-                        }
-                        fermerModaleSelection();
-                      }}
-                      className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-white hover:bg-orange-50/60 border-slate-200"
-                    >
-                      <span className="font-black text-slate-900 text-[11px] uppercase">💵 {c.nom_caisse || c.code_caisse}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {(modaleSelection === 'caisse_saisie' || modaleSelection === 'caisse_journal' || modaleSelection === 'caisse_historique') && (() => {
+                const caissesFiltrees = caisses.filter(c => (c.nom_caisse || c.code_caisse || '').toUpperCase().includes(rechercheModale.toUpperCase()));
+                const caissesAffichees = caissesFiltrees.slice(0, limiteModal);
+                return (
+                  <div className="space-y-1.5">
+                    {modaleSelection === 'caisse_journal' && (
+                      <div
+                        onClick={() => {
+                          setCaisseSelectionneeJournal('');
+                          fermerModaleSelection();
+                        }}
+                        className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
+                      >
+                        <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUTES LES CAISSES --</span>
+                        <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUS</span>
+                      </div>
+                    )}
+                    {modaleSelection === 'caisse_historique' && (
+                      <div
+                        onClick={() => {
+                          setCaisseHistoriqueId('');
+                          fermerModaleSelection();
+                        }}
+                        className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-slate-50 hover:bg-slate-100 border-slate-200"
+                      >
+                        <span className="font-black text-slate-600 text-[11px] uppercase">-- TOUTES LES CAISSES --</span>
+                        <span className="text-[9px] text-slate-500 font-bold border border-slate-200 px-2 py-0.5 rounded-lg shrink-0">TOUTES</span>
+                      </div>
+                    )}
+                    {caissesAffichees.map(c => (
+                      <div
+                        key={c.id}
+                        onClick={() => {
+                          if (modaleSelection === 'caisse_journal') {
+                            setCaisseSelectionneeJournal(c.id);
+                          } else if (modaleSelection === 'caisse_historique') {
+                            setCaisseHistoriqueId(c.id);
+                          } else {
+                            setEnteteSaisie(prev => ({ ...prev, id_caisse: c.id }));
+                          }
+                          fermerModaleSelection();
+                        }}
+                        className="p-3 rounded-xl border cursor-pointer transition flex justify-between items-center bg-white hover:bg-orange-50/60 border-slate-200"
+                      >
+                        <span className="font-black text-slate-900 text-[11px] uppercase">💵 {c.nom_caisse || c.code_caisse}</span>
+                      </div>
+                    ))}
+                    {limiteModal < caissesFiltrees.length && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setLimiteModal(prev => prev + 20)}
+                          className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-black text-[9px] rounded-xl uppercase transition cursor-pointer"
+                        >
+                          📥 Charger 20 de plus ({limiteModal} / {caissesFiltrees.length})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

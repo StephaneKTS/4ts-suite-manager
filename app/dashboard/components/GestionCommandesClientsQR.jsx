@@ -511,7 +511,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     });
   };
 
-  // --- LOGIQUE CORRIGÉE : PAS DE DUPLICATION, MISE À JOUR UNIQUE DE L'AVANCE DANS L'HISTORIQUE ---
   const confirmerBasculementPaiement = async () => {
     const { idCommande, statutActuel } = modalPaiement;
     fermerModalPaiement();
@@ -520,7 +519,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       const nouveauStatutPaiement = statutActuel === 'PAYE' ? 'NON_PAYE' : 'PAYE';
       const idCommandeNettoye = String(idCommande).trim();
       
-      // 1. Mettre à jour le statut de paiement dans la table commandes_clients_qr
       const { data: cmdMaj, error: errUpdate } = await supabase
         .from('commandes_clients_qr')
         .update({ statut_paiement: nouveauStatutPaiement })
@@ -534,7 +532,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (cmdMaj) {
         setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
 
-        // 2. Synchronisation anti-duplication dans l'historique des ventes (ventes_historiques)
         const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
         
         let detailsArticlesParsed = [];
@@ -544,7 +541,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             : (cmdMaj.details_articles || []);
         } catch (e) {}
 
-        // On vérifie si un ticket existe déjà pour cette commande précise
         const { data: venteExistante } = await supabase
           .from('ventes_historiques')
           .select('id')
@@ -553,7 +549,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           .maybeSingle();
 
         const montantTotalVal = Number(cmdMaj.montant_total || 0);
-        // Si PAYÉ, montant_regle = montant total (colonne Avancé mise à jour), sinon 0
         const montantRegleVal = nouveauStatutPaiement === 'PAYE' ? montantTotalVal : 0;
 
         const payloadVenteHistorique = {
@@ -575,13 +570,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         };
 
         if (venteExistante) {
-          // Mise à jour de la ligne existante sans en créer une nouvelle (évite la duplication)
           await supabase
             .from('ventes_historiques')
             .update(payloadVenteHistorique)
             .eq('id', venteExistante.id);
         } else {
-          // Insertion unique si le ticket n'existait pas encore
           await supabase
             .from('ventes_historiques')
             .insert([payloadVenteHistorique]);
