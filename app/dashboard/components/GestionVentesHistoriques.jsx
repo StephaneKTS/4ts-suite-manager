@@ -416,9 +416,39 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
+  // --- CORRECTION TEMPS RÉEL (REALTIME SUPABASE) ---
   useEffect(() => {
     chargerDonneesEtPermissions();
     localSync.synchroniserVersCloud(supabase);
+
+    if (!entrepriseId) return;
+
+    const nomCanal = `ventes-historiques-realtime-${entrepriseId}-${moduleActuel}`;
+    supabase.getChannels().forEach((c) => {
+      if (c.topic.includes(nomCanal)) {
+        supabase.removeChannel(c);
+      }
+    });
+
+    const canalRealtime = supabase
+      .channel(nomCanal)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'ventes_historiques',
+          filter: `id_entreprise=eq.${entrepriseId}`
+        },
+        () => {
+          chargerDonneesEtPermissions();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(canalRealtime);
+    };
   }, [entrepriseId, moduleActuel]);
 
   useEffect(() => {
@@ -1155,7 +1185,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       const qte = Number(item.quantite || 1);
       const artObj = articlesStock.find(a => String(a.id_article || a.id) === String(item.id || item.id_article));
       
-      // CORRECTION ROBUSTE DU PRIX DE VENTE (Récupération sécurisée multi-clés y compris pour les commandes QR)
       const prixVenteU = Number(item.prix_unitaire || item.prix_vente || item.prix || artObj?.Prix_Vente || artObj?.prix_vente || 0);
       const prixAchatU = Number(item.prix_achat || item.prix_revient || artObj?.Prix_Achat || artObj?.prix_achat || 0);
       

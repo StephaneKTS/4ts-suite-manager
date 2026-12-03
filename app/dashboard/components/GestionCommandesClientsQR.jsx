@@ -13,6 +13,8 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   
   const [audioActive, setAudioActive] = useState(true);
   const [pushActif, setPushActif] = useState(false);
+  const [posteActif, setPosteActif] = useState(true);
+  const [aAccesBoutique, setAAcesBoutique] = useState(true); // Contrôle automatique selon les droits de l'utilisateur
 
   const [modalConfirmation, setModalConfirmation] = useState({
     visible: false,
@@ -39,32 +41,52 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   const formaterNumeroElegant = (numeroBrut) => {
     if (!numeroBrut) return 'CMD-000';
     const str = String(numeroBrut).trim();
-    
-    if (str.toUpperCase().startsWith('CMD-')) {
-      return str.toUpperCase();
-    }
-    
-    if (!isNaN(str)) {
-      return `CMD-${str}`;
-    }
-
+    if (str.toUpperCase().startsWith('CMD-')) return str.toUpperCase();
+    if (!isNaN(str)) return `CMD-${str}`;
     const parts = str.split('-');
     if (parts.length > 1) {
       const suffixe = parts[parts.length - 1];
-      if (!isNaN(suffixe)) {
-        return `CMD-${suffixe}`;
-      }
+      if (!isNaN(suffixe)) return `CMD-${suffixe}`;
       return str.toUpperCase();
     }
-
     return str.toUpperCase();
   };
 
   useEffect(() => {
+    const verifierDroitsUtilisateur = async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          const { data: profil } = await supabase
+            .from('utilisateurs')
+            .select('*')
+            .eq('email', user.email)
+            .eq('id_entreprise', entrepriseId)
+            .maybeSingle();
+
+          if (profil) {
+            const modules = profil.modules || profil.droits || [];
+            const acces = Array.isArray(modules) 
+              ? modules.includes('BOUTIQUE') || modules.includes('TOUT')
+              : typeof modules === 'string' 
+                ? modules.includes('BOUTIQUE') || modules.includes('TOUT')
+                : true;
+            
+            setAAcesBoutique(acces);
+          }
+        }
+      } catch (e) {
+        // En cas d'erreur de lecture des rôles, on laisse actif par défaut
+      }
+    };
+
+    verifierDroitsUtilisateur();
+
     const preferenceAudio = localStorage.getItem('4ts_audio_active');
-    if (preferenceAudio !== null) {
-      setAudioActive(preferenceAudio === 'true');
-    }
+    if (preferenceAudio !== null) setAudioActive(preferenceAudio === 'true');
+
+    const preferencePoste = localStorage.getItem('4ts_poste_actif_audio');
+    if (preferencePoste !== null) setPosteActif(preferencePoste === 'true');
 
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
       navigator.serviceWorker.register('/sw.js').then((registration) => {
@@ -73,7 +95,19 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         }).catch(() => setPushActif(false));
       }).catch(() => setPushActif(false));
     }
-  }, []);
+  }, [entrepriseId]);
+
+  const basculerPosteActif = () => {
+    const nouvelEtat = !posteActif;
+    setPosteActif(nouvelEtat);
+    localStorage.setItem('4ts_poste_actif_audio', nouvelEtat);
+    setModalMessageInfo({
+      visible: true,
+      titre: nouvelEtat ? 'Poste Sonore Actif 🔊' : 'Poste Muet 🔕',
+      texte: nouvelEtat ? 'Cet appareil va désormais sonner lors des nouvelles commandes.' : 'Cet appareil ne sonnera plus lors des nouvelles commandes.',
+      type: 'succes'
+    });
+  };
 
   const urlBase64ToUint8Array = (base64String) => {
     try {
@@ -86,21 +120,12 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       }
       return outputArray;
     } catch (e) {
-      console.error("Erreur conversion VAPID key :", e);
       return null;
     }
   };
 
   const demanderBasculementPush = () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-      setModalMessageInfo({
-        visible: true,
-        titre: 'Non supporté',
-        texte: "Les notifications Push ne sont pas supportées par ce navigateur.",
-        type: 'erreur'
-      });
-      return;
-    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
     setModalPush({ visible: true, actionVoulue: !pushActif });
   };
 
@@ -111,40 +136,22 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     try {
       const registration = await navigator.serviceWorker.register('/sw.js');
       await navigator.serviceWorker.ready;
-
       let subscription = await registration.pushManager.getSubscription().catch(() => null);
 
       if (!activer && subscription) {
         await subscription.unsubscribe();
         setPushActif(false);
-        setModalMessageInfo({
-          visible: true,
-          titre: 'Notifications Désactivées',
-          texte: "🔕 Les notifications push ont été désactivées avec succès.",
-          type: 'succes'
-        });
         return;
       }
 
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
         setPushActif(false);
-        setModalMessageInfo({
-          visible: true,
-          titre: 'Permission Refusée',
-          texte: "Permission de notification refusée. Veuillez l'autoriser dans les paramètres du navigateur.",
-          type: 'erreur'
-        });
         return;
       }
 
       const publicVapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U'; 
       const convertedKey = urlBase64ToUint8Array(publicVapidKey);
-
-      if (!convertedKey) {
-        setModalMessageInfo({ visible: true, titre: 'Erreur', texte: "Erreur : La clé VAPID publique est invalide.", type: 'erreur' });
-        return;
-      }
 
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -152,33 +159,21 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       });
 
       const subJson = subscription.toJSON();
+      await supabase.from('push_subscriptions').upsert({
+        id_entreprise: entrepriseId,
+        endpoint: subJson.endpoint,
+        p256dh: subJson.keys?.p256dh || '',
+        auth: subJson.keys?.auth || ''
+      }, { onConflict: 'endpoint' });
 
-      const { error } = await supabase
-        .from('push_subscriptions')
-        .upsert({
-          id_entreprise: entrepriseId,
-          endpoint: subJson.endpoint,
-          p256dh: subJson.keys?.p256dh || '',
-          auth: subJson.keys?.auth || ''
-        }, { onConflict: 'endpoint' });
-
-      if (error) throw error;
       setPushActif(true);
-      setModalMessageInfo({
-        visible: true,
-        titre: 'Notifications Activées',
-        texte: "🔔 Notifications push activées avec succès sur cet appareil.",
-        type: 'succes'
-      });
     } catch (err) {
-      console.error("Erreur détaillée push :", err);
       setPushActif(false);
-      setModalMessageInfo({ visible: true, titre: 'Erreur Push', texte: err.message || "Erreur lors de l'enregistrement de l'abonnement push", type: 'erreur' });
     }
   };
 
   const traiterFileDAbsolue = async () => {
-    if (enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive) {
+    if (enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive || !posteActif || !aAccesBoutique) {
       return;
     }
 
@@ -191,7 +186,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         await executerVoix(tacheCourante.texte);
       }
     } catch (e) {
-      console.log("Erreur lecture audio :", e);
     } finally {
       enTrainDeJouerAudio.current = false;
       if (fileDAbsolueAudio.current.length > 0) {
@@ -201,7 +195,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const ajouterAlerteComplete = (texte) => {
-    if (!audioActive) return;
+    if (!audioActive || !posteActif || !aAccesBoutique) return;
     fileDAbsolueAudio.current.push({ type: 'ALERTE_ET_VOIX', texte });
     traiterFileDAbsolue();
   };
@@ -211,9 +205,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       try {
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         const audioCtx = new AudioContext();
-        if (audioCtx.state === 'suspended') {
-          await audioCtx.resume();
-        }
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
         const dureeBipMs = 250;
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
@@ -234,7 +226,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   const executerVoix = (texte) => {
     return new Promise((resolve) => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && posteActif && aAccesBoutique) {
         try {
           window.speechSynthesis.resume();
           const utterance = new SpeechSynthesisUtterance(texte);
@@ -254,43 +246,17 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     });
   };
 
-  const demanderBasculementAudio = () => {
-    setModalAudio({ visible: true, actionVoulue: !audioActive });
-  };
-
-  const executerBasculementAudio = async () => {
-    const nouvelEtat = modalAudio.actionVoulue;
-    setModalAudio({ visible: false, actionVoulue: false });
-    setAudioActive(nouvelEtat);
-    localStorage.setItem('4ts_audio_active', nouvelEtat);
-
-    if (nouvelEtat) {
-      fileDAbsolueAudio.current = [];
-      await executerSonFort();
-      executerVoix("Système audio activé.");
-    } else {
-      fileDAbsolueAudio.current = [];
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-    }
-  };
-
-  const declencherVibration = () => {
-    if (!audioActive) return;
-    if (typeof window !== 'undefined' && navigator.vibrate) {
-      try {
-        navigator.vibrate([400, 100, 400]);
-      } catch (e) {}
-    }
-  };
-
-  const afficherNotificationNATIVE = (titre, corps) => {
+  const notifierNouvelleCommande = (cmd) => {
+    if (!posteActif || !aAccesBoutique) return; // Ignore si le poste est muet ou si l'utilisateur n'a pas accès au module boutique
+    const nomClientPropre = (cmd.nom_client || 'Client').replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, ' ');
+    const numeroElegant = formaterNumeroElegant(cmd.numero_commande);
+    const messageVocal = `Attention ! Nouvelle commande, ${numeroElegant}. Pour le client, ${nomClientPropre}. Table, ${cmd.numero_table || 'non spécifiée'}.`;
+    
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       try {
         navigator.serviceWorker.ready.then(registration => {
-          registration.showNotification(titre, {
-            body: corps,
+          registration.showNotification(`🚨 Nouvelle Commande : ${numeroElegant}`, {
+            body: `Client : ${cmd.nom_client} | Table : ${cmd.numero_table}`,
             icon: '/icon.png',
             badge: '/icon.png',
             vibrate: [400, 100, 400],
@@ -299,21 +265,13 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             requireInteraction: true
           });
         });
-      } catch (e) {
-        new Notification(titre, { body: corps });
-      }
+      } catch (e) {}
     }
-  };
-
-  const notifierNouvelleCommande = (cmd) => {
-    const nomClientPropre = (cmd.nom_client || 'Client').replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, ' ');
-    const numeroElegant = formaterNumeroElegant(cmd.numero_commande);
-    const messageVocal = `Attention ! Nouvelle commande, ${numeroElegant}. Pour le client, ${nomClientPropre}. Table, ${cmd.numero_table || 'non spécifiée'}.`;
-    
-    afficherNotificationNATIVE(`🚨 Nouvelle Commande : ${numeroElegant}`, `Client : ${cmd.nom_client} | Table : ${cmd.numero_table}`);
 
     if (audioActive) {
-      declencherVibration();
+      if (typeof window !== 'undefined' && navigator.vibrate) {
+        try { navigator.vibrate([400, 100, 400]); } catch (e) {}
+      }
       ajouterAlerteComplete(messageVocal);
     }
   };
@@ -336,7 +294,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
       setCommandes(liste);
     } catch (err) {
-      console.error('Erreur chargement commandes :', err.message);
     } finally {
       setChargement(false);
     }
@@ -344,14 +301,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   useEffect(() => {
     if (!entrepriseId) return;
-
     chargerCommandesQR();
 
     const nomCanal = `commandes-realtime-${entrepriseId}`;
     supabase.getChannels().forEach((c) => {
-      if (c.topic.includes(nomCanal)) {
-        supabase.removeChannel(c);
-      }
+      if (c.topic.includes(nomCanal)) supabase.removeChannel(c);
     });
 
     const canalRealtime = supabase
@@ -382,11 +336,10 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     return () => {
       supabase.removeChannel(canalRealtime);
     };
-  }, [entrepriseId]);
+  }, [entrepriseId, posteActif, aAccesBoutique]);
 
   const executerChangementStatutServi = async (idCommande) => {
     if (idsEnCoursDeTraitement.has(idCommande)) return;
-
     setIdsEnCoursDeTraitement(prev => new Set(prev).add(idCommande));
 
     try {
@@ -447,11 +400,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   const changerStatutCommande = async (idCommande, nouveauStatut, statutPaiement) => {
     if (nouveauStatut === 'SERVI' && statutPaiement !== 'PAYE') {
-      setModalConfirmation({
-        visible: true,
-        idCommande: idCommande,
-        statutPaiement: statutPaiement
-      });
+      setModalConfirmation({ visible: true, idCommande: idCommande, statutPaiement: statutPaiement });
       return;
     }
 
@@ -460,7 +409,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         await executerChangementStatutServi(idCommande);
       } else {
         const idCommandeNettoye = String(idCommande).trim();
-
         const { data: cmdMaj, error } = await supabase
           .from('commandes_clients_qr')
           .update({ statut: nouveauStatut })
@@ -482,9 +430,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   const confirmerActionImpaye = async () => {
     const idCmd = modalConfirmation.idCommande;
     setModalConfirmation({ visible: false, idCommande: null, statutPaiement: null });
-    if (idCmd) {
-      await executerChangementStatutServi(idCmd);
-    }
+    if (idCmd) await executerChangementStatutServi(idCmd);
   };
 
   const fermerModalConfirmation = () => {
@@ -502,13 +448,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const fermerModalPaiement = () => {
-    setModalPaiement({
-      visible: false,
-      idCommande: null,
-      statutActuel: null,
-      montantTotal: 0,
-      numeroCmd: null
-    });
+    setModalPaiement({ visible: false, idCommande: null, statutActuel: null, montantTotal: 0, numeroCmd: null });
   };
 
   const confirmerBasculementPaiement = async () => {
@@ -533,7 +473,9 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
 
         const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
-        
+        const numeroBrutOriginal = String(cmdMaj.numero_commande || '').trim();
+        const numeroSansPrefixe = numeroBrutOriginal.replace(/^CMD-/i, '');
+
         let detailsArticlesParsed = [];
         try {
           detailsArticlesParsed = typeof cmdMaj.details_articles === 'string'
@@ -541,43 +483,65 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             : (cmdMaj.details_articles || []);
         } catch (e) {}
 
-        const { data: venteExistante } = await supabase
+        // RECHERCHE BLINDÉE POUR SYNCHRONISATION EN TEMPS RÉEL AVEC VENTES_HISTORIQUES
+        const { data: ventesExistantes } = await supabase
           .from('ventes_historiques')
-          .select('id')
+          .select('id, numero_ticket')
           .eq('id_entreprise', entrepriseId)
-          .eq('numero_ticket', numeroTicketElegant)
-          .maybeSingle();
+          .or(`numero_ticket.eq.${numeroTicketElegant},numero_ticket.eq.${numeroBrutOriginal},numero_ticket.eq.${numeroSansPrefixe},numero_ticket.eq.CMD-${numeroSansPrefixe}`);
 
         const montantTotalVal = Number(cmdMaj.montant_total || 0);
         const montantRegleVal = nouveauStatutPaiement === 'PAYE' ? montantTotalVal : 0;
+        const montantCreditVal = montantTotalVal - montantRegleVal;
+        const typeReglementVal = nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT';
 
-        const payloadVenteHistorique = {
-          id_entreprise: entrepriseId,
-          module: 'BOUTIQUE',
-          numero_ticket: numeroTicketElegant,
-          mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
-          total_montant: montantTotalVal,
-          montant_regle: montantRegleVal,
-          montant_credit: montantTotalVal - montantRegleVal,
-          type_reglement: nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT',
-          details_articles: detailsArticlesParsed,
-          id_caisse: cmdMaj.id_caisse || null,
-          id_depot: cmdMaj.id_depot || null,
-          nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
-          id_client: cmdMaj.id_client || null,
-          caissier: 'CAISSE QR',
-          created_at: cmdMaj.created_at || new Date().toISOString()
-        };
+        if (ventesExistantes && ventesExistantes.length > 0) {
+          const premierId = ventesExistantes[0].id;
+          
+          // Nettoyage immédiat et strict de tous les doublons en trop
+          for (let i = 1; i < ventesExistantes.length; i++) {
+            await supabase.from('ventes_historiques').delete().eq('id', ventesExistantes[i].id);
+          }
 
-        if (venteExistante) {
+          // Mise à jour en temps réel de l'unique vente historique existante
           await supabase
             .from('ventes_historiques')
-            .update(payloadVenteHistorique)
-            .eq('id', venteExistante.id);
+            .update({
+              module: 'BOUTIQUE',
+              numero_ticket: numeroTicketElegant,
+              mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
+              total_montant: montantTotalVal,
+              montant_regle: montantRegleVal,
+              montant_credit: montantCreditVal,
+              type_reglement: typeReglementVal,
+              details_articles: detailsArticlesParsed,
+              id_caisse: cmdMaj.id_caisse || null,
+              id_depot: cmdMaj.id_depot || null,
+              nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
+              id_client: cmdMaj.id_client || null,
+              caissier: 'CAISSE QR'
+            })
+            .eq('id', premierId);
+
         } else {
-          await supabase
-            .from('ventes_historiques')
-            .insert([payloadVenteHistorique]);
+          // Si aucune vente historique n'existe encore, on l'insère proprement
+          await supabase.from('ventes_historiques').insert([{
+            id_entreprise: entrepriseId,
+            module: 'BOUTIQUE',
+            numero_ticket: numeroTicketElegant,
+            mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
+            total_montant: montantTotalVal,
+            montant_regle: montantRegleVal,
+            montant_credit: montantCreditVal,
+            type_reglement: typeReglementVal,
+            details_articles: detailsArticlesParsed,
+            id_caisse: cmdMaj.id_caisse || null,
+            id_depot: cmdMaj.id_depot || null,
+            nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
+            id_client: cmdMaj.id_client || null,
+            caissier: 'CAISSE QR',
+            created_at: cmdMaj.created_at || new Date().toISOString()
+          }]);
         }
       }
     } catch (err) {
@@ -589,14 +553,10 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     new Map(
       commandes
         .filter(cmd => {
-          if (filtreStatut !== 'TOUT' && cmd.statut !== filtreStatut) {
-            return false;
-          }
-
+          if (filtreStatut !== 'TOUT' && cmd.statut !== filtreStatut) return false;
           if (filtreDate !== 'TOUTES' && cmd.created_at) {
             const dateCmd = new Date(cmd.created_at).toDateString();
             const aujourdhui = new Date().toDateString();
-            
             const hierDate = new Date();
             hierDate.setDate(hierDate.getDate() - 1);
             const hier = hierDate.toDateString();
@@ -604,7 +564,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             if (filtreDate === 'AUJOURDHUI' && dateCmd !== aujourdhui) return false;
             if (filtreDate === 'HIER' && dateCmd !== hier) return false;
           }
-
           return true;
         })
         .map(cmd => [cmd.id, cmd])
@@ -617,42 +576,38 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         <div className="flex justify-between items-center gap-1">
           <div>
             <h2 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${audioActive ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
+              <span className={`w-2 h-2 rounded-full ${audioActive && posteActif && aAccesBoutique ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
               Commandes Clients
             </h2>
-            <p className="text-[9px] text-slate-500 font-bold">Temps Réel Instantané & Synchronisation Historique Ventes</p>
+            <p className="text-[9px] text-slate-500 font-bold">Temps Réel & Sync Ventes Historiques</p>
           </div>
           
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={demanderBasculementPush}
-              title={pushActif ? "Push Veille : Actif" : "Push Veille : Inactif"}
+              onClick={basculerPosteActif}
+              title={posteActif ? "Poste Sonore : Actif sur cet appareil" : "Poste Muet : Inactif sur cet appareil"}
               className={`p-1.5 rounded-lg text-xs font-black transition shadow-xs flex items-center justify-center relative cursor-pointer ${
-                pushActif 
-                  ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/60' 
-                  : 'bg-slate-800 text-white hover:bg-slate-700'
+                posteActif ? 'bg-orange-600 text-white ring-2 ring-orange-400/60' : 'bg-slate-300 text-slate-700'
               }`}
             >
-              🔔
-              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${pushActif ? 'bg-emerald-600 text-white' : 'bg-red-500 text-white'}`}>
-                {pushActif ? 'ON' : 'OFF'}
+              🖥️
+              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${posteActif ? 'bg-white text-orange-700' : 'bg-red-600 text-white'}`}>
+                {posteActif ? 'ACTIF' : 'MUET'}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={demanderBasculementAudio}
-              title={audioActive ? "Audio : Actif" : "Audio : Coupé"}
+              onClick={demanderBasculementPush}
+              title={pushActif ? "Push Veille : Actif" : "Push Veille : Inactif"}
               className={`p-1.5 rounded-lg text-xs font-black transition shadow-xs flex items-center justify-center relative cursor-pointer ${
-                audioActive 
-                  ? 'bg-emerald-600 text-white ring-2 ring-emerald-400/60' 
-                  : 'bg-slate-300 text-slate-700 hover:bg-slate-400'
+                pushActif ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/60' : 'bg-slate-800 text-white hover:bg-slate-700'
               }`}
             >
-              {audioActive ? '🔊' : '🔇'}
-              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${audioActive ? 'bg-white text-emerald-700' : 'bg-red-600 text-white'}`}>
-                {audioActive ? 'ON' : 'OFF'}
+              🔔
+              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${pushActif ? 'bg-emerald-600 text-white' : 'bg-red-500 text-white'}`}>
+                {pushActif ? 'ON' : 'OFF'}
               </span>
             </button>
           </div>
@@ -714,7 +669,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             const estAnnule = cmd.statut === 'ANNULE';
             const estServiImpaye = cmd.statut === 'SERVI' && !estPaye;
             const estEnCoursTraitement = idsEnCoursDeTraitement.has(cmd.id);
-
             const numeroAffichage = formaterNumeroElegant(cmd.numero_commande);
 
             return (
@@ -727,10 +681,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                 <div className="space-y-1.5">
                   <div className="flex justify-between items-start border-b border-slate-100 pb-1">
                     <div>
-                      <span 
-                        title={`Référence technique : ${cmd.numero_commande}`} 
-                        className="font-mono font-black text-orange-600 text-xs block cursor-help tracking-wide bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 inline-block"
-                      >
+                      <span className="font-mono font-black text-orange-600 text-xs block tracking-wide bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 inline-block">
                         🏷️ {numeroAffichage}
                       </span>
                       <span className="text-[8px] text-slate-400 font-bold block mt-0.5">
@@ -758,13 +709,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                     <div>
                       <p className="font-black text-slate-900 uppercase text-[10px]">👤 {cmd.nom_client}</p>
                       <p className="font-bold text-slate-600 text-[9px]">
-                        📞{' '}
-                        {cmd.telephone_client ? (
-                          <a href={`tel:${cmd.telephone_client.replace(/[^0-9+]/g, '')}`} className="text-blue-600 hover:underline font-mono">
-                            {cmd.telephone_client}
-                          </a>
-                        ) : ('N/A')}{' '}
-                        | 💳 {cmd.mode_paiement || 'ESPECES'}
+                        📞 {cmd.telephone_client ? <a href={`tel:${cmd.telephone_client.replace(/[^0-9+]/g, '')}`} className="text-blue-600 hover:underline font-mono">{cmd.telephone_client}</a> : 'N/A'} | 💳 {cmd.mode_paiement || 'ESPECES'}
                       </p>
                     </div>
                     <div className="text-right space-y-1">
@@ -809,15 +754,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
                   {estAnnule ? (
                     <div className="text-center py-1 bg-red-50 border border-red-200 rounded-lg">
-                      <span className="font-black text-[8px] text-red-700 uppercase tracking-wide">
-                        🔒 Commande Annulée & Verrouillée ❌
-                      </span>
+                      <span className="font-black text-[8px] text-red-700 uppercase tracking-wide">🔒 Commande Annulée & Verrouillée ❌</span>
                     </div>
                   ) : cmd.statut === 'SERVI' ? (
                     <div className="text-center py-1 bg-emerald-50 border border-emerald-200 rounded-lg">
-                      <span className="font-black text-[8px] text-emerald-700 uppercase tracking-wide">
-                        🔒 Servie & Déstockée ✅
-                      </span>
+                      <span className="font-black text-[8px] text-emerald-700 uppercase tracking-wide">🔒 Servie & Déstockée ✅</span>
                     </div>
                   ) : (
                     <div className="flex items-center gap-1 pt-0.5">
@@ -845,32 +786,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               </div>
             );
           })}
-        </div>
-      )}
-
-      {modalAudio.visible && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
-            <h3 className="font-black text-slate-900 uppercase text-xs">Gestion du Son & Voix</h3>
-            <p className="text-slate-700 text-[11px]">Voulez-vous modifier l'état des alertes sonores ?</p>
-            <div className="flex items-center gap-2 pt-1">
-              <button type="button" onClick={() => setModalAudio({ visible: false, actionVoulue: false })} className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Annuler</button>
-              <button type="button" onClick={executerBasculementAudio} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Confirmer</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {modalPush.visible && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
-            <h3 className="font-black text-slate-900 uppercase text-xs">Notifications Push</h3>
-            <p className="text-slate-700 text-[11px]">Modifier l'état des notifications en arrière-plan ?</p>
-            <div className="flex items-center gap-2 pt-1">
-              <button type="button" onClick={() => setModalPush({ visible: false, actionVoulue: false })} className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Annuler</button>
-              <button type="button" onClick={executerBasculementPush} className="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Confirmer</button>
-            </div>
-          </div>
         </div>
       )}
 
@@ -902,8 +817,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
             <h3 className="font-black text-slate-900 uppercase text-xs">Confirmation Paiement ({modalPaiement.numeroCmd})</h3>
             <p className="text-slate-700 text-[11px]">
-              Voulez-vous passer le statut financier de la commande <strong>{modalPaiement.numeroCmd}</strong> ({Number(modalPaiement.montantTotal).toLocaleString()} FCFA) à{' '}
-              <strong>{modalPaiement.statutActuel === 'PAYE' ? 'NON PAYÉ' : 'PAYÉ'}</strong> ?
+              Voulez-vous passer le statut financier de la commande <strong>{modalPaiement.numeroCmd}</strong> ({Number(modalPaiement.montantTotal).toLocaleString()} FCFA) à <strong>{modalPaiement.statutActuel === 'PAYE' ? 'NON PAYÉ' : 'PAYÉ'}</strong> ?
             </p>
             <div className="flex items-center gap-2 pt-1">
               <button type="button" onClick={fermerModalPaiement} className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Annuler</button>

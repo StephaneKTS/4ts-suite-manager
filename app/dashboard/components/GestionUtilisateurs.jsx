@@ -475,7 +475,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const chiffresPur = (nouveauUser.telephone || '').replace(/[^0-9]/g, '');
 
     const modulesPayload = Array.isArray(nouveauUser.modules_cibles) && nouveauUser.modules_cibles.length > 0 
-      ? [...new Set(nouveauUser.modules_cibles.map(m => m.toUpperCase()))]
+      ? [...new Set(nouveauUser.modules_cibles.map(m => m.toUpperCase()))].filter(m => ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE'].includes(m))
       : [moduleActuel];
 
     const numeroComplet = chiffresPur ? `${paysObj.indicatif}${chiffresPur}` : null;
@@ -618,25 +618,25 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       }
     }
 
+    // CORRECTION ULTRA-STRICTE : Nettoyage et filtrage de la liste exacte des modules valides autorisés
     let modulesDetectes = [];
     if (Array.isArray(user.modules_cibles) && user.modules_cibles.length > 0) {
-      user.modules_cibles.forEach(m => modulesDetectes.push(String(m).toUpperCase()));
+      user.modules_cibles.forEach(m => {
+        if (m) modulesDetectes.push(String(m).toUpperCase());
+      });
+    }
+    
+    // Si la base contient un champ .module unique
+    if (user.module) {
+      modulesDetectes.push(String(user.module).toUpperCase());
     }
 
-    const lignesGlobalesUser = utilisateursBruts.filter(
-      u => u.id === user.id || (u.nom_complet || '').trim().toUpperCase() === (user.nom_complet || '').trim().toUpperCase()
-    );
-    
-    lignesGlobalesUser.forEach(l => {
-      if (l.module) modulesDetectes.push(l.module.toUpperCase());
-      if (Array.isArray(l.modules_cibles)) {
-        l.modules_cibles.forEach(m => modulesDetectes.push(String(m).toUpperCase()));
-      }
-    });
+    // On ne garde que les modules valides reconnus parmi la liste des 4 modules disponibles pour éviter tout déchet invisible
+    const modulesValidesIds = MODULES_DISPONIBLES.map(m => m.id);
+    modulesDetectes = [...new Set(modulesDetectes)].filter(m => modulesValidesIds.includes(m));
 
-    modulesDetectes = [...new Set(modulesDetectes)];
     if (modulesDetectes.length === 0) {
-      modulesDetectes = [user.module ? user.module.toUpperCase() : moduleActuel];
+      modulesDetectes = [moduleActuel];
     }
 
     setNouveauUser({
