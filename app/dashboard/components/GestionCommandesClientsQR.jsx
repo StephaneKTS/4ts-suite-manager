@@ -10,11 +10,8 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   const [filtreDate, setFiltreDate] = useState('AUJOURDHUI');
   
   const [idsEnCoursDeTraitement, setIdsEnCoursDeTraitement] = useState(new Set());
-  
   const [audioActive, setAudioActive] = useState(true);
-  const [pushActif, setPushActif] = useState(false);
-  const [posteActif, setPosteActif] = useState(true);
-  const [aAccesBoutique, setAAcesBoutique] = useState(true); // Sécurité anti-blocage admin activée par défaut
+  const [aAccesBoutique, setAAcesBoutique] = useState(true);
 
   const [modalConfirmation, setModalConfirmation] = useState({
     visible: false,
@@ -30,7 +27,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     numeroCmd: null
   });
 
-  const [modalPush, setModalPush] = useState({ visible: false, actionVoulue: false });
   const [modalMessageInfo, setModalMessageInfo] = useState({ visible: false, titre: '', texte: '', type: 'info' });
 
   const fileDAbsolueAudio = useRef([]);
@@ -87,96 +83,30 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
     const preferenceAudio = localStorage.getItem('4ts_audio_active');
     if (preferenceAudio !== null) setAudioActive(preferenceAudio === 'true');
-
-    const preferencePoste = localStorage.getItem('4ts_poste_actif_audio');
-    if (preferencePoste !== null) setPosteActif(preferencePoste === 'true');
-
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
-      navigator.serviceWorker.register('/sw.js').then((registration) => {
-        registration.pushManager.getSubscription().then((sub) => {
-          setPushActif(!!sub && Notification.permission === 'granted');
-        }).catch(() => setPushActif(false));
-      }).catch(() => setPushActif(false));
-    }
   }, [entrepriseId]);
 
-  const basculerPosteActif = () => {
-    const nouvelEtat = !posteActif;
-    setPosteActif(nouvelEtat);
-    localStorage.setItem('4ts_poste_actif_audio', nouvelEtat);
+  const basculerAudio = () => {
+    const nouvelEtat = !audioActive;
+    setAudioActive(nouvelEtat);
+    localStorage.setItem('4ts_audio_active', nouvelEtat);
+    
+    if (nouvelEtat) {
+      executerSonFort();
+      executerVoix("Notifications vocales activées sur cet appareil.");
+    } else {
+      executerVoix("Notifications vocales désactivées.");
+    }
+
     setModalMessageInfo({
       visible: true,
-      titre: nouvelEtat ? 'Poste Sonore Actif 🔊' : 'Poste Muet 🔕',
-      texte: nouvelEtat ? 'Cet appareil va désormais sonner lors des nouvelles commandes.' : 'Cet appareil ne sonnera plus lors des nouvelles commandes.',
+      titre: nouvelEtat ? 'Audio & Voix Actifs 🔊' : 'Audio & Voix Désactivés 🔇',
+      texte: nouvelEtat ? 'Cet appareil va émettre des sons et annonces vocales.' : 'Les sons et annonces vocales sont coupés sur cet appareil.',
       type: 'succes'
     });
   };
 
-  const urlBase64ToUint8Array = (base64String) => {
-    try {
-      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-      const rawData = window.atob(base64);
-      const outputArray = new Uint8Array(rawData.length);
-      for (let i = 0; i < rawData.length; ++i) {
-        outputArray[i] = rawData.charCodeAt(i);
-      }
-      return outputArray;
-    } catch (e) {
-      return null;
-    }
-  };
-
-  const demanderBasculementPush = () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-    setModalPush({ visible: true, actionVoulue: !pushActif });
-  };
-
-  const executerBasculementPush = async () => {
-    const activer = modalPush.actionVoulue;
-    setModalPush({ visible: false, actionVoulue: false });
-
-    try {
-      const registration = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-      let subscription = await registration.pushManager.getSubscription().catch(() => null);
-
-      if (!activer && subscription) {
-        await subscription.unsubscribe();
-        setPushActif(false);
-        return;
-      }
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        setPushActif(false);
-        return;
-      }
-
-      const publicVapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U'; 
-      const convertedKey = urlBase64ToUint8Array(publicVapidKey);
-
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: convertedKey
-      });
-
-      const subJson = subscription.toJSON();
-      await supabase.from('push_subscriptions').upsert({
-        id_entreprise: entrepriseId,
-        endpoint: subJson.endpoint,
-        p256dh: subJson.keys?.p256dh || '',
-        auth: subJson.keys?.auth || ''
-      }, { onConflict: 'endpoint' });
-
-      setPushActif(true);
-    } catch (err) {
-      setPushActif(false);
-    }
-  };
-
   const traiterFileDAbsolue = async () => {
-    if (!aAccesBoutique || enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive || !posteActif) {
+    if (!aAccesBoutique || enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive) {
       return;
     }
 
@@ -198,7 +128,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const ajouterAlerteComplete = (texte) => {
-    if (!aAccesBoutique || !audioActive || !posteActif) return;
+    if (!aAccesBoutique || !audioActive) return;
     fileDAbsolueAudio.current.push({ type: 'ALERTE_ET_VOIX', texte });
     traiterFileDAbsolue();
   };
@@ -233,7 +163,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         resolve();
         return;
       }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && posteActif) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.resume();
           const utterance = new SpeechSynthesisUtterance(texte);
@@ -254,7 +184,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const notifierNouvelleCommande = (cmd) => {
-    if (!aAccesBoutique || !posteActif) return; 
+    if (!aAccesBoutique) return; 
 
     const nomClientPropre = (cmd.nom_client || 'Client').replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, ' ');
     const numeroElegant = formaterNumeroElegant(cmd.numero_commande);
@@ -347,20 +277,22 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     return () => {
       supabase.removeChannel(canalRealtime);
     };
-  }, [entrepriseId, posteActif, aAccesBoutique]);
+  }, [entrepriseId, aAccesBoutique]);
 
   const executerChangementStatutServi = async (idCommande) => {
     if (idsEnCoursDeTraitement.has(idCommande)) return;
     setIdsEnCoursDeTraitement(prev => new Set(prev).add(idCommande));
 
-    try {
-      const idCommandeNettoye = String(idCommande).trim();
-      const cmdObj = commandes.find(c => String(c.id) === idCommandeNettoye);
+    const idStr = String(idCommande);
+    const cmdObj = commandes.find(c => String(c.id) === idStr);
 
+    setCommandes(prev => prev.map(c => String(c.id) === idStr ? { ...c, statut: 'SERVI' } : c));
+
+    try {
       const { data: cmdMaj, error: errUpdate } = await supabase
         .from('commandes_clients_qr')
         .update({ statut: 'SERVI' })
-        .eq('id', idCommandeNettoye)
+        .eq('id', idCommande)
         .eq('id_entreprise', entrepriseId)
         .select()
         .single();
@@ -396,9 +328,10 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       }
 
       if (cmdMaj) {
-        setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
+        setCommandes(prev => prev.map(c => String(c.id) === idStr ? cmdMaj : c));
       }
     } catch (err) {
+      chargerCommandesQR();
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
     } finally {
       setIdsEnCoursDeTraitement(prev => {
@@ -419,21 +352,25 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (nouveauStatut === 'SERVI') {
         await executerChangementStatutServi(idCommande);
       } else {
-        const idCommandeNettoye = String(idCommande).trim();
+        const idStr = String(idCommande);
+        
+        setCommandes(prev => prev.map(c => String(c.id) === idStr ? { ...c, statut: nouveauStatut } : c));
+
         const { data: cmdMaj, error } = await supabase
           .from('commandes_clients_qr')
           .update({ statut: nouveauStatut })
-          .eq('id', idCommandeNettoye)
+          .eq('id', idCommande)
           .eq('id_entreprise', entrepriseId)
           .select()
           .single();
 
         if (error) throw error;
         if (cmdMaj) {
-          setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
+          setCommandes(prev => prev.map(c => String(c.id) === idStr ? cmdMaj : c));
         }
       }
     } catch (err) {
+      chargerCommandesQR();
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
     }
   };
@@ -466,14 +403,17 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     const { idCommande, statutActuel } = modalPaiement;
     fermerModalPaiement();
 
+    const nouveauStatutPaiement = statutActuel === 'PAYE' ? 'NON_PAYE' : 'PAYE';
+    const idStr = String(idCommande);
+    
+    // Mise à jour visuelle instantanée (Optimistic Update)
+    setCommandes(prev => prev.map(c => String(c.id) === idStr ? { ...c, statut_paiement: nouveauStatutPaiement } : c));
+
     try {
-      const nouveauStatutPaiement = statutActuel === 'PAYE' ? 'NON_PAYE' : 'PAYE';
-      const idCommandeNettoye = String(idCommande).trim();
-      
       const { data: cmdMaj, error: errUpdate } = await supabase
         .from('commandes_clients_qr')
         .update({ statut_paiement: nouveauStatutPaiement })
-        .eq('id', idCommandeNettoye)
+        .eq('id', idCommande)
         .eq('id_entreprise', entrepriseId)
         .select()
         .single();
@@ -481,7 +421,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (errUpdate) throw errUpdate;
 
       if (cmdMaj) {
-        setCommandes(prev => prev.map(c => String(c.id) === idCommandeNettoye ? cmdMaj : c));
+        setCommandes(prev => prev.map(c => String(c.id) === idStr ? cmdMaj : c));
 
         const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
         const numeroBrutOriginal = String(cmdMaj.numero_commande || '').trim();
@@ -494,24 +434,27 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             : (cmdMaj.details_articles || []);
         } catch (e) {}
 
+        const montantTotalVal = Number(cmdMaj.montant_total || 0);
+        const montantRegleVal = nouveauStatutPaiement === 'PAYE' ? montantTotalVal : 0;
+        const montantCreditVal = montantTotalVal - montantRegleVal;
+        const typeReglementVal = nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT';
+
+        // RECHERCHE LARGE ANTI-DUPLICATION (Attrape toutes les variantes possibles du numéro)
         const { data: ventesExistantes } = await supabase
           .from('ventes_historiques')
           .select('id, numero_ticket')
           .eq('id_entreprise', entrepriseId)
           .or(`numero_ticket.eq.${numeroTicketElegant},numero_ticket.eq.${numeroBrutOriginal},numero_ticket.eq.${numeroSansPrefixe},numero_ticket.eq.CMD-${numeroSansPrefixe}`);
 
-        const montantTotalVal = Number(cmdMaj.montant_total || 0);
-        const montantRegleVal = nouveauStatutPaiement === 'PAYE' ? montantTotalVal : 0;
-        const montantCreditVal = montantTotalVal - montantRegleVal;
-        const typeReglementVal = nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT';
-
         if (ventesExistantes && ventesExistantes.length > 0) {
           const premierId = ventesExistantes[0].id;
           
+          // Nettoyage de sécurité s'il y avait des doublons antérieurs
           for (let i = 1; i < ventesExistantes.length; i++) {
             await supabase.from('ventes_historiques').delete().eq('id', ventesExistantes[i].id);
           }
 
+          // MISE À JOUR UNIQUE DE L'EXISTANT
           await supabase
             .from('ventes_historiques')
             .update({
@@ -532,6 +475,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             .eq('id', premierId);
 
         } else {
+          // INSERTION UNIQUE SI VRAIMENT AUCUNE VARIANTE N'EXISTE
           await supabase.from('ventes_historiques').insert([{
             id_entreprise: entrepriseId,
             module: 'BOUTIQUE',
@@ -550,8 +494,13 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             created_at: cmdMaj.created_at || new Date().toISOString()
           }]);
         }
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('4ts_rafraichir_ventes'));
+        }
       }
     } catch (err) {
+      chargerCommandesQR();
       setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du paiement : ' + err.message, type: 'erreur' });
     }
   };
@@ -583,7 +532,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         <div className="flex justify-between items-center gap-1">
           <div>
             <h2 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${audioActive && posteActif && aAccesBoutique ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
+              <span className={`w-2 h-2 rounded-full ${audioActive && aAccesBoutique ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
               Commandes Clients
             </h2>
             <p className="text-[9px] text-slate-500 font-bold">Temps Réel & Sync Ventes Historiques</p>
@@ -592,29 +541,15 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={basculerPosteActif}
-              title={posteActif ? "Poste Sonore : Actif sur cet appareil" : "Poste Muet : Inactif sur cet appareil"}
+              onClick={basculerAudio}
+              title={audioActive ? "Son & Voix : Actifs sur cet appareil" : "Son & Voix : Coupés sur cet appareil"}
               className={`p-1.5 rounded-lg text-xs font-black transition shadow-xs flex items-center justify-center relative cursor-pointer ${
-                posteActif ? 'bg-orange-600 text-white ring-2 ring-orange-400/60' : 'bg-slate-300 text-slate-700'
+                audioActive ? 'bg-orange-600 text-white ring-2 ring-orange-400/60' : 'bg-slate-300 text-slate-700'
               }`}
             >
-              🖥️
-              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${posteActif ? 'bg-white text-orange-700' : 'bg-red-600 text-white'}`}>
-                {posteActif ? 'ACTIF' : 'MUET'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={demanderBasculementPush}
-              title={pushActif ? "Push Veille : Actif" : "Push Veille : Inactif"}
-              className={`p-1.5 rounded-lg text-xs font-black transition shadow-xs flex items-center justify-center relative cursor-pointer ${
-                pushActif ? 'bg-slate-900 text-amber-400 ring-2 ring-amber-400/60' : 'bg-slate-800 text-white hover:bg-slate-700'
-              }`}
-            >
-              🔔
-              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${pushActif ? 'bg-emerald-600 text-white' : 'bg-red-500 text-white'}`}>
-                {pushActif ? 'ON' : 'OFF'}
+              {audioActive ? '🔊' : '🔇'}
+              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${audioActive ? 'bg-white text-orange-700' : 'bg-red-600 text-white'}`}>
+                {audioActive ? 'ACTIF' : 'MUET'}
               </span>
             </button>
           </div>
@@ -626,7 +561,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               key={st}
               type="button"
               onClick={() => setFiltreStatut(st)}
-              className={`py-1 px-1 rounded-md font-black text-[8px] uppercase transition text-center truncate ${
+              className={`py-1 px-1 rounded-md font-black text-[8px] uppercase transition text-center truncate cursor-pointer ${
                 filtreStatut === st ? 'bg-orange-600 text-white shadow-xs' : 'text-slate-700 hover:bg-orange-100'
               }`}
             >
@@ -645,7 +580,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               key={dt.id}
               type="button"
               onClick={() => setFiltreDate(dt.id)}
-              className={`py-1 px-1 rounded-md font-black text-[8px] uppercase transition text-center truncate ${
+              className={`py-1 px-1 rounded-md font-black text-[8px] uppercase transition text-center truncate cursor-pointer ${
                 filtreDate === dt.id ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-700 hover:bg-slate-200'
               }`}
             >

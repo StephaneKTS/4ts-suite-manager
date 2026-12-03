@@ -416,10 +416,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  // --- CORRECTION TEMPS RÉEL (REALTIME SUPABASE) ---
+  // --- CORRECTION TEMPS RÉEL (REALTIME + ÉVÉNEMENT INSTANTANÉ) ---
   useEffect(() => {
     chargerDonneesEtPermissions();
     localSync.synchroniserVersCloud(supabase);
+
+    const gererRafraichissementExterne = () => {
+      chargerDonneesEtPermissions();
+    };
+    window.addEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
 
     if (!entrepriseId) return;
 
@@ -447,6 +452,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       .subscribe();
 
     return () => {
+      window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
       supabase.removeChannel(canalRealtime);
     };
   }, [entrepriseId, moduleActuel]);
