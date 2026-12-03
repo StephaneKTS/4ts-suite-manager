@@ -269,12 +269,26 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
       setUtilisateursBruts(rawUsers);
 
-      const mapUniques = new Map();
-      rawUsers.forEach((u) => {
-        const cleUnique = u.id ? String(u.id) : ((u.nom_complet || '').trim().toUpperCase() + '_' + (u.prenom || '').trim().toUpperCase());
-        if (!mapUniques.has(cleUnique) || (u.module || '').toUpperCase() === moduleActuel || (u.modules_cibles && u.modules_cibles.includes(moduleActuel))) {
-          mapUniques.set(cleUnique, u);
+      // FILTRAGE STRICT : Ne garder que les utilisateurs ayant explicitement accès au moduleActuel courant
+      const listeFiltreeParModule = rawUsers.filter(u => {
+        let modulesCibles = u.modules_cibles;
+        if (typeof modulesCibles === 'string') {
+          try { modulesCibles = JSON.parse(modulesCibles); } catch (e) { modulesCibles = [modulesCibles]; }
         }
+        if (Array.isArray(modulesCibles) && modulesCibles.length > 0) {
+          return modulesCibles.map(m => String(m).toUpperCase()).includes(moduleActuel);
+        }
+        if (u.module) {
+          return String(u.module).toUpperCase() === moduleActuel;
+        }
+        // Par défaut si aucun module spécifié, on l'attache au module boutique ou actuel
+        return moduleActuel === 'BOUTIQUE';
+      });
+
+      const mapUniques = new Map();
+      listeFiltreeParModule.forEach((u) => {
+        const cleUnique = u.id ? String(u.id) : ((u.nom_complet || '').trim().toUpperCase() + '_' + (u.prenom || '').trim().toUpperCase());
+        mapUniques.set(cleUnique, u);
       });
       const listUsers = Array.from(mapUniques.values());
 
@@ -618,7 +632,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       }
     }
 
-    // CORRECTION ULTRA-STRICTE : Nettoyage et filtrage de la liste exacte des modules valides autorisés
     let modulesDetectes = [];
     if (Array.isArray(user.modules_cibles) && user.modules_cibles.length > 0) {
       user.modules_cibles.forEach(m => {
@@ -626,12 +639,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       });
     }
     
-    // Si la base contient un champ .module unique
     if (user.module) {
       modulesDetectes.push(String(user.module).toUpperCase());
     }
 
-    // On ne garde que les modules valides reconnus parmi la liste des 4 modules disponibles pour éviter tout déchet invisible
     const modulesValidesIds = MODULES_DISPONIBLES.map(m => m.id);
     modulesDetectes = [...new Set(modulesDetectes)].filter(m => modulesValidesIds.includes(m));
 
@@ -876,7 +887,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
             <button type="button" disabled={enTrainDeSauvegarder} onClick={annulerForm} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition cursor-pointer">✕</button>
           </div>
 
-          {/* BARRE DE NAVIGATION DES ONGLETS DE LA FICHE */}
           <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
             <button
               type="button"
@@ -915,7 +925,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
           <form onSubmit={preparerEnregistrement} className="space-y-3" autoComplete="off">
             
-            {/* ONGLET 1 : INFORMATIONS */}
             {ongletFicheActif === 'infos' && (
               <div className="space-y-2.5 animate-fadeIn">
                 <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
@@ -964,7 +973,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   </div>
                 </div>
 
-                {/* Champ Rôle ouvert dans une modale dédiée */}
                 <div>
                   <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">Rôle / Fonction ({moduleActuel}) *</label>
                   <button
@@ -1046,7 +1054,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               </div>
             )}
 
-            {/* ONGLET 2 : MODULES */}
             {ongletFicheActif === 'modules' && (
               <div className="space-y-2 animate-fadeIn">
                 <div className="p-2.5 rounded-xl space-y-1.5 border border-slate-200 bg-slate-50">
@@ -1089,7 +1096,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               </div>
             )}
 
-            {/* ONGLET 3 : PERMISSIONS */}
             {ongletFicheActif === 'permissions' && (
               <div className="space-y-2 animate-fadeIn">
                 <div className="flex justify-between items-center">
@@ -1154,7 +1160,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION DU RÔLE */}
       {afficherModaleRoles && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[80vh] p-4 flex flex-col space-y-3">
@@ -1219,7 +1224,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         </div>
       )}
 
-      {/* MODALE DE CONFIGURATION DES PERMISSIONS EN PLEIN ÉCRAN */}
       {afficherModalePermissions && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90vh] p-4 flex flex-col space-y-3">
@@ -1245,28 +1249,24 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     <th 
                       onClick={() => basculerColonneGlobale('lecture')} 
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
-                      title="Cliquer pour tout cocher / décocher la colonne Lecture"
                     >
                       Lecture ↕
                     </th>
                     <th 
                       onClick={() => basculerColonneGlobale('creation')} 
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
-                      title="Cliquer pour tout cocher / décocher la colonne Création"
                     >
                       Création ↕
                     </th>
                     <th 
                       onClick={() => basculerColonneGlobale('modification')} 
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
-                      title="Cliquer pour tout cocher / décocher la colonne Modification"
                     >
                       Modif. ↕
                     </th>
                     <th 
                       onClick={() => basculerColonneGlobale('suppression')} 
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
-                      title="Cliquer pour tout cocher / décocher la colonne Suppression"
                     >
                       Suppr. ↕
                     </th>
@@ -1310,7 +1310,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         </div>
       )}
 
-      {/* 🔔 MODALE UNIFIÉE DE CONFIRMATION / SUCCÈS / ERREUR */}
       {etatModale.ouverte && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 space-y-4 text-center shadow-2xl text-slate-900">
@@ -1369,7 +1368,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         </div>
       )}
 
-      {/* LISTE DES UTILISATEURS */}
       {!afficherForm && (
         <>
           <div className={`p-2 ${cardStyle}`}>
