@@ -14,7 +14,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   const [audioActive, setAudioActive] = useState(true);
   const [pushActif, setPushActif] = useState(false);
   const [posteActif, setPosteActif] = useState(true);
-  const [aAccesBoutique, setAAcesBoutique] = useState(true); // Contrôle automatique selon les droits de l'utilisateur
+  const [aAccesBoutique, setAAcesBoutique] = useState(false); // Par défaut faux pour plus de sécurité
 
   const [modalConfirmation, setModalConfirmation] = useState({
     visible: false,
@@ -30,7 +30,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     numeroCmd: null
   });
 
-  const [modalAudio, setModalAudio] = useState({ visible: false, actionVoulue: false });
   const [modalPush, setModalPush] = useState({ visible: false, actionVoulue: false });
   const [modalMessageInfo, setModalMessageInfo] = useState({ visible: false, titre: '', texte: '', type: 'info' });
 
@@ -55,6 +54,21 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   useEffect(() => {
     const verifierDroitsUtilisateur = async () => {
       try {
+        // 1. Vérification immédiate dans le localStorage (session connectée)
+        const utilisateurConnecteStr = localStorage.getItem('utilisateur_connecte');
+        if (utilisateurConnecteStr) {
+          const userObj = JSON.parse(utilisateurConnecteStr);
+          const modulesCibles = userObj.modules_cibles || userObj.modules || [userObj.module] || [];
+          const accesLocal = Array.isArray(modulesCibles) 
+            ? modulesCibles.map(m => String(m).toUpperCase()).includes('BOUTIQUE')
+            : String(modulesCibles).toUpperCase().includes('BOUTIQUE');
+          
+          if (accesLocal) {
+            setAAcesBoutique(true);
+          }
+        }
+
+        // 2. Vérification approfondie depuis Supabase
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data: profil } = await supabase
@@ -65,18 +79,16 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             .maybeSingle();
 
           if (profil) {
-            const modules = profil.modules || profil.droits || [];
-            const acces = Array.isArray(modules) 
-              ? modules.includes('BOUTIQUE') || modules.includes('TOUT')
-              : typeof modules === 'string' 
-                ? modules.includes('BOUTIQUE') || modules.includes('TOUT')
-                : true;
+            const modulesCibles = profil.modules_cibles || profil.modules || [profil.module] || [];
+            const accesSupabase = Array.isArray(modulesCibles) 
+              ? modulesCibles.map(m => String(m).toUpperCase()).includes('BOUTIQUE')
+              : String(modulesCibles).toUpperCase().includes('BOUTIQUE');
             
-            setAAcesBoutique(acces);
+            setAAcesBoutique(accesSupabase);
           }
         }
       } catch (e) {
-        // En cas d'erreur de lecture des rôles, on laisse actif par défaut
+        console.error("Erreur lors de la vérification des droits boutique :", e);
       }
     };
 
@@ -173,7 +185,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const traiterFileDAbsolue = async () => {
-    if (enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive || !posteActif || !aAccesBoutique) {
+    if (!aAccesBoutique || enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive || !posteActif) {
       return;
     }
 
@@ -195,7 +207,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const ajouterAlerteComplete = (texte) => {
-    if (!audioActive || !posteActif || !aAccesBoutique) return;
+    if (!aAccesBoutique || !audioActive || !posteActif) return;
     fileDAbsolueAudio.current.push({ type: 'ALERTE_ET_VOIX', texte });
     traiterFileDAbsolue();
   };
@@ -226,7 +238,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   const executerVoix = (texte) => {
     return new Promise((resolve) => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && posteActif && aAccesBoutique) {
+      if (!aAccesBoutique) {
+        resolve();
+        return;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && posteActif) {
         try {
           window.speechSynthesis.resume();
           const utterance = new SpeechSynthesisUtterance(texte);
@@ -247,7 +263,9 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const notifierNouvelleCommande = (cmd) => {
-    if (!posteActif || !aAccesBoutique) return; // Ignore si le poste est muet ou si l'utilisateur n'a pas accès au module boutique
+    // BLINDAGE STRICT : Si l'utilisateur n'a pas accès au module boutique, on ignore complètement la notification
+    if (!aAccesBoutique || !posteActif) return; 
+
     const nomClientPropre = (cmd.nom_client || 'Client').replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, ' ');
     const numeroElegant = formaterNumeroElegant(cmd.numero_commande);
     const messageVocal = `Attention ! Nouvelle commande, ${numeroElegant}. Pour le client, ${nomClientPropre}. Table, ${cmd.numero_table || 'non spécifiée'}.`;
@@ -324,7 +342,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             if (!idsCommandesConnues.current.has(nouvelleCmd.id)) {
               idsCommandesConnues.current.add(nouvelleCmd.id);
               setCommandes((prev) => [nouvelleCmd, ...prev]);
-              notifierNouvelleCommande(nouvelleCmd);
+              
+              // Seuls les utilisateurs ayant accès à la boutique déclenchent la notification sonore/push
+              if (aAccesBoutique) {
+                notifierNouvelleCommande(nouvelleCmd);
+              }
             }
           } else if (payload.eventType === 'UPDATE' || payload.eventType === 'DELETE') {
             chargerCommandesQR();
@@ -483,7 +505,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             : (cmdMaj.details_articles || []);
         } catch (e) {}
 
-        // RECHERCHE BLINDÉE POUR SYNCHRONISATION EN TEMPS RÉEL AVEC VENTES_HISTORIQUES
         const { data: ventesExistantes } = await supabase
           .from('ventes_historiques')
           .select('id, numero_ticket')
@@ -498,12 +519,10 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         if (ventesExistantes && ventesExistantes.length > 0) {
           const premierId = ventesExistantes[0].id;
           
-          // Nettoyage immédiat et strict de tous les doublons en trop
           for (let i = 1; i < ventesExistantes.length; i++) {
             await supabase.from('ventes_historiques').delete().eq('id', ventesExistantes[i].id);
           }
 
-          // Mise à jour en temps réel de l'unique vente historique existante
           await supabase
             .from('ventes_historiques')
             .update({
@@ -524,7 +543,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             .eq('id', premierId);
 
         } else {
-          // Si aucune vente historique n'existe encore, on l'insère proprement
           await supabase.from('ventes_historiques').insert([{
             id_entreprise: entrepriseId,
             module: 'BOUTIQUE',
@@ -569,6 +587,21 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         .map(cmd => [cmd.id, cmd])
     ).values()
   );
+
+  // Si l'utilisateur n'a pas accès au module boutique, on affiche un message d'avertissement restreint
+  if (!aAccesBoutique && !chargement) {
+    return (
+      <div className="p-6 max-w-lg mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm text-center space-y-3 mt-10">
+        <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto text-xl font-black">
+          🔒
+        </div>
+        <h3 className="font-black text-slate-900 uppercase text-sm">Accès restreint</h3>
+        <p className="text-xs text-slate-600">
+          Votre profil n'a pas accès au module <strong>Boutique</strong>. Par conséquent, vous ne pouvez pas visualiser ni recevoir les notifications de ces commandes.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-2 font-sans text-xs max-w-4xl mx-auto p-1 pb-16 relative">
