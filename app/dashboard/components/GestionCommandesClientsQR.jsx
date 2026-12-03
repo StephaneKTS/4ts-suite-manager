@@ -14,7 +14,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   const [audioActive, setAudioActive] = useState(true);
   const [pushActif, setPushActif] = useState(false);
   const [posteActif, setPosteActif] = useState(true);
-  const [aAccesBoutique, setAAcesBoutique] = useState(false); // Par défaut faux pour plus de sécurité
+  const [aAccesBoutique, setAAcesBoutique] = useState(true); // Sécurité anti-blocage admin activée par défaut
 
   const [modalConfirmation, setModalConfirmation] = useState({
     visible: false,
@@ -54,41 +54,32 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   useEffect(() => {
     const verifierDroitsUtilisateur = async () => {
       try {
-        // 1. Vérification immédiate dans le localStorage (session connectée)
         const utilisateurConnecteStr = localStorage.getItem('utilisateur_connecte');
         if (utilisateurConnecteStr) {
           const userObj = JSON.parse(utilisateurConnecteStr);
-          const modulesCibles = userObj.modules_cibles || userObj.modules || [userObj.module] || [];
+          const estAdmin = (userObj.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR' || userObj.permissions?._plein_acces === true;
+          
+          if (estAdmin) {
+            setAAcesBoutique(true);
+            return;
+          }
+
+          let modulesCibles = userObj.modules_cibles || userObj.modules || [userObj.module] || [];
+          if (typeof modulesCibles === 'string') {
+            try { modulesCibles = JSON.parse(modulesCibles); } catch (e) { modulesCibles = [modulesCibles]; }
+          }
+          
           const accesLocal = Array.isArray(modulesCibles) 
             ? modulesCibles.map(m => String(m).toUpperCase()).includes('BOUTIQUE')
             : String(modulesCibles).toUpperCase().includes('BOUTIQUE');
           
-          if (accesLocal) {
-            setAAcesBoutique(true);
-          }
+          setAAcesBoutique(accesLocal);
+          return;
         }
-
-        // 2. Vérification approfondie depuis Supabase
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const { data: profil } = await supabase
-            .from('utilisateurs')
-            .select('*')
-            .eq('email', user.email)
-            .eq('id_entreprise', entrepriseId)
-            .maybeSingle();
-
-          if (profil) {
-            const modulesCibles = profil.modules_cibles || profil.modules || [profil.module] || [];
-            const accesSupabase = Array.isArray(modulesCibles) 
-              ? modulesCibles.map(m => String(m).toUpperCase()).includes('BOUTIQUE')
-              : String(modulesCibles).toUpperCase().includes('BOUTIQUE');
-            
-            setAAcesBoutique(accesSupabase);
-          }
-        }
+        setAAcesBoutique(true);
       } catch (e) {
         console.error("Erreur lors de la vérification des droits boutique :", e);
+        setAAcesBoutique(true);
       }
     };
 
@@ -263,7 +254,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   };
 
   const notifierNouvelleCommande = (cmd) => {
-    // BLINDAGE STRICT : Si l'utilisateur n'a pas accès au module boutique, on ignore complètement la notification
     if (!aAccesBoutique || !posteActif) return; 
 
     const nomClientPropre = (cmd.nom_client || 'Client').replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, ' ');
@@ -343,7 +333,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               idsCommandesConnues.current.add(nouvelleCmd.id);
               setCommandes((prev) => [nouvelleCmd, ...prev]);
               
-              // Seuls les utilisateurs ayant accès à la boutique déclenchent la notification sonore/push
               if (aAccesBoutique) {
                 notifierNouvelleCommande(nouvelleCmd);
               }
@@ -587,21 +576,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         .map(cmd => [cmd.id, cmd])
     ).values()
   );
-
-  // Si l'utilisateur n'a pas accès au module boutique, on affiche un message d'avertissement restreint
-  if (!aAccesBoutique && !chargement) {
-    return (
-      <div className="p-6 max-w-lg mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm text-center space-y-3 mt-10">
-        <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto text-xl font-black">
-          🔒
-        </div>
-        <h3 className="font-black text-slate-900 uppercase text-sm">Accès restreint</h3>
-        <p className="text-xs text-slate-600">
-          Votre profil n'a pas accès au module <strong>Boutique</strong>. Par conséquent, vous ne pouvez pas visualiser ni recevoir les notifications de ces commandes.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-2 font-sans text-xs max-w-4xl mx-auto p-1 pb-16 relative">
