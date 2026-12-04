@@ -128,8 +128,11 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         ]);
 
         if (configRes.data) {
-          const val = configRes.data.valeur;
-          const actif = val === true || String(val).toLowerCase() === 'true';
+          let val = configRes.data.valeur;
+          if (typeof val === 'string') {
+            try { val = JSON.parse(val); } catch (e) {}
+          }
+          const actif = val === true || val === 'true' || String(val).toLowerCase() === 'true';
           setModeContournement(actif);
           if (typeof window !== 'undefined') {
             localStorage.setItem('4ts_contournement_cinetpay', String(actif));
@@ -624,10 +627,8 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       const idEnt = entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id;
       const primaryKeyCol = entrepriseSelectionnee.id_entreprise ? 'id_entreprise' : 'id';
 
-      // 1. Supprimer d'abord les utilisateurs liés pour éviter les erreurs de clés étrangères
       await supabase.from('utilisateurs').delete().eq('id_entreprise', idEnt);
 
-      // 2. Supprimer l'entreprise en exigeant le retour des données (.select())
       const { data, error } = await supabase
         .from('entreprises')
         .delete()
@@ -665,9 +666,11 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     setModeContournement(nouveauStatut);
 
     try {
-      await supabase
+      const { error } = await supabase
         .from('configuration_globale')
-        .upsert([{ cle: '4ts_contournement_cinetpay', valeur: String(nouveauStatut) }], { onConflict: 'cle' });
+        .upsert([{ cle: '4ts_contournement_cinetpay', valeur: nouveauStatut }], { onConflict: 'cle' });
+
+      if (error) throw error;
 
       if (typeof window !== 'undefined') {
         localStorage.setItem('4ts_contournement_cinetpay', String(nouveauStatut));
@@ -680,7 +683,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       );
     } catch (err) {
       console.error("Erreur sauvegarde globale :", err);
-      afficherMessageModal("Erreur", "Impossible d'enregistrer le paramètre.", "erreur");
+      afficherMessageModal("Erreur", "Impossible d'enregistrer le paramètre : " + err.message, "erreur");
     }
   };
 
@@ -750,6 +753,36 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       setChargementTarifs(false);
     }
   };
+
+  // Calculs propres pour l'entreprise en cours d'édition (évite l'IIFE et le bug de parsing Webpack)
+  const idEntEdition = entrepriseSelectionnee ? (entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id) : null;
+  const nbConsommesEdition = idEntEdition ? (utilisateursParEntreprise[idEntEdition] || 0) : 0;
+  const limiteMaxEdition = donneesEdition ? (Number(donneesEdition.limite_utilisateurs) || 1) : 1;
+  const licencesRestantesEdition = Math.max(0, limiteMaxEdition - nbConsommesEdition);
+
+  let dateInscriptionFormatted = 'N/A';
+  let dateExpirationFormatted = 'N/A';
+  if (donneesEdition && donneesEdition.created_at) {
+    const dateInsc = new Date(donneesEdition.created_at);
+    dateInscriptionFormatted = dateInsc.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const dureeMois = Number(donneesEdition.duree_abonnement_mois) || 1;
+    const dateExp = new Date(dateInsc);
+    dateExp.setMonth(dateExp.getMonth() + dureeMois);
+    dateExpirationFormatted = dateExp.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  let espacesActuelsListe = [];
+  if (donneesEdition) {
+    let ea = donneesEdition.espaces_souscrits;
+    if (!ea) {
+      ea = [donneesEdition.module_actif || 'BOUTIQUE'];
+    } else if (typeof ea === 'string') {
+      ea = ea.split(',').map(m => m.trim().toUpperCase());
+    } else if (Array.isArray(ea)) {
+      ea = ea.map(m => String(m).trim().toUpperCase());
+    }
+    espacesActuelsListe = ea;
+  }
 
   const mainBg = isDarkMode ? 'text-slate-100' : 'text-slate-900';
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-100 shadow-xl' : 'bg-white border-[#0d2347]/30 text-slate-900 shadow-xl';
@@ -847,7 +880,9 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
               </div>
               <label className="relative inline-flex items-center cursor-pointer shrink-0">
                 <input type="checkbox" checked={modeContournement} onChange={demanderConfirmationBasculement} className="sr-only peer" />
-                <div className={`w-14 h-8 bg-slate-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-7 after:w-7 after:transition-all ${isDarkMode ? 'peer-checked:bg-slate-700' : 'peer-checked:bg-[#0d2347]'}`}></div>
+                <div className={`w-12 h-6 bg-slate-600 rounded-full transition-colors relative ${modeContournement ? 'bg-emerald-500' : 'bg-slate-500'}`}>
+                  <div className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${modeContournement ? 'translate-x-6' : 'translate-x-0'}`}></div>
+                </div>
               </label>
             </div>
           </div>
@@ -1712,196 +1747,169 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {entrepriseSelectionnee && donneesEdition && (() => {
-        const idEnt = donneesEdition.id_entreprise || donneesEdition.id;
-        const nbConsommes = utilisateursParEntreprise[idEnt] || 0;
-        const limiteMax = Number(donneesEdition.limite_utilisateurs) || 1;
-        const licencesRestantes = Math.max(0, limiteMax - nbConsommes);
+      {/* Modal d'édition d'entreprise (sans IIFE pour éviter l'erreur Webpack) */}
+      {entrepriseSelectionnee && donneesEdition && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
+            
+            <div className="flex justify-between items-center border-b pb-3 border-slate-300/40">
+              <div>
+                <span className={`font-mono text-[10px] font-bold ${titleColor}`}>{idEntEdition}</span>
+                <input
+                  type="text"
+                  value={donneesEdition.nom_entreprise || ''}
+                  onChange={(e) => setDonneesEdition({ ...donneesEdition, nom_entreprise: e.target.value })}
+                  className={`w-full border rounded-lg px-2 py-1 text-sm sm:text-base font-black uppercase mt-1 ${inputBg}`}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => { setEntrepriseSelectionnee(null); setDonneesEdition(null); setUtilisateursEntrepriseSelectionnee([]); setRolesEntrepriseSelectionnee([]); }}
+                className={`font-bold px-3 py-1 rounded-lg text-xs cursor-pointer ${secondaryBtnBg}`}
+              >
+                Fermer ✕
+              </button>
+            </div>
 
-        let dateInscriptionFormatted = 'N/A';
-        let dateExpirationFormatted = 'N/A';
-        if (donneesEdition.created_at) {
-          const dateInsc = new Date(donneesEdition.created_at);
-          dateInscriptionFormatted = dateInsc.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-          
-          const dureeMois = Number(donneesEdition.duree_abonnement_mois) || 1;
-          const dateExp = new Date(dateInsc);
-          dateExp.setMonth(dateExp.getMonth() + dureeMois);
-          dateExpirationFormatted = dateExp.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-        }
-
-        let espacesActuelsListe = donneesEdition.espaces_souscrits;
-        if (!espacesActuelsListe) {
-          espacesActuelsListe = [donneesEdition.module_actif || 'BOUTIQUE'];
-        } else if (typeof espacesActuelsListe === 'string') {
-          espacesActuelsListe = espacesActuelsListe.split(',').map(m => m.trim().toUpperCase());
-        } else if (Array.isArray(espacesActuelsListe)) {
-          espacesActuelsListe = espacesActuelsListe.map(m => String(m).trim().toUpperCase());
-        }
-
-        return (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
-            <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
-              
-              <div className="flex justify-between items-center border-b pb-3 border-slate-300/40">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className={`p-3 rounded-xl border space-y-2 ${innerCardBg}`}>
+                <span className={`text-[9px] uppercase font-bold block ${subTitleColor}`}>Contact & Email</span>
                 <div>
-                  <span className={`font-mono text-[10px] font-bold ${titleColor}`}>{idEnt}</span>
+                  <label className="text-[9px] font-semibold text-slate-500">Email</label>
                   <input
-                    type="text"
-                    value={donneesEdition.nom_entreprise || ''}
-                    onChange={(e) => setDonneesEdition({ ...donneesEdition, nom_entreprise: e.target.value })}
-                    className={`w-full border rounded-lg px-2 py-1 text-sm sm:text-base font-black uppercase mt-1 ${inputBg}`}
+                    type="email"
+                    value={donneesEdition.email || ''}
+                    onChange={(e) => setDonneesEdition({ ...donneesEdition, email: e.target.value })}
+                    className={`w-full border rounded-md p-1.5 text-xs ${inputBg}`}
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setEntrepriseSelectionnee(null); setDonneesEdition(null); setUtilisateursEntrepriseSelectionnee([]); setRolesEntrepriseSelectionnee([]); }}
-                  className={`font-bold px-3 py-1 rounded-lg text-xs cursor-pointer ${secondaryBtnBg}`}
-                >
-                  Fermer ✕
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className={`p-3 rounded-xl border space-y-2 ${innerCardBg}`}>
-                  <span className={`text-[9px] uppercase font-bold block ${subTitleColor}`}>Contact & Email</span>
-                  <div>
-                    <label className="text-[9px] font-semibold text-slate-500">Email</label>
-                    <input
-                      type="email"
-                      value={donneesEdition.email || ''}
-                      onChange={(e) => setDonneesEdition({ ...donneesEdition, email: e.target.value })}
-                      className={`w-full border rounded-md p-1.5 text-xs ${inputBg}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[9px] font-semibold text-slate-500">Téléphone</label>
-                    <input
-                      type="text"
-                      value={donneesEdition.telephone || ''}
-                      onChange={(e) => setDonneesEdition({ ...donneesEdition, telephone: e.target.value })}
-                      className={`w-full border rounded-md p-1.5 text-xs ${inputBg}`}
-                    />
-                  </div>
-                </div>
-
-                <div className={`p-3 rounded-xl border space-y-2 ${innerCardBg}`}>
-                  <span className={`text-[9px] uppercase font-bold block ${subTitleColor}`}>Statut & Durée (Mois)</span>
-                  <div>
-                    <label className="text-[9px] font-semibold text-slate-500">Statut Licence</label>
-                    <select
-                      value={donneesEdition.statut_licence || 'ACTIF'}
-                      onChange={(e) => setDonneesEdition({ ...donneesEdition, statut_licence: e.target.value })}
-                      className={`w-full border rounded-md p-1.5 text-xs font-bold ${inputBg}`}
-                    >
-                      <option value="ACTIF">ACTIF</option>
-                      <option value="EXPIRE">EXPIRE</option>
-                      <option value="suspendu">SUSPENDU</option>
-                    </select>
-                  </div>
-                  
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[10px] font-bold text-slate-400">Mois :</span>
-                    <div className="flex items-center gap-1.5">
-                      <button type="button" onClick={() => modifierMoisAbonnement(-1)} className="bg-slate-700 hover:bg-slate-600 text-white font-black px-2.5 py-0.5 rounded text-xs">-</button>
-                      <button type="button" onClick={() => modifierMoisAbonnement(1)} className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-2.5 py-0.5 rounded text-xs">+</button>
-                      <span className="text-[10px] font-black pl-1">{donneesEdition.duree_abonnement_mois || 1} mois</span>
-                    </div>
-                  </div>
+                <div>
+                  <label className="text-[9px] font-semibold text-slate-500">Téléphone</label>
+                  <input
+                    type="text"
+                    value={donneesEdition.telephone || ''}
+                    onChange={(e) => setDonneesEdition({ ...donneesEdition, telephone: e.target.value })}
+                    className={`w-full border rounded-md p-1.5 text-xs ${inputBg}`}
+                  />
                 </div>
               </div>
 
-              <div className={`p-3 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs ${innerCardBg}`}>
-                <span className={`text-[9px] uppercase font-bold ${subTitleColor}`}>📅 Dates Clés :</span>
-                <div className="flex flex-wrap items-center gap-4 font-medium">
-                  <span>Inscription : <strong className="font-bold">{dateInscriptionFormatted}</strong></span>
-                  <span>⏳ Expiration : <strong className="text-emerald-500 font-bold">{dateExpirationFormatted}</strong></span>
-                </div>
-              </div>
-
-              <div className={`p-3.5 rounded-xl border space-y-2.5 ${innerCardBg}`}>
-                <span className={`text-[9px] uppercase font-bold block ${subTitleColor}`}>🧩 Modules & Espaces</span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {LISTE_MODULES_DISPONIBLES.map((mod) => {
-                    const estActif = espacesActuelsListe.includes(mod);
-                    return (
-                      <div key={mod} className={`flex items-center justify-between p-2 rounded-lg border text-[10px] ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'}`}>
-                        <span className="font-extrabold uppercase">{mod}</span>
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-[8.5px] px-1.5 py-0.5 rounded font-bold ${estActif ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}`}>
-                            {estActif ? 'Actif ✓' : 'Inactif ✕'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => basculerModuleEntreprise(mod)}
-                            className={`px-2.5 py-1 rounded text-[9px] font-black uppercase transition cursor-pointer shadow-xs ${estActif ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
-                          >
-                            {estActif ? 'Supprimer' : 'Activer'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={`p-4 rounded-xl border space-y-3 ${innerCardBg}`}>
-                <div className="flex justify-between items-center border-b pb-2">
-                  <h4 className={`font-black uppercase text-xs ${titleColor}`}>📊 Suivi des Licences</h4>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => modifierLicences(-1)} className="bg-slate-700 text-white px-2 py-0.5 rounded text-xs">-</button>
-                    <button type="button" onClick={() => modifierLicences(1)} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-xs">+</button>
-                  </div>
+              <div className={`p-3 rounded-xl border space-y-2 ${innerCardBg}`}>
+                <span className={`text-[9px] uppercase font-bold block ${subTitleColor}`}>Statut & Durée (Mois)</span>
+                <div>
+                  <label className="text-[9px] font-semibold text-slate-500">Statut Licence</label>
+                  <select
+                    value={donneesEdition.statut_licence || 'ACTIF'}
+                    onChange={(e) => setDonneesEdition({ ...donneesEdition, statut_licence: e.target.value })}
+                    className={`w-full border rounded-md p-1.5 text-xs font-bold ${inputBg}`}
+                  >
+                    <option value="ACTIF">ACTIF</option>
+                    <option value="EXPIRE">EXPIRE</option>
+                    <option value="suspendu">SUSPENDU</option>
+                  </select>
                 </div>
                 
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
-                    <span className="text-[9px] uppercase block text-slate-400">Total</span>
-                    <span className="text-sm font-black font-mono">{limiteMax}</span>
-                  </div>
-                  <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
-                    <span className="text-[9px] uppercase block text-slate-400">Consommées</span>
-                    <span className="text-sm font-black font-mono text-emerald-500">{nbConsommes}</span>
-                  </div>
-                  <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
-                    <span className="text-[9px] uppercase block text-slate-400">Restantes</span>
-                    <span className="text-sm font-black font-mono text-cyan-400">{licencesRestantes}</span>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[10px] font-bold text-slate-400">Mois :</span>
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" onClick={() => modifierMoisAbonnement(-1)} className="bg-slate-700 hover:bg-slate-600 text-white font-black px-2.5 py-0.5 rounded text-xs">-</button>
+                    <button type="button" onClick={() => modifierMoisAbonnement(1)} className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-2.5 py-0.5 rounded text-xs">+</button>
+                    <span className="text-[10px] font-black pl-1">{donneesEdition.duree_abonnement_mois || 1} mois</span>
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setModalPersonnelOuverte(true)}
-                  className={`w-full py-2 px-3 rounded-xl font-black text-xs uppercase transition cursor-pointer ${accentBtnBg}`}
-                >
-                  <span>👥</span> Afficher le personnel ({utilisateursEntrepriseSelectionnee.length}) ➔
-                </button>
               </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmSuppressionModal(true)}
-                  disabled={chargementActionEntreprise}
-                  className="py-2 px-3 rounded-xl font-black text-xs uppercase bg-rose-600 hover:bg-rose-700 text-white transition shadow-md cursor-pointer"
-                >
-                  Supprimer 🗑️
-                </button>
-
-                <button
-                  type="button"
-                  onClick={enregistrerModificationsEntreprise}
-                  disabled={!modificationsEntrepriseApportees || chargementActionEntreprise}
-                  className={`py-2 px-3 rounded-xl font-black text-xs uppercase shadow-md transition text-center ${modificationsEntrepriseApportees ? accentBtnBg : 'bg-slate-400 text-slate-700 cursor-not-allowed'}`}
-                >
-                  {chargementActionEntreprise ? 'Enregistrement...' : 'Enregistrer 💾'}
-                </button>
-              </div>
-
             </div>
+
+            <div className={`p-3 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs ${innerCardBg}`}>
+              <span className={`text-[9px] uppercase font-bold ${subTitleColor}`}>📅 Dates Clés :</span>
+              <div className="flex flex-wrap items-center gap-4 font-medium">
+                <span>Inscription : <strong className="font-bold">{dateInscriptionFormatted}</strong></span>
+                <span>⏳ Expiration : <strong className="text-emerald-500 font-bold">{dateExpirationFormatted}</strong></span>
+              </div>
+            </div>
+
+            <div className={`p-3.5 rounded-xl border space-y-2.5 ${innerCardBg}`}>
+              <span className={`text-[9px] uppercase font-bold block ${subTitleColor}`}>🧩 Modules & Espaces</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {LISTE_MODULES_DISPONIBLES.map((mod) => {
+                  const estActif = espacesActuelsListe.includes(mod);
+                  return (
+                    <div key={mod} className={`flex items-center justify-between p-2 rounded-lg border text-[10px] ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <span className="font-extrabold uppercase">{mod}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[8.5px] px-1.5 py-0.5 rounded font-bold ${estActif ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}`}>
+                          {estActif ? 'Actif ✓' : 'Inactif ✕'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => basculerModuleEntreprise(mod)}
+                          className={`px-2.5 py-1 rounded text-[9px] font-black uppercase transition cursor-pointer shadow-xs ${estActif ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
+                        >
+                          {estActif ? 'Supprimer' : 'Activer'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={`p-4 rounded-xl border space-y-3 ${innerCardBg}`}>
+              <div className="flex justify-between items-center border-b pb-2">
+                <h4 className={`font-black uppercase text-xs ${titleColor}`}>📊 Suivi des Licences</h4>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => modifierLicences(-1)} className="bg-slate-700 text-white px-2 py-0.5 rounded text-xs">-</button>
+                  <button type="button" onClick={() => modifierLicences(1)} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-xs">+</button>
+                </div>
+              </div>
+              
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
+                  <span className="text-[9px] uppercase block text-slate-400">Total</span>
+                  <span className="text-sm font-black font-mono">{limiteMaxEdition}</span>
+                </div>
+                <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
+                  <span className="text-[9px] uppercase block text-slate-400">Consommées</span>
+                  <span className="text-sm font-black font-mono text-emerald-500">{nbConsommesEdition}</span>
+                </div>
+                <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
+                  <span className="text-[9px] uppercase block text-slate-400">Restantes</span>
+                  <span className="text-sm font-black font-mono text-cyan-400">{licencesRestantesEdition}</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModalPersonnelOuverte(true)}
+                className={`w-full py-2 px-3 rounded-xl font-black text-xs uppercase transition cursor-pointer ${accentBtnBg}`}
+              >
+                <span>👥</span> Afficher le personnel ({utilisateursEntrepriseSelectionnee.length}) ➔
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmSuppressionModal(true)}
+                disabled={chargementActionEntreprise}
+                className="py-2 px-3 rounded-xl font-black text-xs uppercase bg-rose-600 hover:bg-rose-700 text-white transition shadow-md cursor-pointer"
+              >
+                Supprimer 🗑️
+              </button>
+
+              <button
+                type="button"
+                onClick={enregistrerModificationsEntreprise}
+                disabled={!modificationsEntrepriseApportees || chargementActionEntreprise}
+                className={`py-2 px-3 rounded-xl font-black text-xs uppercase shadow-md transition text-center ${modificationsEntrepriseApportees ? accentBtnBg : 'bg-slate-400 text-slate-700 cursor-not-allowed'}`}
+              >
+                {chargementActionEntreprise ? 'Enregistrement...' : 'Enregistrer 💾'}
+              </button>
+            </div>
+
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {modalPersonnelOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">

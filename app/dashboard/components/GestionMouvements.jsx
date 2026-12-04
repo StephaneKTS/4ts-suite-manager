@@ -1174,7 +1174,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       });
     };
 
-    // Restriction administrateur appliquée uniquement sur le bouton Supprimer
     if (!estUtilisateurAdminActuel()) {
       demanderValidationAdmin(actionSuppression);
       return;
@@ -1394,7 +1393,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       });
     };
 
-    // Modification : suppression de la restriction admin pour l'ouverture/modification des lignes des journées passées
     actionEnregistrement();
   };
 
@@ -1566,8 +1564,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   if (ongletPrincipal === null) {
     return (
-      <div className="space-y-4 font-sans text-xs p-3 max-w-2xl mx-auto">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm text-center space-y-1.5">
+      <div className="w-full max-w-4xl mx-auto flex flex-col justify-start space-y-4 font-sans text-xs p-3 sm:p-6 my-auto">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm text-center space-y-1">
           <h2 className="text-sm font-black uppercase text-slate-900 tracking-wider flex items-center justify-center gap-2">
             <span>📦</span> GESTION DU STOCK
           </h2>
@@ -1579,14 +1577,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div 
             onClick={basculerVersAchats}
-            className="bg-white p-5 rounded-2xl border-2 border-emerald-500/40 hover:border-emerald-500 hover:bg-emerald-50/20 transition cursor-pointer shadow-sm flex flex-col justify-between space-y-4 group"
+            className="bg-white p-6 rounded-2xl border-2 border-emerald-500/40 hover:border-emerald-500 hover:bg-emerald-50/20 transition cursor-pointer shadow-sm flex flex-col justify-between space-y-4 group"
           >
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-black group-hover:scale-105 transition shrink-0">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-xl font-black group-hover:scale-105 transition shrink-0">
                   🛒
                 </div>
-                <h3 className="font-black text-sm uppercase text-emerald-900">
+                <h3 className="font-black text-base uppercase text-emerald-900">
                   ACHAT
                 </h3>
               </div>
@@ -1596,7 +1594,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   : "Permet d'enregistrer les entrées de stock directement dans le dépôt du partenaire."}
               </p>
             </div>
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-emerald-700 font-black text-xs">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-emerald-700 font-black text-xs">
               <span>Ouvrir</span>
               <span>→</span>
             </div>
@@ -1604,14 +1602,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
           <div 
             onClick={basculerVersMouvements}
-            className="bg-white p-5 rounded-2xl border-2 border-orange-500/40 hover:border-orange-500 hover:bg-orange-50/20 transition cursor-pointer shadow-sm flex flex-col justify-between space-y-4 group"
+            className="bg-white p-6 rounded-2xl border-2 border-orange-500/40 hover:border-orange-500 hover:bg-orange-50/20 transition cursor-pointer shadow-sm flex flex-col justify-between space-y-4 group"
           >
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center text-lg font-black group-hover:scale-105 transition shrink-0">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center text-xl font-black group-hover:scale-105 transition shrink-0">
                   🔀
                 </div>
-                <h3 className="font-black text-sm uppercase text-orange-900">
+                <h3 className="font-black text-base uppercase text-orange-900">
                   GESTION DES MOUVEMENTS
                 </h3>
               </div>
@@ -1619,7 +1617,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 Permet d'effectuer des transferts, des sorties, des avaries ou des inventaires.
               </p>
             </div>
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-orange-700 font-black text-xs">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-orange-700 font-black text-xs">
               <span>Ouvrir</span>
               <span>→</span>
             </div>
@@ -1651,9 +1649,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   }
 
   return (
-    <div className="space-y-2 font-sans text-xs max-w-5xl mx-auto p-1 overflow-x-hidden">
+    <div className="w-full h-full min-h-[calc(80vh-140px)] flex flex-col space-y-2.5 font-sans text-xs p-2 sm:p-3 overflow-x-hidden">
       
-      <div className="bg-slate-900 text-white px-2.5 py-1.5 rounded-xl shadow-md flex flex-nowrap justify-between items-center gap-1 text-xs overflow-hidden">
+      <div className="bg-slate-900 text-white px-3 py-2 rounded-xl shadow-md flex flex-nowrap justify-between items-center gap-1 text-xs overflow-hidden shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
           <button 
             type="button" 
@@ -1663,17 +1661,17 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               }
               setOngletPrincipal(null);
             }} 
-            className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-black text-[11px] transition cursor-pointer flex items-center gap-1 border border-slate-700 shrink-0"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-black text-[11px] transition cursor-pointer flex items-center gap-1 border border-slate-700 shrink-0"
           >
             <span>←</span> Accueil
           </button>
           
-          <span className={`px-2 py-1 rounded-lg font-black text-[11px] uppercase shrink-0 ${ongletPrincipal === 'ACHATS' ? 'bg-emerald-600 text-white' : 'bg-orange-600 text-white'}`}>
+          <span className={`px-2.5 py-1.5 rounded-lg font-black text-[11px] uppercase shrink-0 ${ongletPrincipal === 'ACHATS' ? 'bg-emerald-600 text-white' : 'bg-orange-600 text-white'}`}>
             {ongletPrincipal === 'ACHATS' ? 'ACHAT' : 'MOUV.'}
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button 
             type="button" 
             disabled={enTrainDeSauvegarder} 
@@ -1694,7 +1692,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               setMontantPayeAchat(0);
               setEnTeteDoc(prev => ({ ...prev, id_depot_source: '', id_emplacement_source: '', id_depot_destination: '', id_emplacement_destination: '', id_fournisseur: '', referenceDoc: '', numeroDoc: genererNumeroDocSecurise(typeCible), numeroAffichage: '', operateur: obtenirNomOperateurConnecte() })); 
             }} 
-            className={`py-1 px-2.5 rounded-lg font-black transition text-[11px] uppercase cursor-pointer flex items-center gap-1 shrink-0 ${
+            className={`py-1.5 px-3 rounded-lg font-black transition text-[11px] uppercase cursor-pointer flex items-center gap-1 shrink-0 ${
               modeAffichage === 'SAISIE' 
                 ? 'bg-orange-600 hover:bg-orange-500 text-white shadow-md' 
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
@@ -1716,7 +1714,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 setModeAffichage('LISTE_DOCS');
               }
             }} 
-            className={`py-1 px-2.5 rounded-lg font-black transition text-[11px] uppercase cursor-pointer flex items-center gap-1 shrink-0 ${
+            className={`py-1.5 px-3 rounded-lg font-black transition text-[11px] uppercase cursor-pointer flex items-center gap-1 shrink-0 ${
               modeAffichage === 'LISTE_DOCS' 
                 ? 'bg-orange-600 hover:bg-orange-500 text-white shadow-md' 
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
@@ -1728,9 +1726,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       </div>
 
       {modeAffichage === 'SAISIE' && (
-        <div className="space-y-2">
+        <div className="flex-1 flex flex-col space-y-2.5">
           {documentEnLectureSeule && (
-            <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4">
+            <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4 shrink-0">
               <span>🔒 DOCUMENT OUVERT EN CONSULTATION (Journée clôturée)</span>
             </div>
           )}
@@ -1790,7 +1788,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-sm space-y-2">
+          <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-sm space-y-2 shrink-0">
             <div className="flex justify-between items-center pb-1.5 border-b border-slate-100 gap-2">
               <div className="flex items-center gap-2 truncate">
                 {ongletPrincipal === 'MOUVEMENTS' ? (
@@ -2181,7 +2179,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm">
+          <div className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm shrink-0">
             {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
               <div className="flex flex-row items-end gap-1.5 w-full">
                 <div className="flex-1 min-w-0">
@@ -2305,11 +2303,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
-            <div className="overflow-x-auto border border-slate-800 rounded-xl">
+          <div className="flex-1 flex flex-col justify-between bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
+            <div className="flex-1 overflow-auto border border-slate-800 rounded-xl flex flex-col">
               {ongletPrincipal === 'ACHATS' && estModeBoutique ? (
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900 text-white uppercase text-[10px] font-black tracking-wider">
+                  <thead className="bg-slate-900 text-white uppercase text-[10px] font-black tracking-wider sticky top-0">
                     <tr>
                       <th className="p-2.5 w-[8%] text-center">#</th>
                       <th className="p-2.5 w-[42%]">DÉSIGNATION</th>
@@ -2322,7 +2320,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-6 text-center text-slate-400 font-medium italic">
+                        <td colSpan={6} className="p-10 text-center text-slate-400 font-medium italic">
                           Aucun article ajouté.
                         </td>
                       </tr>
@@ -2344,7 +2342,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 </table>
               ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-900 text-white uppercase text-[10px] font-black tracking-wider">
+                  <thead className="bg-slate-900 text-white uppercase text-[10px] font-black tracking-wider sticky top-0">
                     <tr>
                       <th className="p-2.5 w-[10%] text-center">#</th>
                       <th className="p-2.5 w-[60%]">DÉSIGNATION</th>
@@ -2355,7 +2353,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="p-6 text-center text-slate-400 font-medium italic">
+                        <td colSpan={4} className="p-10 text-center text-slate-400 font-medium italic">
                           Aucun article ajouté.
                         </td>
                       </tr>
@@ -2377,7 +2375,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
 
             {ongletPrincipal === 'ACHATS' && estModeBoutique && lignesPanier.length > 0 && (
-              <div className="bg-emerald-50/60 border border-emerald-200 p-2.5 rounded-xl flex flex-wrap justify-between items-center gap-2 text-xs">
+              <div className="bg-emerald-50/60 border border-emerald-200 p-2.5 rounded-xl flex flex-wrap justify-between items-center gap-2 text-xs shrink-0">
                 <div className="font-black text-emerald-900 flex items-center gap-1.5">
                   <span>NET :</span>
                   <span className="font-mono text-emerald-700 text-xs">{montantTotalFacture.toLocaleString()} FCFA</span>
@@ -2455,7 +2453,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </div>
             )}
 
-            <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px]">
+            <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px] shrink-0">
               <div className="shrink-0">
                 <button 
                   type="button" 
@@ -2501,15 +2499,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       )}
 
       {modeAffichage === 'LISTE_DOCS' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
-          <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+        <div className="flex-1 flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
+          <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs shrink-0">
             <span className="font-extrabold uppercase text-slate-800">
               {ongletPrincipal === 'ACHATS' ? 'Achats Enregistrés' : 'Mouvements Enregistrés'} ({documentsAffiches.length} / {documentsTries.length})
             </span>
             <span className={`${ongletPrincipal === 'ACHATS' ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-orange-800'} px-2 py-0.5 rounded-lg font-black`}>{documentsTries.length}</span>
           </div>
 
-          <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200 space-y-2">
+          <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200 space-y-2 shrink-0">
             <div className="flex justify-between items-center">
               <span className="font-black text-xs text-slate-700 uppercase">🔍 FILTRER LES DOCUMENTS</span>
               {(filtreDateDebut || filtreDateFin || filtrePartenaire) && (
@@ -2537,9 +2535,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             </div>
           </div>
 
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <div className="flex-1 overflow-auto border border-slate-200 rounded-xl">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-900 text-white uppercase text-[10px] font-black tracking-wider">
+              <thead className="bg-slate-900 text-white uppercase text-[10px] font-black tracking-wider sticky top-0">
                 <tr>
                   <th onClick={() => gererTri('date')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">Date</th>
                   <th onClick={() => gererTri('numeroDoc')} className="p-2.5 cursor-pointer hover:bg-slate-800 transition">N° DOC</th>
@@ -2551,7 +2549,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                 {documentsAffiches.length === 0 ? (
-                  <tr><td colSpan={!estModeBoutique ? "6" : "5"} className="p-6 text-center text-slate-400 font-medium">Aucun document trouvé.</td></tr>
+                  <tr><td colSpan={!estModeBoutique ? "6" : "5"} className="p-10 text-center text-slate-400 font-medium">Aucun document trouvé.</td></tr>
                 ) : (
                   documentsAffiches.map((doc, idx) => (
                     <tr key={idx} onClick={() => ouvrirDocumentDepuisListe(doc.numeroDocBrut)} className="hover:bg-orange-50/70 cursor-pointer transition">
@@ -2571,7 +2569,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           </div>
 
           {limiteDocuments < documentsTries.length && (
-            <div className="text-center pt-1.5">
+            <div className="text-center pt-1.5 shrink-0">
               <button type="button" disabled={enTrainDeSauvegarder} onClick={() => setLimiteDocuments(prev => prev + 20)} className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold px-3 py-2 rounded-xl text-xs w-full transition cursor-pointer">
                 📥 Charger plus de documents ({documentsTries.length - limiteDocuments} restants)
               </button>

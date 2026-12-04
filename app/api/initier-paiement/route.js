@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { createClient } from '@supabase/supabase-js';
 
 export async function POST(request) {
   try {
@@ -7,6 +7,13 @@ export async function POST(request) {
     const { transaction_id, amount, description, customer_name, customer_email, customer_phone_number } = body;
 
     const origin = request.headers.get('origin') || 'https://4ts-suite-manager.vercel.app';
+
+    // Création d'un client Supabase avec la clé de service pour éviter tout blocage RLS
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL || '',
+      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      { auth: { persistSession: false } }
+    );
 
     // 1. VÉRIFIER LE MODE CONTOURNEMENT EN BASE DE DONNÉES
     const { data: configData, error: configError } = await supabase
@@ -16,13 +23,10 @@ export async function POST(request) {
       .maybeSingle();
 
     if (configError) {
-      return NextResponse.json({ 
-        success: false, 
-        error: `Erreur lecture Supabase (configuration_globale) : ${configError.message}` 
-      }, { status: 400 });
+      console.error("Erreur lecture configuration_globale :", configError.message);
     }
 
-    if (configData) {
+    if (configData && configData.valeur !== undefined && configData.valeur !== null) {
       let val = configData.valeur;
       if (typeof val === 'string') {
         try { val = JSON.parse(val); } catch (e) {}
@@ -30,6 +34,7 @@ export async function POST(request) {
 
       const modeContournementActif = val === true || val === 'true' || String(val).toLowerCase() === 'true';
 
+      // SI LE CONTOURNEMENT EST ACTIF (ON), ON COURT-CIRCUITE CINETPAY
       if (modeContournementActif) {
         const bypassPaymentUrl = `${origin}/souscription?transaction_id=${transaction_id || Date.now()}&bypassed=true`;
         return NextResponse.json({ 
@@ -40,7 +45,7 @@ export async function POST(request) {
       }
     }
 
-    // 2. SINON, CONTINUER AVEC CINETPAY NORMAL
+    // 2. SINON (OFF), CONTINUER AVEC CINETPAY NORMAL
     const apiKey = process.env.CINETPAY_API_KEY || process.env.NEXT_PUBLIC_CINETPAY_API_KEY;
     const apiPassword = process.env.CINETPAY_API_PASSWORD;
 
