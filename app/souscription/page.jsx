@@ -35,7 +35,6 @@ export default function SouscriptionWizard() {
     Tontine: false,
   });
 
-  // 🏷️ État dynamique complet des tarifs, frais et grilles de réductions du Super Admin
   const [tarifsConfig, setTarifsConfig] = useState({
     Boutique: { installation: 25000, mensuelPerUser: 5000 },
     Logistique: { installation: 20000, mensuelPerUser: 4000 },
@@ -64,11 +63,55 @@ export default function SouscriptionWizard() {
     });
   };
 
+  // Fonction centralisée pour finaliser l'enregistrement en mode contournement
+  const finaliserCreationSansPaiement = async (targetForm, targetModules) => {
+    const supabase = getSupabaseClient();
+    const modulesSelectionnes = Object.keys(targetModules)
+      .filter((m) => targetModules[m])
+      .map((m) => m.toUpperCase());
+    const modulePrincipalInitial = modulesSelectionnes[0] || 'BOUTIQUE';
+
+    const payloadEntreprise = {
+      id_entreprise: targetForm.entrepriseId,
+      nom_entreprise: targetForm.nomEntreprise.trim(),
+      email: targetForm.email.trim(),
+      telephone: targetForm.telephone.trim(),
+      mot_de_passe: targetForm.pinCode.trim(),
+      code_pin_activation: targetForm.pinCode.trim(),
+      espaces_souscrits: modulesSelectionnes.length > 0 ? modulesSelectionnes : ['BOUTIQUE'],
+      module_actif: modulePrincipalInitial,
+      duree_abonnement_mois: Number(targetForm.duree) || 1,
+      limite_utilisateurs: Number(targetForm.utilisateurs) || 1,
+      statut_licence: 'ACTIF',
+      created_at: new Date().toISOString()
+    };
+
+    const { error: insertError } = await supabase
+      .from('entreprises')
+      .upsert([payloadEntreprise], { onConflict: 'id_entreprise' });
+
+    if (insertError) {
+      throw new Error("Erreur base de données lors de la création de l'entreprise (vérifiez les règles RLS) : " + insertError.message);
+    }
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('entrepriseId', targetForm.entrepriseId);
+      localStorage.setItem('entreprise_id', targetForm.entrepriseId);
+      localStorage.setItem('emailConnecte', targetForm.email.trim());
+      localStorage.setItem('utilisateurConnecte', targetForm.nomEntreprise.trim());
+      localStorage.setItem('module_actif', modulePrincipalInitial);
+      localStorage.removeItem('pending_enterprise');
+    }
+
+    setFormData(targetForm);
+    setModules(targetModules);
+    setStep(5);
+  };
+
   useEffect(() => {
     setEstMonte(true);
     setFormData((prev) => ({ ...prev, entrepriseId: generateUniqueId() }));
 
-    // 🔄 Chargement dynamique et centralisé des tarifs et grilles depuis Supabase (Panneau Super Admin)
     const chargerConfigTarifsDistant = async () => {
       try {
         const supabase = getSupabaseClient();
@@ -101,9 +144,10 @@ export default function SouscriptionWizard() {
 
     chargerConfigTarifsDistant();
 
-    // Interception sécurisée du retour de paiement CinetPay
+    // Interception du retour de paiement (CinetPay ou Contournement)
     const queryParams = new URLSearchParams(window.location.search);
     const transactionIdParam = queryParams.get('transaction_id');
+    const isBypassed = queryParams.get('bypassed') === 'true';
     
     if (transactionIdParam) {
       const pendingData = localStorage.getItem('pending_enterprise');
@@ -114,6 +158,13 @@ export default function SouscriptionWizard() {
           setLoading(true);
           setErrorMsg('');
           try {
+            // Si le retour provient du mode contournement validé par l'API
+            if (isBypassed) {
+              await finaliserCreationSansPaiement(savedForm, savedModules);
+              return;
+            }
+
+            // Sinon vérification classique auprès de CinetPay
             const res = await fetch('/api/verifier-paiement', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -130,14 +181,14 @@ export default function SouscriptionWizard() {
 
             if (res.ok && data.success) {
               setFormData(savedForm);
-              setStep(5); // Étape de succès de l'inscription
+              setStep(5);
               localStorage.removeItem('pending_enterprise');
             } else {
               setErrorMsg(data.message || "Échec de la validation du paiement par le serveur.");
               setStep(4);
             }
           } catch (err) {
-            setErrorMsg("Erreur réseau lors de la vérification du paiement : " + err.message);
+            setErrorMsg("Erreur lors de la validation : " + err.message);
             setStep(4);
           } finally {
             setLoading(false);
@@ -157,7 +208,6 @@ export default function SouscriptionWizard() {
     setModules({ ...modules, [modName]: !modules[modName] });
   };
 
-  // 🧮 Calcul intelligent et dynamique basé sur les paliers et tarifs configurés par le Super Admin
   const calculerFacturation = () => {
     let sousTotalInstallation = 0;
     let sousTotalMensuelPerUser = 0;
@@ -180,7 +230,6 @@ export default function SouscriptionWizard() {
 
     const totalAbonnementBrut = sousTotalMensuelPerUser * nbUsers * nbMois;
 
-    // 📈 Application dynamique des réductions par durée (%) configurées dans le Super Admin
     let remiseDureePct = 0;
     const remisesDureeTriees = [...(tarifsConfig.remisesDuree || [])].sort((a, b) => a.seuil - b.seuil);
     remisesDureeTriees.forEach((palier) => {
@@ -189,7 +238,6 @@ export default function SouscriptionWizard() {
       }
     });
 
-    // 👥 Application dynamique des réductions par utilisateurs (%) configurées dans le Super Admin
     let remiseUsersPct = 0;
     if (typeOffre === 'entreprise') {
       const remisesUsersTriees = [...(tarifsConfig.remisesUsers || [])].sort((a, b) => a.seuil - b.seuil);
@@ -329,7 +377,7 @@ export default function SouscriptionWizard() {
     try {
       const supabase = getSupabaseClient();
 
-      // 🛡️ VÉRIFICATION DYNAMIQUE EN TEMPS RÉEL DU MODE CONTOURNEMENT DANS LA BASE SUPABASE
+      // 1. Vérification côté client (si la table est lisible)
       let modeContournementActif = false;
       try {
         const { data: configData } = await supabase
@@ -339,56 +387,24 @@ export default function SouscriptionWizard() {
           .maybeSingle();
 
         if (configData) {
-          modeContournementActif = String(configData.valeur) === 'true' || configData.valeur === true;
+          let val = configData.valeur;
+          if (typeof val === 'string') {
+            try { val = JSON.parse(val); } catch (e) {}
+          }
+          modeContournementActif = val === true || val === 'true' || String(val).toLowerCase() === 'true';
         }
       } catch (errConfig) {
-        console.warn("Lecture configuration distante impossible, repli localStorage :", errConfig);
         modeContournementActif = typeof window !== 'undefined' && localStorage.getItem('4ts_contournement_cinetpay') === 'true';
       }
 
+      // Si détecté directement côté client, on valide sans passer par l'API
       if (modeContournementActif) {
-        const modulesSelectionnes = Object.keys(modules).filter((m) => modules[m]);
-        const modulePrincipalInitial = modulesSelectionnes[0] || 'BOUTIQUE';
-
-        const payloadEntreprise = {
-          id_entreprise: formData.entrepriseId,
-          nom_entreprise: formData.nomEntreprise.trim(),
-          email: formData.email.trim(),
-          telephone: formData.telephone.trim(),
-          mot_de_passe: formData.pinCode.trim(),
-          code_pin_activation: formData.pinCode.trim(),
-          espaces_souscrits: modulesSelectionnes.length > 0 ? modulesSelectionnes : ['BOUTIQUE'],
-          module_actif: modulePrincipalInitial,
-          duree_abonnement_mois: Number(formData.duree) || 1,
-          limite_utilisateurs: Number(formData.utilisateurs) || 1,
-          statut_licence: 'ACTIF',
-          created_at: new Date()
-        };
-
-        const { error: insertError } = await supabase
-          .from('entreprises')
-          .upsert([payloadEntreprise], { onConflict: 'id_entreprise' });
-
-        if (insertError) {
-          console.warn("Avertissement RLS Supabase intercepté :", insertError.message);
-        }
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('entrepriseId', formData.entrepriseId);
-          localStorage.setItem('entreprise_id', formData.entrepriseId);
-          localStorage.setItem('emailConnecte', formData.email.trim());
-          localStorage.setItem('utilisateurConnecte', formData.nomEntreprise.trim());
-          localStorage.setItem('module_actif', modulePrincipalInitial);
-        }
-
-        setTimeout(() => {
-          setLoading(false);
-          setStep(5); // Succès immédiat et partagé
-        }, 500);
+        await finaliserCreationSansPaiement(formData, modules);
+        setLoading(false);
         return;
       }
 
-      // Comportement normal avec CinetPay si le contournement distant est désactivé
+      // 2. Appel de l'API (qui vérifie également le contournement côté serveur)
       const transactionId = '4TS_' + Date.now();
 
       const response = await fetch('/api/initier-paiement', {
@@ -408,20 +424,30 @@ export default function SouscriptionWizard() {
 
       const result = await response.json();
 
-      if (response.ok && result.success && result.payment_url) {
-        localStorage.setItem('pending_enterprise', JSON.stringify({
-          formData,
-          modules,
-          facturation,
-          transactionId
-        }));
-        
-        window.location.href = result.payment_url;
-      } else {
-        throw new Error(result.error || "Erreur lors de l'initialisation du paiement avec CinetPay.");
+      if (response.ok && result.success) {
+        // Si l'API confirme que le contournement est actif côté serveur
+        if (result.bypassed) {
+          await finaliserCreationSansPaiement(formData, modules);
+          setLoading(false);
+          return;
+        }
+
+        // Sinon redirection normale vers la page de paiement CinetPay
+        if (result.payment_url) {
+          localStorage.setItem('pending_enterprise', JSON.stringify({
+            formData,
+            modules,
+            facturation,
+            transactionId
+          }));
+          window.location.href = result.payment_url;
+          return;
+        }
       }
+
+      throw new Error(result.error || "Erreur lors de l'initialisation du paiement.");
     } catch (err) {
-      setErrorMsg("Erreur de traitement : " + err.message);
+      setErrorMsg(err.message);
       setLoading(false);
     }
   };
@@ -474,7 +500,7 @@ export default function SouscriptionWizard() {
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-left text-sm space-y-2">
                 <p><strong>ID Unique :</strong> <span className="text-[#005a5b] font-mono font-bold">{formData.entrepriseId}</span></p>
                 <p><strong>Administrateur :</strong> {formData.email}</p>
-                <p><strong>Modules :</strong> {Object.keys(modules).filter(m => modules[m]).join(', ')}</p>
+                <p><strong>Modules :</strong> {Object.keys(modules).filter(m => modules[m]).join(', ') || 'BOUTIQUE'}</p>
               </div>
 
               <div className="space-y-3 pt-2">
