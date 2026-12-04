@@ -408,7 +408,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
   );
 
   return (
-    <div className="space-y-2 font-sans text-xs max-w-4xl mx-auto p-1 pb-16 relative">
+    <div className="space-y-2 font-sans text-xs w-full px-2 md:px-4 pb-16 relative">
       
       <div className="bg-white p-2 rounded-xl border border-orange-200 shadow-2xs flex flex-col gap-2">
         <div className="flex justify-between items-center gap-1">
@@ -461,7 +461,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       ) : commandesFiltrees.length === 0 ? (
         <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border italic text-[11px]">Aucune commande trouvée pour cette période.</div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
           {commandesFiltrees.map((cmd) => {
             let detailsArticles = [];
             try {

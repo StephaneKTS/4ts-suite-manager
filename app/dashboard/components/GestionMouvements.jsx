@@ -766,6 +766,33 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     return Math.max(0, stockEmp);
   };
 
+  const calculerStockGlobalArticle = (articleId, numeroDocExclu = null) => {
+    let stockGlobal = 0;
+    const fluxArticle = obtenirTousLesFluxArticle(articleId, numeroDocExclu);
+    
+    fluxArticle.forEach((m) => {
+      const qte = m.quantite;
+      const typeMvt = m.type;
+
+      if (typeMvt === 'INVENTAIRE') { 
+        stockGlobal = qte; 
+        return; 
+      }
+      if (typeMvt === 'TRANSFERT') { 
+        return; // Le transfert interne ne modifie pas le stock global
+      }
+      if (typeMvt === 'ENTREE_STOCK' || typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT' || typeMvt.includes('ACHAT')) {
+        stockGlobal += qte;
+      } else if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES' || typeMvt === 'VENTE') {
+        stockGlobal -= qte;
+      } else {
+        stockGlobal += qte;
+      }
+    });
+
+    return Math.max(0, stockGlobal);
+  };
+
   const calculerStockPourDepotActuel = (articleId) => {
     const emplacementSourceId = enTeteDoc.id_emplacement_source;
     if (emplacementSourceId) {
@@ -1114,6 +1141,18 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           setModalConfirmation(null);
           setEnTrainDeSauvegarder(true);
           try {
+            // Identifier les articles concernés avant suppression pour mettre à jour articles_stock
+            const articlesConcernes = lignesPanier.map(l => l.id_article);
+            if (mouvementEnEditionId && numeroDocOriginal) {
+              mouvements
+                .filter(m => m.motif_remarque === numeroDocOriginal)
+                .forEach(m => {
+                  if (m.id_article && !articlesConcernes.includes(String(m.id_article))) {
+                    articlesConcernes.push(String(m.id_article));
+                  }
+                });
+            }
+
             if (motifSuppr) {
               libererVerrouDoc(motifSuppr);
               nettoyerFileAttenteSync(motifSuppr);
@@ -1134,6 +1173,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
               }
               localStorage.removeItem(cleCacheMouvements);
+            }
+
+            // Mettre à jour la table articles_stock pour chaque article concerné
+            for (const artId of articlesConcernes) {
+              const nouveauStock = calculerStockGlobalArticle(artId, motifSuppr);
+              await supabase
+                .from('articles_stock')
+                .update({
+                  Quantite_Stock: nouveauStock,
+                  quantite_stock: nouveauStock
+                })
+                .eq('id_entreprise', entrepriseId)
+                .eq('module', moduleActuel)
+                .or(`id.eq.${artId},id_article.eq.${artId}`);
             }
 
             afficherMessage('Document supprimé avec succès.', 'succès', 'Suppression réussie');
@@ -1279,6 +1332,25 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             setEnTrainDeSauvegarder(false);
             return;
           }
+        }
+      }
+
+      // 🔄 MISE À JOUR AUTOMATIQUE DE LA TABLE articles_stock POUR CHAQUE ARTICLE CONCERNÉ
+      // C'est cette mise à jour qui manquait et permet aux autres modules et tables d'afficher le bon stock
+      for (const artId of Object.keys(lignesUniquesMap)) {
+        const nouveauStockGlobal = calculerStockGlobalArticle(artId);
+        try {
+          await supabase
+            .from('articles_stock')
+            .update({
+              Quantite_Stock: nouveauStockGlobal,
+              quantite_stock: nouveauStockGlobal
+            })
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .or(`id.eq.${artId},id_article.eq.${artId}`);
+        } catch (errStock) {
+          console.warn('Mise à jour stock articles_stock ignorée:', errStock);
         }
       }
 

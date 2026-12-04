@@ -381,41 +381,41 @@ export default function GestionTables({
   }, {});
 
   return (
-    <div className="w-full max-w-2xl mx-auto p-3 sm:p-4 space-y-4 font-sans text-xs box-border overflow-hidden">
+    <div className="w-full px-2 sm:px-6 mx-auto p-3 sm:p-4 space-y-4 font-sans text-xs box-border overflow-hidden">
       
       {/* 1. ÉCRAN D'ACCUEIL */}
       {vueActive === 'menu' && (
-        <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm text-center space-y-4 max-w-md mx-auto">
-          <div className="w-12 h-12 bg-orange-100 text-orange-600 rounded-2xl flex items-center justify-center mx-auto text-xl shadow-xs">
+        <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm text-center space-y-6 w-full max-w-2xl mx-auto my-6">
+          <div className="w-14 h-14 bg-orange-100 text-orange-600 rounded-2xl flex items-center justify-center mx-auto text-2xl shadow-xs">
             🪑
           </div>
-          <div className="space-y-1">
-            <h2 className="font-black text-slate-900 uppercase text-xs sm:text-sm">GESTION & ESPACES DES TABLES</h2>
-            <p className="text-slate-500 text-[10px] sm:text-xs leading-relaxed px-2">
+          <div className="space-y-1.5 max-w-lg mx-auto">
+            <h2 className="font-black text-slate-900 uppercase text-sm sm:text-base">GESTION & ESPACES DES TABLES</h2>
+            <p className="text-slate-500 text-xs sm:text-sm leading-relaxed px-2">
               Organisez vos tables par espace, générez leurs QR codes et simplifiez la prise de commande sur place.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 max-w-lg mx-auto">
             {autoriserCreation ? (
               <button
                 type="button"
                 onClick={() => setVueActive('creer')}
-                className="bg-orange-600 hover:bg-orange-500 text-white font-black py-3 px-2 rounded-xl uppercase shadow-sm transition flex flex-col items-center justify-center gap-1 cursor-pointer text-[10px] sm:text-xs"
+                className="bg-orange-600 hover:bg-orange-500 text-white font-black py-3.5 px-4 rounded-xl uppercase shadow-sm transition flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm"
               >
-                <span className="text-sm">➕</span> CRÉER UNE TABLE
+                <span className="text-base">➕</span> CRÉER UNE TABLE
               </button>
             ) : (
-              <div className="bg-slate-200 text-slate-400 font-bold py-3 px-2 rounded-xl uppercase flex flex-col items-center justify-center gap-1 text-[10px] cursor-not-allowed">
+              <div className="bg-slate-200 text-slate-400 font-bold py-3.5 px-4 rounded-xl uppercase flex items-center justify-center gap-2 text-xs cursor-not-allowed">
                 <span>🔒</span> CRÉATION BLOQUÉE
               </div>
             )}
             <button
               type="button"
               onClick={() => setVueActive('liste')}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-black py-3 px-2 rounded-xl uppercase shadow-sm transition flex flex-col items-center justify-center gap-1 cursor-pointer text-[10px] sm:text-xs"
+              className="bg-slate-900 hover:bg-slate-800 text-white font-black py-3.5 px-4 rounded-xl uppercase shadow-sm transition flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm"
             >
-              <span className="text-sm">📋</span> CONSULTER LA LISTE ({tables.length})
+              <span className="text-base">📋</span> CONSULTER LA LISTE ({tables.length})
             </button>
           </div>
         </div>
@@ -423,20 +423,20 @@ export default function GestionTables({
 
       {/* 2. VUE CRÉATION DE TABLE */}
       {vueActive === 'creer' && (
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4 w-full">
           <div className="flex justify-between items-center border-b pb-3">
-            <h2 className="font-black text-slate-900 uppercase text-xs">➕ Créer une nouvelle table</h2>
+            <h2 className="font-black text-slate-900 uppercase text-xs sm:text-sm">➕ Créer une nouvelle table</h2>
             <button
               type="button"
               onClick={() => setVueActive('menu')}
-              className="text-slate-500 hover:text-slate-900 font-bold text-[10px] uppercase cursor-pointer"
+              className="text-slate-500 hover:text-slate-900 font-bold text-[10px] sm:text-xs uppercase cursor-pointer"
             >
               ← Retour au menu
             </button>
           </div>
 
           <form onSubmit={ajouterTable} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="w-full">
                 <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Numéro / Nom de la table *</label>
                 <input
@@ -493,8 +493,8 @@ export default function GestionTables({
 
       {/* 3. VUE LISTE / CONSULTATION DES TABLES */}
       {vueActive === 'liste' && (
-        <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="space-y-3 w-full">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div>
               <button
                 type="button"
@@ -503,7 +503,7 @@ export default function GestionTables({
               >
                 ← Menu principal
               </button>
-              <h3 className="font-black text-slate-900 uppercase text-xs">
+              <h3 className="font-black text-slate-900 uppercase text-xs sm:text-sm">
                 📋 Liste des tables ({tables.length} au total)
               </h3>
             </div>
@@ -536,14 +536,14 @@ export default function GestionTables({
             </div>
           ) : (
             Object.entries(tablesParEspace).map(([nomEspace, tablesDeEspace]) => (
-              <div key={nomEspace} className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs space-y-2.5">
+              <div key={nomEspace} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3 w-full">
                 <div className="border-b pb-2">
                   <h4 className="font-black text-orange-600 uppercase text-xs flex items-center gap-1.5">
                     📍 {nomEspace} <span className="bg-orange-100 text-orange-800 px-2 py-0.5 rounded-full text-[9px]">({tablesDeEspace.length})</span>
                   </h4>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                   {tablesDeEspace.map((t) => (
                     <div
                       key={t.id}
