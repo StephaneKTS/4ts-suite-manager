@@ -624,20 +624,30 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       const idEnt = entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id;
       const primaryKeyCol = entrepriseSelectionnee.id_entreprise ? 'id_entreprise' : 'id';
 
-      const { error } = await supabase
+      // 1. Supprimer d'abord les utilisateurs liés pour éviter les erreurs de clés étrangères
+      await supabase.from('utilisateurs').delete().eq('id_entreprise', idEnt);
+
+      // 2. Supprimer l'entreprise en exigeant le retour des données (.select())
+      const { data, error } = await supabase
         .from('entreprises')
         .delete()
-        .eq(primaryKeyCol, idEnt);
+        .eq(primaryKeyCol, idEnt)
+        .select();
 
       if (error) throw error;
 
-      afficherMessageModal("Supprimé", "L'entreprise a été complètement supprimée de la base de données.", "succes");
+      if (!data || data.length === 0) {
+        throw new Error("Aucune entreprise correspondante n'a été trouvée dans la base de données.");
+      }
+
+      afficherMessageModal("Supprimé", "L'entreprise et ses données associées ont été complètement supprimées de la base de données.", "succes");
       setEntrepriseSelectionnee(null);
       setDonneesEdition(null);
       setUtilisateursEntrepriseSelectionnee([]);
       setRolesEntrepriseSelectionnee([]);
       setListeEntreprises(prev => prev.filter(e => (e.id_entreprise || e.id) !== idEnt));
     } catch (err) {
+      console.error("Erreur suppression entreprise :", err);
       afficherMessageModal("Erreur", "Impossible de supprimer l'entreprise : " + err.message, "erreur");
     } finally {
       setChargementActionEntreprise(false);

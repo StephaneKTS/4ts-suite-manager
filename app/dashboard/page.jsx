@@ -786,7 +786,7 @@ function DashboardContent() {
     : 'bg-white hover:bg-blue-50/50 border-blue-600/30 hover:border-blue-500 text-slate-900 shadow-2xs';
 
   const contenuApp = (
-    <div className={`h-full w-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}>
+    <div className={`h-full w-full min-h-[100vh] md:min-h-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}>
       
       {/* ⚠️ BANDEAU D'ALERTE HORS LIGNE */}
       {!isOnline && (
@@ -1232,10 +1232,10 @@ function DashboardContent() {
     </div>
   );
 
-  // 🖥️ RENDU CONDITIONNEL : Simulateur en plein écran 100% pour le Super-Admin sans espace vide
+  // 🖥️ RENDU CONDITIONNEL : Simulateur en plein écran 100% permanent et rigide pour le Super-Admin ou utilisateur standard
   if (estSuperAdmin) {
     return (
-      <div className={`w-full h-screen ${isDarkMode ? 'bg-[#02050b]' : 'bg-slate-200'} flex justify-center items-center overflow-hidden`}>
+      <div className={`w-full h-screen min-h-screen ${isDarkMode ? 'bg-[#02050b]' : 'bg-slate-200'} flex justify-center items-center overflow-hidden`}>
         <div className="hidden md:flex w-full h-full max-w-full flex-col">
           <SimulateurCadre>
             {contenuApp}
@@ -1248,7 +1248,11 @@ function DashboardContent() {
     );
   }
 
-  return contenuApp;
+  return (
+    <div className={`w-full h-screen min-h-screen ${isDarkMode ? 'bg-[#02050b]' : 'bg-slate-200'} flex flex-col overflow-hidden`}>
+      {contenuApp}
+    </div>
+  );
 }
 
 export default function DashboardPrincipal() {
