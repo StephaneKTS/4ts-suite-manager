@@ -61,6 +61,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [afficherModalSuccesTicket, setAfficherModalSuccesTicket] = useState(false);
   const [ticketDernierValide, setTicketDernierValide] = useState(null);
 
+  // Modales JoliModal pour alertes et confirmations
+  const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
+  const [modalConfirmationData, setModalConfirmationData] = useState(null);
+
   const [afficherModalPaiement, setAfficherModalPaiement] = useState(false);
   const [afficherModalReglement, setAfficherModalReglement] = useState(false);
   
@@ -416,7 +420,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  // --- CORRECTION TEMPS RÉEL ROBUSTE (REALTIME INSTANTANÉ AVEC PURGE DE CACHE) ---
   useEffect(() => {
     chargerDonneesEtPermissions();
     localSync.synchroniserVersCloud(supabase);
@@ -448,7 +451,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           filter: `id_entreprise=eq.${entrepriseId}`
         },
         (payload) => {
-          // Purger immédiatement le cache local et recharger les données fraîches du cloud
           localStorage.removeItem(cacheKey);
           chargerDonneesEtPermissions();
         }
@@ -591,29 +593,34 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const annulerVenteEnCours = () => {
     if (enTrainDeSauvegarder) return;
-    if (confirm('Voulez-vous vraiment annuler cette vente en cours ? Le panier sera vidé.')) {
-      setPanier([]);
-      setNomClientLibre('');
-      setValeurRemise(0);
-      setAppliquerTva('NON');
-      setTypeReglementVente('COMPTANT');
-      setMontantAvance(0);
-      
-      const clientDivers = clientsList.find(c => c.est_par_defaut || (c.nom_client || c.nom || '').toLowerCase().includes('divers'));
-      if (clientDivers) {
-        setClientId(clientDivers.id);
-        setClientSelectionneObj(clientDivers);
-        setClientNomSelectionne((clientDivers.nom_client || clientDivers.nom || clientDivers.libelle || 'CLIENTS DIVERS').toUpperCase());
+    setModalConfirmationData({
+      titre: "Annulation de vente",
+      message: "Voulez-vous vraiment annuler cette vente en cours ? Le panier sera vidé.",
+      onConfirm: () => {
+        setPanier([]);
+        setNomClientLibre('');
+        setValeurRemise(0);
+        setAppliquerTva('NON');
+        setTypeReglementVente('COMPTANT');
+        setMontantAvance(0);
+        
+        const clientDivers = clientsList.find(c => c.est_par_defaut || (c.nom_client || c.nom || '').toLowerCase().includes('divers'));
+        if (clientDivers) {
+          setClientId(clientDivers.id);
+          setClientSelectionneObj(clientDivers);
+          setClientNomSelectionne((clientDivers.nom_client || clientDivers.nom || clientDivers.libelle || 'CLIENTS DIVERS').toUpperCase());
+        }
+        const nbTixCaisse = ventes.filter(v => String(v.id_caisse) === String(caisseId)).length;
+        setNumeroTicket(genererNumeroTicket(codeCaisseActif, nbTixCaisse));
+        setModalConfirmationData(null);
       }
-      const nbTixCaisse = ventes.filter(v => String(v.id_caisse) === String(caisseId)).length;
-      setNumeroTicket(genererNumeroTicket(codeCaisseActif, nbTixCaisse));
-    }
+    });
   };
 
   const mettreTicketEnAttente = () => {
     if (enTrainDeSauvegarder) return;
     if (panier.length === 0) {
-      alert('⚠️ Le panier est vide, impossible de mettre en attente.');
+      setModalAlerteMessage('Le panier est vide, impossible de mettre en attente.');
       return;
     }
     const clientNomActuel = nomClientLibre.trim().toUpperCase() || clientSelectionneObj?.nom_client || clientSelectionneObj?.nom || clientSelectionneObj?.libelle || clientNomSelectionne || 'CLIENTS DIVERS';
@@ -635,7 +642,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     };
 
     setTicketsEnAttente([...ticketsEnAttente, nouveauTicketAttente]);
-    alert(`⏳ Ticket ${numeroTicket} (${clientNomActuel}) mis en attente avec succès !`);
+    setModalAlerteMessage(`Ticket ${numeroTicket} (${clientNomActuel}) mis en attente avec succès !`);
     
     setPanier([]);
     setNomClientLibre('');
@@ -675,7 +682,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
     setTicketsEnAttente(ticketsEnAttente.filter(t => t.idAttente !== ticketAttente.idAttente));
     setAfficherModalAttente(false);
-    alert(`✅ Ticket ${ticketAttente.numeroTicket} rappelé dans le panier.`);
+    setModalAlerteMessage(`Ticket ${ticketAttente.numeroTicket} rappelé dans le panier.`);
   };
 
   const selectionnerClient = (client) => {
@@ -694,7 +701,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     if (enTrainDeSauvegarder) return;
 
     if (!caisseId) {
-      alert('⚠️ Veuillez obligatoirement sélectionner une caisse avant d’ajouter des articles au panier.');
+      setModalAlerteMessage('Veuillez obligatoirement sélectionner une caisse avant d’ajouter des articles au panier.');
       return;
     }
 
@@ -740,7 +747,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const quantiteActuelleDansPanier = existant ? existant.quantite : 0;
 
     if (estSuivi && quantiteActuelleDansPanier + 1 > stockDispo) {
-      alert(`❌ Stock insuffisant dans ce dépôt pour "${designation}" ! Stock réel : ${stockDispo}`);
+      setModalAlerteMessage(`Stock insuffisant dans ce dépôt pour "${designation}" ! Stock réel : ${stockDispo}`);
       return;
     }
 
@@ -774,7 +781,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const stockDispo = estSuivi ? (articleAssocie ? getStockReelArticle(articleAssocie) : 999999) : 999999;
 
     if (estSuivi && qte > stockDispo) {
-      alert(`❌ Quantité demandée supérieure au stock réel de ce dépôt (${stockDispo}) !`);
+      setModalAlerteMessage(`Quantité demandée supérieure au stock réel de ce dépôt (${stockDispo}) !`);
       return;
     }
 
@@ -827,22 +834,22 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const validerEtEnregistrerVente = async () => {
     if (enTrainDeSauvegarder) return;
     if (!permissions.creation) {
-      alert('⛔ Action non autorisée : Vous n’avez pas le droit de créer des ventes.');
+      setModalAlerteMessage('Action non autorisée : Vous n’avez pas le droit de créer des ventes.');
       return;
     }
 
     if (!caisseId) {
-      alert('⚠️ Veuillez sélectionner une caisse obligatoire pour valider la vente.');
+      setModalAlerteMessage('Veuillez sélectionner une caisse obligatoire pour valider la vente.');
       return;
     }
 
     if (panier.length === 0) {
-      alert('⚠️ Le panier est vide.');
+      setModalAlerteMessage('Le panier est vide.');
       return;
     }
 
     if (!depotId) {
-      alert('⚠️ Veuillez sélectionner un dépôt pour facturer.');
+      setModalAlerteMessage('Veuillez sélectionner un dépôt pour facturer.');
       return;
     }
 
@@ -975,10 +982,84 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       }
 
     } catch (err) {
-      alert('Erreur enregistrement : ' + err.message);
+      setModalAlerteMessage('Erreur enregistrement : ' + err.message);
     } finally {
       setEnTrainDeSauvegarder(false);
     }
+  };
+
+  // --- REGLEMENT & ENCAISSEMENT INSTANTANÉ (FERMETURE MODALE DÉTAIL PUIS AFFICHAGE MODALE CONFIRMATION) ---
+  const declencherReglementFacture = (ticket) => {
+    if (!ticket) return;
+
+    const totalMontant = Number(ticket.total_montant || 0);
+    const montantRegleActuel = Number(ticket.montant_regle ?? totalMontant);
+    const resteDu = totalMontant - montantRegleActuel;
+
+    if (resteDu <= 0) {
+      setModalAlerteMessage("Cette facture est déjà entièrement réglée.");
+      return;
+    }
+
+    // Fermeture immédiate du panneau de détail du ticket pour afficher tout de suite la modale de confirmation
+    setTicketSelectionne(null);
+
+    // Ouvre immédiatement l'unique JoliModal de confirmation
+    setModalConfirmationData({
+      titre: "Régler et encaisser",
+      message: `Confirmer le règlement de ${resteDu.toLocaleString('fr-FR')} CFA pour #${formaterNumeroTicket(ticket.numero_ticket)} ?`,
+      onConfirm: async () => {
+        setModalConfirmationData(null);
+        setEnTrainDeSauvegarder(true);
+        try {
+          const payloadUpdate = {
+            montant_regle: totalMontant,
+            montant_credit: 0,
+            type_reglement: 'COMPTANT'
+          };
+
+          const ticketMisAJour = {
+            ...ticket,
+            ...payloadUpdate
+          };
+
+          setVentes(prev => {
+            const listeMaj = prev.map(v => v.id === ticket.id ? ticketMisAJour : v);
+            sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList });
+            return listeMaj;
+          });
+          setVentesHistoriques(prev => prev.map(v => v.id === ticket.id ? ticketMisAJour : v));
+          
+          // Retourne automatiquement à la liste des tickets
+          setOngletActif('tickets');
+
+          const { error } = await supabase
+            .from('ventes_historiques')
+            .update(payloadUpdate)
+            .eq('id', ticket.id);
+
+          if (error) {
+            localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', { id: ticket.id, ...payloadUpdate });
+          }
+
+          if (ticket.id_client) {
+            const cliRef = clientsList.find(c => String(c.id) === String(ticket.id_client));
+            if (cliRef) {
+              const creditActuel = Number(cliRef.solde_credit || cliRef.credit || 0);
+              const nouveauCredit = Math.max(0, creditActuel - resteDu);
+              await supabase.from('clients').update({ solde_credit: nouveauCredit }).eq('id', ticket.id_client);
+            }
+          }
+
+          setModalAlerteMessage(`Facture #${formaterNumeroTicket(ticket.numero_ticket)} réglée avec succès !`);
+          await chargerDonneesEtPermissions();
+        } catch (err) {
+          setModalAlerteMessage("Erreur lors du règlement : " + err.message);
+        } finally {
+          setEnTrainDeSauvegarder(false);
+        }
+      }
+    });
   };
 
   const declencherSuppressionTicket = (ticket) => {
@@ -997,7 +1078,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const mdpSaisi = (adminPasswordAuth || '').trim();
 
     if (!emailSaisi || !mdpSaisi) {
-      alert('⚠️ Veuillez renseigner l’email et le mot de passe de l’administrateur/superviseur.');
+      setModalAlerteMessage('Veuillez renseigner l’email et le mot de passe de l’administrateur/superviseur.');
       return;
     }
 
@@ -1010,7 +1091,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       );
 
       if (!adminTrouve) {
-        alert('❌ Identifiants superviseur / administrateur incorrects ou utilisateur inactif.');
+        setModalAlerteMessage('Identifiants superviseur / administrateur incorrects ou utilisateur inactif.');
         setEnTrainDeSauvegarder(false);
         return;
       }
@@ -1027,7 +1108,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       }
 
       if (!aDroitSuppression) {
-        alert('⛔ Ce compte superviseur n’a pas l’autorisation de suppression dans ses droits et autorisations.');
+        setModalAlerteMessage('Ce compte superviseur n’a pas l’autorisation de suppression dans ses droits.');
         setEnTrainDeSauvegarder(false);
         return;
       }
@@ -1068,13 +1149,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         return listeMaj;
       });
 
-      alert(`✅ Ticket #${formaterNumeroTicket(ticketEnCoursDeSuppression.numero_ticket)} supprimé avec succès et stock restitué dans le dépôt !`);
+      setModalAlerteMessage(`Ticket #${formaterNumeroTicket(ticketEnCoursDeSuppression.numero_ticket)} supprimé avec succès et stock restitué !`);
       setAfficherModalAuthSuppression(false);
       setTicketSelectionne(null);
       setTicketEnCoursDeSuppression(null);
       await chargerDonneesEtPermissions();
     } catch (err) {
-      alert('Erreur lors de la suppression : ' + err.message);
+      setModalAlerteMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
       setEnTrainDeSauvegarder(false);
     }
@@ -1282,7 +1363,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const ouvrirModalCloture = () => {
     if (montantAttenduCloture <= 0) {
-      alert('⚠️ Aucun montant encaissé à verser pour cette période/caisse.');
+      setModalAlerteMessage('Aucun montant encaissé à verser pour cette période/caisse.');
       return;
     }
 
@@ -1303,7 +1384,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     e.preventDefault();
     if (enTrainDeSauvegarder) return;
     if (!caisseDestinationVersementId) {
-      alert('⚠️ Veuillez sélectionner la caisse de destination pour le versement.');
+      setModalAlerteMessage('Veuillez sélectionner la caisse de destination pour le versement.');
       return;
     }
 
@@ -1367,7 +1448,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         return listeMaj;
       });
 
-      alert(`✅ Clôture de caisse validée avec succès ! Montant de ${montantAttenduCloture.toLocaleString('fr-FR')} CFA versé dans la caisse "${nomCaisseDest}".`);
+      setModalAlerteMessage(`Clôture de caisse validée ! Montant de ${montantAttenduCloture.toLocaleString('fr-FR')} CFA versé dans "${nomCaisseDest}".`);
       
       setAfficherModalVersementCloture(false);
       setMontantReelVerseCloture('');
@@ -1378,7 +1459,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       await chargerDonneesEtPermissions();
     } catch (err) {
-      alert('Erreur lors de la clôture de caisse : ' + err.message);
+      setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
     } finally {
       setEnTrainDeSauvegarder(false);
     }
@@ -1395,7 +1476,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const declencherImpressionSecurisee = () => {
     if (!ticketImpressionActif) {
-      alert("⚠️ Aucun ticket récent ou sélectionné à imprimer. Veuillez d'abord valider une vente ou en sélectionner un dans l'historique.");
+      setModalAlerteMessage("Aucun ticket récent ou sélectionné à imprimer.");
       return;
     }
     window.print();
@@ -1404,6 +1485,65 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   return (
     <div className="h-full max-h-[82vh] flex flex-col space-y-1 text-[10px] font-sans overflow-hidden">
       
+      {/* MODALE JOLIMODAL DE CONFIRMATION PERSONNALISÉE */}
+      {modalConfirmationData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>⚠️ {modalConfirmationData.titre || "Confirmation"}</span>
+              <button onClick={() => setModalConfirmationData(null)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-[11px] text-slate-700 font-bold leading-relaxed">
+                {modalConfirmationData.message}
+              </p>
+              <div className="flex gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setModalConfirmationData(null)}
+                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={modalConfirmationData.onConfirm}
+                  className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                >
+                  Confirmer
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE JOLIMODAL D'ALERTE / NOTIFICATION PERSONNALISÉE */}
+      {modalAlerteMessage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔔 INFORMATION</span>
+              <button onClick={() => setModalAlerteMessage(null)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3 text-center">
+              <p className="text-[11px] text-slate-800 font-bold leading-relaxed">
+                {modalAlerteMessage}
+              </p>
+              <div className="pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setModalAlerteMessage(null)}
+                  className="w-full bg-orange-600 hover:bg-orange-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <style dangerouslySetInnerHTML={{ __html: formatImpression === 'TICKET_80' ? `
         @media print {
           html, body {
@@ -1828,7 +1968,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   disabled={enTrainDeSauvegarder}
                   onClick={() => {
                     if (!caisseId) {
-                      alert('⚠️ Veuillez obligatoirement sélectionner une caisse avant d’ouvrir la recherche d’articles.');
+                      setModalAlerteMessage('Veuillez obligatoirement sélectionner une caisse avant d’ouvrir la recherche d’articles.');
                       return;
                     }
                     setAfficherModalArticle(true);
@@ -3111,6 +3251,23 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             </div>
 
             <div className="p-3 overflow-y-auto space-y-2 font-mono text-[10px] bg-slate-50">
+              
+              {/* BOUTON "Régler et encaisser" AVEC POLICE HARMONISÉE */}
+              {Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant) < Number(ticketSelectionne.total_montant || 0) && (
+                <div className="bg-orange-50 border border-orange-200 p-2 rounded-xl flex flex-col gap-1.5 mb-2">
+                  <div className="flex justify-between items-center text-[9.5px] font-sans font-bold text-orange-800">
+                    <span>Reste dû : <strong className="text-rose-600 font-mono">{(Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant)).toLocaleString('fr-FR')} CFA</strong></span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => declencherReglementFacture(ticketSelectionne)}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-xs transition shadow-2xs flex items-center justify-center gap-1 cursor-pointer font-sans uppercase tracking-wider"
+                  >
+                    <span>💳</span> Régler et encaisser
+                  </button>
+                </div>
+              )}
+
               <div className="space-y-1">
                 <span className="text-[9px] text-slate-500 uppercase font-bold block mb-1">Détails des articles :</span>
                 {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.length > 0 ? (

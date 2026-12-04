@@ -143,6 +143,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     const cmdObj = commandes.find(c => String(c.id) === idStr);
 
     try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session) {
+        await supabase.auth.refreshSession();
+      }
+
       const { data: cmdMaj, error: errUpdate } = await supabase
         .from('commandes_clients_qr')
         .update({ statut: 'SERVI' })
@@ -239,6 +244,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (nouveauStatut === 'SERVI') {
         await executerChangementStatutServi(idCommande);
       } else {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError || !session) {
+          await supabase.auth.refreshSession();
+        }
+
         const { error } = await supabase
           .from('commandes_clients_qr')
           .update({ statut: nouveauStatut })
@@ -264,7 +274,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     setModalConfirmation({ visible: false, idCommande: null, statutPaiement: null });
   };
 
-  // --- GESTION DE LA MODALE DE RÈGLEMENT ---
   const ouvrirModalReglement = (cmd) => {
     setModalReglementUnique({ visible: true, commande: cmd });
   };
@@ -279,12 +288,26 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     fermerModalReglement();
 
     const nouveauStatutPaiement = cmd.statut_paiement === 'PAYE' ? 'NON_PAYE' : 'PAYE';
+    const idCommandeCible = cmd.id;
+
+    setCommandes(prevCommandes => 
+      prevCommandes.map(c => 
+        String(c.id) === String(idCommandeCible) 
+          ? { ...c, statut_paiement: nouveauStatutPaiement } 
+          : c
+      )
+    );
 
     try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session) {
+        await supabase.auth.refreshSession();
+      }
+
       const { data: cmdMaj, error: errUpdate } = await supabase
         .from('commandes_clients_qr')
         .update({ statut_paiement: nouveauStatutPaiement })
-        .eq('id', cmd.id)
+        .eq('id', idCommandeCible)
         .eq('id_entreprise', entrepriseId)
         .select()
         .single();
@@ -358,6 +381,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       }
     } catch (err) {
       console.error("Erreur règlement commande :", err.message);
+      alert("⚠️ Erreur de synchronisation avec le serveur : " + err.message);
       chargerCommandesQR();
     }
   };
@@ -477,18 +501,27 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                     </span>
                   </div>
 
-                  {/* BANDEAU / ALERTE CLIQUABLE POUR RÉGLER LA COMMANDE DIRECTEMENT */}
+                  {/* BANDEAU / ALERTE MI MIS À JOUR AVEC MESSAGES CLAIRS ET PROFESSIONNELS */}
                   {!estAnnule && (
                     <div 
                       onClick={() => ouvrirModalReglement(cmd)}
                       className={`p-1.5 rounded-lg text-center font-black text-[9px] uppercase tracking-wider cursor-pointer transition shadow-2xs flex items-center justify-center gap-1.5 ${
                         estPaye 
                           ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200' 
-                          : 'bg-red-500 text-white hover:bg-red-600 animate-pulse'
+                          : cmd.statut === 'SERVI'
+                            ? 'bg-red-500 text-white hover:bg-red-600 animate-pulse'
+                            : 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
                       }`}
                       title="Cliquer ici pour régler ou modifier le statut de paiement"
                     >
-                      <span>{estPaye ? '🟢 COMMANDE PAYÉE (Cliquer pour modifier)' : '🚨 ALERTE : COMMANDE SERVIE MAIS NON PAYÉE ! (Cliquer pour régler)'}</span>
+                      <span>
+                        {estPaye 
+                          ? '🟢 COMMANDE PAYÉE (Cliquer pour modifier)' 
+                          : cmd.statut === 'SERVI'
+                            ? '🚨 COMMANDE EN ATTENTE DE RÈGLEMENT (CLIQUER POUR RÉGLER)'
+                            : '⏳ COMMANDE EN ATTENTE'
+                        }
+                      </span>
                     </div>
                   )}
 
@@ -576,7 +609,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {/* MODALE DE CONFIRMATION DE RÈGLEMENT */}
       {modalReglementUnique.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-in fade-in">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
