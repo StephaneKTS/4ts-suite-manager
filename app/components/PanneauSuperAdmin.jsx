@@ -11,7 +11,17 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const router = useRouter();
   const [modalActive, setModalActive] = useState(null);
 
-  const [modeContournement, setModeContournement] = useState(false);
+  // Persistance initiale immédiate via localStorage pour éviter le reset au chargement
+  const [modeContournement, setModeContournement] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('4ts_contournement_cinetpay');
+      if (saved !== null) {
+        return saved === 'true';
+      }
+    }
+    return false;
+  });
+
   const [chargementTarifs, setChargementTarifs] = useState(false);
 
   const [listeTableaux, setListeTableaux] = useState([]);
@@ -127,7 +137,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
           supabase.from('espaces_modules').select('*').order('id', { ascending: true })
         ]);
 
-        if (configRes.data) {
+        if (configRes.data && configRes.data.valeur !== undefined && configRes.data.valeur !== null) {
           let val = configRes.data.valeur;
           if (typeof val === 'string') {
             try { val = JSON.parse(val); } catch (e) {}
@@ -665,16 +675,16 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     setConfirmModal({ ouverte: false, nouveauStatutCible: false });
     setModeContournement(nouveauStatut);
 
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('4ts_contournement_cinetpay', String(nouveauStatut));
+    }
+
     try {
       const { error } = await supabase
         .from('configuration_globale')
-        .upsert([{ cle: '4ts_contournement_cinetpay', valeur: nouveauStatut }], { onConflict: 'cle' });
+        .upsert([{ cle: '4ts_contournement_cinetpay', valeur: Boolean(nouveauStatut) }], { onConflict: 'cle' });
 
       if (error) throw error;
-
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('4ts_contournement_cinetpay', String(nouveauStatut));
-      }
 
       afficherMessageModal(
         "Mise à jour réussie (Global)",
@@ -754,7 +764,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     }
   };
 
-  // Calculs propres pour l'entreprise en cours d'édition (évite l'IIFE et le bug de parsing Webpack)
+  // Calculs propres pour l'entreprise en cours d'édition
   const idEntEdition = entrepriseSelectionnee ? (entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id) : null;
   const nbConsommesEdition = idEntEdition ? (utilisateursParEntreprise[idEntEdition] || 0) : 0;
   const limiteMaxEdition = donneesEdition ? (Number(donneesEdition.limite_utilisateurs) || 1) : 1;
@@ -1747,7 +1757,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* Modal d'édition d'entreprise (sans IIFE pour éviter l'erreur Webpack) */}
+      {/* Modal d'édition d'entreprise */}
       {entrepriseSelectionnee && donneesEdition && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
