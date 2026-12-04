@@ -416,14 +416,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  // --- CORRECTION TEMPS RÉEL (REALTIME + ÉVÉNEMENT INSTANTANÉ) ---
+  // --- CORRECTION TEMPS RÉEL ROBUSTE (REALTIME INSTANTANÉ AVEC PURGE DE CACHE) ---
   useEffect(() => {
     chargerDonneesEtPermissions();
     localSync.synchroniserVersCloud(supabase);
 
-    const gererRafraichissementExterne = () => {
+    const gererRafraichissementExterne = (event) => {
+      localStorage.removeItem(cacheKey);
       chargerDonneesEtPermissions();
     };
+
     window.addEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
 
     if (!entrepriseId) return;
@@ -445,7 +447,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           table: 'ventes_historiques',
           filter: `id_entreprise=eq.${entrepriseId}`
         },
-        () => {
+        (payload) => {
+          // Purger immédiatement le cache local et recharger les données fraîches du cloud
+          localStorage.removeItem(cacheKey);
           chargerDonneesEtPermissions();
         }
       )

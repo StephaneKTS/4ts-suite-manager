@@ -19,29 +19,22 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     statutPaiement: null
   });
 
-  const [modalPaiement, setModalPaiement] = useState({
+  const [modalReglementUnique, setModalReglementUnique] = useState({
     visible: false,
-    idCommande: null,
-    statutActuel: null,
-    montantTotal: 0,
-    numeroCmd: null
+    commande: null
   });
 
-  const [modalMessageInfo, setModalMessageInfo] = useState({ visible: false, titre: '', texte: '', type: 'info' });
-
-  const fileDAbsolueAudio = useRef([]);
-  const enTrainDeJouerAudio = useRef(false);
   const idsCommandesConnues = useRef(new Set());
 
   const formaterNumeroElegant = (numeroBrut) => {
-    if (!numeroBrut) return 'CMD-000';
+    if (!numeroBrut) return 'QR-000';
     const str = String(numeroBrut).trim();
-    if (str.toUpperCase().startsWith('CMD-')) return str.toUpperCase();
-    if (!isNaN(str)) return `CMD-${str}`;
+    if (str.toUpperCase().startsWith('CMD-') || str.toUpperCase().startsWith('QR-')) return str.toUpperCase();
+    if (!isNaN(str)) return `QR-${str}`;
     const parts = str.split('-');
     if (parts.length > 1) {
       const suffixe = parts[parts.length - 1];
-      if (!isNaN(suffixe)) return `CMD-${suffixe}`;
+      if (!isNaN(suffixe)) return `QR-${suffixe}`;
       return str.toUpperCase();
     }
     return str.toUpperCase();
@@ -74,7 +67,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         }
         setAAcesBoutique(true);
       } catch (e) {
-        console.error("Erreur lors de la vérification des droits boutique :", e);
         setAAcesBoutique(true);
       }
     };
@@ -84,135 +76,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     const preferenceAudio = localStorage.getItem('4ts_audio_active');
     if (preferenceAudio !== null) setAudioActive(preferenceAudio === 'true');
   }, [entrepriseId]);
-
-  const basculerAudio = () => {
-    const nouvelEtat = !audioActive;
-    setAudioActive(nouvelEtat);
-    localStorage.setItem('4ts_audio_active', nouvelEtat);
-    
-    if (nouvelEtat) {
-      executerSonFort();
-      executerVoix("Notifications vocales activées sur cet appareil.");
-    } else {
-      executerVoix("Notifications vocales désactivées.");
-    }
-
-    setModalMessageInfo({
-      visible: true,
-      titre: nouvelEtat ? 'Audio & Voix Actifs 🔊' : 'Audio & Voix Désactivés 🔇',
-      texte: nouvelEtat ? 'Cet appareil va émettre des sons et annonces vocales.' : 'Les sons et annonces vocales sont coupés sur cet appareil.',
-      type: 'succes'
-    });
-  };
-
-  const traiterFileDAbsolue = async () => {
-    if (!aAccesBoutique || enTrainDeJouerAudio.current || fileDAbsolueAudio.current.length === 0 || !audioActive) {
-      return;
-    }
-
-    enTrainDeJouerAudio.current = true;
-    const tacheCourante = fileDAbsolueAudio.current.shift();
-
-    try {
-      if (tacheCourante.type === 'ALERTE_ET_VOIX') {
-        await executerSonFort();
-        await executerVoix(tacheCourante.texte);
-      }
-    } catch (e) {
-    } finally {
-      enTrainDeJouerAudio.current = false;
-      if (fileDAbsolueAudio.current.length > 0) {
-        traiterFileDAbsolue();
-      }
-    }
-  };
-
-  const ajouterAlerteComplete = (texte) => {
-    if (!aAccesBoutique || !audioActive) return;
-    fileDAbsolueAudio.current.push({ type: 'ALERTE_ET_VOIX', texte });
-    traiterFileDAbsolue();
-  };
-
-  const executerSonFort = () => {
-    return new Promise(async (resolve) => {
-      try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        const audioCtx = new AudioContext();
-        if (audioCtx.state === 'suspended') await audioCtx.resume();
-        const dureeBipMs = 250;
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.8, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dureeBipMs / 1000);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(audioCtx.currentTime);
-        osc.stop(audioCtx.currentTime + dureeBipMs / 1000);
-        setTimeout(resolve, dureeBipMs);
-      } catch (e) {
-        resolve();
-      }
-    });
-  };
-
-  const executerVoix = (texte) => {
-    return new Promise((resolve) => {
-      if (!aAccesBoutique) {
-        resolve();
-        return;
-      }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.resume();
-          const utterance = new SpeechSynthesisUtterance(texte);
-          utterance.lang = 'fr-FR';
-          utterance.rate = 1.0;
-          utterance.pitch = 1.0;
-          utterance.volume = 1.0;
-          utterance.onend = () => resolve();
-          utterance.onerror = () => resolve();
-          window.speechSynthesis.speak(utterance);
-        } catch (e) {
-          resolve();
-        }
-      } else {
-        resolve();
-      }
-    });
-  };
-
-  const notifierNouvelleCommande = (cmd) => {
-    if (!aAccesBoutique) return; 
-
-    const nomClientPropre = (cmd.nom_client || 'Client').replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, ' ');
-    const numeroElegant = formaterNumeroElegant(cmd.numero_commande);
-    const messageVocal = `Attention ! Nouvelle commande, ${numeroElegant}. Pour le client, ${nomClientPropre}. Table, ${cmd.numero_table || 'non spécifiée'}.`;
-    
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        navigator.serviceWorker.ready.then(registration => {
-          registration.showNotification(`🚨 Nouvelle Commande : ${numeroElegant}`, {
-            body: `Client : ${cmd.nom_client} | Table : ${cmd.numero_table}`,
-            icon: '/icon.png',
-            badge: '/icon.png',
-            vibrate: [400, 100, 400],
-            tag: 'nouvelle-commande-qr',
-            renotify: true,
-            requireInteraction: true
-          });
-        });
-      } catch (e) {}
-    }
-
-    if (audioActive) {
-      if (typeof window !== 'undefined' && navigator.vibrate) {
-        try { navigator.vibrate([400, 100, 400]); } catch (e) {}
-      }
-      ajouterAlerteComplete(messageVocal);
-    }
-  };
 
   const chargerCommandesQR = async () => {
     try {
@@ -232,6 +95,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
       setCommandes(liste);
     } catch (err) {
+      console.error("Erreur chargement commandes QR:", err);
     } finally {
       setChargement(false);
     }
@@ -241,7 +105,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     if (!entrepriseId) return;
     chargerCommandesQR();
 
-    const nomCanal = `commandes-realtime-${entrepriseId}`;
+    const nomCanal = `commandes-realtime-modale-${entrepriseId}`;
     supabase.getChannels().forEach((c) => {
       if (c.topic.includes(nomCanal)) supabase.removeChannel(c);
     });
@@ -256,19 +120,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           table: 'commandes_clients_qr',
           filter: `id_entreprise=eq.${entrepriseId}`
         },
-        (payload) => {
-          if (payload.eventType === 'INSERT') {
-            const nouvelleCmd = payload.new;
-            if (!idsCommandesConnues.current.has(nouvelleCmd.id)) {
-              idsCommandesConnues.current.add(nouvelleCmd.id);
-              setCommandes((prev) => [nouvelleCmd, ...prev]);
-              
-              if (aAccesBoutique) {
-                notifierNouvelleCommande(nouvelleCmd);
-              }
-            }
-          } else if (payload.eventType === 'UPDATE' || payload.eventType === 'DELETE') {
-            chargerCommandesQR();
+        () => {
+          chargerCommandesQR();
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem(`4ts_cache_ventes_historiques_${entrepriseId}_BOUTIQUE`);
+            window.dispatchEvent(new CustomEvent('4ts_rafraichir_ventes'));
           }
         }
       )
@@ -277,7 +133,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     return () => {
       supabase.removeChannel(canalRealtime);
     };
-  }, [entrepriseId, aAccesBoutique]);
+  }, [entrepriseId]);
 
   const executerChangementStatutServi = async (idCommande) => {
     if (idsEnCoursDeTraitement.has(idCommande)) return;
@@ -285,8 +141,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
     const idStr = String(idCommande);
     const cmdObj = commandes.find(c => String(c.id) === idStr);
-
-    setCommandes(prev => prev.map(c => String(c.id) === idStr ? { ...c, statut: 'SERVI' } : c));
 
     try {
       const { data: cmdMaj, error: errUpdate } = await supabase
@@ -325,14 +179,47 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             await supabase.from('mouvements_stock').insert([payloadMouvement]);
           }
         }
+
+        const montantTotalVal = Number(cmdObj.montant_total || 0);
+        const estPaye = cmdObj.statut_paiement === 'PAYE';
+        const montantRegleVal = estPaye ? montantTotalVal : 0;
+        const montantCreditVal = montantTotalVal - montantRegleVal;
+        const typeReglementVal = estPaye ? 'COMPTANT' : 'CREDIT';
+
+        await supabase
+          .from('ventes_historiques')
+          .upsert([
+            {
+              id_entreprise: entrepriseId,
+              module: 'BOUTIQUE',
+              numero_ticket: numeroElegant,
+              mode_paiement: cmdObj.mode_paiement || 'ESPECES',
+              total_montant: montantTotalVal,
+              montant_regle: montantRegleVal,
+              montant_credit: montantCreditVal,
+              type_reglement: typeReglementVal,
+              details_articles: detailsArticles,
+              id_caisse: cmdObj.id_caisse || null,
+              id_depot: cmdObj.id_depot || null,
+              nom_client: (cmdObj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
+              id_client: cmdObj.id_client || null,
+              caissier: 'CAISSE QR',
+              created_at: cmdObj.created_at || new Date().toISOString()
+            }
+          ], {
+            onConflict: 'id_entreprise,numero_ticket'
+          });
+
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(`4ts_cache_ventes_historiques_${entrepriseId}_BOUTIQUE`);
+          window.dispatchEvent(new CustomEvent('4ts_rafraichir_ventes'));
+        }
       }
 
-      if (cmdMaj) {
-        setCommandes(prev => prev.map(c => String(c.id) === idStr ? cmdMaj : c));
-      }
+      await chargerCommandesQR();
     } catch (err) {
+      console.error("Erreur passage au statut servi:", err);
       chargerCommandesQR();
-      setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
     } finally {
       setIdsEnCoursDeTraitement(prev => {
         const next = new Set(prev);
@@ -352,26 +239,18 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (nouveauStatut === 'SERVI') {
         await executerChangementStatutServi(idCommande);
       } else {
-        const idStr = String(idCommande);
-        
-        setCommandes(prev => prev.map(c => String(c.id) === idStr ? { ...c, statut: nouveauStatut } : c));
-
-        const { data: cmdMaj, error } = await supabase
+        const { error } = await supabase
           .from('commandes_clients_qr')
           .update({ statut: nouveauStatut })
           .eq('id', idCommande)
-          .eq('id_entreprise', entrepriseId)
-          .select()
-          .single();
+          .eq('id_entreprise', entrepriseId);
 
         if (error) throw error;
-        if (cmdMaj) {
-          setCommandes(prev => prev.map(c => String(c.id) === idStr ? cmdMaj : c));
-        }
+        await chargerCommandesQR();
       }
     } catch (err) {
+      console.error("Erreur changement statut:", err);
       chargerCommandesQR();
-      setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du statut : ' + err.message, type: 'erreur' });
     }
   };
 
@@ -385,35 +264,27 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     setModalConfirmation({ visible: false, idCommande: null, statutPaiement: null });
   };
 
-  const demanderBasculementPaiement = (idCommande, statutActuel, montantTotalCommande, numeroCmd) => {
-    setModalPaiement({
-      visible: true,
-      idCommande,
-      statutActuel,
-      montantTotal: montantTotalCommande,
-      numeroCmd: formaterNumeroElegant(numeroCmd)
-    });
+  // --- GESTION DE LA MODALE DE RÈGLEMENT ---
+  const ouvrirModalReglement = (cmd) => {
+    setModalReglementUnique({ visible: true, commande: cmd });
   };
 
-  const fermerModalPaiement = () => {
-    setModalPaiement({ visible: false, idCommande: null, statutActuel: null, montantTotal: 0, numeroCmd: null });
+  const fermerModalReglement = () => {
+    setModalReglementUnique({ visible: false, commande: null });
   };
 
-  const confirmerBasculementPaiement = async () => {
-    const { idCommande, statutActuel } = modalPaiement;
-    fermerModalPaiement();
+  const confirmerReglementCommandeUnique = async () => {
+    const cmd = modalReglementUnique.commande;
+    if (!cmd) return;
+    fermerModalReglement();
 
-    const nouveauStatutPaiement = statutActuel === 'PAYE' ? 'NON_PAYE' : 'PAYE';
-    const idStr = String(idCommande);
-    
-    // Mise à jour visuelle instantanée (Optimistic Update)
-    setCommandes(prev => prev.map(c => String(c.id) === idStr ? { ...c, statut_paiement: nouveauStatutPaiement } : c));
+    const nouveauStatutPaiement = cmd.statut_paiement === 'PAYE' ? 'NON_PAYE' : 'PAYE';
 
     try {
       const { data: cmdMaj, error: errUpdate } = await supabase
         .from('commandes_clients_qr')
         .update({ statut_paiement: nouveauStatutPaiement })
-        .eq('id', idCommande)
+        .eq('id', cmd.id)
         .eq('id_entreprise', entrepriseId)
         .select()
         .single();
@@ -421,12 +292,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       if (errUpdate) throw errUpdate;
 
       if (cmdMaj) {
-        setCommandes(prev => prev.map(c => String(c.id) === idStr ? cmdMaj : c));
-
         const numeroTicketElegant = formaterNumeroElegant(cmdMaj.numero_commande);
-        const numeroBrutOriginal = String(cmdMaj.numero_commande || '').trim();
-        const numeroSansPrefixe = numeroBrutOriginal.replace(/^CMD-/i, '');
-
         let detailsArticlesParsed = [];
         try {
           detailsArticlesParsed = typeof cmdMaj.details_articles === 'string'
@@ -439,69 +305,60 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         const montantCreditVal = montantTotalVal - montantRegleVal;
         const typeReglementVal = nouveauStatutPaiement === 'PAYE' ? 'COMPTANT' : 'CREDIT';
 
-        // RECHERCHE LARGE ANTI-DUPLICATION (Attrape toutes les variantes possibles du numéro)
-        const { data: ventesExistantes } = await supabase
-          .from('ventes_historiques')
-          .select('id, numero_ticket')
-          .eq('id_entreprise', entrepriseId)
-          .or(`numero_ticket.eq.${numeroTicketElegant},numero_ticket.eq.${numeroBrutOriginal},numero_ticket.eq.${numeroSansPrefixe},numero_ticket.eq.CMD-${numeroSansPrefixe}`);
-
-        if (ventesExistantes && ventesExistantes.length > 0) {
-          const premierId = ventesExistantes[0].id;
-          
-          // Nettoyage de sécurité s'il y avait des doublons antérieurs
-          for (let i = 1; i < ventesExistantes.length; i++) {
-            await supabase.from('ventes_historiques').delete().eq('id', ventesExistantes[i].id);
-          }
-
-          // MISE À JOUR UNIQUE DE L'EXISTANT
-          await supabase
+        if (cmdMaj.statut === 'SERVI') {
+          const { data: ticketExistant } = await supabase
             .from('ventes_historiques')
-            .update({
-              module: 'BOUTIQUE',
-              numero_ticket: numeroTicketElegant,
-              mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
-              total_montant: montantTotalVal,
-              montant_regle: montantRegleVal,
-              montant_credit: montantCreditVal,
-              type_reglement: typeReglementVal,
-              details_articles: detailsArticlesParsed,
-              id_caisse: cmdMaj.id_caisse || null,
-              id_depot: cmdMaj.id_depot || null,
-              nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
-              id_client: cmdMaj.id_client || null,
-              caissier: 'CAISSE QR'
-            })
-            .eq('id', premierId);
+            .select('id')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', 'BOUTIQUE')
+            .eq('numero_ticket', numeroTicketElegant)
+            .maybeSingle();
 
-        } else {
-          // INSERTION UNIQUE SI VRAIMENT AUCUNE VARIANTE N'EXISTE
-          await supabase.from('ventes_historiques').insert([{
-            id_entreprise: entrepriseId,
-            module: 'BOUTIQUE',
-            numero_ticket: numeroTicketElegant,
-            mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
-            total_montant: montantTotalVal,
-            montant_regle: montantRegleVal,
-            montant_credit: montantCreditVal,
-            type_reglement: typeReglementVal,
-            details_articles: detailsArticlesParsed,
-            id_caisse: cmdMaj.id_caisse || null,
-            id_depot: cmdMaj.id_depot || null,
-            nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
-            id_client: cmdMaj.id_client || null,
-            caissier: 'CAISSE QR',
-            created_at: cmdMaj.created_at || new Date().toISOString()
-          }]);
+          if (ticketExistant?.id) {
+            await supabase
+              .from('ventes_historiques')
+              .update({
+                mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
+                total_montant: montantTotalVal,
+                montant_regle: montantRegleVal,
+                montant_credit: montantCreditVal,
+                type_reglement: typeReglementVal
+              })
+              .eq('id', ticketExistant.id);
+          } else {
+            await supabase
+              .from('ventes_historiques')
+              .insert([
+                {
+                  id_entreprise: entrepriseId,
+                  module: 'BOUTIQUE',
+                  numero_ticket: numeroTicketElegant,
+                  mode_paiement: cmdMaj.mode_paiement || 'ESPECES',
+                  total_montant: montantTotalVal,
+                  montant_regle: montantRegleVal,
+                  montant_credit: montantCreditVal,
+                  type_reglement: typeReglementVal,
+                  details_articles: detailsArticlesParsed,
+                  id_caisse: cmdMaj.id_caisse || null,
+                  id_depot: cmdMaj.id_depot || null,
+                  nom_client: (cmdMaj.nom_client || 'CLIENTS DIVERS').toUpperCase(),
+                  id_client: cmdMaj.id_client || null,
+                  caissier: 'CAISSE QR',
+                  created_at: cmdMaj.created_at || new Date().toISOString()
+                }
+              ]);
+          }
         }
 
+        await chargerCommandesQR();
         if (typeof window !== 'undefined') {
+          localStorage.removeItem(`4ts_cache_ventes_historiques_${entrepriseId}_BOUTIQUE`);
           window.dispatchEvent(new CustomEvent('4ts_rafraichir_ventes'));
         }
       }
     } catch (err) {
+      console.error("Erreur règlement commande :", err.message);
       chargerCommandesQR();
-      setModalMessageInfo({ visible: true, titre: 'Erreur', texte: 'Erreur lors de la mise à jour du paiement : ' + err.message, type: 'erreur' });
     }
   };
 
@@ -528,6 +385,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   return (
     <div className="space-y-2 font-sans text-xs max-w-4xl mx-auto p-1 pb-16 relative">
+      
       <div className="bg-white p-2 rounded-xl border border-orange-200 shadow-2xs flex flex-col gap-2">
         <div className="flex justify-between items-center gap-1">
           <div>
@@ -535,23 +393,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               <span className={`w-2 h-2 rounded-full ${audioActive && aAccesBoutique ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
               Commandes Clients
             </h2>
-            <p className="text-[9px] text-slate-500 font-bold">Temps Réel & Sync Ventes Historiques</p>
-          </div>
-          
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={basculerAudio}
-              title={audioActive ? "Son & Voix : Actifs sur cet appareil" : "Son & Voix : Coupés sur cet appareil"}
-              className={`p-1.5 rounded-lg text-xs font-black transition shadow-xs flex items-center justify-center relative cursor-pointer ${
-                audioActive ? 'bg-orange-600 text-white ring-2 ring-orange-400/60' : 'bg-slate-300 text-slate-700'
-              }`}
-            >
-              {audioActive ? '🔊' : '🔇'}
-              <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] px-1 rounded font-extrabold ${audioActive ? 'bg-white text-orange-700' : 'bg-red-600 text-white'}`}>
-                {audioActive ? 'ACTIF' : 'MUET'}
-              </span>
-            </button>
+            <p className="text-[9px] text-slate-500 font-bold">Gestion des tables et statuts en temps réel</p>
           </div>
         </div>
 
@@ -591,7 +433,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       </div>
 
       {chargement ? (
-        <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border">Chargement rapide...</div>
+        <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border">Chargement...</div>
       ) : commandesFiltrees.length === 0 ? (
         <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border italic text-[11px]">Aucune commande trouvée pour cette période.</div>
       ) : (
@@ -635,15 +477,18 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                     </span>
                   </div>
 
-                  {estAnnule && (
-                    <div className="bg-red-600 text-white p-1 rounded-lg text-center font-black text-[9px] uppercase tracking-wider">
-                      ⚠️ CETTE COMMANDE A ÉTÉ ANNULÉE PAR LE CLIENT
-                    </div>
-                  )}
-
-                  {estServiImpaye && !estAnnule && (
-                    <div className="bg-red-500 text-white p-1.5 rounded-lg text-center font-black text-[9px] uppercase tracking-wider animate-bounce">
-                      🚨 ALERTE : COMMANDE SERVIE MAIS NON PAYÉE !
+                  {/* BANDEAU / ALERTE CLIQUABLE POUR RÉGLER LA COMMANDE DIRECTEMENT */}
+                  {!estAnnule && (
+                    <div 
+                      onClick={() => ouvrirModalReglement(cmd)}
+                      className={`p-1.5 rounded-lg text-center font-black text-[9px] uppercase tracking-wider cursor-pointer transition shadow-2xs flex items-center justify-center gap-1.5 ${
+                        estPaye 
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200' 
+                          : 'bg-red-500 text-white hover:bg-red-600 animate-pulse'
+                      }`}
+                      title="Cliquer ici pour régler ou modifier le statut de paiement"
+                    >
+                      <span>{estPaye ? '🟢 COMMANDE PAYÉE (Cliquer pour modifier)' : '🚨 ALERTE : COMMANDE SERVIE MAIS NON PAYÉE ! (Cliquer pour régler)'}</span>
                     </div>
                   )}
 
@@ -661,9 +506,9 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                       <button
                         type="button"
                         disabled={estAnnule}
-                        onClick={() => demanderBasculementPaiement(cmd.id, cmd.statut_paiement, cmd.montant_total, cmd.numero_commande)}
+                        onClick={() => ouvrirModalReglement(cmd)}
                         className={`px-2 py-0.5 rounded-md font-black text-[8px] uppercase border transition cursor-pointer ${
-                          estPaye ? 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200' : 'bg-red-100 text-red-800 border-red-300 hover:bg-red-200'
+                          estPaye ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-red-100 text-red-800 border-red-300'
                         }`}
                       >
                         {estPaye ? 'Payé 🟢' : 'Non Payé 🔴'}
@@ -731,39 +576,50 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
-      {modalMessageInfo.visible && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3 text-center">
-            <h3 className="font-black text-slate-900 uppercase text-xs">{modalMessageInfo.titre}</h3>
-            <p className="text-xs text-slate-600 font-medium">{modalMessageInfo.texte}</p>
-            <button type="button" onClick={() => setModalMessageInfo({ visible: false, titre: '', texte: '', type: 'info' })} className="w-full bg-slate-900 text-white py-2.5 rounded-xl uppercase text-[10px] font-bold cursor-pointer">Compris 👍</button>
+      {/* MODALE DE CONFIRMATION DE RÈGLEMENT */}
+      {modalReglementUnique.visible && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
+            <div className="flex justify-between items-center border-b pb-2">
+              <h3 className="font-black text-slate-900 uppercase text-xs">💳 Règlement de Commande</h3>
+              <button onClick={fermerModalReglement} className="text-slate-400 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+            </div>
+            <p className="text-slate-700 text-[11px] leading-relaxed">
+              Voulez-vous basculer le statut de paiement de la commande <strong className="text-orange-600">{formaterNumeroElegant(modalReglementUnique.commande?.numero_commande)}</strong> ({Number(modalReglementUnique.commande?.montant_total || 0).toLocaleString()} FCFA) à <strong className={modalReglementUnique.commande?.statut_paiement === 'PAYE' ? 'text-red-600' : 'text-emerald-600'}>
+                {modalReglementUnique.commande?.statut_paiement === 'PAYE' ? 'NON PAYÉ' : 'PAYÉ'}
+              </strong> ?
+            </p>
+            <p className="text-[9.5px] text-slate-500 italic">
+              En confirmant « PAYÉ », le montant sera immédiatement basculé et comptabilisé dans la colonne <strong>Avancé</strong> des tickets de caisse.
+            </p>
+            <div className="flex items-center gap-2 pt-2 border-t">
+              <button 
+                type="button" 
+                onClick={fermerModalReglement} 
+                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button 
+                type="button" 
+                onClick={confirmerReglementCommandeUnique} 
+                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer shadow-sm"
+              >
+                Confirmer le Règlement
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {modalConfirmation.visible && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
             <h3 className="font-black text-slate-900 uppercase text-xs">⚠️ Alerte Paiement</h3>
             <p className="text-slate-700 text-[11px]">Cette commande n'a pas été payée. Voulez-vous la marquer comme servie et déstocker ?</p>
             <div className="flex items-center gap-2 pt-1">
               <button type="button" onClick={fermerModalConfirmation} className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Annuler</button>
               <button type="button" onClick={confirmerActionImpaye} className="flex-1 bg-red-600 hover:bg-red-700 text-white py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Confirmer & Servir</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {modalPaiement.visible && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
-            <h3 className="font-black text-slate-900 uppercase text-xs">Confirmation Paiement ({modalPaiement.numeroCmd})</h3>
-            <p className="text-slate-700 text-[11px]">
-              Voulez-vous passer le statut financier de la commande <strong>{modalPaiement.numeroCmd}</strong> ({Number(modalPaiement.montantTotal).toLocaleString()} FCFA) à <strong>{modalPaiement.statutActuel === 'PAYE' ? 'NON PAYÉ' : 'PAYÉ'}</strong> ?
-            </p>
-            <div className="flex items-center gap-2 pt-1">
-              <button type="button" onClick={fermerModalPaiement} className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Annuler</button>
-              <button type="button" onClick={confirmerBasculementPaiement} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer">Confirmer</button>
             </div>
           </div>
         </div>

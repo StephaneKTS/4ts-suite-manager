@@ -128,8 +128,12 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         ]);
 
         if (configRes.data) {
-          const actif = String(configRes.data.valeur) === 'true' || configRes.data.valeur === true;
+          const val = configRes.data.valeur;
+          const actif = val === true || String(val).toLowerCase() === 'true';
           setModeContournement(actif);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('4ts_contournement_cinetpay', String(actif));
+          }
         }
 
         if (tarifsRes.data && tarifsRes.data.valeur) {
@@ -457,7 +461,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     setEntrepriseCibleAcces(null);
     setModalActive(null);
 
-    // Redirection directe vers le tableau de bord avec l'ID et l'onglet d'accueil
     router.push(`/dashboard?entreprise=${idEnt}&vue=accueil`);
   };
 
