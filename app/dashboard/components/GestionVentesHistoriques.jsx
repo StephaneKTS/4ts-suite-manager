@@ -1961,9 +1961,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           <div className="flex-1 min-h-0 grid grid-cols-2 gap-1.5 overflow-hidden">
             
+            {/* 1. BANDE ARTICLE (TAILLE AUGMENTÉE) */}
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
               <div className="flex justify-between items-center mb-1 gap-1 shrink-0">
-                <span className="font-extrabold text-slate-700 text-[9.5px] uppercase flex-1">Articles</span>
+                <span className="font-extrabold text-slate-700 text-[11px] uppercase flex-1">Articles</span>
                 <button
                   disabled={enTrainDeSauvegarder}
                   onClick={() => {
@@ -1973,7 +1974,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     }
                     setAfficherModalArticle(true);
                   }}
-                  className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-2 py-0.5 rounded-lg text-[8.5px] shadow-2xs whitespace-nowrap"
+                  className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-2 py-0.5 rounded-lg text-[10px] shadow-2xs whitespace-nowrap"
                 >
                   🔍 recherche
                 </button>
@@ -1981,7 +1982,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
               <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
                 {articlesFiltres.length === 0 ? (
-                  <p className="text-center text-slate-400 py-16 text-[9.5px]">Aucun article.</p>
+                  <p className="text-center text-slate-400 py-16 text-[11px]">Aucun article.</p>
                 ) : (
                   articlesFiltres.map((art) => {
                     const artId = art.id_article || art.id;
@@ -1996,19 +1997,19 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                       <div
                         key={artId}
                         onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterAuPanier(art)}
-                        className={`p-1.5 border rounded-xl flex flex-col justify-between transition shadow-2xs ${
+                        className={`p-2 border rounded-xl flex flex-col justify-between transition shadow-2xs ${
                           estEpuise ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
                         }`}
                       >
-                        <p className={`font-black text-[10px] leading-tight break-words ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                        <p className={`font-black text-[12px] leading-tight break-words ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
                           {artDes}
                         </p>
                         
-                        <div className="flex justify-between items-center mt-1 pt-1 border-t border-slate-200/60">
-                          <span className={`text-[8.5px] font-mono font-bold ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
+                        <div className="flex justify-between items-center mt-1.5 pt-1 border-t border-slate-200/60">
+                          <span className={`text-[10px] font-mono font-bold ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
                             {estSuivi ? `QTE : ${artStock} ${estEpuise ? '(Épuisé)' : ''}` : <span className="text-slate-400 italic">Libre</span>}
                           </span>
-                          <span className={`font-black font-mono text-[10.5px] whitespace-nowrap ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
+                          <span className={`font-black font-mono text-[12px] whitespace-nowrap ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
                             {artPrix.toLocaleString('fr-FR')} F
                           </span>
                         </div>
@@ -2019,36 +2020,37 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </div>
             </div>
 
+            {/* 2. BANDE PANIER (TAILLE AUGMENTÉE) */}
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
               <div className="flex justify-between items-center border-b border-slate-100 pb-1 mb-1 shrink-0">
-                <span className="font-extrabold text-slate-800 uppercase text-[9.5px]">PANIER</span>
+                <span className="font-extrabold text-slate-800 uppercase text-[11px]">PANIER</span>
                 <div
                   onClick={() => !enTrainDeSauvegarder && setAfficherModalPaiement(true)}
-                  className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-0.5 text-[8.5px] font-bold text-slate-900 cursor-pointer flex items-center gap-1 shadow-2xs"
+                  className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-slate-900 cursor-pointer flex items-center gap-1 shadow-2xs"
                 >
                   <span>{modePaiementTicket}</span>
-                  <span className="text-[7.5px] text-slate-400">▼</span>
+                  <span className="text-[9px] text-slate-400">▼</span>
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-1 divide-y divide-slate-100 pr-0.5">
+              <div className="flex-1 overflow-y-auto space-y-1.5 divide-y divide-slate-100 pr-0.5">
                 {panier.length === 0 ? (
-                  <p className="text-center text-slate-400 py-20 text-[9.5px]">Panier vide.</p>
+                  <p className="text-center text-slate-400 py-20 text-[11px]">Panier vide.</p>
                 ) : (
                   panier.map((item) => (
-                    <div key={item.id} className="pt-1 pb-1 flex flex-col justify-between text-[9.5px]">
+                    <div key={item.id} className="pt-1.5 pb-1.5 flex flex-col justify-between text-[11px]">
                       <p className="font-extrabold uppercase text-slate-900 leading-tight break-words">{item.designation}</p>
                       
-                      <div className="flex justify-between items-center mt-1 pt-0.5">
-                        <div className="font-mono font-bold text-slate-700 text-[8.5px]">
+                      <div className="flex justify-between items-center mt-1.5 pt-0.5">
+                        <div className="font-mono font-bold text-slate-700 text-[10px]">
                           {item.remise_appliquee > 0 ? (
                             <span className="line-through text-slate-400 mr-1">{Number(item.prix_initial).toLocaleString('fr-FR')}F</span>
                           ) : null}
                           <span className="text-emerald-700 font-black">{Number(item.prix_unitaire).toLocaleString('fr-FR')}F</span>
                         </div>
 
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button disabled={enTrainDeSauvegarder} onClick={() => modifierQuantite(item.id, item.quantite - 1)} className="w-4 h-4 bg-slate-100 hover:bg-slate-200 rounded font-bold text-slate-900 flex items-center justify-center text-[10px]">-</button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button disabled={enTrainDeSauvegarder} onClick={() => modifierQuantite(item.id, item.quantite - 1)} className="w-5 h-5 bg-slate-100 hover:bg-slate-200 rounded font-bold text-slate-900 flex items-center justify-center text-xs">-</button>
                           <input
                             type="number"
                             disabled={enTrainDeSauvegarder}
@@ -2056,10 +2058,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                             onChange={(e) => modifierQuantite(item.id, Number(e.target.value))}
                             onFocus={(e) => e.target.select()}
                             onKeyDown={handleKeyDownQuantite}
-                            className="w-7 bg-slate-50 border border-slate-200 rounded text-center font-bold font-mono text-[9px] text-slate-900 h-4 px-0"
+                            className="w-9 bg-slate-50 border border-slate-200 rounded text-center font-bold font-mono text-[11px] text-slate-900 h-5 px-0"
                           />
-                          <button disabled={enTrainDeSauvegarder} onClick={() => modifierQuantite(item.id, item.quantite + 1)} className="w-4 h-4 bg-slate-100 hover:bg-slate-200 rounded font-bold text-slate-900 flex items-center justify-center text-[10px]">+</button>
-                          <span className="font-black text-emerald-700 font-mono ml-0.5 text-[9px]">
+                          <button disabled={enTrainDeSauvegarder} onClick={() => modifierQuantite(item.id, item.quantite + 1)} className="w-5 h-5 bg-slate-100 hover:bg-slate-200 rounded font-bold text-slate-900 flex items-center justify-center text-xs">+</button>
+                          <span className="font-black text-emerald-700 font-mono ml-1 text-[11px]">
                             {Number(item.quantite * item.prix_unitaire).toLocaleString('fr-FR')}F
                           </span>
                         </div>
@@ -2072,60 +2074,61 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-1.5 space-y-1 shrink-0 shadow-2xs">
+          {/* 3. PIED DE PAGE (TAILLE AUGMENTÉE) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-2 space-y-2 shrink-0 shadow-2xs">
             
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 items-center bg-slate-50 p-1 rounded-xl border border-slate-100">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center bg-slate-50 p-1.5 rounded-xl border border-slate-100">
               
               <div className="flex flex-col justify-center">
                 <div className="flex items-center justify-between sm:justify-start sm:gap-2">
-                  <span className="text-[7px] font-extrabold text-slate-400 uppercase tracking-tighter">
+                  <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-tighter">
                     {appliquerTva === 'OUI' ? 'NET (TTC)' : 'NET À PAYER'}
                   </span>
-                  <span className="font-black text-emerald-700 font-mono text-[10.5px]">
+                  <span className="font-black text-emerald-700 font-mono text-[13px]">
                     {totalFinal.toLocaleString('fr-FR')} F
                   </span>
                 </div>
                 {appliquerTva === 'OUI' && (
-                  <div className="text-[7.5px] text-slate-600 font-mono font-bold mt-0.5">
+                  <div className="text-[9.5px] text-slate-600 font-mono font-bold mt-0.5">
                     HT: {Math.round(montantHt).toLocaleString('fr-FR')}F | TVA: {Math.round(montantTva).toLocaleString('fr-FR')}F
                   </div>
                 )}
               </div>
 
               <div>
-                <span className="text-[7px] font-extrabold text-slate-400 uppercase tracking-tighter block">RÈGLEMENT</span>
+                <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-tighter block">RÈGLEMENT</span>
                 <div
                   onClick={() => !enTrainDeSauvegarder && setAfficherModalReglement(true)}
-                  className="bg-white border border-slate-300 rounded-lg px-1.5 py-0.5 text-[8.5px] font-extrabold text-orange-600 cursor-pointer flex justify-between items-center shadow-2xs h-[22px]"
+                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-extrabold text-orange-600 cursor-pointer flex justify-between items-center shadow-2xs h-[26px]"
                 >
                   <span>{typeReglementVente === 'COMPTANT' ? 'Comptant' : typeReglementVente === 'CREDIT' ? 'Crédit' : 'Avance'}</span>
-                  <span className="text-[7.5px] text-slate-400">▼</span>
+                  <span className="text-[9px] text-slate-400">▼</span>
                 </div>
               </div>
 
               <div>
-                <span className="text-[7px] font-extrabold text-slate-400 uppercase tracking-tighter block">REMISE</span>
+                <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-tighter block">REMISE</span>
                 <div
                   onClick={() => !enTrainDeSauvegarder && setAfficherModalRemise(true)}
-                  className="bg-white border border-slate-200 rounded-lg px-1.5 py-0.5 text-[8.5px] font-bold text-slate-900 cursor-pointer flex justify-between items-center h-[22px] shadow-2xs"
+                  className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-[10.5px] font-bold text-slate-900 cursor-pointer flex justify-between items-center h-[26px] shadow-2xs"
                 >
                   <span className="truncate">
                     {valeurRemise > 0 ? `${valeurRemise}${typeRemise === 'POURCENTAGE' ? '%' : 'F'}` : 'Aucune'}
                   </span>
-                  <span className="text-[7.5px] text-slate-400">✏️</span>
+                  <span className="text-[9px] text-slate-400">✏️</span>
                 </div>
               </div>
 
               <div>
-                <span className="text-[7px] font-extrabold text-slate-400 uppercase tracking-tighter block">TVA (19.25%)</span>
+                <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-tighter block">TVA (19.25%)</span>
                 <div
                   onClick={() => !enTrainDeSauvegarder && setAfficherModalTva(true)}
-                  className={`border rounded-lg px-1.5 py-0.5 text-[8.5px] font-bold cursor-pointer flex justify-between items-center h-[22px] shadow-2xs ${
+                  className={`border rounded-lg px-2 py-1 text-[10.5px] font-bold cursor-pointer flex justify-between items-center h-[26px] shadow-2xs ${
                     appliquerTva === 'OUI' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-white border-slate-200 text-slate-900'
                   }`}
                 >
                   <span>{appliquerTva === 'OUI' ? 'Oui' : 'Non'}</span>
-                  <span className="text-[7.5px] text-slate-400">⚙️</span>
+                  <span className="text-[9px] text-slate-400">⚙️</span>
                 </div>
               </div>
 
@@ -2133,7 +2136,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
             {typeReglementVente === 'AVANCE' && (
               <div className="flex items-center justify-between gap-2 px-1">
-                <span className="text-[7.5px] font-bold text-slate-600 uppercase">Avance (CFA) :</span>
+                <span className="text-[10px] font-bold text-slate-600 uppercase">Avance (CFA) :</span>
                 <input
                   type="number"
                   min="0"
@@ -2141,16 +2144,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   value={montantAvance}
                   onChange={(e) => setMontantAvance(e.target.value)}
                   onFocus={(e) => e.target.select()}
-                  className="w-24 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 text-right font-mono font-bold text-[8.5px] text-slate-900 h-[22px]"
+                  className="w-28 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-right font-mono font-bold text-[11px] text-slate-900 h-[26px]"
                 />
               </div>
             )}
 
-            <div className="grid grid-cols-4 gap-1 pt-0.5 border-t border-slate-100">
+            <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-slate-100">
               <button
                 disabled={enTrainDeSauvegarder || panier.length === 0}
                 onClick={mettreTicketEnAttente}
-                className="bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold px-0.5 py-0.5 rounded-lg text-[7.5px] transition shadow-2xs flex items-center justify-center truncate"
+                className="bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-800 border border-amber-200 font-bold px-1 py-1.5 rounded-xl text-[10px] transition shadow-2xs flex items-center justify-center truncate"
               >
                 ⏳ Attente
               </button>
@@ -2158,7 +2161,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               <button
                 disabled={enTrainDeSauvegarder}
                 onClick={() => setAfficherModalAttente(true)}
-                className="bg-sky-50 hover:bg-sky-100 disabled:opacity-50 text-sky-800 border border-sky-200 font-bold px-0.5 py-0.5 rounded-lg text-[7.5px] transition shadow-2xs flex items-center justify-center truncate"
+                className="bg-sky-50 hover:bg-sky-100 disabled:opacity-50 text-sky-800 border border-sky-200 font-bold px-1 py-1.5 rounded-xl text-[10px] transition shadow-2xs flex items-center justify-center truncate"
               >
                 📂 Rappel({ticketsEnAttente.length})
               </button>
@@ -2166,7 +2169,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               <button
                 disabled={enTrainDeSauvegarder}
                 onClick={annulerVenteEnCours}
-                className="bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 font-bold px-0.5 py-0.5 rounded-lg text-[7.5px] transition shadow-2xs flex items-center justify-center truncate"
+                className="bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 font-bold px-1 py-1.5 rounded-xl text-[10px] transition shadow-2xs flex items-center justify-center truncate"
               >
                 ❌ Annuler
               </button>
@@ -2175,7 +2178,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <button
                   onClick={validerEtEnregistrerVente}
                   disabled={panier.length === 0 || enTrainDeSauvegarder}
-                  className={`font-black px-0.5 py-0.5 rounded-lg text-[8px] transition shadow-2xs flex items-center justify-center truncate ${
+                  className={`font-black px-1 py-1.5 rounded-xl text-[10.5px] transition shadow-2xs flex items-center justify-center truncate ${
                     panier.length > 0 && !enTrainDeSauvegarder ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   }`}
                 >

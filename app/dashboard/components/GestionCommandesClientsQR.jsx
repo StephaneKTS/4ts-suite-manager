@@ -6,7 +6,7 @@ import { supabase } from '@/lib/supabase';
 export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' }) {
   const [commandes, setCommandes] = useState([]);
   const [chargement, setChargement] = useState(true);
-  const [filtreStatut, setFiltreStatut] = useState('TOUT');
+  const [filtreStatut, setFiltreStatut] = useState('EN_ATTENTE');
   const [filtreDate, setFiltreDate] = useState('AUJOURDHUI');
   
   const [idsEnCoursDeTraitement, setIdsEnCoursDeTraitement] = useState(new Set());
@@ -391,7 +391,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       commandes
         .filter(cmd => {
           if (filtreStatut !== 'TOUT' && cmd.statut !== filtreStatut) return false;
-          if (filtreDate !== 'TOUTES' && cmd.created_at) {
+          
+          // Filtre spécifique pour les commandes non payées
+          if (filtreDate === 'NON_PAYE' && cmd.statut_paiement === 'PAYE') return false;
+
+          if (filtreDate !== 'TOUTES' && filtreDate !== 'NON_PAYE' && cmd.created_at) {
             const dateCmd = new Date(cmd.created_at).toDateString();
             const aujourdhui = new Date().toDateString();
             const hierDate = new Date();
@@ -436,17 +440,19 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           ))}
         </div>
 
-        <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+        {/* LIGNE DES FILTRES DE DATE & NON PAYÉ (4 BOUTONS RÉDUITS POUR TENIR SUR UNE LIGNE) */}
+        <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
           {[
-            { id: 'AUJOURDHUI', label: '📅 Aujourd\'hui' },
-            { id: 'HIER', label: '🗓️ Hier' },
-            { id: 'TOUTES', label: '📂 Toutes' }
+            { id: 'AUJOURDHUI', label: 'Aujourd\'hui' },
+            { id: 'HIER', label: 'Hier' },
+            { id: 'TOUTES', label: 'Toutes' },
+            { id: 'NON_PAYE', label: 'Non payé 🔴' }
           ].map((dt) => (
             <button
               key={dt.id}
               type="button"
               onClick={() => setFiltreDate(dt.id)}
-              className={`py-1 px-1 rounded-md font-black text-[8px] uppercase transition text-center truncate cursor-pointer ${
+              className={`py-1 px-0.5 rounded-md font-black text-[7.5px] uppercase transition text-center truncate cursor-pointer ${
                 filtreDate === dt.id ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-700 hover:bg-slate-200'
               }`}
             >
@@ -501,7 +507,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                     </span>
                   </div>
 
-                  {/* BANDEAU / ALERTE MI MIS À JOUR AVEC MESSAGES CLAIRS ET PROFESSIONNELS */}
                   {!estAnnule && (
                     <div 
                       onClick={() => ouvrirModalReglement(cmd)}
@@ -510,7 +515,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                           ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200' 
                           : cmd.statut === 'SERVI'
                             ? 'bg-red-500 text-white hover:bg-red-600 animate-pulse'
-                            : 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'
+                            : 'bg-amber-200 text-amber-900 border border-amber-400 animate-pulse hover:bg-amber-300'
                       }`}
                       title="Cliquer ici pour régler ou modifier le statut de paiement"
                     >
@@ -518,8 +523,8 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
                         {estPaye 
                           ? '🟢 COMMANDE PAYÉE (Cliquer pour modifier)' 
                           : cmd.statut === 'SERVI'
-                            ? '🚨 COMMANDE EN ATTENTE DE RÈGLEMENT (CLIQUER POUR RÉGLER)'
-                            : '⏳ COMMANDE EN ATTENTE'
+                            ? '🚨 COMMANDE EN ATTENTE DE RÈGLEMENT - APPUYER POUR RÉGLER'
+                            : '⏳ COMMANDE EN ATTENTE - APPUYER POUR RÉGLER'
                         }
                       </span>
                     </div>
