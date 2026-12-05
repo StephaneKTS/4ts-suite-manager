@@ -1469,7 +1469,28 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const caissesFiltrees = caissesList.filter(c => (c.nom_caisse || '').toLowerCase().includes(rechercheCaisseInput.toLowerCase()));
   const depotsFiltres = depotsList.filter(d => (d.nom_depot || d.designation || '').toLowerCase().includes(rechercheDepotInput.toLowerCase()));
 
-  const articlesFiltres = articlesStock.filter(a => (a.Designation || a.nom || '').toLowerCase().includes(rechercheArticleInput.toLowerCase()));
+  // --- TRI DES ARTICLES : STOCK DISPONIBLE EN PREMIER, PUIS ORDRE ALPHABÉTIQUE ---
+  const articlesFiltres = articlesStock
+    .filter(a => (a.Designation || a.nom || '').toLowerCase().includes(rechercheArticleInput.toLowerCase()))
+    .sort((a, b) => {
+      const estSuiviA = articleEstSuiviEnStock(a);
+      const stockA = estSuiviA ? getStockReelArticle(a) : 999999;
+      const disponibleA = !estSuiviA || stockA > 0;
+
+      const estSuiviB = articleEstSuiviEnStock(b);
+      const stockB = estSuiviB ? getStockReelArticle(b) : 999999;
+      const disponibleB = !estSuiviB || stockB > 0;
+
+      // 1. Les articles qui ont du stock (ou non suivis) passent avant les articles épuisés
+      if (disponibleA && !disponibleB) return -1;
+      if (!disponibleA && disponibleB) return 1;
+
+      // 2. Ensuite, tri alphabétique par désignation
+      const desA = (a.Designation || a.nom || '').toUpperCase();
+      const desB = (b.Designation || b.nom || '').toUpperCase();
+      return desA.localeCompare(desB, 'fr', { sensitivity: 'base' });
+    });
+
   const articlesFiltresModalAffiches = articlesFiltres.slice(0, limiteArticlesModal);
 
   const ticketImpressionActif = ticketSelectionne || ticketDernierValide || ventes[0];
@@ -1961,7 +1982,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           <div className="flex-1 min-h-0 grid grid-cols-2 gap-1.5 overflow-hidden">
             
-            {/* 1. BANDE ARTICLE (TAILLE AUGMENTÉE) */}
+            {/* 1. BANDE ARTICLE (STOCK DISPONIBLE EN PREMIER + ALPHABÉTIQUE) */}
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
               <div className="flex justify-between items-center mb-1 gap-1 shrink-0">
                 <span className="font-extrabold text-slate-700 text-[11px] uppercase flex-1">Articles</span>
@@ -2020,7 +2041,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </div>
             </div>
 
-            {/* 2. BANDE PANIER (TAILLE AUGMENTÉE) */}
+            {/* 2. BANDE PANIER */}
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
               <div className="flex justify-between items-center border-b border-slate-100 pb-1 mb-1 shrink-0">
                 <span className="font-extrabold text-slate-800 uppercase text-[11px]">PANIER</span>
@@ -2074,7 +2095,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           </div>
 
-          {/* 3. PIED DE PAGE (TAILLE AUGMENTÉE) */}
+          {/* 3. PIED DE PAGE */}
           <div className="bg-white border border-slate-200 rounded-xl p-2 space-y-2 shrink-0 shadow-2xs">
             
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center bg-slate-50 p-1.5 rounded-xl border border-slate-100">
