@@ -11,6 +11,9 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const [modalAdminReseauxOuvert, setModalAdminReseauxOuvert] = useState(false);
   const [modalChatbotOuvert, setModalChatbotOuvert] = useState(false);
   const [estEnPause, setEstEnPause] = useState(false);
+  
+  // --- ÉTATS POUR LA JOLIE MODALE DE NOTIFICATION ---
+  const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
 
   // --- ÉTATS POUR LE GLISSER / SWIPE DES ANNONCES ---
   const touchStartX = useRef(0);
@@ -200,13 +203,18 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   };
 
   const [emailConnecte, setEmailConnecte] = useState('stephs7352@gmail.com');
+  const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState('');
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const emailLocal = localStorage.getItem('emailConnecte');
       if (emailLocal) setEmailConnecte(emailLocal);
     }
   }, []);
-  const estSuperAdmin = emailConnecte.toLowerCase().trim() === 'stephs7352@gmail.com';
+
+  // Vérification stricte et robuste du Super Administrateur avec votre e-mail exact
+  const emailActuel = emailConnecte.toLowerCase().trim();
+  const estSuperAdmin = emailActuel === 'stephs7352@gmail.com' || roleUtilisateurConnecte === 'ADMINISTRATEUR';
 
   const [liensReseauxSociaux, setLiensReseauxSociaux] = useState({
     facebook: 'https://www.facebook.com',
@@ -217,41 +225,100 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     telephone: '+237600000000'
   });
 
+  // Chargement robuste depuis Supabase et secours localStorage
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const liensSauves = localStorage.getItem('4ts_reseaux_sociaux_officiels');
-      if (liensSauves) {
-        try { setLiensReseauxSociaux(JSON.parse(liensSauves)); } catch (e) {}
+    async function chargerLiensSecurises() {
+      try {
+        const { data, error } = await supabase
+          .from('entreprises')
+          .select('liens_reseaux, email')
+          .eq('id_entreprise', entrepriseId)
+          .maybeSingle();
+
+        if (!error && data) {
+          if (data.email && emailActuel === '') {
+            setEmailConnecte(data.email);
+          }
+          if (data.liens_reseaux && typeof data.liens_reseaux === 'object') {
+            setLiensReseauxSociaux((prev) => ({ ...prev, ...data.liens_reseaux }));
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn("Chargement distant des liens réseaux indisponible, utilisation du cache local.");
+      }
+
+      // Secours localStorage
+      if (typeof window !== 'undefined') {
+        const liensSauves = localStorage.getItem(`4ts_reseaux_sociaux_officiels_${entrepriseId}`) || localStorage.getItem('4ts_reseaux_sociaux_officiels');
+        if (liensSauves) {
+          try { setLiensReseauxSociaux(JSON.parse(liensSauves)); } catch (e) {}
+        }
       }
     }
-  }, []);
+    chargerLiensSecurises();
+  }, [entrepriseId]);
 
-  const [fbInput, setFbInput] = useState(liensReseauxSociaux.facebook);
-  const [tkInput, setTkInput] = useState(liensReseauxSociaux.tiktok);
-  const [ytInput, setYtInput] = useState(liensReseauxSociaux.youtube);
-  const [instaInput, setInstaInput] = useState(liensReseauxSociaux.instagram);
-  const [waInput, setWaInput] = useState(liensReseauxSociaux.whatsapp);
-  const [telInput, setTelInput] = useState(liensReseauxSociaux.telephone || '+237600000000');
+  const [fbInput, setFbInput] = useState('');
+  const [tkInput, setTkInput] = useState('');
+  const [ytInput, setYtInput] = useState('');
+  const [instaInput, setInstaInput] = useState('');
+  const [waInput, setWaInput] = useState('');
+  const [telInput, setTelInput] = useState('');
 
   useEffect(() => {
     if (modalAdminReseauxOuvert) {
       setFbInput(liensReseauxSociaux.facebook);
       setTkInput(liensReseauxSociaux.tiktok);
       setYtInput(liensReseauxSociaux.youtube);
-      setInstaInput(liensReseauxSociaux.instagram);
+      setInstaInput(liensReseauxSociaux.instagram || '');
       setWaInput(liensReseauxSociaux.whatsapp);
-      setTelInput(liensReseauxSociaux.telephone);
+      setTelInput(liensReseauxSociaux.telephone || '+237600000000');
     }
   }, [modalAdminReseauxOuvert, liensReseauxSociaux]);
 
-  const sauvegarderLiensReseaux = (e) => {
+  const sauvegarderLiensReseaux = async (e) => {
     e.preventDefault();
-    const nouveauxLiens = { facebook: fbInput, tiktok: tkInput, youtube: ytInput, instagram: instaInput, whatsapp: waInput, telephone: telInput };
+    const nouveauxLiens = { 
+      facebook: fbInput.trim(), 
+      tiktok: tkInput.trim(), 
+      youtube: ytInput.trim(), 
+      instagram: instaInput.trim(), 
+      whatsapp: waInput.trim(), 
+      telephone: telInput.trim() 
+    };
+
     setLiensReseauxSociaux(nouveauxLiens);
+
+    // Sauvegarde persistante locale (Secours immédiat)
     if (typeof window !== 'undefined') {
+      localStorage.setItem(`4ts_reseaux_sociaux_officiels_${entrepriseId}`, JSON.stringify(nouveauxLiens));
       localStorage.setItem('4ts_reseaux_sociaux_officiels', JSON.stringify(nouveauxLiens));
     }
-    alert("✅ Paramètres et contacts mis à jour avec succès !");
+
+    // Sauvegarde solide dans la base de données Supabase
+    try {
+      const { error } = await supabase
+        .from('entreprises')
+        .update({ liens_reseaux: nouveauxLiens })
+        .eq('id_entreprise', entrepriseId);
+
+      if (error) throw error;
+      
+      setModalAlerteMessage({
+        titre: "SUCCÈS DE LA SYNCHRONISATION",
+        texte: "✅ Paramètres et contacts figés et mis à jour avec succès dans la base de données !",
+        succes: true
+      });
+    } catch (err) {
+      console.error("Erreur sauvegarde Supabase liens :", err);
+      setModalAlerteMessage({
+        titre: "AVERTISSEMENT DE STOCKAGE",
+        texte: "⚠️ Vos liens ont été enregistrés localement sur cet appareil. Pour permettre une synchronisation distante permanente sur tous vos appareils, exécutez la commande SQL d'ajout de la colonne 'liens_reseaux' dans votre table entreprises sur Supabase.",
+        succes: false
+      });
+    }
+
     setModalAdminReseauxOuvert(false);
   };
 
@@ -557,6 +624,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
             </div>
           </div>
 
+          {/* BOUTON CONFIGURER LIENS : VISIBLE UNIQUEMENT POUR LE SUPER ADMIN */}
           {estSuperAdmin && (
             <button
               onClick={() => setModalAdminReseauxOuvert(true)}
@@ -1134,9 +1202,36 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button type="button" onClick={() => setModalAdminReseauxOuvert(false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl font-bold">Annuler</button>
-                <button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white font-black px-4 py-2 rounded-xl uppercase shadow-md">Enregistrer</button>
+                <button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white font-black px-4 py-2 rounded-xl uppercase shadow-md">Enregistrer & Figer</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= JOLIE MODALE DE NOTIFICATION ================= */}
+      {modalAlerteMessage && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 animate-in fade-in zoom-in duration-200">
+            <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${modalAlerteMessage.succes ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'}`}>
+                {modalAlerteMessage.succes ? '🎉' : '💡'}
+              </div>
+              <h4 className="font-black text-slate-900 uppercase text-xs">{modalAlerteMessage.titre}</h4>
+            </div>
+
+            <p className="text-[11px] text-slate-700 font-medium leading-relaxed">
+              {modalAlerteMessage.texte}
+            </p>
+
+            <div className="pt-2 flex justify-end">
+              <button
+                onClick={() => setModalAlerteMessage(null)}
+                className="bg-slate-900 hover:bg-slate-800 text-white font-black px-5 py-2.5 rounded-xl text-[10px] uppercase shadow-md transition"
+              >
+                Compris
+              </button>
+            </div>
           </div>
         </div>
       )}
