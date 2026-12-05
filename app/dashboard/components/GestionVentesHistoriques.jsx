@@ -623,6 +623,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setModalAlerteMessage('Le panier est vide, impossible de mettre en attente.');
       return;
     }
+
+    // Vérification si le dépôt sélectionné est bien un dépôt de facturation / vente
+    const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
+    const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
+
+    if (!estDepotVenteValide) {
+      setModalAlerteMessage('Opération bloquée ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple. Il est interdit d’effectuer des ventes ou des mises en attente dans ce dépôt. Veuillez sélectionner un dépôt de facturation et de vente.');
+      return;
+    }
+
     const clientNomActuel = nomClientLibre.trim().toUpperCase() || clientSelectionneObj?.nom_client || clientSelectionneObj?.nom || clientSelectionneObj?.libelle || clientNomSelectionne || 'CLIENTS DIVERS';
     const nouveauTicketAttente = {
       idAttente: Date.now(),
@@ -702,6 +712,20 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
     if (!caisseId) {
       setModalAlerteMessage('Veuillez obligatoirement sélectionner une caisse avant d’ajouter des articles au panier.');
+      return;
+    }
+
+    if (!depotId) {
+      setModalAlerteMessage('Veuillez sélectionner un dépôt avant d’ajouter des articles au panier.');
+      return;
+    }
+
+    // Vérification si le dépôt sélectionné est bien un dépôt de facturation / vente autorisé
+    const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
+    const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
+
+    if (!estDepotVenteValide) {
+      setModalAlerteMessage('Opération bloquée ! Le dépôt actuel ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple (magasin). Il est interdit d’effectuer des ventes dans ce dépôt. Veuillez sélectionner un dépôt de facturation et de vente.');
       return;
     }
 
@@ -850,6 +874,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
     if (!depotId) {
       setModalAlerteMessage('Veuillez sélectionner un dépôt pour facturer.');
+      return;
+    }
+
+    // Double vérification stricte : le dépôt doit être un dépôt de vente / facturation autorisé
+    const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
+    const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
+
+    if (!estDepotVenteValide) {
+      setModalAlerteMessage('Échec de la facturation ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage (magasin) et ne peut pas émettre de factures ni effectuer de ventes. Veuillez basculer sur un dépôt de vente autorisé.');
       return;
     }
 
@@ -1993,6 +2026,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                       setModalAlerteMessage('Veuillez obligatoirement sélectionner une caisse avant d’ouvrir la recherche d’articles.');
                       return;
                     }
+                    if (!depotId) {
+                      setModalAlerteMessage('Veuillez sélectionner un dépôt avant d’ouvrir la recherche d’articles.');
+                      return;
+                    }
                     setAfficherModalArticle(true);
                   }}
                   className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-2 py-0.5 rounded-lg text-[10px] shadow-2xs whitespace-nowrap"
@@ -2929,6 +2966,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   depotsFiltres.map((d) => {
                     const idD = d.id || d.ID;
                     const nomD = d.nom_depot || d.designation || 'DÉPÔT';
+                    const estDefaut = d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true;
+
                     return (
                       <div
                         key={idD}
@@ -2936,7 +2975,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                         className="p-2.5 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-[11px]">{nomD}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-extrabold uppercase text-slate-900 text-[11px]">{nomD}</p>
+                            {estDefaut && (
+                              <span className="bg-amber-100 text-amber-900 text-[8px] font-black px-1.5 py-0.5 rounded-full">Facturation / Vente</span>
+                            )}
+                          </div>
                           <p className="text-[9.5px] text-slate-600 font-mono font-bold">{d.adresse_localisation || ''}</p>
                         </div>
                         <span className="font-bold text-orange-600 text-[10px] bg-orange-100 px-2 py-0.5 rounded-lg">Sélectionner</span>

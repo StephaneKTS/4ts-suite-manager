@@ -565,7 +565,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                       <div className="flex items-center gap-1.5">
                         <span className="font-black text-[11px] text-slate-900 truncate">{depNom}</span>
                         {estDefaut && (
-                          <span className="bg-amber-100 text-amber-900 text-[8.5px] font-black px-1.5 py-0.5 rounded-full shrink-0 border border-amber-200">Principal</span>
+                          <span className="bg-amber-100 text-amber-900 text-[8.5px] font-black px-1.5 py-0.5 rounded-full shrink-0 border border-amber-200">Facturation / Vente</span>
                         )}
                       </div>
                       <p className="text-[9.5px] text-slate-700 truncate mt-0.5 font-bold">
@@ -655,7 +655,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                   className="w-4 h-4 text-orange-600 rounded border-slate-500 focus:ring-orange-500 cursor-pointer"
                 />
                 <label htmlFor="est_depot_par_defaut_chk" className="text-xs font-black text-slate-900 cursor-pointer select-none leading-tight">
-                  ⭐ Définir comme Dépôt Principal unique
+                  ⭐ Définir comme dépôt de vente ou de facturation
                 </label>
               </div>
 

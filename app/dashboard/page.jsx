@@ -554,7 +554,6 @@ function DashboardContent() {
     if (moduleActif === 'super_admin_panel' && estSuperAdmin) {
       return (
         <div className="space-y-4 w-full min-w-full">
-          <BoutonBasculeBaseAncienneNouvelle baseActive={baseActive} setBaseActive={setBaseActive} />
           <PanneauSuperAdmin isDarkMode={isDarkMode} />
         </div>
       );
@@ -906,8 +905,8 @@ function DashboardContent() {
             {estAdministrateurGlobal && (
               <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60' : 'bg-white border-blue-600/30'} p-3 rounded-xl border shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full`}>
                 <div>
-                  <h3 className={`font-black uppercase text-xs ${isDarkMode ? 'text-cyan-400' : 'text-blue-700'}`}>🛡️ ESPACE ADMINISTRATION & ARCHIVES</h3>
-                  <p className={`text-[10px] ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>Outils d'administration et bascule vers l'ancienne base pour l'inventaire.</p>
+                  <h3 className={`font-black uppercase text-xs ${isDarkMode ? 'text-cyan-400' : 'text-blue-700'}`}>🛡️ ESPACE ADMINISTRATION</h3>
+                  <p className={`text-[10px] ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>Outils d'administration de la plateforme.</p>
                 </div>
                 {estSuperAdmin && (
                   <button
@@ -918,10 +917,6 @@ function DashboardContent() {
                   </button>
                 )}
               </div>
-            )}
-            
-            {estAdministrateurGlobal && (
-              <BoutonBasculeBaseAncienneNouvelle baseActive={baseActive} setBaseActive={setBaseActive} />
             )}
 
             <div className={`${isDarkMode ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100' : 'bg-white border-blue-600/30 text-slate-900'} rounded-xl shadow-sm p-3 sm:p-4 border w-full flex-1`}>

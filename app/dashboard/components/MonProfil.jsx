@@ -321,6 +321,23 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
     <div className={`max-w-2xl mx-auto space-y-3 font-sans text-xs pb-6 ${mainBg}`}>
       <div className={`${cardBg} rounded-2xl p-4 space-y-4 transition-colors`}>
         
+        {/* ESPACE ADMINISTRATION & ARCHIVES */}
+        {estAdminEntreprise && (
+          <div className={`${innerCardBg} p-3 rounded-xl border flex items-center justify-between transition-colors`}>
+            <div>
+              <span className={`block text-[9px] uppercase font-bold ${labelText}`}>ESPACE ADMINISTRATION & ARCHIVES</span>
+              <span className={`text-[8.5px] ${subTitleColor}`}>Outils d'administration de la plateforme.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModeAction('super_admin')}
+              className={`py-1.5 px-3 rounded-xl font-black uppercase text-[9px] transition cursor-pointer ${accentBtnBg}`}
+            >
+              Ouvrir Super-Admin
+            </button>
+          </div>
+        )}
+
         <div className={`border-b pb-3 flex items-center space-x-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}>
           <span className="text-base">👤</span>
           <h3 className={`font-black uppercase text-xs sm:text-sm tracking-wider ${titleColor}`}>
@@ -514,7 +531,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
         </div>
       )}
 
-      {/* ⚡ MODALE BASCULEMENT DE MODULE : FILTRÉE STRICTEMENT SUR LES DROITS DE L'UTILISATEUR */}
+      {/* ⚡ MODALE BASCULEMENT DE MODULE */}
       {modeAction === 'switcher_module' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className={`w-full max-w-sm rounded-2xl shadow-2xl border p-5 space-y-4 ${cardBg}`}>

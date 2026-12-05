@@ -11,10 +11,34 @@ const MODULES_DISPONIBLES = [
   { id: 'LOGISTIQUE', label: 'Module Logistique 📦' }
 ];
 
+const JOURS_SEMAINE = [
+  { id: 'LUN', label: 'Lundi' },
+  { id: 'MAR', label: 'Mardi' },
+  { id: 'MER', label: 'Mercredi' },
+  { id: 'JEU', label: 'Jeudi' },
+  { id: 'VEN', label: 'Vendredi' },
+  { id: 'SAM', label: 'Samedi' },
+  { id: 'DIM', label: 'Dimanche' }
+];
+
 export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
   const [titre, setTitre] = useState('');
   const [message, setMessage] = useState('');
   const [modulesSelectionnes, setModulesSelectionnes] = useState(['TOUS']);
+  
+  // États de planification avancée
+  const [dateDebutDiffusion, setDateDebutDiffusion] = useState(new Date().toISOString().split('T')[0]);
+  const [dateFinDiffusion, setDateFinDiffusion] = useState(new Date().toISOString().split('T')[0]);
+  const [heureDiffusion, setHeureDiffusion] = useState('10:00');
+  const [joursSelectionnes, setJoursSelectionnes] = useState(['LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM', 'DIM']);
+  
+  const [modeRepetitionActive, setModeRepetitionActive] = useState(false);
+  
+  // Cycle d'affichage dynamique (valeur numérique et unité: 'minutes' ou 'heures')
+  const [cycleValeur, setCycleValeur] = useState(2);
+  const [cycleUnite, setCycleUnite] = useState('heures'); // 'minutes' ou 'heures'
+  const [modalCycleOuverte, setModalCycleOuverte] = useState(false);
+
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
 
   // États pour les modales (confirmation, message résultat et historique des diffusions)
@@ -58,6 +82,22 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
     }
   };
 
+  const toggleJour = (jourId) => {
+    if (joursSelectionnes.includes(jourId)) {
+      setJoursSelectionnes(joursSelectionnes.filter(j => j !== jourId));
+    } else {
+      setJoursSelectionnes([...joursSelectionnes, jourId]);
+    }
+  };
+
+  const selectionnerTousLesJours = () => {
+    if (joursSelectionnes.length === JOURS_SEMAINE.length) {
+      setJoursSelectionnes([]);
+    } else {
+      setJoursSelectionnes(JOURS_SEMAINE.map(j => j.id));
+    }
+  };
+
   const verifierAvantEnvoi = (e) => {
     e.preventDefault();
     if (!titre.trim() || !message.trim()) {
@@ -91,35 +131,46 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
       ? 'TOUS' 
       : modulesSelectionnes.join(', ');
 
+    const descriptionCycle = `${cycleValeur} ${cycleUnite}`;
+    const joursStr = joursSelectionnes.join(', ');
+
+    const messageFinal = `${message.trim()}\n\n[📅 Planification : du ${dateDebutDiffusion} au ${dateFinDiffusion} à ${heureDiffusion} | Jours : ${joursStr} | Fréquence : ${descriptionCycle}]`;
+
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('notifications_globales')
         .insert([{
           titre: titre.trim(),
-          message: message.trim(),
+          message: messageFinal,
           module_cible: moduleCibleStr,
-          auteur: 'Super Administrateur 4TS',
-          created_at: new Date()
-        }]);
+          auteur: 'Super Administrateur 4TS'
+        }])
+        .select();
 
-      if (error) throw error;
+      if (error) {
+        throw error;
+      }
 
       setModalMessage({
         ouverte: true,
-        titre: "Diffusion réussie 🚀",
-        texte: `La notification a été diffusée avec succès aux modules : [${moduleCibleStr}] !`,
+        titre: "Diffusion & Planification réussies 🚀",
+        texte: `La notification a été programmée/diffusée avec succès du ${dateDebutDiffusion} au ${dateFinDiffusion} !`,
         type: 'succes'
       });
 
       setTitre('');
       setMessage('');
       setModulesSelectionnes(['TOUS']);
+      setModeRepetitionActive(false);
     } catch (err) {
-      console.error("Erreur RLS Supabase :", err);
+      console.error("Erreur Supabase attrapée :", err);
+      
+      const errMsg = err?.message || err?.details || err?.hint || (typeof err === 'object' ? JSON.stringify(err, null, 2) : String(err));
+
       setModalMessage({
         ouverte: true,
-        titre: "Erreur d'insertion (RLS)",
-        texte: "Erreur Supabase : " + err.message + "\n\nAstuce SQL : Exécutez la politique d'insertion RLS sur la table 'notifications_globales' dans votre dashboard Supabase.",
+        titre: "Erreur d'insertion (Supabase)",
+        texte: `Détails de l'erreur : ${errMsg}\n\nAssurez-vous d'avoir bien exécuté le script SQL de création de la table et des politiques RLS dans votre dashboard Supabase.`,
         type: 'erreur'
       });
     } finally {
@@ -140,7 +191,7 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
     <div className={`p-4 rounded-2xl border shadow-sm space-y-4 font-sans text-xs ${cardBg}`}>
       <div className="border-b pb-2.5 flex flex-wrap items-center justify-between gap-2 border-slate-300/40">
         <h3 className={`font-extrabold uppercase flex items-center gap-1.5 ${titleColor}`}>
-          <span>📢</span> Centre de Diffusion des Notifications Globales
+          <span>📢</span> Centre de Diffusion & Planification des Notifications Globales
         </h3>
 
         <div className="flex items-center gap-2">
@@ -158,6 +209,7 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
       </div>
 
       <form onSubmit={verifierAvantEnvoi} className="space-y-4">
+        {/* SÉLECTION DES MODULES */}
         <div className="space-y-2">
           <div className="flex justify-between items-center">
             <label className={`block font-bold uppercase text-[9px] ${subTitleColor}`}>
@@ -211,6 +263,7 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
           </div>
         </div>
 
+        {/* TITRE & MESSAGE */}
         <div>
           <label className={`block font-bold uppercase text-[9px] mb-1 ${subTitleColor}`}>
             Titre de l'annonce <span className="text-rose-600">*</span>
@@ -231,7 +284,7 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
           </label>
           <textarea
             required
-            rows={4}
+            rows={3}
             placeholder="Rédigez votre message ici..."
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -239,14 +292,204 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
           />
         </div>
 
+        {/* ⏰ SECTION PLANIFICATION & CALENDRIER */}
+        <div className={`p-3 rounded-xl border space-y-3 ${isDarkMode ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50 border-slate-300'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className={`font-extrabold uppercase text-[10px] flex items-center gap-1 ${titleColor}`}>
+              <span>🗓️</span> Planification par Plage de Dates et Jours de Diffusion
+            </h4>
+            <button
+              type="button"
+              onClick={selectionnerTousLesJours}
+              className={`px-2.5 py-1 rounded-lg font-black text-[9.5px] uppercase transition cursor-pointer border ${
+                joursSelectionnes.length === JOURS_SEMAINE.length 
+                  ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm' 
+                  : secondaryBtnBg
+              }`}
+            >
+              🔄 Tous les jours {joursSelectionnes.length === JOURS_SEMAINE.length ? '✓' : ''}
+            </button>
+          </div>
+
+          {/* Plage de dates & Heure */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label className={`block font-bold uppercase text-[8px] mb-1 ${subTitleColor}`}>Date de début</label>
+              <input
+                type="date"
+                value={dateDebutDiffusion}
+                onChange={(e) => setDateDebutDiffusion(e.target.value)}
+                className={`w-full border rounded-lg p-2 font-bold text-xs ${inputBg}`}
+              />
+            </div>
+            <div>
+              <label className={`block font-bold uppercase text-[8px] mb-1 ${subTitleColor}`}>Date de fin</label>
+              <input
+                type="date"
+                value={dateFinDiffusion}
+                onChange={(e) => setDateFinDiffusion(e.target.value)}
+                className={`w-full border rounded-lg p-2 font-bold text-xs ${inputBg}`}
+              />
+            </div>
+            <div>
+              <label className={`block font-bold uppercase text-[8px] mb-1 ${subTitleColor}`}>Heure de diffusion</label>
+              <input
+                type="time"
+                value={heureDiffusion}
+                onChange={(e) => setHeureDiffusion(e.target.value)}
+                className={`w-full border rounded-lg p-2 font-bold text-xs ${inputBg}`}
+              />
+            </div>
+          </div>
+
+          {/* Sélection des jours de la semaine */}
+          <div className="space-y-1.5 pt-1">
+            <label className={`block font-bold uppercase text-[8px] ${subTitleColor}`}>
+              Jours de la semaine ciblés :
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {JOURS_SEMAINE.map((j) => {
+                const estCoche = joursSelectionnes.includes(j.id);
+                return (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => toggleJour(j.id)}
+                    className={`px-3 py-1.5 rounded-lg font-bold text-[10px] uppercase transition cursor-pointer border ${
+                      estCoche 
+                        ? 'bg-[#0d2347] text-white border-[#0d2347] shadow-sm' 
+                        : secondaryBtnBg
+                    }`}
+                  >
+                    {j.label} {estCoche ? '✓' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mode Répétition Continue & Cycle */}
+          <div className="space-y-2 pt-2 border-t border-slate-300/30">
+            <label className="flex items-center space-x-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={modeRepetitionActive}
+                onChange={(e) => setModeRepetitionActive(e.target.checked)}
+                className="w-4 h-4 rounded accent-[#0d2347] cursor-pointer"
+              />
+              <span className={`font-extrabold uppercase text-[9.5px] ${titleColor}`}>Activer le mode répétition continue (Cycles)</span>
+            </label>
+
+            {modeRepetitionActive && (
+              <div className="space-y-2 pl-5 pt-1 animate-fadeIn">
+                <div>
+                  <label className={`block font-bold uppercase text-[8px] mb-1 ${subTitleColor}`}>Cycle d'affichage répété chez les utilisateurs :</label>
+                  <button
+                    type="button"
+                    onClick={() => setModalCycleOuverte(true)}
+                    className={`w-full flex items-center justify-between p-2.5 rounded-xl border font-black text-xs cursor-pointer transition ${secondaryBtnBg}`}
+                  >
+                    <span>⏱️ Intervalle actif : {cycleValeur} {cycleUnite}</span>
+                    <span className="underline text-[10px]">Modifier le cycle ⚙️</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
         <button
           type="submit"
           disabled={envoiEnCours}
           className={`w-full font-black py-3 rounded-xl uppercase tracking-wider text-xs shadow-md transition cursor-pointer ${btnBg}`}
         >
-          {envoiEnCours ? 'Diffusion en cours...' : 'Diffuser la notification sélectionnée 🚀'}
+          {envoiEnCours ? 'Enregistrement en cours...' : 'Planifier & Diffuser la notification 🚀'}
         </button>
       </form>
+
+      {/* ⚙️ JOLIE MODALE DE RÉGLAGE DU CYCLE D'AFFICHAGE */}
+      {modalCycleOuverte && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className={`w-full max-w-sm rounded-2xl shadow-2xl border p-5 space-y-4 ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-3 border-slate-300/40">
+              <h4 className={`font-black uppercase text-xs sm:text-sm flex items-center gap-1.5 ${titleColor}`}>
+                <span>⏱️</span> Réglage du Cycle d'Affichage
+              </h4>
+              <button
+                type="button"
+                onClick={() => setModalCycleOuverte(false)}
+                className={`font-bold px-2.5 py-1 rounded-lg text-xs cursor-pointer ${secondaryBtnBg}`}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className={`block font-bold uppercase text-[8.5px] mb-1 ${subTitleColor}`}>Unité de temps</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCycleUnite('minutes')}
+                    className={`py-2 rounded-xl font-bold uppercase text-xs border cursor-pointer transition ${cycleUnite === 'minutes' ? 'bg-[#0d2347] text-white border-[#0d2347]' : secondaryBtnBg}`}
+                  >
+                    Minutes ⚡
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCycleUnite('heures')}
+                    className={`py-2 rounded-xl font-bold uppercase text-xs border cursor-pointer transition ${cycleUnite === 'heures' ? 'bg-[#0d2347] text-white border-[#0d2347]' : secondaryBtnBg}`}
+                  >
+                    Heures ⏱️
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className={`block font-bold uppercase text-[8.5px] mb-1 ${subTitleColor}`}>
+                  Intervalle ({cycleUnite === 'minutes' ? 'en minutes' : 'en heures'})
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCycleValeur(Math.max(1, cycleValeur - (cycleUnite === 'minutes' ? 5 : 1)))}
+                    className={`w-12 h-10 rounded-xl font-black text-base flex items-center justify-center border cursor-pointer ${secondaryBtnBg}`}
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min="1"
+                    value={cycleValeur}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setCycleValeur(Math.max(1, parseInt(e.target.value) || 1))}
+                    className={`flex-1 border rounded-xl p-2.5 text-center font-black text-sm ${inputBg}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCycleValeur(cycleValeur + (cycleUnite === 'minutes' ? 5 : 1))}
+                    className={`w-12 h-10 rounded-xl font-black text-base flex items-center justify-center border cursor-pointer ${secondaryBtnBg}`}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 font-bold text-center text-[10px]">
+                La notification s'affichera en plein écran chez les utilisateurs toutes les <strong>{cycleValeur} {cycleUnite}</strong>.
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalCycleOuverte(false)}
+              className={`w-full py-2.5 rounded-xl font-black text-xs uppercase transition shadow-md cursor-pointer ${btnBg}`}
+            >
+              Enregistrer le cycle ✓
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 📜 MODALE HISTORIQUE DES DIFFUSIONS */}
       {modalHistoriqueOuverte && (
@@ -254,7 +497,7 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
           <div className={`w-full max-w-2xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
             <div className="flex justify-between items-center border-b pb-3 border-slate-300/40">
               <h3 className={`font-black uppercase text-xs sm:text-sm flex items-center gap-1.5 ${titleColor}`}>
-                <span>📜</span> Historique des Diffusions
+                <span>📜</span> Historique des Diffusions & Planifications
               </h3>
               <button
                 type="button"
@@ -278,10 +521,10 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
             </div>
             <div className="space-y-1.5">
               <h4 className={`font-black text-sm uppercase tracking-wider ${titleColor}`}>
-                Confirmer la diffusion
+                Confirmer la planification
               </h4>
               <p className={`text-[11px] font-semibold leading-relaxed ${subTitleColor}`}>
-                Voulez-vous réellement diffuser cette notification à l'ensemble des utilisateurs des modules sélectionnés ?
+                Voulez-vous réellement enregistrer et planifier cette notification du {dateDebutDiffusion} au {dateFinDiffusion} ?
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2 pt-2">
@@ -297,7 +540,7 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
                 onClick={executerDiffusionNotification}
                 className={`py-2 px-3 rounded-xl font-black text-xs uppercase transition shadow-md cursor-pointer ${btnBg}`}
               >
-                Oui, diffuser 🚀
+                Oui, planifier 🚀
               </button>
             </div>
           </div>
