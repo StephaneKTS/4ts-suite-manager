@@ -32,6 +32,15 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
   const [isOnline, setIsOnline] = useState(typeof window !== 'undefined' ? navigator.onLine : true);
   const [pendingActionsCount, setPendingActionsCount] = useState(0);
 
+  // État pour la jolie modale de notification
+  const [notificationModal, setNotificationModal] = useState({
+    ouverte: false,
+    titre: '',
+    message: '',
+    type: 'succes', // 'succes' | 'erreur' | 'info'
+    onConfirm: null
+  });
+
   const [afficherModal, setAfficherModal] = useState(false);
   const [modalRoleOuverte, setModalRoleOuverte] = useState(false);
   const [modalCycleOuverte, setModalCycleOuverte] = useState(false);
@@ -67,6 +76,10 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
 
   const cleCacheQueue = `4ts_participants_queue_${entrepriseId}`;
 
+  const afficherNotification = (titre, message, type = 'succes', onConfirm = null) => {
+    setNotificationModal({ ouverte: true, titre, message, type, onConfirm });
+  };
+
   // Gestion de la connectivité et synchronisation hors ligne
   useEffect(() => {
     const handleOnline = () => {
@@ -88,6 +101,17 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
       window.removeEventListener('offline', handleOffline);
     };
   }, [entrepriseId]);
+
+  // Mise à jour automatique du titre du tirage lors de la sélection d'une tontine
+  useEffect(() => {
+    const dateJour = new Date().toLocaleDateString();
+    if (cycleTirageSelectionne) {
+      const nomTontine = (cycleTirageSelectionne.nom_cycle || cycleTirageSelectionne.libelle || '').toUpperCase();
+      setTitreTirage(`TIRAGE - ${nomTontine} - ${dateJour}`);
+    } else {
+      setTitreTirage(`TIRAGE DU ${dateJour}`);
+    }
+  }, [cycleTirageSelectionne]);
 
   const mettreAJourCompteurFileAttente = () => {
     try {
@@ -150,7 +174,7 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
       localStorage.setItem(cleCacheQueue, JSON.stringify(resteQueue));
       mettreAJourCompteurFileAttente();
       if (resteQueue.length === 0) {
-        alert('✅ Synchronisation des participants effectuée avec succès !');
+        afficherNotification('Synchronisation', '✅ Synchronisation des participants effectuée avec succès !', 'succes');
         chargerDonnees();
       }
     } catch (err) {
@@ -158,11 +182,28 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
     }
   };
 
-  const genererCodeMembreUnique = (nomEnt = entrepriseNom) => {
-    const clean = (nomEnt || 'ISMA').replace(/[^a-zA-Z]/g, '').toUpperCase();
+  // 🆔 Génération du code matricule chronologique par entreprise (ex: ISMA-001, ISMA-002...)
+  const genererCodeMembreUnique = (nomEnt = entrepriseNom, listeActuelle = participants) => {
+    const clean = (nomEnt || 'TONT').replace(/[^a-zA-Z]/g, '').toUpperCase();
     const prefix = clean.length >= 4 ? clean.substring(0, 4) : clean.padEnd(4, 'X');
-    const aleatoire = Math.floor(100000 + Math.random() * 900000);
-    return `${prefix}-${aleatoire}`;
+    
+    const idsExistants = listeActuelle
+      .map(p => p.identifiant_unique)
+      .filter(id => id && id.startsWith(`${prefix}-`));
+
+    let maxNum = 0;
+    idsExistants.forEach(id => {
+      const parts = id.split('-');
+      if (parts.length === 2) {
+        const num = parseInt(parts[1], 10);
+        if (!isNaN(num) && num > maxNum) {
+          maxNum = num;
+        }
+      }
+    });
+
+    const prochainNum = maxNum + 1;
+    return `${prefix}-${String(prochainNum).padStart(3, '0')}`;
   };
 
   const [nouveauParticipant, setNouveauParticipant] = useState({
@@ -209,8 +250,9 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
         .order('created_at', { ascending: false });
 
       if (errPart) throw errPart;
-      setParticipants(dataPart || []);
-      localStorage.setItem(`4ts_cache_participants_list_${idEnt}`, JSON.stringify(dataPart || []));
+      const listePart = dataPart || [];
+      setParticipants(listePart);
+      localStorage.setItem(`4ts_cache_participants_list_${idEnt}`, JSON.stringify(listePart));
 
       const { data: dataCycles } = await supabase
         .from('tontine_cycles')
@@ -330,18 +372,18 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
     if (enTrainDeSauvegarder) return;
 
     if (!nouveauParticipant.nom_participant.trim()) {
-      alert('⚠️ Veuillez renseigner le nom du participant.');
+      afficherNotification('Champ requis', '⚠️ Veuillez renseigner le nom du participant.', 'erreur');
       return;
     }
 
     const cyclesCoches = Object.keys(nouveauParticipant.cyclesSelectionnes);
     if (cyclesCoches.length === 0) {
-      alert('⚠️ Veuillez sélectionner au moins un cycle (antenne) pour ce membre.');
+      afficherNotification('Cycle requis', '⚠️ Veuillez sélectionner au moins un cycle (antenne) pour ce membre.', 'erreur');
       return;
     }
 
     if (participantEnEdition && !aDesModifications()) {
-      alert('⚠️ Aucune modification n’a été effectuée.');
+      afficherNotification('Aucun changement', '⚠️ Aucune modification n’a été effectuée.', 'info');
       return;
     }
 
@@ -349,12 +391,12 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
     const chiffresPur = (nouveauParticipant.telephone || '').replace(/[^0-9]/g, '');
 
     if (chiffresPur.length > 0 && chiffresPur.length !== paysObj.longueur) {
-      alert(`⚠️ Numéro invalide pour ${paysObj.code}. Le numéro doit comporter exactement ${paysObj.longueur} chiffres.`);
+      afficherNotification('Téléphone invalide', `⚠️ Numéro invalide pour ${paysObj.code}. Le numéro doit comporter exactement ${paysObj.longueur} chiffres.`, 'erreur');
       return;
     }
 
     const telephoneComplet = chiffresPur ? `${paysObj.indicatif}${chiffresPur}` : null;
-    const identifiantFinal = nouveauParticipant.identifiant_unique || genererCodeMembreUnique(entrepriseNom);
+    const identifiantFinal = nouveauParticipant.identifiant_unique || genererCodeMembreUnique(entrepriseNom, participants);
 
     setEnTrainDeSauvegarder(true);
     try {
@@ -393,7 +435,7 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
         setParticipants(nouvellesParts);
         localStorage.setItem(`4ts_cache_participants_list_${entrepriseId}`, JSON.stringify(nouvellesParts));
 
-        alert('📴 Mode Hors Ligne : Membre enregistré localement et mis en file d’attente !');
+        afficherNotification('Mode Hors Ligne', '📴 Membre enregistré localement et mis en file d’attente !', 'info');
         fermerModal();
         setEnTrainDeSauvegarder(false);
         return;
@@ -416,17 +458,17 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
 
         const { error } = await supabase.from('tontine_participants').insert(payloadsInsertion);
         if (error) throw error;
-        alert('✅ Membre et ses cycles mis à jour avec succès !');
+        afficherNotification('Succès', '✅ Membre et ses cycles mis à jour avec succès !', 'succes');
       } else {
         const { error } = await supabase.from('tontine_participants').insert(payloadsInsertion);
         if (error) throw error;
-        alert(`✅ Membre inscrit aux cycles sélectionnés avec succès (Identifiant : ${identifiantFinal}) !`);
+        afficherNotification('Succès', `✅ Membre inscrit aux cycles sélectionnés avec succès (Identifiant : ${identifiantFinal}) !`, 'succes');
       }
 
       fermerModal();
       await chargerDonnees();
     } catch (err) {
-      alert('❌ Erreur lors de l\'enregistrement : ' + err.message);
+      afficherNotification('Erreur', '❌ Erreur lors de l\'enregistrement : ' + err.message, 'erreur');
     } finally {
       setEnTrainDeSauvegarder(false);
     }
@@ -434,37 +476,43 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
 
   const supprimerParticipant = async (p) => {
     if (aDejaCotise) {
-      alert('❌ Suppression impossible : ce membre a déjà effectué des cotisations.');
+      afficherNotification('Action impossible', '❌ Suppression impossible : ce membre a déjà effectué des cotisations.', 'erreur');
       return;
     }
 
-    if (!confirm('Êtes-vous sûr de vouloir supprimer ce membre de tous ses cycles ?')) return;
-    try {
-      if (!navigator.onLine) {
-        alert('⚠️ Impossible de supprimer un membre en mode hors ligne.');
-        return;
+    afficherNotification(
+      'Confirmation de suppression',
+      'Êtes-vous sûr de vouloir supprimer ce membre de tous ses cycles ?',
+      'erreur',
+      async () => {
+        try {
+          if (!navigator.onLine) {
+            afficherNotification('Hors Ligne', '⚠️ Impossible de supprimer un membre en mode hors ligne.', 'erreur');
+            return;
+          }
+
+          let query = supabase
+            .from('tontine_participants')
+            .delete()
+            .eq('id_entreprise', entrepriseId);
+
+          if (p.identifiant_unique && p.identifiant_unique !== 'N/A') {
+            query = query.eq('identifiant_unique', p.identifiant_unique);
+          } else {
+            query = query.eq('nom_participant', p.nom_participant || p.nom_complet);
+          }
+
+          const { error } = await query;
+          if (error) throw error;
+
+          afficherNotification('Supprimé', '🗑️ Membre supprimé avec succès !', 'succes');
+          fermerModal();
+          await chargerDonnees();
+        } catch (err) {
+          afficherNotification('Erreur', '❌ Erreur lors de la suppression : ' + err.message, 'erreur');
+        }
       }
-
-      let query = supabase
-        .from('tontine_participants')
-        .delete()
-        .eq('id_entreprise', entrepriseId);
-
-      if (p.identifiant_unique && p.identifiant_unique !== 'N/A') {
-        query = query.eq('identifiant_unique', p.identifiant_unique);
-      } else {
-        query = query.eq('nom_participant', p.nom_participant || p.nom_complet);
-      }
-
-      const { error } = await query;
-      if (error) throw error;
-
-      alert('🗑️ Membre supprimé avec succès !');
-      fermerModal();
-      await chargerDonnees();
-    } catch (err) {
-      alert('❌ Erreur lors de la suppression : ' + err.message);
-    }
+    );
   };
 
   const ouvrirEdition = (p) => {
@@ -504,7 +552,7 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
     }
 
     const formulaireData = {
-      identifiant_unique: (p.identifiant_unique && p.identifiant_unique !== 'N/A') ? p.identifiant_unique : genererCodeMembreUnique(entrepriseNom),
+      identifiant_unique: (p.identifiant_unique && p.identifiant_unique !== 'N/A') ? p.identifiant_unique : genererCodeMembreUnique(entrepriseNom, participants),
       nom_participant: p.nom_participant || p.nom_complet || '',
       prenom: p.prenom || '',
       pays: p.pays || paysTrouve.code,
@@ -557,7 +605,6 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
     const prenomNorm = (p.prenom || '').trim().toUpperCase();
     const idUniqueVal = (p.identifiant_unique && p.identifiant_unique !== 'N/A') ? p.identifiant_unique : '';
     
-    // Clé de fusion unifiée par Nom + Prénom + Téléphone ou ID unique valide
     const cle = idUniqueVal || `${nomNorm}_${prenomNorm}_${(p.telephone || 'N/A').trim()}`;
     
     if (!mapMembres.has(cle)) {
@@ -633,7 +680,7 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
 
   const lancerRoueCollectif = () => {
     if (participantsActifsUniques.length === 0) {
-      alert('⚠️ Aucun participant actif et souscrit à ce cycle n’est disponible pour effectuer le tirage.');
+      afficherNotification('Indisponible', '⚠️ Aucun participant actif et souscrit à ce cycle n’est disponible pour effectuer le tirage.', 'erreur');
       return;
     }
     if (enTrainDeTourner) return;
@@ -684,7 +731,7 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
     localStorage.setItem(`historique_tirages_${entrepriseId}`, JSON.stringify(misAJourHistorique));
 
     setTirageEstValide(true);
-    alert('✅ Tirage validé et verrouillé avec succès dans l’historique !');
+    afficherNotification('Tirage validé', '✅ Tirage validé et verrouillé avec succès dans l’historique !', 'succes');
   };
 
   const lancerNouveauTirage = () => {
@@ -697,27 +744,36 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
 
   const supprimerTirage = (e, id) => {
     e.stopPropagation();
-    if (!confirm('Êtes-vous sûr de vouloir supprimer ce tirage validé de l’historique ?')) return;
-    const misAJour = historiqueTirages.filter(t => t.id !== id);
-    setHistoriqueTirages(misAJour);
-    localStorage.setItem(`historique_tirages_${entrepriseId}`, JSON.stringify(misAJour));
-    if (tirageSelectionneDetail && tirageSelectionneDetail.id === id) {
-      setTirageSelectionneDetail(null);
-    }
+    afficherNotification(
+      'Confirmation',
+      'Êtes-vous sûr de vouloir supprimer ce tirage validé de l’historique ?',
+      'erreur',
+      () => {
+        const misAJour = historiqueTirages.filter(t => t.id !== id);
+        setHistoriqueTirages(misAJour);
+        localStorage.setItem(`historique_tirages_${entrepriseId}`, JSON.stringify(misAJour));
+        if (tirageSelectionneDetail && tirageSelectionneDetail.id === id) {
+          setTirageSelectionneDetail(null);
+        }
+      }
+    );
   };
 
   const paysActuelObj = LISTE_PAYS.find(p => p.code === nouveauParticipant.pays) || LISTE_PAYS[0];
   
-  const bgPrincipal = isDarkMode ? 'bg-[#050b18] text-slate-100' : 'bg-slate-100 text-slate-900';
-  const inputBg = isDarkMode ? 'bg-[#1b263b] text-white border-slate-700' : 'bg-white text-slate-900 border-slate-300';
-  const labelColor = isDarkMode ? 'text-slate-200' : 'text-slate-800';
+  const cardStyle = 'bg-white rounded-xl border border-slate-200 shadow-2xs text-slate-900';
+  const inputStyle = 'w-full bg-slate-50 border border-slate-200 rounded-lg p-1 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none uppercase';
+  const selectTriggerStyle = 'w-full bg-slate-50 border border-slate-200 rounded-lg p-1 text-[10px] font-extrabold text-slate-900 cursor-pointer flex justify-between items-center hover:border-orange-400 transition';
+  const tableHeaderStyle = 'bg-slate-50 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200';
+  const tableRowStyle = 'divide-y divide-slate-100 text-[9.5px] text-slate-900 bg-white';
+
   const tousCochesGlobal = cyclesDisponibles.length > 0 && cyclesDisponibles.every(c => nouveauParticipant.cyclesSelectionnes[c.id] !== undefined);
 
   return (
-    <div className={`w-full h-full space-y-2.5 font-sans text-xs relative ${bgPrincipal}`}>
+    <div className="space-y-1.5 font-sans text-[10px] text-slate-900">
       
       {/* BANDEAU DE STATUT CONNEXION ÉPURÉ */}
-      <div className={`flex justify-between items-center px-3 py-1 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`}>
+      <div className={`flex justify-between items-center px-2.5 py-1.5 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
         <div className="flex items-center gap-1.5">
           <span>{isOnline ? '🟢' : '🔴'}</span>
           <span>{isOnline ? 'En ligne' : 'Hors ligne'}</span>
@@ -726,236 +782,304 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
           <button 
             type="button" 
             onClick={verifierEtSynchroniserFileAttente}
-            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1"
+            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1 shadow-xs"
           >
             <span>🔄</span> <span>({pendingActionsCount})</span>
           </button>
         )}
       </div>
 
-      {vueActuelle === 'liste' && (
-        <div className="space-y-2.5 w-full">
-          
-          <div className={`flex items-center px-2 py-1.5 rounded-xl border gap-2 w-full ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-300 shadow-2xs'}`}>
-            <button
-              type="button"
-              onClick={() => {
-                setParticipantEnEdition(null);
-                setADejaCotise(false);
-                setDonneesInitialesModal(null);
-                setNouveauParticipant({
-                  identifiant_unique: genererCodeMembreUnique(entrepriseNom),
-                  nom_participant: '', prenom: '', pays: 'cmr', telephone: '', lieu_residence: '', numero_cni: '',
-                  libelle_role: 'ADHERANT', statut: 'ACTIF', date_adhesion: new Date().toISOString().split('T')[0], photo: '',
-                  cyclesSelectionnes: {}
-                });
-                setAfficherModal(true);
-              }}
-              className="bg-red-600 hover:bg-red-500 text-white font-black px-2.5 py-1.5 rounded-lg transition shadow text-[10px] uppercase flex items-center justify-center gap-1 flex-1 cursor-pointer border border-red-500"
-            >
-              ➕ Nouveau membre
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setVueActuelle('roue');
-                setSousVueRoue('nouveau');
-              }}
-              className={`font-black px-2.5 py-1.5 rounded-lg transition shadow text-[10px] uppercase flex items-center justify-center gap-1 flex-1 cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'}`}
-            >
-              🎡 Roue de tirage
-            </button>
-          </div>
-
-          <div className={`flex flex-wrap gap-2 items-center justify-between p-2 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300 shadow-2xs'}`}>
-            <input
-              type="text"
-              value={recherche}
-              onChange={(e) => setRecherche(e.target.value)}
-              placeholder="🔍 Rechercher par ID, nom, téléphone..."
-              className={`flex-1 min-w-[180px] border rounded-lg px-2.5 py-1.5 font-bold text-xs focus:outline-none ${inputBg}`}
-            />
+      {/* JOLIE MODALE DE NOTIFICATION PERSONNALISÉE */}
+      {notificationModal.ouverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-70 flex items-center justify-center p-3 animate-fadeIn">
+          <div className={`border rounded-2xl p-4 w-full max-w-sm space-y-3 shadow-2xl ${cardStyle}`}>
+            <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+              <span className="text-base">
+                {notificationModal.type === 'succes' ? '✅' : notificationModal.type === 'erreur' ? '⚠️' : 'ℹ️'}
+              </span>
+              <h4 className="font-black uppercase text-xs text-slate-900">{notificationModal.titre}</h4>
+            </div>
             
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setModalCycleOuverte(true)}
-                className={`px-2.5 py-1.5 rounded-lg font-black text-[10px] uppercase flex items-center gap-1.5 cursor-pointer transition shadow-2xs border ${
-                  cycleFiltreSelectionne 
-                    ? (isDarkMode ? 'bg-slate-800 text-white border-slate-600' : 'bg-slate-200 text-slate-900 border-slate-400') 
-                    : (isDarkMode ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100')
-                }`}
-              >
-                🎯 {cycleFiltreSelectionne ? `CYCLE : ${(cyclesDisponibles.find(c => c.id === cycleFiltreSelectionne)?.nom_cycle || cyclesDisponibles.find(c => c.id === cycleFiltreSelectionne)?.libelle || 'FILTRÉ')}` : 'FILTRER PAR CYCLE'}
-              </button>
+            <p className="text-[10px] font-bold text-slate-700 leading-relaxed py-1">
+              {notificationModal.message}
+            </p>
 
-              {cycleFiltreSelectionne && (
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              {notificationModal.onConfirm && (
                 <button
                   type="button"
-                  onClick={() => setCycleFiltreSelectionne(null)}
-                  className={`px-2 py-1.5 rounded-lg text-[10px] font-bold cursor-pointer transition border ${isDarkMode ? 'bg-red-950/60 hover:bg-red-900 text-red-300 border-red-800' : 'bg-red-100 hover:bg-red-200 text-red-700 border-red-300'}`}
-                  title="Effacer le filtre cycle"
+                  onClick={() => {
+                    const cb = notificationModal.onConfirm;
+                    setNotificationModal({ ouverte: false, titre: '', message: '', type: 'succes', onConfirm: null });
+                    if (cb) cb();
+                  }}
+                  className="bg-rose-600 hover:bg-rose-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer shadow-xs"
                 >
-                  ✕
+                  Confirmer
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setNotificationModal({ ouverte: false, titre: '', message: '', type: 'succes', onConfirm: null })}
+                className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer shadow-xs"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {vueActuelle === 'liste' && (
+        <div className="space-y-1.5 w-full">
+          
+          {/* BARRE SUPÉRIEURE ÉPURÉE */}
+          <div className={`flex justify-between items-center px-2.5 py-1.5 gap-2 flex-nowrap ${cardStyle}`}>
+            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+              <span className="font-extrabold uppercase text-slate-900 text-[10px] truncate">
+                👥 PARTICIPANTS ({membresFiltres.length})
+              </span>
+            </div>
+            
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setVueActuelle('roue');
+                  setSousVueRoue('nouveau');
+                }}
+                className="py-1 px-2 rounded-lg font-black transition text-center text-[9px] uppercase flex items-center justify-center gap-0.5 border bg-slate-800 hover:bg-slate-700 text-white border-slate-700 shadow-xs cursor-pointer"
+              >
+                <span>🎡</span> Roue
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setParticipantEnEdition(null);
+                  setADejaCotise(false);
+                  setDonneesInitialesModal(null);
+                  setNouveauParticipant({
+                    identifiant_unique: genererCodeMembreUnique(entrepriseNom, participants),
+                    nom_participant: '', prenom: '', pays: 'cmr', telephone: '', lieu_residence: '', numero_cni: '',
+                    libelle_role: 'ADHERANT', statut: 'ACTIF', date_adhesion: new Date().toISOString().split('T')[0], photo: '',
+                    cyclesSelectionnes: {}
+                  });
+                  setAfficherModal(true);
+                }}
+                className="py-1 px-2.5 rounded-lg font-black transition text-center text-[9px] uppercase flex items-center justify-center gap-0.5 border bg-orange-600 hover:bg-orange-700 text-white border-orange-700 shadow-xs cursor-pointer"
+              >
+                <span>＋</span> Nouveau
+              </button>
             </div>
           </div>
 
-          <div className={`overflow-x-auto border rounded-xl shadow-2xs w-full ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'}`}>
-            <table className="w-full text-left text-xs">
-              <thead className={`border-b uppercase text-[9px] font-black select-none ${isDarkMode ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-800 border-slate-200'}`}>
-                <tr>
-                  <th className="p-2.5 text-center w-12">#</th>
-                  <th className="p-2.5">ID UNIQUE</th>
-                  <th onClick={() => gererTri('nom')} className="p-2.5 cursor-pointer hover:opacity-80 transition">
-                    {triPar === 'nom' ? (ordreAsc ? '🔼 ' : '🔽 ') : ''}NOM & PRÉNOM
-                  </th>
-                  <th className="p-2.5">TÉLÉPHONE</th>
-                  <th onClick={() => gererTri('statut')} className="p-2.5 text-center cursor-pointer hover:opacity-80 transition">
-                    {triPar === 'statut' ? (ordreAsc ? '🔼 ' : '🔽 ') : ''}STATUT
-                  </th>
-                </tr>
-              </thead>
-              <tbody className={`divide-y text-[10px] ${isDarkMode ? 'divide-slate-800 text-slate-200' : 'divide-slate-200 text-slate-900'}`}>
-                {chargement ? (
-                  <tr><td colSpan="5" className="p-4 text-center animate-pulse text-slate-400">Chargement...</td></tr>
-                ) : membresFiltres.length === 0 ? (
-                  <tr><td colSpan="5" className="p-4 text-center text-slate-400 font-bold">Aucun participant trouvé pour ce filtre.</td></tr>
-                ) : (
-                  membresFiltres.map((p, index) => {
-                    const nomAffiche = p.nom_participant || p.nom_complet || 'Membre';
-                    const estInactif = p.statut === 'INACTIF';
-                    return (
-                      <tr 
-                        key={p.id} 
-                        onClick={() => ouvrirEdition(p)} 
-                        className={`cursor-pointer transition select-none ${estInactif ? (isDarkMode ? 'bg-slate-950/60 text-slate-500 opacity-50' : 'bg-slate-200/60 text-slate-400 opacity-60') : (isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-100')}`}
-                        title="Cliquez pour ouvrir et modifier le membre"
-                      >
-                        <td className={`p-2.5 text-center font-mono font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>{index + 1}</td>
-                        <td className="p-2.5 font-mono font-bold text-red-600">{p.identifiant_unique || 'N/A'}</td>
-                        <td className="p-2.5 font-black uppercase">{nomAffiche} {p.prenom || ''}</td>
-                        <td className="p-2.5 font-mono font-bold">
-                          {p.telephone && p.telephone !== 'N/A' ? (
-                            <span 
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setContactSelectionne(p);
-                                setModalContactOuverte(true);
-                              }}
-                              className={`underline cursor-pointer px-2 py-0.5 rounded border ${isDarkMode ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700' : 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200'}`}
-                              title="Cliquer pour appeler, envoyer un WhatsApp ou un SMS"
-                            >
-                              {p.telephone}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">N/A</span>
-                          )}
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <span className={`font-black px-2 py-0.5 rounded text-[8px] uppercase border ${estInactif ? (isDarkMode ? 'bg-red-950 text-red-300 border-red-800' : 'bg-red-100 text-red-700 border-red-300') : (isDarkMode ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-emerald-100 text-emerald-800 border-emerald-300')}`}>
-                            {p.statut || 'ACTIF'}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
+          {/* BARRE DE FILTRE ET RECHERCHE */}
+          <div className={`p-2 space-y-1.5 border-2 border-orange-500/40 ${cardStyle}`}>
+            <div className="flex justify-between items-center gap-2 pb-1 border-b border-slate-100">
+              <span className="font-extrabold text-[9px] uppercase text-orange-600 shrink-0">
+                🔍 FILTRE & RECHERCHE
+              </span>
+
+              <div className="relative flex-1 max-w-[240px]">
+                <input
+                  type="text"
+                  value={recherche}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRecherche(e.target.value)}
+                  placeholder="RECHERCHER UN MEMBRE..."
+                  className={`${inputStyle} pl-6 py-0.5`}
+                />
+                <span className="absolute left-1.5 top-1 text-slate-400 text-[9px]">🔍</span>
+                {recherche && (
+                  <button
+                    type="button"
+                    onClick={() => setRecherche('')}
+                    className="absolute right-1.5 top-0.5 text-slate-400 hover:text-slate-700 font-black text-[9px]"
+                  >
+                    ✕
+                  </button>
                 )}
-              </tbody>
-            </table>
+              </div>
+
+              {(recherche || cycleFiltreSelectionne) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecherche('');
+                    setCycleFiltreSelectionne(null);
+                  }}
+                  className="text-[8px] text-orange-600 font-bold underline hover:text-orange-700 cursor-pointer shrink-0"
+                >
+                  Réinit.
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-1 pt-0.5">
+              <div
+                onClick={() => setModalCycleOuverte(true)}
+                className={selectTriggerStyle}
+              >
+                <span className="truncate uppercase text-orange-600">
+                  🎯 CYCLE : {cycleFiltreSelectionne ? (cyclesDisponibles.find(c => c.id === cycleFiltreSelectionne)?.nom_cycle || cyclesDisponibles.find(c => c.id === cycleFiltreSelectionne)?.libelle || 'FILTRÉ') : 'TOUS LES CYCLES'}
+                </span>
+                <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
+              </div>
+            </div>
+          </div>
+
+          {/* TABLEAU DES MEMBRES */}
+          <div className={`overflow-hidden ${cardStyle}`}>
+            <div className="p-2 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+              <div className="flex items-center gap-1.5">
+                <span className="font-extrabold uppercase text-slate-800 text-[9.5px]">
+                  👥 LISTE DES PARTICIPANTS
+                </span>
+                <span className="bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded font-bold text-[9px]">
+                  {membresFiltres.length}
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[9.5px] border-collapse">
+                <thead>
+                  <tr className={tableHeaderStyle}>
+                    <th className="p-2 text-center w-10">#</th>
+                    <th className="p-2">ID UNIQUE</th>
+                    <th onClick={() => gererTri('nom')} className="p-2 cursor-pointer hover:text-orange-600 select-none">
+                      {triPar === 'nom' ? (ordreAsc ? '▲ ' : '▼ ') : ''}NOM & PRÉNOM
+                    </th>
+                    <th className="p-2">TÉLÉPHONE</th>
+                    <th onClick={() => gererTri('statut')} className="p-2 text-center cursor-pointer hover:text-orange-600 select-none">
+                      {triPar === 'statut' ? (ordreAsc ? '▲ ' : '▼ ') : ''}STATUT
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className={tableRowStyle}>
+                  {chargement ? (
+                    <tr>
+                      <td colSpan="5" className="p-4 text-center text-slate-400 italic font-bold">Chargement des membres...</td>
+                    </tr>
+                  ) : membresFiltres.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="p-4 text-center text-slate-400 italic font-bold">Aucun participant trouvé.</td>
+                    </tr>
+                  ) : (
+                    membresFiltres.map((p, index) => {
+                      const nomAffiche = p.nom_participant || p.nom_complet || 'Membre';
+                      const estInactif = p.statut === 'INACTIF';
+                      return (
+                        <tr 
+                          key={p.id} 
+                          onClick={() => ouvrirEdition(p)} 
+                          className={`transition select-none ${estInactif ? 'opacity-50 bg-slate-50' : 'hover:bg-orange-50/70 cursor-pointer'}`}
+                          title="Cliquez pour modifier"
+                        >
+                          <td className="p-2 text-center font-mono font-bold text-slate-400">{index + 1}</td>
+                          <td className="p-2 font-mono font-bold text-orange-600">{p.identifiant_unique || 'N/A'}</td>
+                          <td className="p-2 font-black uppercase text-slate-900">{nomAffiche} {p.prenom || ''}</td>
+                          <td className="p-2 font-mono font-bold text-slate-700">
+                            {p.telephone && p.telephone !== 'N/A' ? (
+                              <span 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setContactSelectionne(p);
+                                  setModalContactOuverte(true);
+                                }}
+                                className="underline cursor-pointer px-1.5 py-0.5 rounded border bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200"
+                                title="Cliquer pour contacter"
+                              >
+                                {p.telephone}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">N/A</span>
+                            )}
+                          </td>
+                          <td className="p-2 text-center">
+                            <span className={`font-black px-2 py-0.5 rounded text-[8px] uppercase border ${estInactif ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                              {p.statut || 'ACTIF'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
       {vueActuelle === 'roue' && (
-        <div className={`w-full space-y-2.5 text-center border p-3 rounded-xl shadow-2xs ${isDarkMode ? 'bg-[#0b1329] border-slate-800' : 'bg-white border-slate-300'}`}>
+        <div className={`w-full space-y-2 p-3 ${cardStyle}`}>
           
-          <div className={`flex justify-between items-center pb-2 border-b ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+          <div className="flex justify-between items-center pb-2 border-b border-slate-200">
             <button
               type="button"
               onClick={() => {
                 setVueActuelle('liste');
                 setTirageSelectionneDetail(null);
               }}
-              className={`font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition flex items-center gap-1 shadow cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}
+              className="bg-slate-800 hover:bg-slate-700 text-white font-black px-2.5 py-1 rounded text-[9px] uppercase cursor-pointer"
             >
               ⬅️ Retour
             </button>
 
-            <div className="flex gap-1.5">
+            <div className="flex gap-1">
               <button
                 type="button"
                 onClick={() => {
                   setSousVueRoue('nouveau');
                   setTirageSelectionneDetail(null);
                 }}
-                className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase transition cursor-pointer ${sousVueRoue === 'nouveau' && !tirageSelectionneDetail ? 'bg-red-600 text-white shadow border border-red-500' : (isDarkMode ? 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700' : 'bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-300')}`}
+                className={`px-2 py-1 rounded font-black text-[9px] uppercase cursor-pointer ${sousVueRoue === 'nouveau' && !tirageSelectionneDetail ? 'bg-orange-600 text-white' : 'bg-slate-200 text-slate-700'}`}
               >
-                🎰 Lancer un nouveau tirage
+                🎰 Nouveau tirage
               </button>
               <button
                 type="button"
                 onClick={() => setSousVueRoue('historique')}
-                className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase transition cursor-pointer ${sousVueRoue === 'historique' || tirageSelectionneDetail ? 'bg-slate-800 text-white shadow border border-slate-700' : (isDarkMode ? 'bg-slate-900 text-slate-300 hover:text-white border border-slate-800' : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-300')}`}
+                className={`px-2 py-1 rounded font-black text-[9px] uppercase cursor-pointer ${sousVueRoue === 'historique' || tirageSelectionneDetail ? 'bg-orange-600 text-white' : 'bg-slate-200 text-slate-700'}`}
               >
-                📚 Liste des tirages validés ({historiqueTirages.length})
+                📚 Historique ({historiqueTirages.length})
               </button>
             </div>
           </div>
 
           {sousVueRoue === 'nouveau' && !tirageSelectionneDetail && (
-            <div className="space-y-2.5 animate-fadeIn w-full">
-              <div className={`w-full space-y-2 text-left p-2.5 rounded-lg border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-                <div className="flex justify-between items-center flex-wrap gap-2">
-                  <label className={`block text-[10px] font-black uppercase ${labelColor}`}>📌 Titre / Nom du Tirage :</label>
-                  
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setModalChoixCycleTirageOuverte(true)}
-                      disabled={tirageEstValide || enTrainDeTourner}
-                      className={`font-black px-2.5 py-1 rounded-lg text-[9px] uppercase border flex items-center gap-1 cursor-pointer transition disabled:opacity-50 ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}
-                    >
-                      🎯 {cycleTirageSelectionne ? `TONTINE : ${(cycleTirageSelectionne.nom_cycle || cycleTirageSelectionne.libelle)}` : 'SÉLECTIONNER UNE TONTINE BÉNÉFICIAIRE'}
-                    </button>
-                    {cycleTirageSelectionne && !tirageEstValide && !enTrainDeTourner && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCycleTirageSelectionne(null);
-                          setTirageEstValide(false);
-                          setTitreTirage(`TIRAGE DU ${new Date().toLocaleDateString()}`);
-                        }}
-                        className={`px-2 py-1 rounded-lg text-[9px] font-bold cursor-pointer transition border ${isDarkMode ? 'bg-red-950/60 hover:bg-red-900 text-red-300 border-red-800' : 'bg-red-100 hover:bg-red-200 text-red-700 border-red-300'}`}
-                        title="Détacher de la tontine"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
+            <div className="space-y-2 w-full">
+              <div className="p-2.5 rounded-xl border bg-slate-50 border-slate-200">
+                <div className="flex justify-between items-center gap-2 mb-1">
+                  <span className="font-bold uppercase text-[9px] text-slate-500">Titre du tirage</span>
+                  <button
+                    type="button"
+                    onClick={() => setModalChoixCycleTirageOuverte(true)}
+                    className="bg-slate-800 hover:bg-slate-700 text-white px-2 py-0.5 rounded font-bold text-[8.5px] uppercase cursor-pointer"
+                  >
+                    🎯 {cycleTirageSelectionne ? (cycleTirageSelectionne.nom_cycle || cycleTirageSelectionne.libelle) : 'Choisir une tontine'}
+                  </button>
                 </div>
-
                 <input
                   type="text"
                   value={titreTirage}
                   disabled={tirageEstValide || enTrainDeTourner}
                   onChange={(e) => setTitreTirage(e.target.value.toUpperCase())}
-                  placeholder="EX: TIRAGE SESSION JANVIER..."
-                  className={`w-full p-2 rounded-lg border text-xs font-bold uppercase disabled:opacity-60 ${inputBg}`}
+                  className={inputStyle}
                 />
               </div>
 
               {participantsActifsUniques.length === 0 ? (
-                <div className={`py-6 rounded-lg border w-full ${isDarkMode ? 'bg-slate-900/40 border-slate-800 text-slate-300' : 'bg-slate-100 border-slate-300 text-slate-700'}`}>
-                  <p className="font-bold">⚠️ Aucun membre actif n'est inscrit à cette tontine (ou aucun cycle sélectionné).</p>
+                <div className="p-6 text-center text-slate-400 font-bold italic">
+                  ⚠️ Aucun membre actif disponible pour ce tirage.
                 </div>
               ) : (
                 <>
-                  <div className="relative w-40 h-40 mx-auto flex items-center justify-center my-2">
+                  <div className="relative w-36 h-36 mx-auto flex items-center justify-center my-2">
                     <div 
-                      className={`w-full h-full rounded-full border-4 border-slate-400 relative overflow-hidden transition-transform ease-out duration-4000 flex items-center justify-center ${isDarkMode ? 'bg-slate-900' : 'bg-white shadow'}`}
+                      className="w-full h-full rounded-full border-4 border-orange-500 relative overflow-hidden transition-transform ease-out duration-4000 flex items-center justify-center bg-white"
                       style={{ transform: `rotate(${rotationRoue}deg)` }}
                     >
                       {participantsActifsUniques.map((p, index, arr) => {
@@ -963,182 +1087,135 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
                         return (
                           <div
                             key={p.id}
-                            className={`absolute w-full h-full text-center font-black text-[9px] pt-2 ${isDarkMode ? 'text-white' : 'text-slate-900'}`}
+                            className="absolute w-full h-full text-center font-black text-[8.5px] pt-1 text-slate-900"
                             style={{ transform: `rotate(${angle}deg)`, transformOrigin: 'center' }}
                           >
-                            <span className={`px-1.5 py-0.5 rounded ${isDarkMode ? 'bg-black/70 text-slate-200' : 'bg-slate-200 text-slate-800'}`}>{index + 1}. {p.nom_participant || p.nom_complet}</span>
+                            <span className="px-1 rounded bg-orange-500/20 text-orange-700">{index + 1}. {p.nom_participant || p.nom_complet}</span>
                           </div>
                         );
                       })}
                     </div>
-                    <div className={`absolute -top-3 w-0 h-0 border-l-8 border-l-transparent border-r-8 border-r-transparent border-t-[18px] z-10 drop-shadow-lg ${isDarkMode ? 'border-t-slate-300' : 'border-t-slate-800'}`}></div>
-                    <div className={`absolute w-6 h-6 rounded-full border-2 shadow-md z-20 ${isDarkMode ? 'bg-slate-900 border-slate-400' : 'bg-white border-slate-600'}`}></div>
+                    <div className="absolute -top-2 w-0 h-0 border-l-6 border-l-transparent border-r-6 border-r-transparent border-t-[14px] border-t-orange-600 z-10"></div>
                   </div>
 
-                  <div className="flex justify-center gap-2">
+                  <div className="flex justify-center">
                     <button
                       type="button"
                       onClick={lancerRoueCollectif}
                       disabled={enTrainDeTourner || tirageEstValide}
-                      className="bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-black px-5 py-2 rounded-xl text-xs shadow-lg uppercase transition transform active:scale-95 cursor-pointer border border-red-500"
+                      className="bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-black px-4 py-2 rounded-xl text-[10px] uppercase shadow-sm transition cursor-pointer"
                     >
-                      {enTrainDeTourner ? '🌀 La roue tourne...' : (classementProvisoire.length > 0 ? '🔄 Relancer la Roue' : '🎰 Lancer le Tirage')}
+                      {enTrainDeTourner ? '🌀 Tourne...' : (classementProvisoire.length > 0 ? '🔄 Relancer la roue' : '🎰 Lancer le tirage')}
                     </button>
                   </div>
                 </>
               )}
 
               {classementProvisoire.length > 0 && !enTrainDeTourner && (
-                <div className={`space-y-2.5 pt-1 text-left w-full p-3 rounded-lg border shadow-2xs animate-fadeIn ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                    <div>
-                      <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{titreTirage}</h5>
-                      <p className={`text-[9px] ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                        {tirageEstValide ? '🔒 Tirage verrouillé et enregistré' : '⚠️ Liste Provisoire (Non validée)'}
-                      </p>
-                    </div>
-                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${tirageEstValide ? (isDarkMode ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-emerald-100 text-emerald-800 border-emerald-300') : (isDarkMode ? 'bg-amber-950 text-amber-300 border-amber-800' : 'bg-amber-100 text-amber-800 border-amber-300')}`}>
-                      {tirageEstValide ? 'Validé' : 'En attente'}
-                    </span>
-                  </div>
+                <div className="p-3 rounded-xl border space-y-2 bg-slate-50 border-slate-200">
+                  <h5 className="font-black uppercase text-[10px] text-orange-600">Résultat du tirage</h5>
                   
-                  <div className={`overflow-x-auto rounded-lg border w-full ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-300'}`}>
-                    <table className="w-full text-left text-xs">
-                      <thead className={`uppercase text-[9px] font-black border-b ${isDarkMode ? 'bg-slate-900 text-slate-300 border-slate-800' : 'bg-slate-200 text-slate-800 border-slate-300'}`}>
-                        <tr>
-                          <th className="p-2 text-center w-16">Ordre</th>
-                          <th className="p-2">Nom des Membres</th>
-                          <th className="p-2 text-right">Rôle / Poste</th>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[9.5px] border-collapse">
+                      <thead>
+                        <tr className={tableHeaderStyle}>
+                          <th className="p-1.5 text-center w-12">Ordre</th>
+                          <th className="p-1.5">Membre</th>
+                          <th className="p-1.5 text-right">Rôle</th>
                         </tr>
                       </thead>
-                      <tbody className={`divide-y text-[10px] ${isDarkMode ? 'divide-slate-800' : 'divide-slate-200'}`}>
+                      <tbody className={tableRowStyle}>
                         {classementProvisoire.map((membre, idx) => (
-                          <tr key={membre.id} className={idx === 0 ? (isDarkMode ? 'bg-slate-800 font-bold' : 'bg-slate-200 font-bold') : (isDarkMode ? 'hover:bg-slate-900' : 'hover:bg-slate-100')}>
-                            <td className="p-2 text-center font-mono font-black">
-                              {idx === 0 ? '🥇 1er' : `${idx + 1}`}
-                            </td>
-                            <td className="p-2 uppercase font-extrabold">
-                              {membre.nom_participant || membre.nom_complet} {membre.prenom || ''}
-                            </td>
-                            <td className="p-2 text-right">
-                              <span className={`border px-1.5 py-0.5 rounded text-[8px] uppercase font-bold ${isDarkMode ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-200 text-slate-800 border-slate-300'}`}>
-                                {membre.libelle_role || 'ADHERANT'}
-                              </span>
-                            </td>
+                          <tr key={membre.id} className={idx === 0 ? 'bg-orange-500/10 font-black' : ''}>
+                            <td className="p-1.5 text-center font-mono">{idx === 0 ? '🥇 1er' : `${idx + 1}`}</td>
+                            <td className="p-1.5 uppercase font-bold">{membre.nom_participant || membre.nom_complet} {membre.prenom || ''}</td>
+                            <td className="p-1.5 text-right font-bold">{membre.libelle_role || 'ADHERANT'}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
 
-                  <div className="flex justify-between items-center pt-2">
-                    {!tirageEstValide ? (
-                      <button
-                        type="button"
-                        onClick={validerEtVerrouillerTirage}
-                        className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-xs uppercase shadow transition flex items-center justify-center gap-1 cursor-pointer border border-emerald-500"
-                      >
-                        ✅ Valider et Verrouiller le Tirage
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={lancerNouveauTirage}
-                        className="w-full bg-slate-800 hover:bg-slate-700 text-white font-black py-2 rounded-xl text-xs uppercase shadow transition flex items-center justify-center gap-1 cursor-pointer border border-slate-700"
-                      >
-                        ➕ Lancer un Nouveau Tirage
-                      </button>
-                    )}
-                  </div>
+                  {!tirageEstValide ? (
+                    <button
+                      type="button"
+                      onClick={validerEtVerrouillerTirage}
+                      className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] uppercase shadow-sm transition cursor-pointer"
+                    >
+                      ✅ Valider et verrouiller le tirage
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={lancerNouveauTirage}
+                      className="w-full bg-slate-800 hover:bg-slate-700 text-white font-black py-2 rounded-xl text-[10px] uppercase shadow-sm transition cursor-pointer"
+                    >
+                      ➕ Nouveau tirage
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           )}
 
           {(sousVueRoue === 'historique' || tirageSelectionneDetail) && (
-            <div className="space-y-3 w-full text-left animate-fadeIn">
+            <div className="space-y-2 w-full">
               {tirageSelectionneDetail ? (
-                <div className={`space-y-3 p-3 rounded-lg border shadow-2xs w-full ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-                  <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                    <div>
-                      <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>{tirageSelectionneDetail.titre}</h5>
-                      <p className={`text-[9px] ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Enregistré le : {tirageSelectionneDetail.date}</p>
-                    </div>
+                <div className="p-3 rounded-xl border space-y-2 bg-slate-50 border-slate-200">
+                  <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+                    <span className="font-black uppercase text-[10px]">{tirageSelectionneDetail.titre}</span>
                     <button
                       type="button"
                       onClick={() => setTirageSelectionneDetail(null)}
-                      className={`px-2 py-1 rounded text-[9px] font-bold cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}
+                      className="bg-slate-800 text-white px-2 py-1 rounded text-[9px] font-bold cursor-pointer"
                     >
-                      ⬅️ Retour à la liste
+                      Retour
                     </button>
                   </div>
 
-                  <div className={`overflow-x-auto rounded-lg border w-full ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-300'}`}>
-                    <table className="w-full text-left text-xs">
-                      <thead className={`uppercase text-[9px] font-black border-b ${isDarkMode ? 'bg-slate-900 text-slate-300 border-slate-800' : 'bg-slate-200 text-slate-800 border-slate-300'}`}>
-                        <tr>
-                          <th className="p-2 text-center w-16">Ordre</th>
-                          <th className="p-2">Nom des Membres</th>
-                          <th className="p-2 text-right">Rôle / Poste</th>
+                  <table className="w-full text-left text-[9.5px] border-collapse">
+                    <thead>
+                      <tr className={tableHeaderStyle}>
+                        <th className="p-1.5 text-center w-12">Ordre</th>
+                        <th className="p-1.5">Membre</th>
+                        <th className="p-1.5 text-right">Rôle</th>
+                      </tr>
+                    </thead>
+                    <tbody className={tableRowStyle}>
+                      {tirageSelectionneDetail.resultats.map((membre, idx) => (
+                        <tr key={membre.id || idx} className={idx === 0 ? 'bg-orange-500/10 font-black' : ''}>
+                          <td className="p-1.5 text-center font-mono">{idx === 0 ? '🥇 1er' : `${idx + 1}`}</td>
+                          <td className="p-1.5 uppercase font-bold">{membre.nom_participant || membre.nom_complet} {membre.prenom || ''}</td>
+                          <td className="p-1.5 text-right font-bold">{membre.libelle_role || 'ADHERANT'}</td>
                         </tr>
-                      </thead>
-                      <tbody className={`divide-y text-[10px] ${isDarkMode ? 'divide-slate-800' : 'divide-slate-200'}`}>
-                        {tirageSelectionneDetail.resultats.map((membre, idx) => (
-                          <tr key={membre.id || idx} className={idx === 0 ? (isDarkMode ? 'bg-slate-800 font-bold' : 'bg-slate-200 font-bold') : (isDarkMode ? 'hover:bg-slate-900' : 'hover:bg-slate-100')}>
-                            <td className="p-2 text-center font-mono font-black">
-                              {idx === 0 ? '🥇 1er' : `${idx + 1}`}
-                            </td>
-                            <td className="p-2 uppercase font-extrabold">
-                              {membre.nom_participant || membre.nom_complet} {membre.prenom || ''}
-                            </td>
-                            <td className="p-2 text-right">
-                              <span className={`border px-1.5 py-0.5 rounded text-[8px] uppercase font-bold ${isDarkMode ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-200 text-slate-800 border-slate-300'}`}>
-                                {membre.libelle_role || 'ADHERANT'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               ) : (
-                <div className="space-y-3 w-full">
-                  <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                    📚 Liste des Tirages Validés ({historiqueTirages.length})
-                  </h5>
-                  
+                <div className="space-y-2">
                   {historiqueTirages.length === 0 ? (
-                    <p className={`text-center py-8 text-xs ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Aucun tirage validé pour le moment.</p>
+                    <div className="p-6 text-center text-slate-400 font-bold italic">Aucun tirage validé.</div>
                   ) : (
-                    <div className="space-y-2 max-h-96 overflow-y-auto pr-1 w-full">
-                      {historiqueTirages.map((t) => (
-                        <div
-                          key={t.id}
-                          onClick={() => setTirageSelectionneDetail(t)}
-                          className={`p-2.5 rounded-lg space-y-1 cursor-pointer transition shadow w-full border ${isDarkMode ? 'bg-slate-900 hover:bg-slate-800 border-slate-800' : 'bg-white hover:bg-slate-50 border-slate-200 shadow-2xs'}`}
-                        >
-                          <div className="flex justify-between items-center">
-                            <span className="font-black text-xs uppercase">📌 {t.titre}</span>
-                            <div className="flex items-center gap-2">
-                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${isDarkMode ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-800 border-slate-300'}`}>Consulter ➡️</span>
-                              <button
-                                type="button"
-                                onClick={(e) => supprimerTirage(e, t.id)}
-                                className="bg-red-600 hover:bg-red-500 text-white px-2 py-0.5 rounded text-[9px] font-bold transition cursor-pointer border border-red-500"
-                                title="Supprimer ce tirage"
-                              >
-                                🗑️ Supprimer
-                              </button>
-                            </div>
-                          </div>
-                          <div className={`flex justify-between text-[9px] ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                            <span>📅 {t.date}</span>
-                            <span className="font-mono">🥇 Gagnant : <strong className="uppercase">{t.resultats[0]?.nom_participant || t.resultats[0]?.nom_complet}</strong></span>
-                          </div>
+                    historiqueTirages.map((t) => (
+                      <div
+                        key={t.id}
+                        onClick={() => setTirageSelectionneDetail(t)}
+                        className="p-2.5 rounded-xl border flex justify-between items-center cursor-pointer transition bg-slate-50 hover:bg-slate-100 border-slate-200"
+                      >
+                        <div>
+                          <span className="font-black uppercase text-[10px] block text-slate-900">{t.titre}</span>
+                          <span className="text-[8.5px] text-slate-500">{t.date}</span>
                         </div>
-                      ))}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={(e) => supprimerTirage(e, t.id)}
+                          className="bg-rose-600 hover:bg-rose-500 text-white px-2 py-1 rounded text-[8.5px] font-black uppercase cursor-pointer"
+                        >
+                          Supprimer
+                        </button>
+                      </div>
+                    ))
                   )}
                 </div>
               )}
@@ -1147,175 +1224,72 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
         </div>
       )}
 
-      {/* MODALES SUPPLÉMENTAIRES (CYCLE, CONTACT, FORMULAIRE) */}
-      {modalChoixCycleTirageOuverte && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>🎯 CHOISIR UNE TONTINE BÉNÉFICIAIRE</h5>
-              <button type="button" onClick={() => setModalChoixCycleTirageOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
-            </div>
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              <div
-                onClick={() => {
-                  setCycleTirageSelectionne(null);
-                  setTirageEstValide(false);
-                  setTitreTirage(`TIRAGE DU ${new Date().toLocaleDateString()}`);
-                  setModalChoixCycleTirageOuverte(false);
-                }}
-                className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                  !cycleTirageSelectionne 
-                    ? (isDarkMode ? 'bg-slate-800 text-white font-bold border-slate-600' : 'bg-slate-200 text-slate-900 font-bold border-slate-400') 
-                    : (isDarkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100')
-                }`}
-              >
-                <span className="uppercase text-xs">🌟 AUCUN CYCLE / TIRAGE LIBRE</span>
-                {!cycleTirageSelectionne && <span className="font-bold text-xs">✓ Actif</span>}
-              </div>
-
-              {cyclesDisponibles.filter(c => (c.type_cycle || 'BOUFFER') === 'BOUFFER').map((cycle) => {
-                const estActif = cycleTirageSelectionne?.id === cycle.id;
-                const nomC = cycle.nom_cycle || cycle.libelle || `Cycle #${cycle.id}`;
-                return (
-                  <div
-                    key={cycle.id}
-                    onClick={() => {
-                      setCycleTirageSelectionne(cycle);
-                      setTirageEstValide(false);
-                      setTitreTirage(`TIRAGE DU ${new Date().toLocaleDateString()}-${nomC}`);
-                      setModalChoixCycleTirageOuverte(false);
-                    }}
-                    className={`p-2.5 rounded-xl border cursor-pointer transition flex flex-col gap-0.5 ${
-                      estActif 
-                        ? (isDarkMode ? 'bg-slate-800 text-white font-bold border-slate-600' : 'bg-slate-200 text-slate-900 font-bold border-slate-400') 
-                        : (isDarkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100')
-                    }`}
-                  >
-                    <div className="flex justify-between items-center">
-                      <span className="font-black text-xs uppercase">🎯 {nomC}</span>
-                      {estActif && <span className="font-bold text-xs">✓ Sélectionné</span>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <button type="button" onClick={() => setModalChoixCycleTirageOuverte(false)} className={`font-bold px-4 py-1.5 rounded-lg text-[10px] cursor-pointer border ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}>
-                Fermer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {modalContactOuverte && contactSelectionne && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-sm rounded-2xl shadow-2xl border p-4 space-y-3 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>📱 CONTACTER LE MEMBRE</h5>
-              <button type="button" onClick={() => setModalContactOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
-            </div>
-            <div className="text-center py-2">
-              <p className="font-black uppercase text-sm">{contactSelectionne.nom_participant || contactSelectionne.nom_complet} {contactSelectionne.prenom || ''}</p>
-              <p className="text-xs font-mono font-bold mt-1">{contactSelectionne.telephone}</p>
-            </div>
-            <div className="space-y-2">
-              <a href={`tel:${contactSelectionne.telephone}`} className="block w-full text-center bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow transition cursor-pointer border border-emerald-500">
-                📞 Appel direct
-              </a>
-              <a href={`https://wa.me/${contactSelectionne.telephone.replace(/[^0-9]/g, '')}`} target="_blank" rel="noopener noreferrer" className="block w-full text-center bg-emerald-700 hover:bg-emerald-600 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow transition cursor-pointer border border-emerald-600">
-                💬 WhatsApp
-              </a>
-              <a href={`sms:${contactSelectionne.telephone}`} className="block w-full text-center bg-slate-800 hover:bg-slate-700 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow transition cursor-pointer border border-slate-700">
-                ✉️ SMS
-              </a>
-            </div>
-            <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <button type="button" onClick={() => setModalContactOuverte(false)} className={`font-bold px-4 py-1.5 rounded-lg text-[10px] cursor-pointer border ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}>
-                Fermer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+      {/* MODALE FORMULAIRE MEMBRE */}
       {afficherModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-xl rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[95vh] overflow-y-auto ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
+          <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[92vh] overflow-y-auto ${cardStyle}`}>
             
-            <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h4 className={`font-black uppercase text-xs ${isDarkMode ? 'text-red-400' : 'text-red-600'}`}>
-                {participantEnEdition ? '✏️ Détails et modification du membre' : '➕ Ajouter un membre & lier aux cycles'}
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+              <h4 className="font-black uppercase text-xs text-orange-600">
+                {participantEnEdition ? '✏️ MODIFIER UN MEMBRE' : '➕ AJOUTER UN MEMBRE & CYCLES'}
               </h4>
-              <button type="button" onClick={fermerModal} className="font-bold text-sm cursor-pointer">✖</button>
+              <button type="button" onClick={fermerModal} className="font-bold text-sm cursor-pointer text-slate-500 hover:text-slate-800">✕</button>
             </div>
 
-            <form onSubmit={enregistrerParticipant} className="space-y-2.5 w-full">
+            <form onSubmit={enregistrerParticipant} className="space-y-2.5">
               
               <input type="file" ref={fileInputRef} onChange={gererSelectionImage} accept="image/*" className="hidden" />
               
-              <div className={`p-2.5 rounded-xl border ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
-                <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Identifiant Unique Permanent *</label>
+              <div>
+                <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Identifiant Unique (Matricule Chronologique)</label>
                 <input
                   type="text"
                   disabled
                   value={nouveauParticipant.identifiant_unique}
-                  className={`w-full p-2 rounded-lg border text-xs font-mono font-bold uppercase cursor-not-allowed opacity-90 tracking-wider ${isDarkMode ? 'bg-slate-900 text-red-400 border-slate-700' : 'bg-slate-200 text-red-600 border-slate-300'}`}
+                  className={`${inputStyle} font-mono text-orange-600 bg-slate-100`}
                 />
               </div>
 
-              <div className={`grid grid-cols-12 gap-2 items-center p-2 rounded-xl border ${isDarkMode ? 'bg-slate-800/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
-                <div className="col-span-2 flex items-center justify-center">
-                  <div 
-                    onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                    className={`w-12 h-12 rounded-full border-2 flex items-center justify-center overflow-hidden cursor-pointer relative shrink-0 ${isDarkMode ? 'bg-slate-800 border-slate-600 text-slate-300' : 'bg-slate-200 border-slate-400 text-slate-700'}`}
-                  >
-                    {nouveauParticipant.photo ? (
-                      <img src={nouveauParticipant.photo} alt="Avatar" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-sm">📷</span>
-                    )}
-                  </div>
-                </div>
-                <div className="col-span-5">
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Nom *</label>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Nom *</label>
                   <input
                     type="text"
                     required
                     value={nouveauParticipant.nom_participant}
                     onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, nom_participant: e.target.value.toUpperCase() })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold uppercase ${inputBg}`}
+                    className={inputStyle}
                   />
                 </div>
-                <div className="col-span-5">
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Prénom</label>
+                <div>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Prénom</label>
                   <input
                     type="text"
                     value={nouveauParticipant.prenom}
                     onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, prenom: e.target.value.toUpperCase() })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold uppercase ${inputBg}`}
+                    className={inputStyle}
                   />
                 </div>
               </div>
 
-              <div className={`grid grid-cols-2 gap-2 p-2 rounded-xl border ${isDarkMode ? 'bg-slate-800/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Rôle / Poste</label>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Rôle / Poste</label>
                   <button
                     type="button"
                     onClick={() => setModalRoleOuverte(true)}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold flex justify-between items-center cursor-pointer ${inputBg}`}
+                    className={selectTriggerStyle}
                   >
-                    <span className="truncate uppercase font-black">👑 {nouveauParticipant.libelle_role || 'SÉLECTIONNER'}</span>
-                    <span className="text-[10px] font-bold">▼</span>
+                    <span className="truncate uppercase">👑 {nouveauParticipant.libelle_role || 'SÉLECTIONNER'}</span>
+                    <span>▼</span>
                   </button>
                 </div>
                 <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Statut</label>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Statut</label>
                   <select
                     value={nouveauParticipant.statut}
                     onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, statut: e.target.value })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold uppercase ${inputBg}`}
+                    className={inputStyle}
                   >
                     <option value="ACTIF">🟢 Actif</option>
                     <option value="INACTIF">🔴 Inactif</option>
@@ -1324,102 +1298,68 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
               </div>
 
               <div className="grid grid-cols-12 gap-2">
-                <div className="col-span-3">
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Pays</label>
+                <div className="col-span-4">
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Pays</label>
                   <select
                     value={nouveauParticipant.pays}
                     onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, pays: e.target.value })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold ${inputBg}`}
+                    className={inputStyle}
                   >
                     {LISTE_PAYS.map(p => <option key={p.code} value={p.code}>{p.code.toUpperCase()} ({p.indicatif})</option>)}
                   </select>
                 </div>
-                <div className="col-span-4">
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Téléphone</label>
-                  <div className={`flex items-center border rounded-lg overflow-hidden ${isDarkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'}`}>
-                    <span className={`px-1.5 py-1.5 text-[9px] font-black border-r ${isDarkMode ? 'bg-slate-800 text-white border-slate-700' : 'bg-slate-200 text-slate-900 border-slate-300'}`}>{paysActuelObj.indicatif}</span>
+                <div className="col-span-8">
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Téléphone</label>
+                  <div className="flex items-center">
+                    <span className="px-2 py-1 text-[9px] font-black bg-slate-200 text-slate-800 rounded-l-lg border border-r-0 border-slate-300">{paysActuelObj.indicatif}</span>
                     <input
                       type="text"
                       maxLength={paysActuelObj.longueur}
                       value={nouveauParticipant.telephone}
                       onChange={gererSaisieTelephone}
-                      className={`w-full p-1.5 text-xs font-mono font-bold focus:outline-none ${isDarkMode ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}`}
+                      className={inputStyle + ' rounded-l-none'}
                     />
                   </div>
                 </div>
-                <div className="col-span-5">
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Numéro CNI</label>
-                  <input
-                    type="text"
-                    value={nouveauParticipant.numero_cni}
-                    onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, numero_cni: e.target.value.toUpperCase() })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold uppercase ${inputBg}`}
-                  />
-                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Date d'adhésion</label>
-                  <input
-                    type="date"
-                    value={nouveauParticipant.date_adhesion}
-                    onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, date_adhesion: e.target.value })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold ${inputBg}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Lieu de résidence</label>
-                  <input
-                    type="text"
-                    value={nouveauParticipant.lieu_residence}
-                    onChange={(e) => setNouveauParticipant({ ...nouveauParticipant, lieu_residence: e.target.value.toUpperCase() })}
-                    className={`w-full p-1.5 rounded-lg border text-xs font-bold uppercase ${inputBg}`}
-                  />
-                </div>
-              </div>
-
-              <div className={`space-y-1.5 p-2.5 rounded-xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-slate-50 border-slate-300'}`}>
+              <div className="p-2.5 rounded-xl border space-y-1.5 bg-slate-50 border-slate-200">
                 <div className="flex justify-between items-center">
-                  <label className={`block font-black text-[10px] uppercase ${labelColor}`}>
-                    🎯 Participation aux Cycles & Nombre de parts *
-                  </label>
+                  <span className="font-black text-[9px] uppercase text-orange-600">🎯 Participation aux cycles *</span>
                   <button
                     type="button"
                     onClick={toutCocherOuDecocherCycles}
-                    className={`font-black px-2 py-0.5 rounded text-[9px] uppercase shadow transition cursor-pointer border ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}
+                    className="bg-slate-800 text-white px-2 py-0.5 rounded text-[8px] font-black uppercase cursor-pointer"
                   >
-                    {tousCochesGlobal ? '🔄 Tout décocher' : '✅ Tout cocher'}
+                    {tousCochesGlobal ? 'Tout décocher' : 'Tout cocher'}
                   </button>
                 </div>
-                
-                <div className={`space-y-1 p-2 rounded-lg border ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-300'}`}>
+
+                <div className="space-y-1">
                   {cyclesDisponibles.map((cycle) => {
                     const estCoche = nouveauParticipant.cyclesSelectionnes[cycle.id] !== undefined;
                     const nbParts = nouveauParticipant.cyclesSelectionnes[cycle.id] || 1;
                     return (
-                      <div key={cycle.id} className={`flex items-center justify-between p-1.5 rounded border transition ${isDarkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}>
+                      <div key={cycle.id} className="flex items-center justify-between p-1.5 rounded border border-slate-200 bg-white">
                         <label className="flex items-center gap-2 cursor-pointer flex-1">
                           <input
                             type="checkbox"
                             checked={estCoche}
                             onChange={() => basculerCycleSelection(cycle.id)}
-                            className="rounded accent-red-600 w-4 h-4 cursor-pointer"
+                            className="rounded accent-orange-600 w-3.5 h-3.5 cursor-pointer"
                           />
-                          <span className="font-black text-xs uppercase truncate">
-                            {cycle.nom_cycle || cycle.libelle}
-                          </span>
+                          <span className="font-black text-[9.5px] uppercase truncate text-slate-900">{cycle.nom_cycle || cycle.libelle}</span>
                         </label>
 
                         {estCoche && (
                           <div className="flex items-center gap-1 shrink-0">
-                            <span className={`text-[9px] font-bold ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>Parts :</span>
+                            <span className="text-[8px] font-bold text-slate-600">Parts:</span>
                             <input
                               type="number"
                               min="1"
                               value={nbParts}
                               onChange={(e) => modifierPartsCycle(cycle.id, e.target.value)}
-                              className={`w-14 p-1 rounded font-mono font-bold text-center border text-xs ${inputBg}`}
+                              className="w-12 p-0.5 rounded font-mono font-bold text-center border border-slate-300 text-[9.5px] bg-slate-50 text-slate-900"
                             />
                           </div>
                         )}
@@ -1429,33 +1369,28 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
                 </div>
               </div>
 
-              <div className={`flex justify-between items-center pt-3 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-                <div>
-                  {participantEnEdition && (
-                    <button 
-                      type="button" 
-                      onClick={() => supprimerParticipant(participantEnEdition)}
-                      disabled={aDejaCotise}
-                      className={`font-black px-2.5 py-1 rounded text-[10px] shadow transition ${aDejaCotise ? 'bg-slate-600 text-slate-300 opacity-50 cursor-not-allowed' : 'bg-red-600 hover:bg-red-500 text-white cursor-pointer border border-red-500'}`}
-                    >
-                      {aDejaCotise ? '🔒 Cotisations existantes (Bloqué)' : '🗑️ Supprimer'}
-                    </button>
-                  )}
-                </div>
+              <div className="flex justify-between items-center pt-2 border-t border-slate-200">
+                {participantEnEdition ? (
+                  <button 
+                    type="button" 
+                    onClick={() => supprimerParticipant(participantEnEdition)}
+                    disabled={aDejaCotise}
+                    className="bg-rose-600 hover:bg-rose-700 text-white font-black px-2.5 py-1.5 rounded text-[9px] uppercase cursor-pointer"
+                  >
+                    Supprimer
+                  </button>
+                ) : <div />}
+
                 <div className="flex gap-2">
-                  <button type="button" onClick={fermerModal} className={`font-bold px-3 py-1 rounded text-[10px] cursor-pointer border ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}>
+                  <button type="button" onClick={fermerModal} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded text-[9px] cursor-pointer">
                     Annuler
                   </button>
                   <button 
                     type="submit" 
-                    disabled={enTrainDeSauvegarder || (participantEnEdition && !aDesModifications())} 
-                    className={`font-black px-4 py-1 rounded text-[10px] shadow transition ${
-                      (participantEnEdition && !aDesModifications()) || enTrainDeSauvegarder
-                        ? 'bg-slate-600 text-slate-300 opacity-50 cursor-not-allowed'
-                        : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer border border-emerald-500'
-                    }`}
+                    disabled={enTrainDeSauvegarder}
+                    className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded text-[9px] uppercase cursor-pointer"
                   >
-                    {enTrainDeSauvegarder ? 'Enregistrement...' : (participantEnEdition ? 'Mettre à jour' : 'Enregistrer')}
+                    {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer'}
                   </button>
                 </div>
               </div>
@@ -1465,95 +1400,101 @@ export default function GestionTontineParticipants({ entrepriseId = '4TS-290136'
         </div>
       )}
 
+      {/* MODALES SECONDAIRES */}
       {modalRoleOuverte && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>🛡️ Sélectionner un Rôle</h5>
-              <button type="button" onClick={() => setModalRoleOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
+          <div className={`w-full max-w-sm rounded-2xl shadow-2xl border p-4 space-y-2 ${cardStyle}`}>
+            <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+              <span className="font-black uppercase text-[10px]">Sélectionner un rôle</span>
+              <button type="button" onClick={() => setModalRoleOuverte(false)} className="cursor-pointer text-slate-500">✕</button>
             </div>
-            <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
-              {listeRolesComplet.map((r, index) => {
-                const nomR = r.nom_role || r;
-                const estActif = nouveauParticipant.libelle_role === nomR;
-                return (
-                  <div 
-                    key={r.id || index}
-                    onClick={() => {
-                      setNouveauParticipant({ ...nouveauParticipant, libelle_role: nomR });
-                      setModalRoleOuverte(false);
-                    }}
-                    className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                      estActif 
-                        ? (isDarkMode ? 'bg-slate-800 border-slate-600 text-white font-bold' : 'bg-slate-200 border-slate-400 text-slate-900 font-bold') 
-                        : (isDarkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100')
-                    }`}
-                  >
-                    <span className="font-black text-xs uppercase">👑 {nomR}</span>
-                    {estActif && <span className="font-bold text-xs">✓ Sélectionné</span>}
-                  </div>
-                );
-              })}
-            </div>
-            <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <button type="button" onClick={() => setModalRoleOuverte(false)} className={`font-bold px-4 py-1.5 rounded-lg text-[10px] cursor-pointer border ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}>
-                Fermer
-              </button>
+            <div className="space-y-1 max-h-48 overflow-y-auto">
+              {rolesDisponibles.map((role, idx) => (
+                <div 
+                  key={idx}
+                  onClick={() => {
+                    setNouveauParticipant({ ...nouveauParticipant, libelle_role: role });
+                    setModalRoleOuverte(false);
+                  }}
+                  className="p-2 rounded border border-slate-200 font-black text-[9.5px] uppercase cursor-pointer hover:bg-orange-50 hover:text-orange-600"
+                >
+                  👑 {role}
+                </div>
+              ))}
             </div>
           </div>
         </div>
       )}
 
       {modalCycleOuverte && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h5 className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>🎯 CHOISIR UN CYCLE</h5>
-              <button type="button" onClick={() => setModalCycleOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
+          <div className={`w-full max-w-sm rounded-2xl shadow-2xl border p-4 space-y-2 ${cardStyle}`}>
+            <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+              <span className="font-black uppercase text-[10px]">Filtrer par cycle</span>
+              <button type="button" onClick={() => setModalCycleOuverte(false)} className="cursor-pointer text-slate-500">✕</button>
             </div>
-            <div className="space-y-2 pr-1">
+            <div className="space-y-1 max-h-48 overflow-y-auto">
               <div
                 onClick={() => {
                   setCycleFiltreSelectionne(null);
                   setModalCycleOuverte(false);
                 }}
-                className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                  !cycleFiltreSelectionne 
-                    ? (isDarkMode ? 'bg-slate-800 text-white font-bold border-slate-600' : 'bg-slate-200 text-slate-900 font-bold border-slate-400') 
-                    : (isDarkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100')
-                }`}
+                className="p-2 rounded border border-slate-200 font-black text-[9.5px] uppercase cursor-pointer hover:bg-orange-50 hover:text-orange-600"
               >
-                <span className="uppercase text-xs">🌟 TOUS LES CYCLES (AFFICHER TOUT)</span>
-                {!cycleFiltreSelectionne && <span className="font-bold text-xs">✓ Actif</span>}
+                🌟 Tous les cycles
               </div>
+              {cyclesDisponibles.map((cycle) => (
+                <div 
+                  key={cycle.id}
+                  onClick={() => {
+                    setCycleFiltreSelectionne(cycle.id);
+                    setModalCycleOuverte(false);
+                  }}
+                  className="p-2 rounded border border-slate-200 font-black text-[9.5px] uppercase cursor-pointer hover:bg-orange-50 hover:text-orange-600"
+                >
+                  🎯 {cycle.nom_cycle || cycle.libelle}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
-              {cyclesDisponibles.map((cycle) => {
-                const estActif = cycleFiltreSelectionne === cycle.id;
-                const nomC = cycle.nom_cycle || cycle.libelle || `Cycle #${cycle.id}`;
-                return (
-                  <div
-                    key={cycle.id}
-                    onClick={() => {
-                      setCycleFiltreSelectionne(cycle.id);
-                      setModalCycleOuverte(false);
-                    }}
-                    className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                      estActif 
-                        ? (isDarkMode ? 'bg-slate-800 text-white font-bold border-slate-600' : 'bg-slate-200 text-slate-900 font-bold border-slate-400') 
-                        : (isDarkMode ? 'bg-slate-900 border-slate-800 hover:bg-slate-800' : 'bg-white border-slate-200 hover:bg-slate-100')
-                    }`}
-                  >
-                    <span className="font-black text-xs uppercase">🎯 {nomC}</span>
-                    {estActif && <span className="font-bold text-xs">✓ Sélectionné</span>}
-                  </div>
-                );
-              })}
+      {modalChoixCycleTirageOuverte && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
+          <div className={`w-full max-w-sm rounded-2xl shadow-2xl border p-4 space-y-2 ${cardStyle}`}>
+            <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+              <span className="font-black uppercase text-[10px]">Choisir une tontine</span>
+              <button type="button" onClick={() => setModalChoixCycleTirageOuverte(false)} className="cursor-pointer text-slate-500">✕</button>
             </div>
-            <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <button type="button" onClick={() => setModalCycleOuverte(false)} className={`font-bold px-4 py-1.5 rounded-lg text-[10px] cursor-pointer border ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}>
-                Fermer
-              </button>
+            <div className="space-y-1 max-h-48 overflow-y-auto">
+              {cyclesDisponibles.map((cycle) => (
+                <div 
+                  key={cycle.id}
+                  onClick={() => {
+                    setCycleTirageSelectionne(cycle);
+                    setModalChoixCycleTirageOuverte(false);
+                  }}
+                  className="p-2 rounded border border-slate-200 font-black text-[9.5px] uppercase cursor-pointer hover:bg-orange-50 hover:text-orange-600"
+                >
+                  🎯 {cycle.nom_cycle || cycle.libelle}
+                </div>
+              ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {modalContactOuverte && contactSelectionne && (
+        <div className="fixed inset-0 z-70 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
+          <div className={`w-full max-w-xs rounded-2xl shadow-2xl border p-4 space-y-3 text-center ${cardStyle}`}>
+            <span className="font-black uppercase text-[10px] block text-slate-900">{contactSelectionne.nom_participant || contactSelectionne.nom_complet}</span>
+            <span className="font-mono text-xs block text-orange-600 font-bold">{contactSelectionne.telephone}</span>
+            <div className="space-y-1.5">
+              <a href={`tel:${contactSelectionne.telephone}`} className="block w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9.5px] uppercase">📞 Appel</a>
+              <a href={`https://wa.me/${contactSelectionne.telephone.replace(/[^0-9]/g, '')}`} target="_blank" rel="noopener noreferrer" className="block w-full bg-emerald-700 hover:bg-emerald-800 text-white font-black py-2 rounded-xl text-[9.5px] uppercase">💬 WhatsApp</a>
+            </div>
+            <button type="button" onClick={() => setModalContactOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1 rounded text-[9px] cursor-pointer">Fermer</button>
           </div>
         </div>
       )}

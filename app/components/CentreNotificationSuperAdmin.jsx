@@ -26,6 +26,9 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
   const [message, setMessage] = useState('');
   const [modulesSelectionnes, setModulesSelectionnes] = useState(['TOUS']);
   
+  // ID de la notification en cours d'édition (si sélectionnée depuis l'historique)
+  const [notificationIdEnCours, setNotificationIdEnCours] = useState(null);
+  
   // États de planification avancée
   const [dateDebutDiffusion, setDateDebutDiffusion] = useState(new Date().toISOString().split('T')[0]);
   const [dateFinDiffusion, setDateFinDiffusion] = useState(new Date().toISOString().split('T')[0]);
@@ -45,6 +48,37 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
   const [modalConfirmationOuverte, setModalConfirmationOuverte] = useState(false);
   const [modalHistoriqueOuverte, setModalHistoriqueOuverte] = useState(false);
   const [modalMessage, setModalMessage] = useState({ ouverte: false, titre: '', texte: '', type: 'succes' });
+
+  // Fonction pour charger une notification existante et nettoyer le message de toute balise de planification technique
+  const chargerNotificationPourEdition = (notif) => {
+    setNotificationIdEnCours(notif.id);
+    setTitre(notif.titre || '');
+    
+    // Nettoyage strict du message pour isoler le texte brut sans polluer avec l'ancienne planification
+    const messageBrut = notif.message || '';
+    const messageNettoye = messageBrut.replace(/\[\s*📅\s*Planification\s*:[\s\S]*?\]/gi, '').trim();
+    setMessage(messageNettoye);
+    
+    // Restauration des modules cibles
+    const cible = (notif.module_cible || 'TOUS').toUpperCase().trim();
+    if (cible === 'TOUS' || cible.includes('TOUS')) {
+      setModulesSelectionnes(['TOUS', ...MODULES_DISPONIBLES.map(m => m.id)]);
+    } else {
+      const listModules = cible.split(',').map(m => m.replace(/['"]+/g, '').trim());
+      setModulesSelectionnes(listModules);
+    }
+
+    // Fermeture automatique de la modale d'historique pour afficher directement le formulaire principal
+    setModalHistoriqueOuverte(false);
+  };
+
+  const reinitialiserFormulaire = () => {
+    setNotificationIdEnCours(null);
+    setTitre('');
+    setMessage('');
+    setModulesSelectionnes(['TOUS']);
+    setModeRepetitionActive(false);
+  };
 
   const toggleModule = (idModule) => {
     if (idModule === 'TOUS') {
@@ -131,46 +165,53 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
       ? 'TOUS' 
       : modulesSelectionnes.join(', ');
 
-    const descriptionCycle = `${cycleValeur} ${cycleUnite}`;
-    const joursStr = joursSelectionnes.join(', ');
-
-    const messageFinal = `${message.trim()}\n\n[📅 Planification : du ${dateDebutDiffusion} au ${dateFinDiffusion} à ${heureDiffusion} | Jours : ${joursStr} | Fréquence : ${descriptionCycle}]`;
-
     try {
-      const { data, error } = await supabase
-        .from('notifications_globales')
-        .insert([{
-          titre: titre.trim(),
-          message: messageFinal,
-          module_cible: moduleCibleStr,
-          auteur: 'Super Administrateur 4TS'
-        }])
-        .select();
+      let error = null;
 
-      if (error) {
-        throw error;
+      if (notificationIdEnCours) {
+        // Mise à jour de la notification existante en base
+        const { error: errUpdate } = await supabase
+          .from('notifications_globales')
+          .update({
+            titre: titre.trim(),
+            message: message.trim(),
+            module_cible: moduleCibleStr
+          })
+          .eq('id', notificationIdEnCours);
+        error = errUpdate;
+      } else {
+        // Insertion d'une nouvelle notification
+        const { error: errInsert } = await supabase
+          .from('notifications_globales')
+          .insert([{
+            titre: titre.trim(),
+            message: message.trim(), 
+            module_cible: moduleCibleStr,
+            auteur: 'Super Administrateur 4TS'
+          }]);
+        error = errInsert;
       }
+
+      if (error) throw error;
 
       setModalMessage({
         ouverte: true,
-        titre: "Diffusion & Planification réussies 🚀",
-        texte: `La notification a été programmée/diffusée avec succès du ${dateDebutDiffusion} au ${dateFinDiffusion} !`,
+        titre: notificationIdEnCours ? "Mise à jour réussie 🚀" : "Diffusion & Planification réussies 🚀",
+        texte: notificationIdEnCours 
+          ? "La notification a été modifiée et mise à jour avec succès !" 
+          : `La notification a été programmée/diffusée avec succès du ${dateDebutDiffusion} au ${dateFinDiffusion} !`,
         type: 'succes'
       });
 
-      setTitre('');
-      setMessage('');
-      setModulesSelectionnes(['TOUS']);
-      setModeRepetitionActive(false);
+      reinitialiserFormulaire();
     } catch (err) {
       console.error("Erreur Supabase attrapée :", err);
-      
-      const errMsg = err?.message || err?.details || err?.hint || (typeof err === 'object' ? JSON.stringify(err, null, 2) : String(err));
+      const errMsg = err?.message || err?.details || err?.hint || String(err);
 
       setModalMessage({
         ouverte: true,
-        titre: "Erreur d'insertion (Supabase)",
-        texte: `Détails de l'erreur : ${errMsg}\n\nAssurez-vous d'avoir bien exécuté le script SQL de création de la table et des politiques RLS dans votre dashboard Supabase.`,
+        titre: "Erreur d'enregistrement (Supabase)",
+        texte: `Détails de l'erreur : ${errMsg}`,
         type: 'erreur'
       });
     } finally {
@@ -190,9 +231,20 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
   return (
     <div className={`p-4 rounded-2xl border shadow-sm space-y-4 font-sans text-xs ${cardBg}`}>
       <div className="border-b pb-2.5 flex flex-wrap items-center justify-between gap-2 border-slate-300/40">
-        <h3 className={`font-extrabold uppercase flex items-center gap-1.5 ${titleColor}`}>
-          <span>📢</span> Centre de Diffusion & Planification des Notifications Globales
-        </h3>
+        <div className="flex items-center gap-2">
+          <h3 className={`font-extrabold uppercase flex items-center gap-1.5 ${titleColor}`}>
+            <span>📢</span> {notificationIdEnCours ? "Modification de la notification" : "Centre de Diffusion & Planification des Notifications Globales"}
+          </h3>
+          {notificationIdEnCours && (
+            <button
+              type="button"
+              onClick={reinitialiserFormulaire}
+              className="text-[9px] bg-rose-600 text-white px-2 py-0.5 rounded font-bold uppercase hover:bg-rose-500 transition cursor-pointer"
+            >
+              Annuler l'édition ✕
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-2">
           <button
@@ -401,9 +453,9 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
         <button
           type="submit"
           disabled={envoiEnCours}
-          className={`w-full font-black py-3 rounded-xl uppercase tracking-wider text-xs shadow-md transition cursor-pointer ${btnBg}`}
+          className={`w-full font-black py-3 rounded-xl uppercase tracking-wider text-xs shadow-md transition cursor-pointer ${notificationIdEnCours ? 'bg-amber-600 hover:bg-amber-500 text-white' : btnBg}`}
         >
-          {envoiEnCours ? 'Enregistrement en cours...' : 'Planifier & Diffuser la notification 🚀'}
+          {envoiEnCours ? 'Enregistrement en cours...' : (notificationIdEnCours ? 'Mettre à jour la notification 🔄' : 'Planifier & Diffuser la notification 🚀')}
         </button>
       </form>
 
@@ -507,12 +559,15 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
                 Fermer ✕
               </button>
             </div>
-            <HistoriqueDiffusionsSuperAdmin isDarkMode={isDarkMode} />
+            <HistoriqueDiffusionsSuperAdmin 
+              isDarkMode={isDarkMode} 
+              onSelectionnerPourEdition={chargerNotificationPourEdition} 
+            />
           </div>
         </div>
       )}
 
-      {/* 🌟 MODALE DE CONFIRMATION AVANT DIFFUSION */}
+      {/* 🌟 MODALE DE CONFIRMATION AVANT DIFFUSION / MISE À JOUR */}
       {modalConfirmationOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>
@@ -521,10 +576,12 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
             </div>
             <div className="space-y-1.5">
               <h4 className={`font-black text-sm uppercase tracking-wider ${titleColor}`}>
-                Confirmer la planification
+                {notificationIdEnCours ? "Confirmer la mise à jour" : "Confirmer la planification"}
               </h4>
               <p className={`text-[11px] font-semibold leading-relaxed ${subTitleColor}`}>
-                Voulez-vous réellement enregistrer et planifier cette notification du {dateDebutDiffusion} au {dateFinDiffusion} ?
+                {notificationIdEnCours 
+                  ? "Voulez-vous enregistrer les modifications apportées à cette notification ?" 
+                  : `Voulez-vous réellement enregistrer et planifier cette notification du ${dateDebutDiffusion} au ${dateFinDiffusion} ?`}
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2 pt-2">
@@ -538,9 +595,9 @@ export default function CentreNotificationSuperAdmin({ isDarkMode = false }) {
               <button
                 type="button"
                 onClick={executerDiffusionNotification}
-                className={`py-2 px-3 rounded-xl font-black text-xs uppercase transition shadow-md cursor-pointer ${btnBg}`}
+                className={`py-2 px-3 rounded-xl font-black text-xs uppercase transition shadow-md cursor-pointer ${notificationIdEnCours ? 'bg-amber-600 hover:bg-amber-500 text-white' : btnBg}`}
               >
-                Oui, planifier 🚀
+                {notificationIdEnCours ? 'Oui, mettre à jour 🔄' : 'Oui, planifier 🚀'}
               </button>
             </div>
           </div>

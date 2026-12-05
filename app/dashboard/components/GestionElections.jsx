@@ -45,12 +45,13 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
   const [estAdmin, setEstAdmin] = useState(false);
   const [emailConnecte, setEmailConnecte] = useState('');
 
-  // Styles dynamiques Jour / Nuit
-  const cardBg = isDarkMode ? 'bg-[#0b1329] text-slate-100 border border-slate-800' : 'bg-white text-slate-900 border border-slate-200 shadow-sm';
-  const innerCardBg = isDarkMode ? 'bg-slate-950/70 text-slate-100 border border-slate-800' : 'bg-slate-50 text-slate-900 border border-slate-200';
-  const inputBg = isDarkMode ? 'bg-[#1b263b] text-white border-slate-700' : 'bg-white text-slate-900 border-slate-300';
-  const titleColor = isDarkMode ? 'text-slate-200' : 'text-slate-900';
-  const textMuted = isDarkMode ? 'text-slate-400' : 'text-slate-600';
+  // 🎨 STYLING EXACT DE LA CHARTE ÉPURÉE (FOND BLANC PUR & TEXTES SOMBRES)
+  const cardBg = 'bg-white rounded-xl border border-slate-200 shadow-2xs text-slate-900';
+  const innerCardBg = 'bg-slate-50 text-slate-900 border border-slate-200 rounded-xl p-3';
+  const inputStyle = 'w-full bg-slate-50 border border-slate-200 rounded-lg p-2 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none uppercase';
+  const tableHeaderStyle = 'bg-slate-50 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200';
+  const tableRowStyle = 'divide-y divide-slate-100 text-[9.5px] text-slate-900 bg-white';
+  const textMuted = 'text-slate-500';
 
   useEffect(() => {
     const handleOnline = () => {
@@ -818,10 +819,10 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
   const aucuneCandidature = candidats.length === 0;
 
   return (
-    <div className={`w-full max-w-3xl mx-auto p-2.5 rounded-xl border shadow-md space-y-2.5 text-xs font-sans ${cardBg}`}>
+    <div className={`w-full max-w-3xl mx-auto p-2.5 space-y-2.5 text-[10px] font-sans ${cardBg}`}>
       
-      {/* BANDEAU DE STATUT CONNEXION MIS À JOUR */}
-      <div className={`flex justify-between items-center px-3 py-1 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`}>
+      {/* BANDEAU DE STATUT CONNEXION ÉPURÉ */}
+      <div className={`flex justify-between items-center px-2.5 py-1.5 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
         <div className="flex items-center gap-1.5">
           <span>{isOnline ? '🟢' : '🔴'}</span>
           <span>{isOnline ? 'En ligne' : 'Hors ligne'}</span>
@@ -830,7 +831,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
           <button 
             type="button" 
             onClick={verifierEtSynchroniserFileAttente}
-            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1"
+            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1 shadow-xs"
           >
             <span>🔄</span> <span>({pendingActionsCount})</span>
           </button>
@@ -838,16 +839,16 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
       </div>
 
       {/* BARRE D'EN-TÊTE DU MODULE */}
-      <div className={`flex justify-between items-center px-3 py-2 rounded-xl gap-2 border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-gray-100 border-gray-300'}`}>
+      <div className="p-2.5 rounded-xl border bg-slate-50 border-slate-200 flex justify-between items-center gap-2">
         <div className="flex items-center gap-2">
-          <span className={`font-black uppercase text-xs ${titleColor}`}>🏛️ Élections & Renouvellement du Bureau</span>
+          <span className="font-extrabold uppercase text-xs text-slate-900">🏛️ Élections & Renouvellement du Bureau</span>
         </div>
         <div className="flex gap-1.5">
           {vue !== 'liste' && (
             <button
               type="button"
               onClick={() => setVue('liste')}
-              className="bg-slate-700 hover:bg-slate-600 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer"
+              className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-2.5 py-1.5 rounded-lg text-[9px] uppercase transition cursor-pointer border border-slate-300"
             >
               ⬅️ Retour
             </button>
@@ -856,7 +857,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
             <button
               type="button"
               onClick={() => setVue('creation')}
-              className="bg-slate-800 hover:bg-slate-700 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition shadow cursor-pointer border border-slate-600"
+              className="bg-orange-600 hover:bg-orange-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] uppercase transition shadow-xs cursor-pointer border border-orange-700"
             >
               ➕ Organiser une Élection
             </button>
@@ -866,28 +867,28 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* VUE 1 : LISTE DES ÉLECTIONS */}
       {vue === 'liste' && (
-        <div className="space-y-3 w-full">
+        <div className="space-y-2.5 w-full">
           {chargement ? (
             <p className={`text-center py-6 animate-pulse ${textMuted}`}>Chargement des scrutins...</p>
           ) : elections.length === 0 ? (
-            <div className={`${cardBg} p-8 rounded-2xl text-center space-y-2 w-full border border-slate-700`}>
-              <p className="font-bold">Aucune élection enregistrée pour le moment.</p>
+            <div className={`p-8 rounded-2xl text-center space-y-2 w-full ${cardBg}`}>
+              <p className="font-bold text-slate-900">Aucune élection enregistrée pour le moment.</p>
               <p className={`text-[10px] ${textMuted}`}>Seul un administrateur peut organiser une élection.</p>
             </div>
           ) : (
-            <div className="space-y-3 w-full">
+            <div className="space-y-2.5 w-full">
               {elections.map((el) => {
                 const estElectionValidee = el.statut === 'VALIDE';
                 return (
-                  <div key={el.id} className={`${cardBg} p-3.5 rounded-xl shadow-md border space-y-2.5 w-full`}>
+                  <div key={el.id} className={`p-3 rounded-xl border border-slate-200 shadow-2xs space-y-2 w-full bg-white`}>
                     
                     <div className="flex justify-between items-center flex-wrap gap-2">
-                      <span className={`font-black text-xs uppercase ${titleColor}`}>📌 {el.titre_election}</span>
+                      <span className="font-black text-xs uppercase text-slate-900">📌 {el.titre_election}</span>
                       <div className="flex items-center gap-2">
-                        <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full uppercase border ${
-                          estElectionValidee ? 'bg-emerald-950 text-emerald-300 border-emerald-800' :
-                          el.statut === 'EN_COURS' ? 'bg-blue-950 text-blue-300 border-blue-800' :
-                          isDarkMode ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-100 text-slate-700 border-slate-300'
+                        <span className={`text-[8.5px] font-black px-2 py-0.5 rounded-full uppercase border ${
+                          estElectionValidee ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
+                          el.statut === 'EN_COURS' ? 'bg-blue-50 text-blue-800 border-blue-200' :
+                          'bg-slate-100 text-slate-700 border-slate-200'
                         }`}>
                           {el.statut === 'EN_COURS' ? 'OUVERT AUX VOTES' : el.statut}
                         </span>
@@ -895,7 +896,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 justify-center pt-1 border-t border-slate-700/40">
+                    <div className="flex items-center gap-1.5 justify-center pt-1.5 border-t border-slate-100 flex-wrap">
                       {estAdmin && (
                         <button
                           type="button"
@@ -903,7 +904,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                             chargerDetailsElection(el);
                             setVue('gestion');
                           }}
-                          className={`font-black px-2 py-1 rounded-md text-[9px] uppercase transition shadow-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'}`}
+                          className="font-black px-2.5 py-1 rounded-lg text-[9px] uppercase transition shadow-2xs cursor-pointer border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300"
                         >
                           ⚙️ Candidature
                         </button>
@@ -919,10 +920,10 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                             setVue('vote');
                           }
                         }}
-                        className={`font-black px-2 py-1 rounded-md text-[9px] uppercase transition shadow-xs cursor-pointer border ${
+                        className={`font-black px-2.5 py-1 rounded-lg text-[9px] uppercase transition shadow-2xs cursor-pointer border ${
                           el.statut === 'EN_COURS' 
-                            ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' 
-                            : isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
+                            ? 'bg-orange-600 hover:bg-orange-700 text-white border-orange-700' 
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
                         }`}
                       >
                         🗳️ Ouvrir l'Urne
@@ -934,19 +935,19 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                           chargerDetailsElection(el);
                           setVue('resultats');
                         }}
-                        className={`font-black px-2 py-1 rounded-md text-[9px] uppercase transition shadow-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'}`}
+                        className="font-black px-2.5 py-1 rounded-lg text-[9px] uppercase transition shadow-2xs cursor-pointer border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300"
                       >
                         📊 Résultats & PV
                       </button>
                     </div>
 
                     {estAdmin && (
-                      <div className="flex justify-between items-center pt-1.5 border-t border-slate-700/40">
+                      <div className="flex justify-between items-center pt-1.5 border-t border-slate-100">
                         {isSuperAdminUser ? (
                           <button
                             type="button"
                             onClick={() => supprimerElection(el)}
-                            className="bg-red-600 hover:bg-red-500 text-white font-black px-2 py-1 rounded-md text-[9px] uppercase transition shadow-xs cursor-pointer border border-red-500"
+                            className="bg-rose-600 hover:bg-rose-700 text-white font-black px-2 py-1 rounded-lg text-[8.5px] uppercase transition shadow-2xs cursor-pointer border border-rose-700"
                             title="Suppression réservée au Super Admin"
                           >
                             🗑️ Supprimer
@@ -957,7 +958,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                           <button
                             type="button"
                             onClick={() => modifierElection(el)}
-                            className={`font-black px-2 py-1 rounded-md text-[9px] uppercase transition shadow-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'}`}
+                            className="font-black px-2 py-1 rounded-lg text-[8.5px] uppercase transition shadow-2xs cursor-pointer border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300"
                           >
                             ✏️ Modifier
                           </button>
@@ -975,36 +976,37 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* VUE 2 : CRÉATION D'UNE ÉLECTION */}
       {vue === 'creation' && estAdmin && (
-        <div className={`max-w-xl mx-auto ${cardBg} p-4 rounded-2xl shadow-xl space-y-3 w-full border`}>
-          <h4 className={`font-black text-xs uppercase ${titleColor} border-b pb-1.5`}>➕ Nouvelle Élection de Bureau</h4>
+        <div className={`max-w-xl mx-auto p-4 rounded-xl space-y-3 w-full ${cardBg}`}>
+          <h4 className="font-black text-xs uppercase text-orange-600 border-b pb-2 border-slate-200">➕ Nouvelle Élection de Bureau</h4>
           <form onSubmit={creerElection} className="space-y-3">
             <div>
-              <label className={`block text-[10px] font-bold uppercase mb-1 ${textMuted}`}>Titre de l'élection :</label>
+              <label className="block text-[8.5px] font-black uppercase mb-1 text-slate-500">Titre de l'élection :</label>
               <input
                 type="text"
                 required
                 disabled={actionEnCours}
                 value={nouveauTitre}
                 onChange={(e) => setNouveauTitre(e.target.value)}
-                className={`w-full p-2.5 rounded-lg border font-bold text-xs uppercase disabled:opacity-50 ${inputBg}`}
+                placeholder="EX: ÉLECTION DU BUREAU EXECUTIF 2026"
+                className={`${inputStyle}`}
               />
             </div>
             <div>
-              <label className={`block text-[10px] font-bold uppercase mb-1 ${textMuted}`}>Date du scrutin :</label>
+              <label className="block text-[8.5px] font-black uppercase mb-1 text-slate-500">Date du scrutin :</label>
               <input
                 type="date"
                 required
                 disabled={actionEnCours}
                 value={dateScrutin}
                 onChange={(e) => setDateScrutin(e.target.value)}
-                className={`w-full p-2.5 rounded-lg border font-bold text-xs disabled:opacity-50 ${inputBg}`}
+                className={`${inputStyle}`}
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-700">
-              <button type="button" disabled={actionEnCours} onClick={() => setVue('liste')} className="border font-bold px-4 py-2 rounded-xl text-[10px] disabled:opacity-50 cursor-pointer">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button type="button" disabled={actionEnCours} onClick={() => setVue('liste')} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                 Annuler
               </button>
-              <button type="submit" disabled={actionEnCours} className="bg-slate-800 hover:bg-slate-700 text-white font-black px-5 py-2 rounded-xl text-[10px] uppercase shadow disabled:opacity-50 flex items-center gap-2 cursor-pointer border border-slate-600">
+              <button type="submit" disabled={actionEnCours} className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase shadow-xs disabled:opacity-50 flex items-center gap-1.5 cursor-pointer border border-orange-700">
                 {actionEnCours && <span className="animate-spin">⏳</span>}
                 Enregistrer
               </button>
@@ -1015,19 +1017,19 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* VUE 3 : GESTION DES POSTES ET DES CANDIDATS */}
       {vue === 'gestion' && electionActive && (
-        <div className="space-y-4 w-full">
-          <div className={`${cardBg} p-4 rounded-2xl space-y-3 shadow-lg w-full border`}>
-            <div className="flex justify-between items-center border-b pb-2 flex-wrap gap-2">
-              <h4 className={`font-black text-xs uppercase ${titleColor}`}>⚙️ Candidature : {electionActive.titre_election}</h4>
+        <div className="space-y-3 w-full">
+          <div className={`p-3 rounded-xl space-y-2.5 w-full ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-2 flex-wrap gap-2 border-slate-200">
+              <h4 className="font-black text-xs uppercase text-slate-900">⚙️ Candidature : {electionActive.titre_election}</h4>
               
               {estAdmin && !estValide && (
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     onClick={() => setModalPosteOuverte(true)}
-                    className="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition shadow-xs cursor-pointer border border-slate-600"
+                    className="bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1.5 rounded-lg text-[9px] font-black uppercase transition shadow-2xs cursor-pointer border border-slate-700"
                   >
-                    ➕ Ajouter un Poste
+                    ➕ Poste
                   </button>
 
                   <button
@@ -1037,61 +1039,61 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                       setParticipantsCoches({});
                       setModalCandidatOuverte(true);
                     }}
-                    className={`font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition shadow-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'}`}
+                    className="font-black px-2.5 py-1.5 rounded-lg text-[9px] uppercase transition shadow-2xs cursor-pointer border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300"
                   >
-                    👥 Enregistrer Candidat
+                    👥 Candidat
                   </button>
 
                   <button
                     type="button"
                     disabled={actionEnCours || ( aucuneCandidature && !estOuvert )}
                     onClick={gererOuvertureScrutin}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase transition shadow-xs border ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[9px] font-black uppercase transition shadow-2xs border ${
                       aucuneCandidature && !estOuvert
-                        ? 'bg-slate-700 text-slate-400 border-slate-600 opacity-50 cursor-not-allowed'
+                        ? 'bg-slate-200 text-slate-400 border-slate-300 opacity-50 cursor-not-allowed'
                         : estOuvert 
-                          ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-500 cursor-pointer' 
-                          : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 cursor-pointer'
+                          ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-700 cursor-pointer' 
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-700 cursor-pointer'
                     }`}
                   >
-                    {estOuvert ? '🔒 Scrutin Ouvert (Bloquer)' : '🚀 Ouvrir le Scrutin'}
+                    {estOuvert ? '🔒 Bloquer Scrutin' : '🚀 Ouvrir Scrutin'}
                   </button>
                 </div>
               )}
 
               {estValide && (
-                <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">
-                  🔒 Scrutin Clôturé et Validé
+                <span className="text-[9px] font-black px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  🔒 Clôturé et Validé
                 </span>
               )}
             </div>
 
             {aucuneCandidature && !estValide && !estOuvert && (
-              <div className="p-2.5 rounded-xl font-bold text-center text-[10px] border bg-amber-950/60 text-amber-300 border-amber-800">
-                ⚠️ Le bouton d'ouverture du scrutin est désactivé car aucune candidature n'a encore été enregistrée.
+              <div className="p-2 rounded-lg font-bold text-center text-[9.5px] border bg-amber-50 text-amber-800 border-amber-200">
+                ⚠️ Aucune candidature enregistrée. Le bouton d'ouverture du scrutin est désactivé.
               </div>
             )}
           </div>
 
-          <div className={`${cardBg} p-4 rounded-2xl space-y-3 shadow-lg w-full border`}>
-            <h6 className={`font-bold text-[10px] uppercase ${textMuted}`}>Candidats validés :</h6>
+          <div className={`p-3 rounded-xl space-y-2.5 w-full ${cardBg}`}>
+            <h6 className="font-black text-[9px] uppercase text-slate-500">Candidats validés par poste :</h6>
             <div className="space-y-2">
               {postes.length === 0 ? (
-                <p className={`text-xs italic ${textMuted}`}>Aucun poste n'a été créé pour le moment.</p>
+                <p className="text-[10px] italic text-slate-400 py-2 text-center">Aucun poste n'a été créé pour le moment.</p>
               ) : (
                 postes.map(poste => {
                   const candsDuPoste = candidats.filter(c => c.id_poste === poste.id);
                   return (
-                    <div key={poste.id} className={`${innerCardBg} p-3 rounded-xl space-y-1.5 w-full`}>
-                      <span className={`font-black uppercase text-[11px] ${titleColor}`}>👑 {poste.libelle_poste}</span>
-                      <div className="flex flex-wrap gap-2 pt-1">
+                    <div key={poste.id} className={`${innerCardBg} space-y-1.5 w-full`}>
+                      <span className="font-black uppercase text-[10px] text-slate-900 block border-b pb-1 border-slate-200">👑 {poste.libelle_poste}</span>
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
                         {candsDuPoste.length === 0 ? (
-                          <span className={`text-[10px] italic ${textMuted}`}>Aucun candidat enregistré pour ce poste.</span>
+                          <span className="text-[9.5px] italic text-slate-400">Aucun candidat enregistré pour ce poste.</span>
                         ) : (
                           candsDuPoste.map(c => (
                             <div 
                               key={c.id} 
-                              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border ${isDarkMode ? 'bg-slate-900 text-white border-slate-700' : 'bg-white text-slate-800 border-slate-300 shadow-xs'}`}
+                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9.5px] font-bold uppercase border bg-white text-slate-900 border-slate-200 shadow-2xs"
                             >
                               <span>{c.tontine_participants?.nom_participant} {c.tontine_participants?.prenom || ''}</span>
                               
@@ -1099,7 +1101,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                                 <button
                                   type="button"
                                   onClick={() => supprimerCandidature(c.id)}
-                                  className="text-red-400 hover:text-red-300 transition cursor-pointer font-black text-xs ml-1 pl-1.5 border-l border-slate-600/30"
+                                  className="text-rose-600 hover:text-rose-700 transition cursor-pointer font-black text-xs ml-1 pl-1.5 border-l border-slate-200"
                                   title="Retirer cette candidature"
                                 >
                                   ✕
@@ -1120,33 +1122,34 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* MODALE 1 : AJOUT DE POSTE */}
       {modalPosteOuverte && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-gray-300 text-slate-900'}`}>
-            <div className="flex justify-between items-center border-b pb-2 border-slate-700">
-              <h4 className="font-black uppercase text-xs">➕ Ajouter un Poste à Pourvoir</h4>
-              <button type="button" onClick={() => setModalPosteOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-2 border-slate-200">
+              <h4 className="font-black uppercase text-xs text-orange-600">➕ Ajouter un Poste à Pourvoir</h4>
+              <button type="button" onClick={() => setModalPosteOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
             <form onSubmit={ajouterPoste} className="space-y-3 w-full">
               <div>
-                <label className={`block text-[10px] font-bold uppercase mb-1 ${textMuted}`}>Libellé du poste :</label>
+                <label className="block text-[8.5px] font-black uppercase mb-1 text-slate-500">Libellé du poste :</label>
                 <input
                   type="text"
                   required
                   disabled={actionEnCours}
                   value={nouveauPoste}
                   onChange={(e) => setNouveauPoste(e.target.value)}
-                  className={`w-full p-2.5 rounded-lg border font-bold text-xs uppercase disabled:opacity-50 ${inputBg}`}
+                  placeholder="EX: TRÉSORIER"
+                  className={`${inputStyle}`}
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-700">
-                <button type="button" onClick={() => setModalPosteOuverte(false)} className="border font-bold px-4 py-2 rounded-xl text-[10px] cursor-pointer">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <button type="button" onClick={() => setModalPosteOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                   Annuler
                 </button>
-                <button type="submit" disabled={actionEnCours} className="bg-slate-800 hover:bg-slate-700 text-white font-black px-5 py-2 rounded-xl text-[10px] uppercase shadow flex items-center gap-2 cursor-pointer border border-slate-600">
+                <button type="submit" disabled={actionEnCours} className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase shadow-xs flex items-center gap-1.5 cursor-pointer border border-orange-700">
                   {actionEnCours && <span className="animate-spin">⏳</span>}
-                  Enregistrer le poste
+                  Enregistrer
                 </button>
               </div>
             </form>
@@ -1156,26 +1159,26 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* MODALE 2 : ENREGISTREMENT DES CANDIDATURES MULTIPLES */}
       {modalCandidatOuverte && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-2xl rounded-2xl shadow-2xl border p-5 space-y-4 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-gray-300 text-slate-900'}`}>
-            <div className="flex justify-between items-center border-b pb-2 border-slate-700">
-              <h4 className="font-black uppercase text-xs">👥 Enregistrement des Candidatures</h4>
-              <button type="button" onClick={() => setModalCandidatOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+          <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-4 space-y-3 ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-2 border-slate-200">
+              <h4 className="font-black uppercase text-xs text-orange-600">👥 Enregistrement des Candidatures</h4>
+              <button type="button" onClick={() => setModalCandidatOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
             {postes.length === 0 ? (
               <div className="py-6 text-center space-y-2">
-                <p className="text-xs font-bold text-amber-400">⚠️ Aucun poste n'a été créé. Veuillez d'abord ajouter au moins un poste.</p>
-                <button type="button" onClick={() => { setModalCandidatOuverte(false); setModalPosteOuverte(true); }} className="bg-slate-800 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer border border-slate-600">
-                  ➕ Créer un poste maintenant
+                <p className="text-xs font-bold text-amber-600">⚠️ Aucun poste n'a été créé. Veuillez d'abord ajouter au moins un poste.</p>
+                <button type="button" onClick={() => { setModalCandidatOuverte(false); setModalPosteOuverte(true); }} className="bg-slate-800 text-white font-black px-3 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer border border-slate-700">
+                  ➕ Créer un poste
                 </button>
               </div>
             ) : (
-              <div className="space-y-4 w-full">
+              <div className="space-y-3 w-full">
                 
-                <div className="space-y-1.5">
-                  <label className={`block text-[10px] font-bold uppercase ${textMuted}`}>1. Choisir le poste à pourvoir :</label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="block text-[8.5px] font-black uppercase text-slate-500">1. Choisir le poste à pourvoir :</label>
+                  <div className="grid grid-cols-2 gap-1.5">
                     {postes.map(p => {
                       const estSelectionne = posteCandidatureId === p.id;
                       return (
@@ -1186,10 +1189,10 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                             setPosteCandidatureId(p.id);
                             setParticipantsCoches({});
                           }}
-                          className={`p-2.5 rounded-xl border text-left font-black text-xs uppercase transition cursor-pointer flex items-center justify-between ${
+                          className={`p-2 rounded-xl border text-left font-black text-[9.5px] uppercase transition cursor-pointer flex items-center justify-between ${
                             estSelectionne 
-                              ? 'bg-slate-800 text-white border-slate-600 shadow-md' 
-                              : isDarkMode ? 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800' : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                              ? 'bg-orange-600 text-white border-orange-700 shadow-2xs' 
+                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
                           <span className="truncate">👑 {p.libelle_poste}</span>
@@ -1200,14 +1203,14 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className={`block text-[10px] font-bold uppercase ${textMuted}`}>
-                    2. Cocher les membres candidats pour ce poste {!posteCandidatureId && <span className="text-amber-400 font-bold">(Veuillez d'abord choisir un poste ci-dessus)</span>} :
+                <div className="space-y-1">
+                  <label className="block text-[8.5px] font-black uppercase text-slate-500">
+                    2. Cocher les candidats {!posteCandidatureId && <span className="text-amber-600 font-bold">(Choisissez un poste d'abord)</span>} :
                   </label>
                   
-                  <div className="max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-slate-950/40 rounded-xl border border-slate-800">
+                  <div className="max-h-52 overflow-y-auto grid grid-cols-1 gap-1.5 p-1 bg-slate-50 rounded-xl border border-slate-200">
                     {participantsUniques.length === 0 ? (
-                      <p className="col-span-full text-center text-xs py-4 text-slate-400">Aucun membre enregistré.</p>
+                      <p className="text-center text-xs py-4 text-slate-400 font-bold">Aucun membre enregistré.</p>
                     ) : (
                       participantsUniques.map(part => {
                         const candExistant = candidats.find(c => c.id_participant === part.id);
@@ -1229,12 +1232,12 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                                 [part.id]: !prev[part.id]
                               }));
                             }}
-                            className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
+                            className={`p-2 rounded-xl border text-left transition flex items-center justify-between ${
                               !posteCandidatureId || estDejaCandidatAilleurs
-                                ? 'opacity-50 cursor-not-allowed bg-slate-900/40 border-slate-800 text-slate-500'
+                                ? 'opacity-50 cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400'
                                 : estCoche 
-                                  ? 'bg-slate-800 text-white border-slate-600 font-bold shadow-md cursor-pointer' 
-                                  : isDarkMode ? 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800 cursor-pointer' : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50 cursor-pointer'
+                                  ? 'bg-orange-50 text-orange-950 border-orange-300 font-bold shadow-2xs cursor-pointer' 
+                                  : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50 cursor-pointer'
                             }`}
                           >
                             <div className="min-w-0 pr-2 flex items-center gap-2">
@@ -1243,16 +1246,16 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                                 disabled={!posteCandidatureId || estDejaCandidatAilleurs}
                                 checked={estCoche}
                                 onChange={() => {}}
-                                className="w-4 h-4 rounded accent-slate-600 cursor-pointer"
+                                className="w-3.5 h-3.5 rounded accent-orange-600 cursor-pointer"
                               />
                               <div className="min-w-0">
-                                <p className="font-black uppercase truncate text-xs">{nomComplet}</p>
-                                <p className="text-[9px] font-mono text-slate-400">
-                                  {estDejaCandidatAilleurs ? <span className="text-amber-400 font-bold">⚠️ Déjà candidat ({posteExistantLibelle})</span> : part.identifiant_unique}
+                                <p className="font-black uppercase truncate text-[10px]">{nomComplet}</p>
+                                <p className="text-[8.5px] font-mono text-slate-500">
+                                  {estDejaCandidatAilleurs ? <span className="text-amber-600 font-bold">⚠️ Candidat ({posteExistantLibelle})</span> : part.identifiant_unique}
                                 </p>
                               </div>
                             </div>
-                            {estCoche && <span className="shrink-0 font-bold text-xs">✓ Coché</span>}
+                            {estCoche && <span className="shrink-0 font-bold text-[9px] text-orange-600">✓ Coché</span>}
                           </div>
                         );
                       })
@@ -1260,15 +1263,15 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-700">
-                  <button type="button" onClick={() => setModalCandidatOuverte(false)} className="border font-bold px-4 py-2 rounded-xl text-[10px] cursor-pointer">
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                  <button type="button" onClick={() => setModalCandidatOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                     Annuler
                   </button>
                   <button 
                     type="button" 
                     onClick={enregistrerCandidaturesMultiples} 
                     disabled={actionEnCours || !posteCandidatureId || Object.values(participantsCoches).filter(Boolean).length === 0} 
-                    className="bg-slate-800 hover:bg-slate-700 text-white font-black px-5 py-2 rounded-xl text-[10px] uppercase shadow disabled:opacity-50 flex items-center gap-2 cursor-pointer border border-slate-600"
+                    className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase shadow-xs disabled:opacity-50 flex items-center gap-1.5 cursor-pointer border border-orange-700"
                   >
                     {actionEnCours && <span className="animate-spin">⏳</span>}
                     Valider les candidatures
@@ -1282,41 +1285,41 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* VUE 4 : L'ISLOIR GLOBAL */}
       {vue === 'vote' && electionActive && (
-        <div className={`max-w-2xl mx-auto ${cardBg} p-5 rounded-2xl shadow-xl space-y-4 w-full border`}>
-          <div className="text-center border-b pb-3 space-y-1 border-slate-700">
-            <h4 className={`font-black text-xs uppercase ${titleColor}`}>🗳️ Isoloir Électronique Global</h4>
-            <p className={`text-[10px] ${textMuted}`}>{electionActive.titre_election}</p>
+        <div className={`max-w-xl mx-auto p-4 rounded-xl space-y-3 w-full ${cardBg}`}>
+          <div className="text-center border-b pb-2.5 space-y-0.5 border-slate-200">
+            <h4 className="font-black text-xs uppercase text-orange-600">🗳️ Isoloir Électronique Global</h4>
+            <p className="text-[9.5px] text-slate-500">{electionActive.titre_election}</p>
           </div>
 
           {!estOuvert ? (
-            <div className="p-4 rounded-xl font-bold text-center space-y-2 border bg-amber-950/60 text-amber-300 border-amber-800">
-              <p>⚠️ Le scrutin n'est pas ouvert par l'administrateur.</p>
-              <p className={`text-[10px] ${textMuted}`}>Veuillez patienter jusqu'à l'ouverture officielle des votes.</p>
+            <div className="p-3 rounded-xl font-bold text-center space-y-1.5 border bg-amber-50 text-amber-800 border-amber-200">
+              <p className="text-xs">⚠️ Le scrutin n'est pas ouvert par l'administrateur.</p>
+              <p className="text-[9.5px] text-slate-600">Veuillez patienter jusqu'à l'ouverture officielle.</p>
             </div>
           ) : estValide ? (
-            <div className="p-4 rounded-xl font-bold text-center space-y-2 border bg-emerald-950/60 text-emerald-300 border-emerald-800">
-              <p>🔒 Le scrutin est officiellement clôturé et validé.</p>
-              <p className={`text-[10px] ${textMuted}`}>Les votes ne sont plus autorisés.</p>
+            <div className="p-3 rounded-xl font-bold text-center space-y-1.5 border bg-emerald-50 text-emerald-800 border-emerald-200">
+              <p className="text-xs">🔒 Le scrutin est officiellement clôturé et validé.</p>
+              <p className="text-[9.5px] text-slate-600">Les votes ne sont plus autorisés.</p>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div>
-                <label className={`block text-[10px] font-bold uppercase mb-1 ${textMuted}`}>Identité de l'électeur (Connecté) :</label>
+                <label className="block text-[8.5px] font-black uppercase mb-1 text-slate-500">Électeur connecté :</label>
                 <input
                   type="text"
                   disabled
                   value={nomElecteurConnecte || 'UTILISATEUR CONNECTÉ'}
-                  className={`w-full p-2.5 rounded-lg border font-black text-xs uppercase opacity-90 ${inputBg}`}
+                  className={`${inputStyle} font-black`}
                 />
               </div>
 
-              <div className="space-y-3 pt-2">
-                <h5 className="font-black text-xs uppercase border-b border-slate-700 pb-1">
-                  📋 Bulletin de Vote :
+              <div className="space-y-2.5 pt-1">
+                <h5 className="font-black text-[9.5px] uppercase border-b border-slate-200 pb-1 text-slate-800">
+                  📋 Bulletin de Vote par Poste :
                 </h5>
 
                 {postes.length === 0 ? (
-                  <p className={`text-xs italic ${textMuted}`}>Aucun poste à pourvoir dans cette élection.</p>
+                  <p className="text-xs italic text-slate-400 py-2 text-center">Aucun poste à pourvoir dans cette élection.</p>
                 ) : (
                   postes.map(poste => {
                     const candidatVoteId = bulletinVote[poste.id];
@@ -1329,15 +1332,15 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                       <div 
                         key={poste.id} 
                         onClick={() => setPosteVoteModal(poste)}
-                        className={`${innerCardBg} p-3.5 rounded-xl space-y-1 w-full border hover:border-slate-500 transition cursor-pointer flex items-center justify-between shadow-xs`}
+                        className={`${innerCardBg} hover:border-orange-400 transition cursor-pointer flex items-center justify-between shadow-2xs`}
                       >
                         <div>
-                          <span className={`block font-black uppercase text-xs ${titleColor}`}>👑 {poste.libelle_poste}</span>
-                          <span className={`text-[10px] font-bold ${candidatChoisi ? 'text-emerald-400' : textMuted}`}>
+                          <span className="block font-black uppercase text-[10px] text-slate-900">👑 {poste.libelle_poste}</span>
+                          <span className={`text-[9.5px] font-bold ${candidatChoisi ? 'text-emerald-600' : 'text-slate-500'}`}>
                             {nomCandidatChoisi}
                           </span>
                         </div>
-                        <span className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] uppercase shadow-xs border border-slate-600">
+                        <span className="bg-slate-800 hover:bg-slate-700 text-white font-black px-2.5 py-1 rounded-lg text-[9px] uppercase shadow-2xs border border-slate-700">
                           {candidatChoisi ? 'Modifier' : 'Voter ➔'}
                         </span>
                       </div>
@@ -1346,12 +1349,12 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                 )}
               </div>
 
-              <div className="space-y-1 pt-2">
+              <div className="pt-2">
                 <button
                   type="button"
                   disabled={actionEnCours}
                   onClick={() => setModalConfirmationSoumissionOuverte(true)}
-                  className="w-full bg-slate-800 hover:bg-slate-700 text-white font-black py-3 rounded-xl text-xs uppercase shadow-lg transition disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer border border-slate-600"
+                  className="w-full bg-orange-600 hover:bg-orange-700 text-white font-black py-2.5 rounded-xl text-[10px] uppercase shadow-xs transition disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer border border-orange-700"
                 >
                   {actionEnCours && <span className="animate-spin">⏳</span>}
                   📥 Soumettre mon bulletin
@@ -1364,34 +1367,34 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* MODALE DE VOTE */}
       {posteVoteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-xl rounded-2xl shadow-2xl border p-5 space-y-4 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-gray-300 text-slate-900'}`}>
-            <div className="flex justify-between items-center border-b pb-2 border-slate-700">
-              <h4 className="font-black uppercase text-xs">🗳️ VOTE POUR : {posteVoteModal.libelle_poste}</h4>
-              <button type="button" onClick={() => setPosteVoteModal(null)} className="font-bold text-sm cursor-pointer">✖</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-2 border-slate-200">
+              <h4 className="font-black uppercase text-xs text-orange-600">🗳️ VOTE : {posteVoteModal.libelle_poste}</h4>
+              <button type="button" onClick={() => setPosteVoteModal(null)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
             <div className="space-y-2 py-1">
-              <p className={`text-[10px] font-bold uppercase ${textMuted}`}>Sélectionnez votre candidat ou optez pour l'abstention :</p>
+              <p className="text-[8.5px] font-black uppercase text-slate-500">Sélectionnez votre candidat ou l'abstention :</p>
               
-              <div className="grid grid-cols-1 gap-2">
+              <div className="grid grid-cols-1 gap-1.5 max-h-60 overflow-y-auto">
                 <div
                   onClick={() => {
                     setBulletinVote(prev => ({ ...prev, [posteVoteModal.id]: '' }));
                     setPosteVoteModal(null);
                   }}
-                  className={`p-3 rounded-xl border text-left transition flex items-center justify-between cursor-pointer ${
+                  className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between cursor-pointer ${
                     !bulletinVote[posteVoteModal.id] 
-                      ? (isDarkMode ? 'bg-slate-800 text-amber-300 border-amber-600 font-bold shadow-md' : 'bg-amber-100 text-amber-900 border-amber-400 font-bold shadow-md')
-                      : isDarkMode ? 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800' : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-amber-50 text-amber-950 border-amber-300 font-bold shadow-2xs'
+                      : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <span className="font-bold text-xs uppercase">-- Abstention / Ne pas voter pour ce poste --</span>
-                  {!bulletinVote[posteVoteModal.id] && <span className="font-bold">✓ Choisi</span>}
+                  <span className="font-bold text-[9.5px] uppercase">-- Abstention / Ne pas voter --</span>
+                  {!bulletinVote[posteVoteModal.id] && <span className="font-bold text-amber-700">✓ Choisi</span>}
                 </div>
 
                 {candidats.filter(c => c.id_poste === posteVoteModal.id).length === 0 ? (
-                  <p className="text-center text-xs py-4 text-slate-400 italic">Aucun candidat enregistré pour ce poste.</p>
+                  <p className="text-center text-xs py-4 text-slate-400 italic font-bold">Aucun candidat pour ce poste.</p>
                 ) : (
                   candidats.filter(c => c.id_poste === posteVoteModal.id).map(c => {
                     const estSelectionne = String(bulletinVote[posteVoteModal.id]) === String(c.id);
@@ -1405,17 +1408,17 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                           setBulletinVote(prev => ({ ...prev, [posteVoteModal.id]: c.id }));
                           setPosteVoteModal(null);
                         }}
-                        className={`p-3 rounded-xl border text-left transition flex items-center justify-between cursor-pointer ${
+                        className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between cursor-pointer ${
                           estSelectionne 
-                            ? 'bg-slate-800 text-white border-slate-600 font-bold shadow-md' 
-                            : isDarkMode ? 'bg-slate-900 text-slate-200 border-slate-800 hover:bg-slate-800' : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
+                            ? 'bg-orange-50 text-orange-950 border-orange-300 font-bold shadow-2xs' 
+                            : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
                         <div>
-                          <p className="font-black uppercase text-xs">👑 {nomCandidat}</p>
-                          {identifiant && <p className="text-[9px] font-mono opacity-80">{identifiant}</p>}
+                          <p className="font-black uppercase text-[10px]">👑 {nomCandidat}</p>
+                          {identifiant && <p className="text-[8.5px] font-mono text-slate-500">{identifiant}</p>}
                         </div>
-                        {estSelectionne && <span className="font-bold text-xs">✓ Sélectionné</span>}
+                        {estSelectionne && <span className="font-black text-[9px] text-orange-600">✓ Sélectionné</span>}
                       </div>
                     );
                   })
@@ -1423,8 +1426,8 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
               </div>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-700">
-              <button type="button" onClick={() => setPosteVoteModal(null)} className="border font-bold px-4 py-2 rounded-xl text-[10px] cursor-pointer">
+            <div className="flex justify-end pt-2 border-t border-slate-200">
+              <button type="button" onClick={() => setPosteVoteModal(null)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                 Fermer
               </button>
             </div>
@@ -1434,25 +1437,25 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* MODALE DE CONFIRMATION DE SOUMISSION */}
       {modalConfirmationSoumissionOuverte && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-5 space-y-4 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-gray-300 text-slate-900'}`}>
-            <div className="flex justify-between items-center border-b pb-2 border-slate-700">
-              <h4 className="font-black uppercase text-xs">⚠️ Confirmation de soumission</h4>
-              <button type="button" onClick={() => setModalConfirmationSoumissionOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+          <div className={`w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-2 border-slate-200">
+              <h4 className="font-black uppercase text-xs text-orange-600">⚠️ Confirmation de soumission</h4>
+              <button type="button" onClick={() => setModalConfirmationSoumissionOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
-            <div className="space-y-3 py-2 text-center">
-              <p className="font-bold text-xs uppercase">Êtes-vous sûr de vouloir soumettre votre vote ?</p>
-              <p className={`text-[10px] font-bold ${isDarkMode ? 'text-amber-400' : 'text-amber-600'}`}>
+            <div className="space-y-2 py-1 text-center">
+              <p className="font-bold text-xs uppercase text-slate-900">Êtes-vous sûr de vouloir soumettre votre vote ?</p>
+              <p className="text-[9.5px] font-bold text-amber-600">
                 Cette action est définitive. Une fois soumis, il ne sera plus possible de modifier vos choix.
               </p>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-700">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button 
                 type="button" 
                 onClick={() => setModalConfirmationSoumissionOuverte(false)} 
-                className="border font-bold px-4 py-2 rounded-xl text-[10px] cursor-pointer"
+                className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer"
               >
                 Annuler
               </button>
@@ -1463,7 +1466,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                   setModalConfirmationSoumissionOuverte(false);
                   await soumettreBulletinGlobal(e);
                 }} 
-                className="bg-slate-800 hover:bg-slate-700 text-white font-black px-5 py-2 rounded-xl text-[10px] uppercase shadow flex items-center gap-2 cursor-pointer border border-slate-600"
+                className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase shadow-xs flex items-center gap-1.5 cursor-pointer border border-orange-700"
               >
                 {actionEnCours && <span className="animate-spin">⏳</span>}
                 Oui, soumettre définitivement
@@ -1475,65 +1478,65 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       {/* VUE 5 : RÉSULTATS & PROCÈS-VERBAL */}
       {vue === 'resultats' && electionActive && (
-        <div className="space-y-4 w-full">
-          <div className={`${cardBg} p-4 rounded-2xl shadow-xl space-y-4 w-full border`}>
+        <div className="space-y-3 w-full">
+          <div className={`p-4 rounded-xl shadow-2xs space-y-3 w-full ${cardBg}`}>
             
-            <div className="text-center border-b pb-3 space-y-2 border-slate-700">
+            <div className="text-center border-b pb-3 space-y-1.5 border-slate-200">
               <div className="flex justify-between items-center flex-wrap gap-2">
-                <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase border ${estValide ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : estOuvert ? 'bg-blue-950 text-blue-300 border-blue-800' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>
+                <span className={`px-2.5 py-1 rounded-full text-[8.5px] font-black uppercase border ${estValide ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : estOuvert ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200'}`}>
                   {estValide ? '✅ Procès-Verbal Officiel Clôturé et Validé' : estOuvert ? '📊 Scrutin Ouvert (Votes en cours)' : '📊 Rapport Provisoire (Scrutin fermé)'}
                 </span>
                 
                 <button
                   type="button"
                   onClick={imprimerPV}
-                  className={`font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition shadow-xs flex items-center gap-1.5 cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'}`}
+                  className="font-black px-2.5 py-1.5 rounded-lg text-[9px] uppercase transition shadow-2xs flex items-center gap-1 cursor-pointer border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300"
                 >
                   🖨️ Imprimer le PV
                 </button>
               </div>
 
-              <h4 className="font-black text-sm uppercase pt-1">{electionActive.titre_election}</h4>
-              <p className={`text-[10px] ${textMuted}`}>Scrutin du : {electionActive.date_scrutin}</p>
+              <h4 className="font-black text-xs uppercase pt-1 text-slate-900">{electionActive.titre_election}</h4>
+              <p className={`text-[9.5px] ${textMuted}`}>Scrutin du : {electionActive.date_scrutin}</p>
             </div>
 
-            <div className="space-y-4 w-full">
+            <div className="space-y-2.5 w-full">
               {postes.map((poste) => {
                 const scores = calculerScoresPourPoste(poste.id);
                 const gagnant = scores[0];
 
                 return (
-                  <div key={poste.id} className={`${innerCardBg} p-3.5 rounded-xl space-y-2 w-full`}>
-                    <div className="flex justify-between items-center border-b pb-1.5 flex-wrap gap-1 border-slate-700">
-                      <span className={`font-black text-xs uppercase ${titleColor}`}>👑 {poste.libelle_poste}</span>
+                  <div key={poste.id} className={`${innerCardBg} space-y-2 w-full`}>
+                    <div className="flex justify-between items-center border-b pb-1.5 flex-wrap gap-1 border-slate-200">
+                      <span className="font-black text-[10px] uppercase text-slate-900">👑 {poste.libelle_poste}</span>
                       {gagnant && gagnant.voix > 0 && (
-                        <span className="bg-emerald-950 text-emerald-300 border border-emerald-800 px-2.5 py-0.5 rounded text-[9px] font-black uppercase">
+                        <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[8.5px] font-black uppercase">
                           🏆 Élu(e) : {gagnant.tontine_participants?.nom_participant} ({gagnant.voix} voix)
                         </span>
                       )}
                     </div>
 
-                    <div className="overflow-x-auto rounded-lg w-full">
-                      <table className="w-full text-left text-xs">
-                        <thead className={`${isDarkMode ? 'bg-slate-900 text-slate-300' : 'bg-slate-100 text-slate-700'} uppercase text-[9px] font-black`}>
-                          <tr>
+                    <div className="overflow-x-auto rounded-lg w-full border border-slate-200">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className={tableHeaderStyle}>
                             <th className="p-2">Candidat</th>
                             <th className="p-2 text-center">Voix Obtenues</th>
                             <th className="p-2 text-right">Pourcentage</th>
                           </tr>
                         </thead>
-                        <tbody className={`divide-y text-[10px] ${isDarkMode ? 'divide-slate-800' : 'divide-slate-200'}`}>
+                        <tbody className={tableRowStyle}>
                           {scores.length === 0 ? (
-                            <tr><td colSpan="3" className={`p-3 text-center ${textMuted}`}>Aucun candidat pour ce poste.</td></tr>
+                            <tr><td colSpan="3" className="p-3 text-center text-slate-400 font-bold">Aucun candidat pour ce poste.</td></tr>
                           ) : (
                             scores.map((s, idx) => (
-                              <tr key={s.id} className={idx === 0 && s.voix > 0 ? (isDarkMode ? 'bg-slate-800 font-bold' : 'bg-gray-100 font-bold') : ''}>
-                                <td className="p-2 uppercase font-extrabold">
+                              <tr key={s.id} className={idx === 0 && s.voix > 0 ? 'bg-orange-50/70 font-bold' : ''}>
+                                <td className="p-2 uppercase font-black text-slate-900">
                                   {idx === 0 && s.voix > 0 ? '🥇 ' : ''}
                                   {s.tontine_participants?.nom_participant} {s.tontine_participants?.prenom || ''}
                                 </td>
-                                <td className="p-2 text-center font-mono font-black text-emerald-500">{s.voix} voix</td>
-                                <td className={`p-2 text-right font-mono ${textMuted}`}>{s.pourcentage} %</td>
+                                <td className="p-2 text-center font-mono font-black text-emerald-600">{s.voix} voix</td>
+                                <td className="p-2 text-right font-mono text-slate-600">{s.pourcentage} %</td>
                               </tr>
                             ))
                           )}
@@ -1545,9 +1548,9 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
               })}
             </div>
 
-            <div className="pt-3 border-t border-slate-700">
+            <div className="pt-2 border-t border-slate-200">
               {estValide ? (
-                <div className={`w-full font-black py-3 rounded-xl text-xs uppercase text-center flex items-center justify-center gap-2 border ${isDarkMode ? 'bg-slate-800 text-emerald-400 border-slate-700' : 'bg-emerald-50 text-emerald-700 border-emerald-300'}`}>
+                <div className="w-full font-black py-2.5 rounded-xl text-[10px] uppercase text-center flex items-center justify-center gap-1.5 border bg-emerald-50 text-emerald-800 border-emerald-200">
                   <span>🔒</span> Élection officiellement clôturée et validée (Mode Consultation)
                 </div>
               ) : estAdmin ? (
@@ -1555,13 +1558,13 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                   type="button"
                   disabled={actionEnCours}
                   onClick={() => changerStatutElection('VALIDE')}
-                  className="w-full bg-slate-800 hover:bg-slate-700 text-white font-black py-3 rounded-xl text-xs uppercase shadow transition disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer border border-slate-600"
+                  className="w-full bg-orange-600 hover:bg-orange-700 text-white font-black py-2.5 rounded-xl text-[10px] uppercase shadow-xs transition disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer border border-orange-700"
                 >
                   {actionEnCours && <span className="animate-spin">⏳</span>}
                   🔒 Valider et Clôturer officiellement l'Élection
                 </button>
               ) : (
-                <div className="w-full bg-slate-800 text-slate-300 font-bold py-3 rounded-xl text-xs uppercase text-center border border-slate-700">
+                <div className="w-full bg-slate-100 text-slate-700 font-bold py-2.5 rounded-xl text-[10px] uppercase text-center border border-slate-300">
                   🔒 Seul un administrateur peut valider et clôturer officiellement cette élection.
                 </div>
               )}

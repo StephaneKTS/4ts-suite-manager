@@ -968,7 +968,7 @@ function DashboardContent() {
                 </div>
               )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div onClick={() => tenterAccesModule('roles_utilisateurs', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
@@ -1227,7 +1227,6 @@ function DashboardContent() {
     </div>
   );
 
-  // 🖥️ RENDU CONDITIONNEL : Simulateur en plein écran 100% permanent et rigide pour le Super-Admin ou utilisateur standard
   if (estSuperAdmin) {
     return (
       <div className={`w-full h-screen min-h-screen ${isDarkMode ? 'bg-[#02050b]' : 'bg-slate-200'} flex justify-center items-center overflow-hidden`}>

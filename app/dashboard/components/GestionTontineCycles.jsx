@@ -47,6 +47,15 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
   const [isOnline, setIsOnline] = useState(typeof window !== 'undefined' ? navigator.onLine : true);
   const [pendingActionsCount, setPendingActionsCount] = useState(0);
 
+  // État pour la jolie modale de notification
+  const [notificationModal, setNotificationModal] = useState({
+    ouverte: false,
+    titre: '',
+    message: '',
+    type: 'succes', // 'succes' | 'erreur' | 'info'
+    onConfirm: null
+  });
+
   const [modalCreationOuverte, setModalCreationOuverte] = useState(false);
   const [modalFrequenceOuverte, setModalFrequenceOuverte] = useState(false);
   const [modalStatutOuverte, setModalStatutOuverte] = useState(false);
@@ -71,6 +80,10 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
   const [selectionMembresCycle, setSelectionMembresCycle] = useState({});
 
   const cleCacheQueue = `4ts_cycles_queue_${entrepriseId}`;
+
+  const afficherNotification = (titre, message, type = 'succes', onConfirm = null) => {
+    setNotificationModal({ ouverte: true, titre, message, type, onConfirm });
+  };
 
   // Gestion de la connectivité et synchronisation hors ligne
   useEffect(() => {
@@ -146,7 +159,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
       localStorage.setItem(cleCacheQueue, JSON.stringify(resteQueue));
       mettreAJourCompteurFileAttente();
       if (resteQueue.length === 0) {
-        alert('✅ Synchronisation des cycles effectuée avec succès !');
+        afficherNotification('Synchronisation', '✅ Synchronisation des cycles effectuée avec succès !', 'succes');
         chargerDonneesInitiale();
       }
     } catch (err) {
@@ -157,7 +170,6 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
   const chargerDonneesInitiale = async () => {
     const idEnt = entrepriseId || '4TS-290136';
 
-    // ⚡ Chargement instantané depuis le cache local (zéro latence perçue)
     try {
       const cacheCycles = localStorage.getItem(`4ts_cache_cycles_list_${idEnt}`);
       const cacheMembres = localStorage.getItem(`4ts_cache_participants_list_${idEnt}`);
@@ -214,7 +226,6 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
       setCycles(cyclesAvecTours);
       localStorage.setItem(`4ts_cache_cycles_list_${idEnt}`, JSON.stringify(cyclesAvecTours));
     } catch (err) {
-      // 🛡️ Gestion silencieuse des erreurs réseau / fetch pour éviter le crash de l'interface
       console.warn('Mode hors ligne ou échec réseau (cycles) :', err.message);
     }
   };
@@ -266,7 +277,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
     if (enTrainDeSauvegarder) return;
 
     if (!nouveauCycle.nom_cycle.trim()) {
-      alert('⚠️ Veuillez renseigner le nom du cycle.');
+      afficherNotification('Champ requis', '⚠️ Veuillez renseigner le nom du cycle.', 'erreur');
       return;
     }
 
@@ -281,13 +292,13 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
         nom_cycle: nouveauCycle.nom_cycle.trim().toUpperCase(),
         type_cycle: nouveauCycle.type_cycle || 'BOUFFER',
         montant_cotisation: nouveauCycle.montant_libre ? 0 : (parseFloat(nouveauCycle.montant_cotisation) || 0),
-        montant_libre: nouveauCycle.montant_libre,
-        frequence: nouveauCycle.frequence,
+        montant_libre: Boolean(nouveauCycle.montant_libre),
+        frequence: nouveauCycle.frequence || 'MENSUEL',
         regle_reunion: (nouveauCycle.regle_reunion || '').trim().toUpperCase(),
         nombre_tours: (nouveauCycle.activer_delai || nouveauCycle.type_cycle === 'EPARGNE') ? 1 : (parseInt(nouveauCycle.nombre_tours) || 1),
         delai_paiement_mois: nouveauCycle.activer_delai ? (parseInt(nouveauCycle.delai_paiement_mois) || 0) : 0,
         date_debut: nouveauCycle.date_debut || null,
-        date_fin: dateEcheanceCalc,
+        date_fin: dateEcheanceCalc || null,
         statut: nouveauCycle.statut || 'ACTIF',
       };
 
@@ -306,7 +317,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
           localStorage.setItem(`4ts_cache_cycles_list_${entrepriseId}`, JSON.stringify(majCycles));
         }
 
-        alert('📴 Mode Hors Ligne : Cycle enregistré localement et mis en file d’attente.');
+        afficherNotification('Mode Hors Ligne', '📴 Cycle enregistré localement et mis en file d’attente.', 'info');
         setCycleEnEdition(null);
         setModalCreationOuverte(false);
         setEnTrainDeSauvegarder(false);
@@ -368,37 +379,44 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
         }
       }
 
-      alert(cycleEnEdition ? '✅ Cycle mis à jour avec succès !' : '✅ Cycle créé et membres rattachés avec succès !');
+      const messageSucces = cycleEnEdition ? 'Cycle mis à jour avec succès !' : 'Cycle créé et membres rattachés avec succès !';
+      afficherNotification('Succès', messageSucces, 'succes');
 
       setCycleEnEdition(null);
       setModalCreationOuverte(false);
       await chargerDonneesInitiale();
     } catch (err) {
-      alert('❌ Erreur lors de l\'enregistrement : ' + err.message);
+      afficherNotification('Erreur', '❌ Erreur lors de l\'enregistrement : ' + err.message, 'erreur');
     } finally {
       setEnTrainDeSauvegarder(false);
     }
   };
 
   const supprimerCycle = async (id) => {
-    if (!confirm('Êtes-vous sûr de vouloir supprimer ce cycle de tontine ?')) return;
-    try {
-      if (!navigator.onLine) {
-        alert('⚠️ Impossible de supprimer un cycle en mode hors ligne.');
-        return;
+    afficherNotification(
+      'Confirmation de suppression',
+      'Êtes-vous sûr de vouloir supprimer définitivement ce cycle de tontine ?',
+      'erreur',
+      async () => {
+        try {
+          if (!navigator.onLine) {
+            afficherNotification('Hors Ligne', '⚠️ Impossible de supprimer un cycle en mode hors ligne.', 'erreur');
+            return;
+          }
+          const { error } = await supabase
+            .from('tontine_cycles')
+            .delete()
+            .eq('id', id);
+          if (error) throw error;
+          afficherNotification('Supprimé', '🗑️ Cycle supprimé avec succès !', 'succes');
+          setCycleEnEdition(null);
+          setModalCreationOuverte(false);
+          await chargerDonneesInitiale();
+        } catch (err) {
+          afficherNotification('Erreur', '❌ Erreur lors de la suppression : ' + err.message, 'erreur');
+        }
       }
-      const { error } = await supabase
-        .from('tontine_cycles')
-        .delete()
-        .eq('id', id);
-      if (error) throw error;
-      alert('🗑️ Cycle supprimé avec succès !');
-      setCycleEnEdition(null);
-      setModalCreationOuverte(false);
-      await chargerDonneesInitiale();
-    } catch (err) {
-      alert('❌ Erreur lors de la suppression : ' + err.message);
-    }
+    );
   };
 
   const ouvrirCreation = () => {
@@ -471,15 +489,16 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
     return texte.includes(recherche.toLowerCase());
   });
 
-  const bgPrincipal = isDarkMode ? 'bg-[#050b18] text-slate-100' : 'bg-slate-100 text-slate-900';
-  const inputBg = isDarkMode ? 'bg-[#1b263b] text-white border-slate-700' : 'bg-white text-slate-900 border-slate-300';
-  const labelColor = isDarkMode ? 'text-slate-200' : 'text-slate-800';
+  const cardStyle = 'bg-white rounded-xl border border-slate-200 shadow-2xs text-slate-900';
+  const inputStyle = 'w-full bg-slate-50 border border-slate-200 rounded-lg p-1 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none uppercase';
+  const tableHeaderStyle = 'bg-slate-50 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200';
+  const tableRowStyle = 'divide-y divide-slate-100 text-[9.5px] text-slate-900 bg-white';
 
   return (
-    <div className={`w-full h-full space-y-2 font-sans text-xs ${bgPrincipal}`}>
+    <div className="space-y-1.5 font-sans text-[10px] text-slate-900">
       
       {/* BANDEAU DE STATUT CONNEXION ÉPURÉ */}
-      <div className={`flex justify-between items-center px-3 py-1 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`}>
+      <div className={`flex justify-between items-center px-2.5 py-1.5 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
         <div className="flex items-center gap-1.5">
           <span>{isOnline ? '🟢' : '🔴'}</span>
           <span>{isOnline ? 'En ligne' : 'Hors ligne'}</span>
@@ -488,7 +507,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
           <button 
             type="button" 
             onClick={verifierEtSynchroniserFileAttente}
-            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1"
+            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1 shadow-xs"
           >
             <span>🔄</span> <span>({pendingActionsCount})</span>
           </button>
@@ -496,56 +515,96 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
       </div>
 
       {/* BARRE D'EN-TÊTE */}
-      <div className={`flex justify-end items-center px-2 py-1.5 rounded border gap-1 overflow-x-auto ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-300 shadow-2xs'}`}>
+      <div className={`flex justify-between items-center px-2.5 py-1.5 rounded-xl border gap-2 ${cardStyle}`}>
+        <span className="font-extrabold uppercase text-slate-900 text-[10px] truncate">
+          📋 CYCLES / FONDS DE CAISSE ({cycles.length})
+        </span>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={ouvrirCreation}
-            className="bg-red-600 hover:bg-red-500 text-white font-black px-2.5 py-1.5 rounded transition shadow text-[10px] uppercase cursor-pointer"
+            className="py-1 px-2.5 rounded-lg font-black transition text-center text-[9px] uppercase flex items-center justify-center gap-0.5 border bg-orange-600 hover:bg-orange-700 text-white border-orange-700 shadow-xs cursor-pointer"
           >
-            ➕ Créer
+            <span>＋</span> Créer
           </button>
-
-          <div className={`px-2.5 py-1.5 rounded font-black text-[10px] uppercase border ${isDarkMode ? 'bg-slate-800 text-slate-100 border-slate-700' : 'bg-slate-200 text-slate-900 border-slate-300'}`}>
-            📋 Cycles ({cycles.length})
-          </div>
         </div>
       </div>
 
+      {/* JOLIE MODALE DE NOTIFICATION PERSONNALISÉE */}
+      {notificationModal.ouverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-70 flex items-center justify-center p-3 animate-fadeIn">
+          <div className={`border rounded-2xl p-4 w-full max-w-sm space-y-3 shadow-2xl ${cardStyle}`}>
+            <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+              <span className="text-base">
+                {notificationModal.type === 'succes' ? '✅' : notificationModal.type === 'erreur' ? '⚠️' : 'ℹ️'}
+              </span>
+              <h4 className="font-black uppercase text-xs text-slate-900">{notificationModal.titre}</h4>
+            </div>
+            
+            <p className="text-[10px] font-bold text-slate-700 leading-relaxed py-1">
+              {notificationModal.message}
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              {notificationModal.onConfirm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cb = notificationModal.onConfirm;
+                    setNotificationModal({ ouverte: false, titre: '', message: '', type: 'succes', onConfirm: null });
+                    if (cb) cb();
+                  }}
+                  className="bg-rose-600 hover:bg-rose-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer shadow-xs"
+                >
+                  Confirmer
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNotificationModal({ ouverte: false, titre: '', message: '', type: 'succes', onConfirm: null })}
+                className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer shadow-xs"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODALE DE CRÉATION / MODIFICATION DE CYCLE */}
       {modalCreationOuverte && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-3 overflow-y-auto">
-          <div className={`border rounded-lg p-3 w-full max-w-xl space-y-2.5 shadow-2xl my-auto max-h-[92vh] overflow-y-auto ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-1.5 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h4 className={`font-black uppercase text-xs ${isDarkMode ? 'text-red-400' : 'text-red-600'}`}>
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 overflow-y-auto">
+          <div className={`border rounded-2xl p-4 w-full max-w-xl space-y-3 shadow-2xl my-auto max-h-[92vh] overflow-y-auto ${cardStyle}`}>
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+              <h4 className="font-black uppercase text-xs text-orange-600">
                 {cycleEnEdition ? '✏️ Modifier le cycle' : '➕ Créer un nouveau cycle & Activer les membres'}
               </h4>
               <button
                 type="button"
                 onClick={() => setModalCreationOuverte(false)}
-                className="bg-red-600 hover:bg-red-500 text-white font-bold px-1.5 py-0.5 rounded text-xs transition cursor-pointer"
+                className="font-bold text-sm cursor-pointer text-slate-500 hover:text-slate-800"
               >
-                ✖
+                ✕
               </button>
             </div>
 
             <form onSubmit={enregistrerCycle} className="space-y-2.5 w-full">
               
               <div>
-                <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Nom du Cycle / Fonds de Caisse *</label>
+                <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Nom du Cycle / Fonds de Caisse *</label>
                 <input
                   type="text"
                   required
                   value={nouveauCycle.nom_cycle}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setNouveauCycle({ ...nouveauCycle, nom_cycle: e.target.value.toUpperCase() })}
-                  className={`w-full p-1.5 rounded border text-xs font-bold uppercase ${inputBg}`}
+                  className={inputStyle}
                 />
               </div>
 
               <div>
-                <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Nature du Cycle / Cotisation *</label>
-                <div className="grid grid-cols-2 gap-1.5">
+                <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Nature du Cycle / Cotisation *</label>
+                <div className="grid grid-cols-2 gap-2">
                   {LISTE_TYPES_CYCLE.map((typeC) => {
                     const estCoche = nouveauCycle.type_cycle === typeC.id;
                     return (
@@ -553,17 +612,17 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                         key={typeC.id}
                         type="button"
                         onClick={() => setNouveauCycle({ ...nouveauCycle, type_cycle: typeC.id })}
-                        className={`p-1.5 rounded border font-bold text-[10px] transition cursor-pointer flex items-center justify-center gap-1.5 text-center ${
+                        className={`p-1.5 rounded-lg border font-bold text-[10px] transition cursor-pointer flex items-center justify-center gap-1.5 text-center ${
                           estCoche
-                            ? (isDarkMode ? 'bg-slate-800 text-white border-slate-600 shadow' : 'bg-slate-200 text-slate-900 border-slate-400 shadow')
-                            : (isDarkMode ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100')
+                            ? 'bg-orange-50 text-orange-800 border-orange-400 shadow-2xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
                         <input
                           type="checkbox"
                           checked={estCoche}
                           onChange={() => {}}
-                          className="w-3.5 h-3.5 accent-red-600 cursor-pointer rounded pointer-events-none"
+                          className="w-3.5 h-3.5 accent-orange-600 cursor-pointer rounded pointer-events-none"
                         />
                         <span>{typeC.id === 'BOUFFER' ? '🎯 Tontine à bouffer' : '🏦 Fonds de Caisse / Épargne'}</span>
                       </button>
@@ -572,15 +631,15 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                 </div>
               </div>
 
-              <div className={`space-y-1 p-2 rounded border ${isDarkMode ? 'bg-slate-800/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+              <div className="space-y-1.5 p-2.5 rounded-xl border bg-slate-50 border-slate-200">
                 <div className="flex justify-between items-center">
-                  <label className={`font-black text-[9px] uppercase ${labelColor}`}>Montant de la Cotisation / Fonds</label>
-                  <label className={`flex items-center gap-1 cursor-pointer text-[9px] font-bold ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                  <label className="font-black text-[8.5px] uppercase text-slate-500">Montant de la Cotisation / Fonds</label>
+                  <label className="flex items-center gap-1 cursor-pointer text-[9px] font-bold text-slate-700">
                     <input
                       type="checkbox"
                       checked={nouveauCycle.montant_libre}
                       onChange={(e) => setNouveauCycle({ ...nouveauCycle, montant_libre: e.target.checked })}
-                      className="rounded accent-red-600 cursor-pointer"
+                      className="rounded accent-orange-600 cursor-pointer"
                     />
                     Montant libre / Au choix
                   </label>
@@ -592,94 +651,94 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                     value={nouveauCycle.montant_cotisation}
                     onFocus={(e) => e.target.select()}
                     onChange={(e) => setNouveauCycle({ ...nouveauCycle, montant_cotisation: e.target.value })}
-                    className={`w-full p-1.5 rounded border text-xs font-bold font-mono text-emerald-600 ${inputBg}`}
+                    className={`${inputStyle} font-mono text-emerald-600`}
                   />
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Fréquence</label>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Fréquence</label>
                   <button
                     type="button"
                     onClick={() => setModalFrequenceOuverte(true)}
-                    className={`w-full p-1.5 rounded border text-xs font-bold flex justify-between items-center cursor-pointer ${inputBg}`}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1 text-[10px] font-extrabold text-slate-900 cursor-pointer flex justify-between items-center hover:border-orange-400 transition"
                   >
                     <span className="truncate">{LISTE_FREQUENCES.find(f => f.id === nouveauCycle.frequence)?.label || nouveauCycle.frequence}</span>
-                    <span className={`font-black ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>▼</span>
+                    <span className="text-[8px] text-slate-400">▼</span>
                   </button>
                 </div>
 
                 <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Statut</label>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Statut</label>
                   <button
                     type="button"
                     onClick={() => setModalStatutOuverte(true)}
-                    className={`w-full p-1.5 rounded border text-xs font-bold flex justify-between items-center cursor-pointer ${inputBg}`}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1 text-[10px] font-extrabold text-slate-900 cursor-pointer flex justify-between items-center hover:border-orange-400 transition"
                   >
                     <span className="truncate">{LISTE_STATUTS.find(s => s.id === nouveauCycle.statut)?.label || nouveauCycle.statut}</span>
-                    <span className={`font-black ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>▼</span>
+                    <span className="text-[8px] text-slate-400">▼</span>
                   </button>
                 </div>
               </div>
 
               <div>
-                <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Date / Règle des réunions</label>
+                <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Date / Règle des réunions</label>
                 <input
                   type="text"
                   value={nouveauCycle.regle_reunion}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setNouveauCycle({ ...nouveauCycle, regle_reunion: e.target.value.toUpperCase() })}
-                  className={`w-full p-1.5 rounded border text-xs font-bold uppercase ${inputBg}`}
+                  className={inputStyle}
                 />
               </div>
 
               <div>
-                <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Date de Début</label>
+                <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Date de Début</label>
                 <input
                   type="date"
                   value={nouveauCycle.date_debut}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setNouveauCycle({ ...nouveauCycle, date_debut: e.target.value })}
-                  className={`w-full p-1.5 rounded border text-xs font-bold ${inputBg}`}
+                  className={inputStyle}
                 />
               </div>
 
               {/* SECTION ACTIVATION ET RATTACHEMENT DES MEMBRES */}
-              <div className={`space-y-2 p-2.5 rounded-lg border ${isDarkMode ? 'bg-slate-800/80 border-slate-700 text-slate-100' : 'bg-slate-100 border-slate-300 text-slate-900'}`}>
+              <div className="space-y-2 p-2.5 rounded-xl border bg-slate-50 border-slate-200 text-slate-900">
                 <div className="flex justify-between items-center">
-                  <label className={`font-black text-xs uppercase ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>👥 Activation & Rattachement des Membres</label>
+                  <label className="font-black text-[9px] uppercase text-slate-800">👥 Activation & Rattachement des Membres</label>
                   <div className="flex gap-1">
                     <button
                       type="button"
                       onClick={() => setModeActivationMembres('tous')}
-                      className={`px-2 py-1 rounded text-[9px] font-black uppercase transition cursor-pointer ${
-                        modeActivationMembres === 'tous' ? 'bg-red-600 text-white' : (isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-200 text-slate-700')
+                      className={`px-2 py-1 rounded text-[8.5px] font-black uppercase transition cursor-pointer ${
+                        modeActivationMembres === 'tous' ? 'bg-orange-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                       }`}
                     >
-                      🚀 Activer tous ({tousLesMembresActifs.length})
+                      🚀 Tous ({tousLesMembresActifs.length})
                     </button>
                     <button
                       type="button"
                       onClick={() => setModeActivationMembres('personnalise')}
-                      className={`px-2 py-1 rounded text-[9px] font-black uppercase transition cursor-pointer ${
-                        modeActivationMembres === 'personnalise' ? 'bg-red-600 text-white' : (isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-200 text-slate-700')
+                      className={`px-2 py-1 rounded text-[8.5px] font-black uppercase transition cursor-pointer ${
+                        modeActivationMembres === 'personnalise' ? 'bg-orange-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                       }`}
                     >
-                      ☑️ Sélection précise
+                      ☑️ Précis
                     </button>
                   </div>
                 </div>
 
                 {modeActivationMembres === 'tous' ? (
-                  <div className={`text-[10px] font-bold p-2 rounded border ${isDarkMode ? 'bg-emerald-950/40 text-slate-200 border-emerald-500/30' : 'bg-emerald-50 text-emerald-900 border-emerald-200'}`}>
-                    ✅ Ce cycle sera automatiquement rattaché à <b>TOUS les {tousLesMembresActifs.length} membres</b> enregistrés dans l'entreprise.
+                  <div className="text-[9.5px] font-bold p-2 rounded-lg border bg-emerald-50 text-emerald-900 border-emerald-200">
+                    ✅ Ce cycle sera automatiquement rattaché à <b>TOUS les {tousLesMembresActifs.length} membres</b> enregistrés.
                   </div>
                 ) : (
                   <div className="space-y-2 pt-1">
-                    <div className="flex justify-between items-center text-[10px]">
-                      <span className={`font-bold ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>Cochez les membres concernés et leurs parts :</span>
-                      <div className="flex gap-1.5">
+                    <div className="flex justify-between items-center text-[9px]">
+                      <span className="font-bold text-slate-700">Cochez les membres et parts :</span>
+                      <div className="flex gap-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -689,7 +748,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                             });
                             setSelectionMembresCycle(maj);
                           }}
-                          className={`text-[9px] px-2 py-0.5 rounded font-bold cursor-pointer ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white' : 'bg-slate-300 hover:bg-slate-400 text-slate-800'}`}
+                          className="text-[8px] px-1.5 py-0.5 rounded font-bold cursor-pointer bg-slate-200 hover:bg-slate-300 text-slate-800"
                         >
                           Tout cocher
                         </button>
@@ -702,16 +761,16 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                             });
                             setSelectionMembresCycle(maj);
                           }}
-                          className={`text-[9px] px-2 py-0.5 rounded font-bold cursor-pointer ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white' : 'bg-slate-300 hover:bg-slate-400 text-slate-800'}`}
+                          className="text-[8px] px-1.5 py-0.5 rounded font-bold cursor-pointer bg-slate-200 hover:bg-slate-300 text-slate-800"
                         >
                           Tout décocher
                         </button>
                       </div>
                     </div>
 
-                    <div className={`max-h-44 overflow-y-auto space-y-1 p-2 rounded border ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-300'}`}>
+                    <div className="max-h-44 overflow-y-auto space-y-1 p-1.5 rounded-lg border bg-white border-slate-200">
                       {tousLesMembresActifs.length === 0 ? (
-                        <p className={`text-center py-2 ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>Aucun membre enregistré dans l'application.</p>
+                        <p className="text-center py-2 text-slate-400">Aucun membre enregistré.</p>
                       ) : (
                         tousLesMembresActifs.map((m) => {
                           const cle = m.id || m.nom_participant;
@@ -719,7 +778,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                           const nomComplet = `${m.nom_participant || m.nom_complet || ''} ${m.prenom || ''}`;
 
                           return (
-                            <div key={cle} className={`flex items-center justify-between p-1.5 rounded transition ${donneesMembre.coche ? (isDarkMode ? 'bg-slate-800 font-bold text-white' : 'bg-slate-100 font-bold text-slate-900') : (isDarkMode ? 'bg-slate-900/50 opacity-60 text-slate-400' : 'bg-slate-50 opacity-60 text-slate-500')}`}>
+                            <div key={cle} className={`flex items-center justify-between p-1.5 rounded-lg transition border border-slate-100 ${donneesMembre.coche ? 'bg-slate-100 font-bold text-slate-900' : 'bg-slate-50 opacity-60 text-slate-500'}`}>
                               <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
                                 <input
                                   type="checkbox"
@@ -731,14 +790,14 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                                       [cle]: { ...prev[cle], coche: actif }
                                     }));
                                   }}
-                                  className="w-3.5 h-3.5 accent-red-600 rounded cursor-pointer"
+                                  className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer"
                                 />
-                                <span className="truncate uppercase text-[10px]">{nomComplet}</span>
+                                <span className="truncate uppercase text-[9.5px]">{nomComplet}</span>
                               </label>
 
                               {nouveauCycle.type_cycle === 'BOUFFER' && (
                                 <div className="flex items-center gap-1 shrink-0">
-                                  <span className={`text-[9px] ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Parts:</span>
+                                  <span className="text-[8px] text-slate-500">Parts:</span>
                                   <input
                                     type="number"
                                     min="1"
@@ -752,7 +811,7 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                                         [cle]: { ...prev[cle], parts: pVal }
                                       }));
                                     }}
-                                    className={`w-12 p-0.5 text-center border rounded font-mono text-xs font-bold text-emerald-600 ${isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-white border-slate-300'}`}
+                                    className="w-10 p-0.5 text-center border border-slate-300 rounded font-mono text-[9px] font-bold text-emerald-600 bg-white"
                                   />
                                 </div>
                               )}
@@ -766,21 +825,21 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
               </div>
 
               {/* SECTION AVEC DÉLAI DE PAIEMENT */}
-              <div className={`space-y-2 p-2.5 rounded-lg border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-slate-100 border-slate-300'}`}>
-                <label className={`flex items-center gap-2 cursor-pointer font-black text-xs ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+              <div className="space-y-2 p-2.5 rounded-xl border bg-slate-50 border-slate-200">
+                <label className="flex items-center gap-2 cursor-pointer font-black text-[9px] uppercase text-slate-800">
                   <input
                     type="checkbox"
                     checked={nouveauCycle.activer_delai}
                     onChange={(e) => setNouveauCycle({ ...nouveauCycle, activer_delai: e.target.checked })}
-                    className="w-4 h-4 rounded accent-red-600 cursor-pointer"
+                    className="w-3.5 h-3.5 rounded accent-orange-600 cursor-pointer"
                   />
                   <span>⏳ Activer un délai de paiement</span>
                 </label>
 
                 {nouveauCycle.activer_delai && (
-                  <div className={`grid grid-cols-2 gap-2 pt-2 border-t animate-fadeIn ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`}>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200">
                     <div>
-                      <label className={`block font-black mb-0.5 text-[9px] uppercase ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>Délai (Mois)</label>
+                      <label className="block font-black mb-0.5 text-[8px] uppercase text-slate-500">Délai (Mois)</label>
                       <div className="flex items-center gap-1">
                         <input
                           type="number"
@@ -788,36 +847,18 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                           max="36"
                           value={nouveauCycle.delai_paiement_mois}
                           onChange={(e) => setNouveauCycle({ ...nouveauCycle, delai_paiement_mois: Math.max(1, parseInt(e.target.value) || 1) })}
-                          className={`w-full p-1.5 rounded border text-xs font-mono font-bold text-center ${inputBg}`}
+                          className={`${inputStyle} text-center font-mono`}
                         />
-                        <div className="flex flex-col">
-                          <button
-                            type="button"
-                            onClick={() => setNouveauCycle(prev => ({ ...prev, delai_paiement_mois: Math.min(36, prev.delai_paiement_mois + 1) }))}
-                            className={`font-black px-1.5 py-0.5 text-[9px] rounded-t border cursor-pointer ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-slate-200 border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}
-                            title="Augmenter"
-                          >
-                            ▲
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setNouveauCycle(prev => ({ ...prev, delai_paiement_mois: Math.max(1, prev.delai_paiement_mois - 1) }))}
-                            className={`font-black px-1.5 py-0.5 text-[9px] rounded-b border cursor-pointer ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-slate-200 border-slate-600' : 'bg-slate-200 hover:bg-slate-300 text-slate-800 border-slate-300'}`}
-                            title="Diminuer"
-                          >
-                            ▼
-                          </button>
-                        </div>
                       </div>
                     </div>
 
                     <div>
-                      <label className={`block font-black mb-0.5 text-[9px] uppercase ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>Date d'échéance (Auto)</label>
+                      <label className="block font-black mb-0.5 text-[8px] uppercase text-slate-500">Date d'échéance (Auto)</label>
                       <input
                         type="date"
                         disabled
                         value={calculerDateEcheance(nouveauCycle.date_debut, nouveauCycle.delai_paiement_mois)}
-                        className={`w-full p-1.5 rounded border text-xs font-bold font-mono cursor-not-allowed opacity-90 ${isDarkMode ? 'bg-slate-950 text-slate-300 border-slate-700' : 'bg-slate-200 text-slate-800 border-slate-300'}`}
+                        className="w-full bg-slate-200 border border-slate-300 rounded-lg p-1 font-bold text-slate-800 text-[9.5px] font-mono cursor-not-allowed opacity-90"
                       />
                     </div>
                   </div>
@@ -826,34 +867,34 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
 
               {nouveauCycle.type_cycle === 'BOUFFER' && !nouveauCycle.activer_delai && (
                 <div>
-                  <label className={`block font-black mb-0.5 text-[9px] uppercase ${labelColor}`}>Nombre de Tours (Calcul auto)</label>
+                  <label className="block font-black mb-0.5 text-[8.5px] uppercase text-slate-500">Nombre de Tours (Calcul auto)</label>
                   <input
                     type="number"
                     disabled
                     value={calculerToursAutomatiqueDepuisSelection()}
-                    className={`w-full p-1.5 rounded border text-xs font-bold font-mono cursor-not-allowed opacity-80 ${inputBg}`}
+                    className="w-full bg-slate-200 border border-slate-300 rounded-lg p-1 font-bold text-slate-800 text-[9.5px] font-mono cursor-not-allowed opacity-90"
                   />
                 </div>
               )}
 
-              <div className={`flex justify-between items-center pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+              <div className="flex justify-between items-center pt-2 border-t border-slate-200">
                 <div>
                   {cycleEnEdition && (
                     <button
                       type="button"
                       onClick={() => supprimerCycle(cycleEnEdition.id)}
-                      className="bg-red-600 hover:bg-red-500 text-white font-black px-2 py-1 rounded text-[10px] shadow transition cursor-pointer"
+                      className="bg-rose-600 hover:bg-rose-700 text-white font-black px-2.5 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer"
                     >
-                      🗑️ Supprimer
+                      Supprimer
                     </button>
                   )}
                 </div>
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => setModalCreationOuverte(false)} className={`font-bold px-2.5 py-1 rounded text-[10px] cursor-pointer ${isDarkMode ? 'bg-slate-700 hover:bg-slate-600 text-white' : 'bg-slate-300 hover:bg-slate-400 text-slate-800'}`}>
+                  <button type="button" onClick={() => setModalCreationOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                     Annuler
                   </button>
-                  <button type="submit" disabled={enTrainDeSauvegarder} className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3 py-1 rounded text-[10px] shadow cursor-pointer">
-                    {enTrainDeSauvegarder ? 'Enregistrement...' : (cycleEnEdition ? 'Mettre à jour' : 'Enregistrer & Activer')}
+                  <button type="submit" disabled={enTrainDeSauvegarder} className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[9px] uppercase cursor-pointer">
+                    {enTrainDeSauvegarder ? 'Enregistrement...' : (cycleEnEdition ? 'Mettre à jour' : 'Enregistrer')}
                   </button>
                 </div>
               </div>
@@ -865,11 +906,11 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
 
       {/* MODALES DE SÉLECTION */}
       {modalFrequenceOuverte && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-start justify-center pt-8 p-3">
-          <div className={`border rounded-lg p-2.5 w-full max-w-sm space-y-2 shadow-2xl ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-1 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h5 className={`font-black uppercase text-[10px] ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>Sélectionner la Fréquence</h5>
-              <button type="button" onClick={() => setModalFrequenceOuverte(false)} className="bg-red-600 hover:bg-red-500 text-white font-bold px-1.5 py-0.5 rounded text-xs transition cursor-pointer">✖</button>
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-60 flex items-start justify-center pt-8 p-3">
+          <div className={`border rounded-2xl p-4 w-full max-w-sm space-y-2 shadow-2xl ${cardStyle}`}>
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+              <span className="font-black uppercase text-[10px]">Sélectionner la Fréquence</span>
+              <button type="button" onClick={() => setModalFrequenceOuverte(false)} className="cursor-pointer text-slate-500 hover:text-slate-800">✕</button>
             </div>
             <div className="space-y-1 max-h-60 overflow-y-auto">
               {LISTE_FREQUENCES.map((freq) => (
@@ -880,10 +921,10 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                     setNouveauCycle({ ...nouveauCycle, frequence: freq.id });
                     setModalFrequenceOuverte(false);
                   }}
-                  className={`w-full text-left px-2.5 py-2 rounded font-bold text-xs transition flex justify-between items-center cursor-pointer ${
+                  className={`w-full text-left px-2.5 py-2 rounded-lg font-bold text-[9.5px] transition flex justify-between items-center cursor-pointer ${
                     nouveauCycle.frequence === freq.id 
-                      ? (isDarkMode ? 'bg-slate-800 text-white border border-slate-600' : 'bg-slate-200 text-slate-900 border border-slate-400') 
-                      : (isDarkMode ? 'bg-slate-900 hover:bg-slate-800 text-slate-200' : 'bg-white hover:bg-slate-100 text-slate-800')
+                      ? 'bg-orange-50 text-orange-800 border border-orange-300' 
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200'
                   }`}
                 >
                   <span>{freq.label}</span>
@@ -896,11 +937,11 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
       )}
 
       {modalStatutOuverte && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-start justify-center pt-8 p-3">
-          <div className={`border rounded-lg p-2.5 w-full max-w-sm space-y-2 shadow-2xl ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}`}>
-            <div className={`flex justify-between items-center border-b pb-1 ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h5 className={`font-black uppercase text-[10px] ${isDarkMode ? 'text-slate-200' : 'text-slate-800'}`}>Sélectionner le Statut</h5>
-              <button type="button" onClick={() => setModalStatutOuverte(false)} className="bg-red-600 hover:bg-red-500 text-white font-bold px-1.5 py-0.5 rounded text-xs transition cursor-pointer">✖</button>
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-60 flex items-start justify-center pt-8 p-3">
+          <div className={`border rounded-2xl p-4 w-full max-w-sm space-y-2 shadow-2xl ${cardStyle}`}>
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+              <span className="font-black uppercase text-[10px]">Sélectionner le Statut</span>
+              <button type="button" onClick={() => setModalStatutOuverte(false)} className="cursor-pointer text-slate-500 hover:text-slate-800">✕</button>
             </div>
             <div className="space-y-1">
               {LISTE_STATUTS.map((st) => (
@@ -911,10 +952,10 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
                     setNouveauCycle({ ...nouveauCycle, statut: st.id });
                     setModalStatutOuverte(false);
                   }}
-                  className={`w-full text-left px-2.5 py-2 rounded font-bold text-xs transition flex justify-between items-center cursor-pointer ${
+                  className={`w-full text-left px-2.5 py-2 rounded-lg font-bold text-[9.5px] transition flex justify-between items-center cursor-pointer ${
                     nouveauCycle.statut === st.id 
-                      ? (isDarkMode ? 'bg-slate-800 text-white border border-slate-600' : 'bg-slate-200 text-slate-900 border border-slate-400') 
-                      : (isDarkMode ? 'bg-slate-900 hover:bg-slate-800 text-slate-200' : 'bg-white hover:bg-slate-100 text-slate-800')
+                      ? 'bg-orange-50 text-orange-800 border border-orange-300' 
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200'
                   }`}
                 >
                   <span>{st.label}</span>
@@ -926,79 +967,82 @@ export default function GestionTontineCycles({ entrepriseId = '4TS-290136', isDa
         </div>
       )}
 
-      {/* TABLEAU DES CYCLES */}
-      <div className="space-y-2 w-full">
-        <div className={`p-1 rounded border ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-2xs'}`}>
+      {/* TABLEAU DES CYCLES AVEC CLIC INSTANTANÉ SUR CHAQUE ÉLÉMENT */}
+      <div className="space-y-1.5 w-full">
+        <div className={`p-2 border-2 border-orange-500/40 ${cardStyle}`}>
           <input
             type="text"
             value={recherche}
             onFocus={(e) => e.target.select()}
             onChange={(e) => setRecherche(e.target.value)}
-            className={`w-full border rounded px-2.5 py-1.5 font-bold text-xs focus:outline-none ${inputBg}`}
+            placeholder="RECHERCHER UN CYCLE..."
+            className={inputStyle}
           />
         </div>
 
-        <div className={`overflow-x-auto border rounded shadow-2xs w-full ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'}`}>
-          <table className="w-full text-left text-xs">
-            <thead className={`border-b uppercase text-[9px] font-black select-none ${isDarkMode ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-800 border-slate-200'}`}>
-              <tr>
-                <th className="p-2.5">Nom du Cycle / Fonds</th>
-                <th className="p-2.5 text-center">Montant</th>
-                <th className="p-2.5 text-center">Délai / Échéance</th>
-                <th className="p-2.5 text-center">Fréquence</th>
-                <th className="p-2.5 text-center">Statut</th>
-              </tr>
-            </thead>
-            <tbody className={`divide-y text-[10px] ${isDarkMode ? 'divide-slate-800 text-slate-200' : 'divide-slate-200 text-slate-900'}`}>
-              {chargement ? (
-                <tr><td colSpan="5" className="p-4 text-center animate-pulse text-slate-400">Chargement...</td></tr>
-              ) : cyclesFiltres.length === 0 ? (
-                <tr><td colSpan="5" className="p-4 text-center text-slate-400 font-bold">Aucun cycle configuré. Cliquez sur "Créer".</td></tr>
-              ) : (
-                cyclesFiltres.map((c) => {
-                  const nomAffiche = c.nom_cycle || c.libelle || 'CYCLE';
-                  const estEpargne = c.type_cycle === 'EPARGNE';
-                  return (
-                    <tr 
-                      key={c.id} 
-                      onClick={() => ouvrirEdition(c)} 
-                      className={`cursor-pointer transition select-none ${isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-100'}`}
-                      title="Cliquez pour modifier ou supprimer"
-                    >
-                      <td className="p-2.5 font-black uppercase">
-                        <div className="flex items-center gap-1.5">
-                          <span>{nomAffiche}</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold border ${estEpargne ? (isDarkMode ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-slate-200 text-slate-800 border-slate-300') : (isDarkMode ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-200 text-slate-800 border-slate-300')}`}>
-                            {estEpargne ? '🏦 FONDS / ÉPARGNE' : '🎯 BÉNÉFICIÉ'}
-                          </span>
-                        </div>
-                        {c.regle_reunion && <div className={`text-[8px] font-normal mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>🗓️ {c.regle_reunion}</div>}
-                      </td>
-                      <td className="p-2.5 text-center font-black font-mono text-emerald-600 whitespace-nowrap">
-                        {c.montant_libre ? <span className={`font-bold ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>Au choix</span> : `${c.montant_cotisation?.toLocaleString()} F`}
-                      </td>
-                      <td className={`p-2.5 text-center font-bold font-mono ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                        {c.delai_paiement_mois && c.delai_paiement_mois > 0 ? (
-                          <div>
-                            <div>{c.delai_paiement_mois} mois</div>
-                            {c.date_fin && <div className={`text-[8px] font-normal ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>Éch: {c.date_fin}</div>}
+        <div className={`overflow-hidden ${cardStyle}`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[9.5px] border-collapse">
+              <thead>
+                <tr className={tableHeaderStyle}>
+                  <th className="p-2.5">Nom du Cycle / Fonds</th>
+                  <th className="p-2.5 text-center">Montant</th>
+                  <th className="p-2.5 text-center">Délai / Échéance</th>
+                  <th className="p-2.5 text-center">Fréquence</th>
+                  <th className="p-2.5 text-center">Statut</th>
+                </tr>
+              </thead>
+              <tbody className={tableRowStyle}>
+                {chargement ? (
+                  <tr><td colSpan="5" className="p-4 text-center animate-pulse text-slate-400">Chargement...</td></tr>
+                ) : cyclesFiltres.length === 0 ? (
+                  <tr><td colSpan="5" className="p-4 text-center text-slate-400 font-bold">Aucun cycle configuré. Cliquez sur "Créer".</td></tr>
+                ) : (
+                  cyclesFiltres.map((c) => {
+                    const nomAffiche = c.nom_cycle || c.libelle || 'CYCLE';
+                    const estEpargne = c.type_cycle === 'EPARGNE';
+                    return (
+                      <tr 
+                        key={c.id} 
+                        onClick={() => ouvrirEdition(c)} 
+                        className="cursor-pointer transition select-none hover:bg-orange-50/70"
+                        title="Cliquez pour ouvrir instantanément ce cycle"
+                      >
+                        <td className="p-2.5 font-black uppercase text-slate-900">
+                          <div className="flex items-center gap-1.5">
+                            <span>{nomAffiche}</span>
+                            <span className="px-1.5 py-0.5 rounded text-[8px] font-bold border bg-slate-100 text-slate-800 border-slate-200">
+                              {estEpargne ? '🏦 FONDS / ÉPARGNE' : '🎯 BÉNÉFICIÉ'}
+                            </span>
                           </div>
-                        ) : (
-                          <span className="text-slate-400">Aucun</span>
-                        )}
-                      </td>
-                      <td className="p-2.5 text-center font-bold uppercase">{c.frequence}</td>
-                      <td className="p-2.5 text-center">
-                        <span className={`font-black px-2 py-0.5 rounded text-[8px] uppercase border ${isDarkMode ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-emerald-100 text-emerald-800 border-emerald-300'}`}>
-                          {c.statut}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                          {c.regle_reunion && <div className="text-[8px] font-normal mt-0.5 text-slate-500">🗓️ {c.regle_reunion}</div>}
+                        </td>
+                        <td className="p-2.5 text-center font-black font-mono text-emerald-600 whitespace-nowrap">
+                          {c.montant_libre ? <span className="font-bold text-slate-600">Au choix</span> : `${c.montant_cotisation?.toLocaleString()} F`}
+                        </td>
+                        <td className="p-2.5 text-center font-bold font-mono text-slate-700">
+                          {c.delai_paiement_mois && c.delai_paiement_mois > 0 ? (
+                            <div>
+                              <div>{c.delai_paiement_mois} mois</div>
+                              {c.date_fin && <div className="text-[8px] font-normal text-slate-500">Éch: {c.date_fin}</div>}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">Aucun</span>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center font-bold uppercase text-slate-800">{c.frequence}</td>
+                        <td className="p-2.5 text-center">
+                          <span className="font-black px-2 py-0.5 rounded text-[8px] uppercase border bg-emerald-50 text-emerald-700 border-emerald-200">
+                            {c.statut}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

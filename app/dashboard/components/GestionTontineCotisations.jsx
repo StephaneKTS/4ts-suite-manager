@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 
-export default function GestionTontineCotisations({ entrepriseId = '4TS-234321', isDarkMode = false, userEmail = 'stephs7352@gmail.com' }) {
+export default function GestionTontineCotisations({ entrepriseId = '4TS-290136', isDarkMode = false, userEmail = 'stephs7352@gmail.com' }) {
   const [participants, setParticipants] = useState([]);
   const [cycles, setCycles] = useState([]);
   const [attributions, setAttributions] = useState([]);
@@ -25,7 +25,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
   // États pour la date de saisie, l'état membre et la caisse
   const [dateSaisie, setDateSaisie] = useState(new Date().toISOString().split('T')[0]);
   const [etatCycleId, setEtatCycleId] = useState('');
-  const [caisseCycleId, setCaisseCycleId] = useState(''); // '' signifie TOUTES les caisses
+  const [caisseCycleId, setCaisseCycleId] = useState('');
   const [caisseFiltreDate, setCaisseFiltreDate] = useState('');
   const [caisseFiltreMembre, setCaisseFiltreMembre] = useState('');
   
@@ -33,22 +33,22 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
   const [modalCaisseCycleOuverte, setModalCaisseCycleOuverte] = useState(false);
   const [modalCaisseMembreOuverte, setModalCaisseMembreOuverte] = useState(false);
   
-  // États des modales
   const [modalCycleOuverte, setModalCycleOuverte] = useState(false);
   const [modalAttributionOuverte, setModalAttributionOuverte] = useState(false);
   const [modalBeneficiaireOuverte, setModalBeneficiaireOuverte] = useState(false);
   const [modalFiltreCycleOuverte, setModalFiltreCycleOuverte] = useState(false);
 
+  // État pour la modale de choix après validation réussie
+  const [modalChoixApresValidationOuverte, setModalChoixApresValidationOuverte] = useState(false);
+
   const [selectionMembres, setSelectionMembres] = useState({});
 
-  // États pour la modale de remise de cagnotte
   const [beneficiaireSelection, setBeneficiaireSelection] = useState({ participantId: '', numeroPart: 1 });
   const [montantCagnotteGlobal, setMontantCagnotteGlobal] = useState(0);
 
   const estSuperAdmin = (userEmail || '').trim().toLowerCase() === 'stephs7352@gmail.com';
   const cleCacheQueue = `4ts_offline_queue_${entrepriseId}`;
 
-  // Gestion de la connectivité et synchronisation hors ligne
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
@@ -138,7 +138,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
   };
 
   const chargerDonnees = async () => {
-    const idEnt = entrepriseId || '4TS-234321';
+    const idEnt = entrepriseId || '4TS-290136';
     
     try {
       const cachePart = localStorage.getItem(`4ts_cache_participants_${idEnt}`);
@@ -231,7 +231,6 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
     return nom.includes('banque') || nom.includes('epargne') || nom.includes('projet') || type.includes('epargne') || type.includes('banque');
   };
 
-  // 🛡️ CORRECTION : Permet aux tours de s'incrémeter correctement (Tour 1, Tour 2...) même pour l'épargne
   const calculerTourAutomatique = (idC, listeParticipants, listeCotisations, listeAttributions) => {
     const cotisCycle = listeCotisations.filter(c => c.id_cycle?.toString() === idC.toString());
     if (cotisCycle.length === 0) {
@@ -492,7 +491,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
       return;
     }
 
-    const idEnt = entrepriseId || '4TS-234321';
+    const idEnt = entrepriseId || '4TS-290136';
     setChargement(true);
     const cycleObj = cycles.find(c => c.id.toString() === cycleId.toString());
     const estEp = estCycleEpargne(cycleObj);
@@ -545,11 +544,10 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           console.warn('Insertion table tontine_caisse :', errCai.message);
         }
 
-        alert('🏦 Cotisation d’épargne enregistrée et versée dans la caisse avec succès !');
-        setSelectionMembres({});
-        setSousVue('caisse');
-        setCaisseCycleId(cycleId);
         await chargerDonnees();
+        setSelectionMembres({});
+        setChargement(false);
+        setModalChoixApresValidationOuverte(true);
       } else {
         setMontantCagnotteGlobal(totalVersement);
         const benefObj = detecterBeneficiaireTour(cycleId);
@@ -572,7 +570,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
       return;
     }
 
-    const idEnt = entrepriseId || '4TS-234321';
+    const idEnt = entrepriseId || '4TS-290136';
     try {
       const attributionExistante = attributions.find(a => {
         const aCyc = a.id_cycle?.toString() || a.cycle_id?.toString();
@@ -600,7 +598,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
         setModalAttributionOuverte(false);
         setSelectionMembres({});
         setNumeroTour(prev => prev + 1);
-        setSousVue('liste');
+        setModalChoixApresValidationOuverte(true);
         return;
       }
 
@@ -620,12 +618,11 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
 
       if (error) throw error;
 
-      alert('🏆 Cagnotte attribuée et remise au bénéficiaire avec succès !');
       setModalAttributionOuverte(false);
       setSelectionMembres({});
       setNumeroTour(prev => prev + 1);
-      setSousVue('liste');
       await chargerDonnees();
+      setModalChoixApresValidationOuverte(true);
     } catch (err) {
       alert('❌ Erreur lors de l\'attribution : ' + err.message);
     }
@@ -635,7 +632,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
     setModalAttributionOuverte(false);
     setSelectionMembres({});
     setNumeroTour(prev => prev + 1);
-    setSousVue('liste');
+    setModalChoixApresValidationOuverte(true);
   };
 
   const attribuerDepuisDetail = (session) => {
@@ -656,7 +653,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
 
     try {
       setChargement(true);
-      const idEnt = entrepriseId || '4TS-234321';
+      const idEnt = entrepriseId || '4TS-290136';
 
       if (!navigator.onLine) {
         alert('⚠️ Impossible de supprimer une session en mode hors ligne. Veuillez vous reconnecter.');
@@ -779,6 +776,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
   const membresEtatCycle = obtenirMembresOrdreTirage(etatCycleId);
   const listePartsEtat = obtenirListePartsCycle(etatCycleId);
   
+  const cyclesEpargne = cycles.filter(c => estCycleEpargne(c));
+
   const sourceMembresCaisse = caisseCycleId 
     ? obtenirMembresOrdreTirage(caisseCycleId) 
     : participants;
@@ -862,12 +861,10 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
   const listeCaisseSessionsFiltrees = Object.values(caisseSessionsMap).sort((a, b) => new Date(b.date_versement) - new Date(a.date_versement));
   const totalCaisseActuel = listeCaisseSessionsFiltrees.reduce((acc, curr) => acc + curr.total_verse, 0);
 
-  const containerBg = isDarkMode ? 'bg-[#0b1329] text-slate-100 border-slate-800' : 'bg-white text-slate-900 border-slate-200';
-  const headerBarBg = isDarkMode ? 'bg-slate-900 text-slate-200 border-slate-700' : 'bg-gray-100 text-black border-gray-300';
-  const labelColor = isDarkMode ? 'text-slate-400' : 'text-gray-600';
-  const titleColor = isDarkMode ? 'text-slate-200' : 'text-slate-800';
-  const subtitleColor = isDarkMode ? 'text-slate-300' : 'text-gray-700 font-bold';
-  const inputBg = isDarkMode ? 'bg-[#1b263b] text-white border-slate-700' : 'bg-gray-100 text-black border-gray-300';
+  const cardStyle = 'bg-white rounded-xl border border-slate-200 shadow-2xs text-slate-900';
+  const inputStyle = 'w-full bg-slate-50 border border-slate-200 rounded-lg p-1 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none uppercase';
+  const tableHeaderStyle = 'bg-slate-50 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200';
+  const tableRowStyle = 'divide-y divide-slate-100 text-[9.5px] text-slate-900 bg-white';
 
   return (
     <>
@@ -901,11 +898,10 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
         }
       `}</style>
 
-      {/* CONTENEUR PRINCIPAL ÉPURÉ AVEC STATUT HORS LIGNE */}
-      <div className={`w-full max-w-3xl mx-auto p-2 sm:p-3 rounded-xl border shadow-md space-y-2.5 text-xs font-sans ${containerBg}`}>
+      <div className={`w-full max-w-3xl mx-auto p-2 sm:p-3 space-y-2.5 text-[10px] font-sans ${cardStyle}`}>
         
-        {/* BANDEAU DE STATUT CONNEXION MIS À JOUR */}
-        <div className={`flex justify-between items-center px-3 py-1 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`}>
+        {/* BANDEAU DE STATUT CONNEXION */}
+        <div className={`flex justify-between items-center px-2.5 py-1.5 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
           <div className="flex items-center gap-1.5">
             <span>{isOnline ? '🟢' : '🔴'}</span>
             <span>{isOnline ? 'En ligne' : 'Hors ligne'}</span>
@@ -914,15 +910,15 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
             <button 
               type="button" 
               onClick={verifierEtSynchroniserFileAttente}
-              className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1"
+              className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1 shadow-xs"
             >
               <span>🔄</span> <span>({pendingActionsCount})</span>
             </button>
           )}
         </div>
 
-        {/* EN-TÊTE DE NAVIGATION MOBILE-FRIENDLY */}
-        <div className="flex justify-between items-center gap-1 border-b pb-2 border-slate-700/30 overflow-x-auto text-[9px] sm:text-[10px]">
+        {/* NAVIGATION */}
+        <div className={`flex justify-between items-center gap-1 p-2 rounded-xl border border-slate-200 bg-slate-50 text-[9px] sm:text-[10px]`}>
           <button
             type="button"
             onClick={() => { 
@@ -934,14 +930,14 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
               setSelectionMembres({});
               setModalCycleOuverte(true); 
             }}
-            className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow cursor-pointer whitespace-nowrap ${
-              sousVue === 'saisie' ? 'bg-slate-800 text-white border border-slate-600' : (isDarkMode ? 'bg-slate-800 text-slate-300 hover:text-white' : 'bg-gray-200 text-black hover:bg-gray-300')
+            className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow-xs cursor-pointer whitespace-nowrap ${
+              sousVue === 'saisie' ? 'bg-orange-600 text-white border border-orange-700' : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
             }`}
           >
             ✍️ Saisir
           </button>
 
-          <span className={`font-black text-[9px] sm:text-xs uppercase truncate text-center ${isDarkMode ? 'text-slate-300' : 'text-slate-900'}`}>
+          <span className="font-extrabold text-[9px] sm:text-xs uppercase truncate text-center text-slate-900">
             💰 TONTINES
           </span>
 
@@ -949,8 +945,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
             <button
               type="button"
               onClick={() => { setSousVue('liste'); setSessionDetail(null); setCaisseDetailSession(null); }}
-              className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow cursor-pointer whitespace-nowrap ${
-                sousVue === 'liste' || sousVue === 'detail' ? 'bg-slate-800 text-white border border-slate-600' : (isDarkMode ? 'bg-slate-800 text-slate-300 hover:text-white' : 'bg-gray-200 text-black hover:bg-gray-300')
+              className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow-xs cursor-pointer whitespace-nowrap ${
+                sousVue === 'liste' || sousVue === 'detail' ? 'bg-orange-600 text-white border border-orange-700' : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
               }`}
             >
               📋 Liste ({listeSessions.length})
@@ -966,8 +962,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                   setEtatCycleId(cycles[0].id);
                 }
               }}
-              className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow cursor-pointer whitespace-nowrap ${
-                sousVue === 'etat_membre' ? 'bg-slate-800 text-white border border-slate-600' : (isDarkMode ? 'bg-slate-800 text-slate-300 hover:text-white' : 'bg-gray-200 text-black hover:bg-gray-300')
+              className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow-xs cursor-pointer whitespace-nowrap ${
+                sousVue === 'etat_membre' ? 'bg-orange-600 text-white border border-orange-700' : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
               }`}
             >
               📊 État Membre
@@ -980,8 +976,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                 setSessionDetail(null); 
                 setCaisseDetailSession(null);
               }}
-              className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow cursor-pointer whitespace-nowrap ${
-                sousVue === 'caisse' || sousVue === 'caisse_detail' ? 'bg-slate-800 text-white border border-slate-600' : (isDarkMode ? 'bg-slate-800 text-slate-300 hover:text-white' : 'bg-gray-200 text-black hover:bg-gray-300')
+              className={`px-2 py-1.5 rounded-lg font-black uppercase transition shadow-xs cursor-pointer whitespace-nowrap ${
+                sousVue === 'caisse' || sousVue === 'caisse_detail' ? 'bg-orange-600 text-white border border-orange-700' : 'bg-white text-slate-800 border border-slate-200 hover:bg-slate-100'
               }`}
             >
               🏦 Caisse
@@ -989,51 +985,41 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         </div>
 
-        {/* VUE 1 : SAISIE DES COTISATIONS */}
+        {/* VUE : SAISIE DES COTISATIONS */}
         {sousVue === 'saisie' && (
           <div className="space-y-2.5">
-            <div className={`p-2.5 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 shadow-2xs ${headerBarBg}`}>
+            <div className="p-2.5 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-slate-50 border-slate-200">
               <div className="flex-1 min-w-[150px]">
-                <span className={`block font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>🎯 Cycle Actif :</span>
-                <span className="font-black text-xs uppercase">
+                <span className="block font-black text-[8.5px] uppercase mb-0.5 text-slate-500">🎯 Cycle Actif :</span>
+                <span className="font-black text-xs uppercase text-slate-900">
                   {cycleActuelObj ? (cycleActuelObj.nom_cycle || cycleActuelObj.libelle) : '⚠️ Aucun cycle sélectionné'}
                 </span>
                 {cycleActuelObj && !estActuelEpargne && !aDelaiActuel && (
-                  <div className="text-[10px] text-slate-300 font-bold mt-0.5">
+                  <div className="text-[9.5px] text-slate-700 font-bold mt-0.5">
                     🏆 Bénéficiaire du Tour {numeroTour} : <b>{beneficiaireAutoTour?.affichageNom || 'Tous les tours servis'}</b>
-                  </div>
-                )}
-                {aDelaiActuel && (
-                  <div className="text-[10px] text-orange-600 font-bold mt-0.5">
-                    ⏳ Cycle avec délai de paiement — Échéance : {cycleActuelObj.date_fin ? new Date(cycleActuelObj.date_fin).toLocaleDateString() : 'Non définie'}
-                  </div>
-                )}
-                {estActuelEpargne && (
-                  <div className="text-[10px] text-emerald-600 font-bold mt-0.5">
-                    🏦 Type : Épargne / Banque (Versement direct en caisse)
                   </div>
                 )}
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-between sm:justify-end">
                 <div className="flex flex-col">
-                  <label className={`font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>Date :</label>
+                  <label className="font-black text-[8.5px] uppercase mb-0.5 text-slate-500">Date :</label>
                   <input
                     type="date"
                     value={dateSaisie}
                     onChange={(e) => setDateSaisie(e.target.value)}
-                    className={`p-1 rounded-md font-mono font-bold text-center border text-xs ${inputBg}`}
+                    className={`${inputStyle} text-center`}
                   />
                 </div>
 
                 {!estActuelEpargne && !aDelaiActuel && (
                   <div className="flex flex-col">
-                    <label className={`font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>Tour :</label>
+                    <label className="font-black text-[8.5px] uppercase mb-0.5 text-slate-500">Tour :</label>
                     <input
                       type="number"
                       value={numeroTour}
                       disabled
-                      className={`w-12 p-1 rounded-md font-mono font-bold text-center border text-xs cursor-not-allowed opacity-80 ${isDarkMode ? 'bg-slate-950 text-slate-300 border-slate-700' : 'bg-gray-200 text-gray-800 border-gray-400'}`}
+                      className="w-12 p-1 rounded-lg font-mono font-bold text-center border border-slate-300 text-[10px] bg-slate-200 text-slate-800 cursor-not-allowed opacity-80"
                     />
                   </div>
                 )}
@@ -1041,9 +1027,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                 <button
                   type="button"
                   onClick={() => setModalCycleOuverte(true)}
-                  className={`font-black px-2.5 py-1.5 rounded-lg uppercase text-[10px] transition border shadow cursor-pointer flex items-center gap-1 sm:mt-3.5 ${
-                    isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'
-                  }`}
+                  className="py-1 px-2.5 rounded-lg font-black transition text-center text-[9px] uppercase flex items-center justify-center gap-0.5 border bg-orange-600 hover:bg-orange-700 text-white border-orange-700 shadow-xs cursor-pointer sm:mt-3.5"
                 >
                   <span>🎯</span> {cycleActuelObj ? 'Changer' : 'Choisir'}
                 </button>
@@ -1051,12 +1035,12 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
             </div>
 
             {!cycleId ? (
-              <div className={`p-6 text-center rounded-xl border ${isDarkMode ? 'bg-slate-900/60 text-slate-300 border-slate-700' : 'bg-gray-100 text-gray-700 border-gray-300'}`}>
+              <div className="p-8 text-center rounded-xl border bg-slate-50 border-slate-200 text-slate-700">
                 <p className="font-bold text-xs mb-2">Veuillez d'abord choisir un cycle pour afficher la saisie.</p>
                 <button
                   type="button"
                   onClick={() => setModalCycleOuverte(true)}
-                  className="px-3 py-1.5 rounded-lg font-black text-xs bg-slate-800 hover:bg-slate-700 text-white uppercase shadow cursor-pointer border border-slate-600"
+                  className="px-3 py-1.5 rounded-lg font-black text-xs bg-orange-600 hover:bg-orange-700 text-white uppercase shadow-xs cursor-pointer border border-orange-700"
                 >
                   🎯 Choisir un cycle
                 </button>
@@ -1064,25 +1048,25 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
             ) : (
               <form onSubmit={validerCotisation} className="space-y-2 animate-fadeIn">
                 <div className="flex justify-between items-center px-1">
-                  <h4 className={`font-black uppercase text-[11px] ${titleColor}`}>
-                    Membres : {cycleActuelObj?.nom_cycle || cycleActuelObj?.libelle} {estActuelEpargne ? '(Épargne)' : aDelaiActuel ? '(Avec Délai / Échéancier)' : `(Tour n° ${numeroTour})`}
+                  <h4 className="font-black uppercase text-[10px] text-slate-900">
+                    Membres : {cycleActuelObj?.nom_cycle || cycleActuelObj?.libelle} {estActuelEpargne ? '(Épargne)' : aDelaiActuel ? '(Avec Délai)' : `(Tour n° ${numeroTour})`}
                   </h4>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={toutCocherOuDecocherSaisie}
-                      className="bg-slate-800 hover:bg-slate-700 text-white font-black px-2.5 py-1 rounded-lg text-[9px] uppercase shadow transition cursor-pointer border border-slate-600"
+                      className="bg-slate-800 hover:bg-slate-700 text-white font-black px-2 py-0.5 rounded-lg text-[8.5px] uppercase shadow-xs transition cursor-pointer border border-slate-700"
                     >
                       {membresDuCycleSelectionne.length > 0 && membresDuCycleSelectionne.every(m => selectionMembres[m.id]?.coche) ? '🔄 Tout décocher' : '✅ Tout cocher'}
                     </button>
-                    <span className={`text-[10px] ${subtitleColor}`}>{membresDuCycleSelectionne.length} part.</span>
+                    <span className="text-[9.5px] font-bold text-slate-600">{membresDuCycleSelectionne.length} part.</span>
                   </div>
                 </div>
 
-                <div className="overflow-x-auto border border-gray-300 rounded-xl bg-white shadow-2xs max-h-[60vh] sm:max-h-[68vh] overflow-y-auto">
+                <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs max-h-[60vh] sm:max-h-[68vh] overflow-y-auto border-slate-200">
                   <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 uppercase text-[9px] font-black bg-gray-100 text-black z-10 border-b border-gray-300">
-                      <tr>
+                    <thead>
+                      <tr className={tableHeaderStyle}>
                         <th className="p-2 text-center w-10">Actif</th>
                         <th className="p-2">Nom & Prénom</th>
                         {aDelaiActuel ? (
@@ -1090,7 +1074,6 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                             <th className="p-2 text-right">Prévu (F)</th>
                             <th className="p-2 text-right">Cotisé (F)</th>
                             <th className="p-2 text-right">Solde (F)</th>
-                            <th className="p-2 text-center">Échéance</th>
                           </>
                         ) : (
                           !estActuelEpargne && <th className="p-2 text-center">Parts</th>
@@ -1098,9 +1081,9 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                         <th className="p-2 text-right">Versement (F)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-200 text-[10px] text-black">
+                    <tbody className={tableRowStyle}>
                       {membresDuCycleSelectionne.length === 0 ? (
-                        <tr><td colSpan={aDelaiActuel ? 7 : (estActuelEpargne ? 3 : 4)} className="p-4 text-center font-bold text-gray-600">Aucun membre inscrit à ce cycle.</td></tr>
+                        <tr><td colSpan={aDelaiActuel ? 6 : (estActuelEpargne ? 3 : 4)} className="p-4 text-center font-bold text-slate-400">Aucun membre inscrit à ce cycle.</td></tr>
                       ) : (
                         membresDuCycleSelectionne.map((m) => {
                           const estCoche = selectionMembres[m.id]?.coche || false;
@@ -1117,29 +1100,27 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                           );
                           const dejaCotise = cotisMembreCycle.reduce((acc, c) => acc + (parseFloat(c.montant_verse) || 0), 0);
                           const soldeRestant = Math.max(0, montantPrevu - dejaCotise);
-                          const dateEcheance = cycleActuelObj?.date_fin ? new Date(cycleActuelObj.date_fin).toLocaleDateString() : '-';
 
                           return (
-                            <tr key={m.id} className={`transition ${estCoche ? 'bg-slate-100 font-bold text-black' : 'hover:bg-gray-50 text-black'}`}>
+                            <tr key={m.id} className={`transition ${estCoche ? 'bg-orange-50/70 font-bold text-slate-900' : 'hover:bg-slate-50 text-slate-900'}`}>
                               <td className="p-2 text-center">
                                 <input
                                   type="checkbox"
                                   checked={estCoche}
                                   onChange={() => toggleMembreCoche(m.id)}
-                                  className="w-3.5 h-3.5 accent-slate-700 cursor-pointer rounded"
+                                  className="w-3.5 h-3.5 accent-orange-600 cursor-pointer rounded"
                                 />
                               </td>
-                              <td className="p-2 uppercase font-black text-black">{nomComplet}</td>
+                              <td className="p-2 uppercase font-black text-slate-900">{nomComplet}</td>
                               {aDelaiActuel ? (
                                 <>
-                                  <td className="p-2 text-right font-mono font-bold text-black">{montantPrevu.toLocaleString()}</td>
-                                  <td className="p-2 text-right font-mono font-bold text-blue-700">{dejaCotise.toLocaleString()}</td>
+                                  <td className="p-2 text-right font-mono font-bold text-slate-900">{montantPrevu.toLocaleString()}</td>
+                                  <td className="p-2 text-right font-mono font-bold text-blue-600">{dejaCotise.toLocaleString()}</td>
                                   <td className="p-2 text-right font-mono font-black text-orange-600">{soldeRestant.toLocaleString()}</td>
-                                  <td className="p-2 text-center font-mono text-[9px] text-gray-700">{dateEcheance}</td>
                                 </>
                               ) : (
                                 !estActuelEpargne && (
-                                  <td className="p-2 text-center font-mono font-bold text-black">{m.nombre_parts || 1}</td>
+                                  <td className="p-2 text-center font-mono font-bold text-slate-900">{m.nombre_parts || 1}</td>
                                 )
                               )}
                               <td className="p-2 text-right">
@@ -1149,7 +1130,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                                   disabled={!estCoche}
                                   onFocus={(e) => e.target.select()}
                                   onChange={(e) => modifierMontantMembre(m.id, e.target.value)}
-                                  className="w-20 sm:w-24 p-1 rounded-md font-mono font-bold text-right border border-gray-400 text-xs bg-white text-black disabled:opacity-40"
+                                  className="w-20 sm:w-24 p-1 rounded-lg font-mono font-bold text-right border border-slate-300 text-[10px] bg-slate-50 text-slate-900 disabled:opacity-40"
                                 />
                               </td>
                             </tr>
@@ -1160,10 +1141,10 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                   </table>
                 </div>
 
-                <div className="flex flex-col sm:flex-row justify-between items-center gap-2 pt-1 bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
+                <div className="flex flex-col sm:flex-row justify-between items-center gap-2 p-2.5 rounded-xl border bg-slate-50 border-slate-200">
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-black uppercase text-gray-300">Total Encaissé :</span>
-                    <span className="font-mono font-black text-sm text-emerald-400">
+                    <span className="text-[9.5px] font-black uppercase text-slate-600">Total Encaissé :</span>
+                    <span className="font-mono font-black text-xs text-emerald-600">
                       {montantTotalSaisieEnCours.toLocaleString()} FCFA
                     </span>
                   </div>
@@ -1171,7 +1152,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                   <button 
                     type="submit" 
                     disabled={chargement || membresDuCycleSelectionne.length === 0}
-                    className="w-full sm:w-auto bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-black px-5 py-2.5 rounded-xl uppercase transition shadow cursor-pointer text-xs flex items-center justify-center gap-1.5 border border-slate-600"
+                    className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-black px-4 py-1.5 rounded-xl uppercase transition shadow-xs cursor-pointer text-[10px] flex items-center justify-center gap-1 border border-orange-700"
                   >
                     <span>💾</span> Valider
                   </button>
@@ -1181,21 +1162,21 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         )}
 
-        {/* VUE 2 : LISTE DES COTISATIONS ENREGISTRÉES */}
+        {/* VUE : LISTE DES COTISATIONS */}
         {sousVue === 'liste' && (
           <div className="space-y-2.5 animate-fadeIn w-full">
             <div className="flex justify-between items-center px-1">
-              <h4 className={`font-black uppercase text-[11px] ${titleColor}`}>
+              <h4 className="font-black uppercase text-[10px] text-slate-900">
                 📋 Liste ({listeSessionsFiltrees.length}/{listeSessions.length})
               </h4>
               
               <button
                 type="button"
                 onClick={() => setModalFiltreCycleOuverte(true)}
-                className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition cursor-pointer shadow-2xs ${
+                className={`px-3 py-1.5 rounded-xl border text-[9.5px] font-black uppercase flex items-center gap-1.5 transition cursor-pointer shadow-2xs ${
                   filtreCycleId 
-                    ? 'bg-slate-800 text-white border-slate-600' 
-                    : (isDarkMode ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700' : 'bg-gray-100 text-black border-gray-300 hover:bg-gray-200')
+                    ? 'bg-orange-600 text-white border-orange-700' 
+                    : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
                 }`}
               >
                 <span>🎯</span>
@@ -1205,7 +1186,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
             </div>
 
             {listeSessionsFiltrees.length === 0 ? (
-              <div className={`p-8 text-center rounded-xl border ${isDarkMode ? 'bg-slate-900/60 text-slate-300 border-slate-700' : 'bg-gray-100 text-gray-700 border-gray-300'}`}>
+              <div className="p-8 text-center rounded-xl border bg-slate-50 border-slate-200 text-slate-500">
                 <p className="font-bold text-xs">Aucune session enregistrée pour ce filtre.</p>
               </div>
             ) : (
@@ -1214,27 +1195,27 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                   <div
                     key={session.key}
                     onClick={() => { setSessionDetail(session); setSousVue('detail'); }}
-                    className="p-3 rounded-xl border bg-white hover:bg-gray-50 border-gray-300 text-black cursor-pointer transition flex justify-between items-center shadow-2xs w-full gap-2"
+                    className={`p-3 rounded-xl border cursor-pointer transition flex justify-between items-center shadow-2xs w-full gap-2 ${cardStyle} hover:bg-orange-50/50`}
                   >
                     <div className="space-y-1 min-w-0 flex-1">
-                      <div className="font-black text-xs uppercase flex items-center gap-1.5 text-slate-800 flex-wrap">
+                      <div className="font-black text-xs uppercase flex items-center gap-1.5 text-slate-900 flex-wrap">
                         <span>🎯</span> 
                         <span className="truncate">{session.nom_cycle} — Tour n° {session.numero_tour}</span>
                         {session.estEpargne ? (
-                          <span className="text-[9px] font-black text-blue-800 bg-blue-100 px-2 py-0.5 rounded-full border border-blue-300">
+                          <span className="text-[8px] font-black text-blue-800 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
                             🏦 Épargne
                           </span>
                         ) : session.beneficiaireNom ? (
-                          <span className="text-[9px] font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[150px]">
+                          <span className="text-[8px] font-black text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 truncate max-w-[150px]">
                             🏆 {session.beneficiaireNom}
                           </span>
                         ) : (
-                          <span className="text-[9px] font-black text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
-                            ⏳ En attente d'attribution
+                          <span className="text-[8px] font-black text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                            ⏳ En attente
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] flex gap-2 text-gray-600 flex-wrap">
+                      <div className="text-[9px] flex gap-2 text-slate-500 flex-wrap">
                         <span>📅 {new Date(session.date_versement).toLocaleDateString()}</span>
                         <span>👥 <b>{session.nb_cotisants}</b> cotisants</span>
                       </div>
@@ -1242,10 +1223,10 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
 
                     <div className="text-right shrink-0 flex items-center gap-2">
                       <div>
-                        <span className="font-black font-mono text-xs text-emerald-600 block">
+                        <span className="font-black font-mono text-[10px] text-emerald-600 block">
                           {session.total_verse.toLocaleString()} F
                         </span>
-                        <span className="text-[9px] underline text-gray-500">
+                        <span className="text-[8.5px] underline text-slate-400">
                           Détails ➔
                         </span>
                       </div>
@@ -1257,7 +1238,7 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                             e.stopPropagation();
                             supprimerSession(session);
                           }}
-                          className="bg-red-600 hover:bg-red-500 text-white font-black px-2 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer shadow-2xs border border-red-500"
+                          className="bg-rose-600 hover:bg-rose-700 text-white font-black px-2 py-1.5 rounded-lg text-[9px] uppercase transition cursor-pointer shadow-xs border border-rose-700"
                           title="Supprimer cette session"
                         >
                           🗑️
@@ -1271,116 +1252,13 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         )}
 
-        {/* VUE 3 : DÉTAILS D'UNE COTISATION SÉLECTIONNÉE */}
-        {sousVue === 'detail' && sessionDetail && (
-          <div id="printable-session-detail" className="space-y-2.5 animate-fadeIn bg-white text-black p-2 sm:p-3 rounded-xl">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center px-1 border-b pb-2 border-gray-300 gap-2">
-              <div>
-                <h4 className="font-black uppercase text-sm text-slate-900">
-                  🔍 DÉTAILS : {sessionDetail.nom_cycle} (TOUR N° {sessionDetail.numero_tour})
-                </h4>
-                <span className="text-xs text-gray-700">
-                  Total : <b className="text-emerald-600">{sessionDetail.total_verse.toLocaleString()} FCFA</b>
-                  {sessionDetail.estEpargne ? (
-                    <span className="ml-1 text-blue-700 font-bold">| Type : Épargne (Caisse)</span>
-                  ) : sessionDetail.beneficiaireNom ? (
-                    <span className="ml-1 text-emerald-700 font-bold">| Gagnant : {sessionDetail.beneficiaireNom}</span>
-                  ) : (
-                    <span className="ml-1 text-amber-700 font-bold">| Statut : En attente d'attribution</span>
-                  )}
-                </span>
-              </div>
-              <div className="flex gap-1.5 flex-wrap w-full sm:w-auto justify-end no-print">
-                <button
-                  type="button"
-                  onClick={imprimerDetailsSession}
-                  className="px-3 py-1.5 rounded-lg font-black text-xs bg-slate-800 hover:bg-slate-700 text-white uppercase shadow cursor-pointer whitespace-nowrap border border-slate-600 flex items-center gap-1"
-                >
-                  <span>🖨️</span> Imprimer
-                </button>
-
-                {!sessionDetail.estEpargne && !sessionDetail.beneficiaireNom && (
-                  <button
-                    type="button"
-                    onClick={() => attribuerDepuisDetail(sessionDetail)}
-                    className="px-3 py-1.5 rounded-lg font-black text-xs bg-slate-800 hover:bg-slate-700 text-white uppercase shadow cursor-pointer whitespace-nowrap border border-slate-600"
-                  >
-                    🏆 Attribuer
-                  </button>
-                )}
-
-                {estSuperAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => supprimerSession(sessionDetail)}
-                    className="px-3 py-1.5 rounded-lg font-black text-xs bg-red-600 hover:bg-red-500 text-white uppercase shadow cursor-pointer whitespace-nowrap border border-red-500 flex items-center gap-1"
-                    title="Supprimer cette session"
-                  >
-                    <span>🗑️</span> Supprimer
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => { setSousVue('liste'); setSessionDetail(null); }}
-                  className="px-3 py-1.5 rounded-lg font-bold text-xs border bg-gray-200 hover:bg-gray-300 text-black border-gray-400 cursor-pointer"
-                >
-                  ⬅ Retour
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-white text-black p-3 rounded-xl border border-gray-300 space-y-3">
-              <div className="overflow-x-auto border border-gray-300 rounded-xl bg-white shadow-2xs">
-                <table className="w-full text-left border-collapse">
-                  <thead className="sticky top-0 uppercase text-[10px] font-black bg-gray-100 text-black z-10 border-b border-gray-300">
-                    <tr>
-                      <th className="p-2.5">Nom & Prénom</th>
-                      <th className="p-2.5 text-center">Statut</th>
-                      <th className="p-2.5 text-right">Montant</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200 text-xs text-black">
-                    {obtenirMembresOrdreTirage(sessionDetail.id_cycle)
-                      .map((m) => {
-                        const cotisMembre = cotisationsUniques.find(c => 
-                          c.id_cycle?.toString() === sessionDetail.id_cycle?.toString() && 
-                          parseInt(c.numero_tour || 1) === parseInt(sessionDetail.numero_tour) &&
-                          (c.id_participant?.toString() === m.id?.toString() || c.participant_id?.toString() === m.id?.toString())
-                        );
-                        const aCotise = !!cotisMembre;
-                        const nomComplet = `${m.nom_participant || m.nom_complet || ''} ${m.prenom || ''}`;
-
-                        return (
-                          <tr key={m.id} className={`transition ${aCotise ? 'bg-emerald-50 text-black' : 'bg-red-50 text-black'}`}>
-                            <td className="p-2.5 font-black uppercase text-black">{nomComplet}</td>
-                            <td className="p-2.5 text-center">
-                              {aCotise ? (
-                                <span className="bg-emerald-600 text-white font-black px-2 py-0.5 rounded-full text-[9px] uppercase">OK</span>
-                              ) : (
-                                <span className="bg-red-600 text-white font-black px-2 py-0.5 rounded-full text-[9px] uppercase">ÉCHEC</span>
-                              )}
-                            </td>
-                            <td className="p-2.5 text-right font-black font-mono text-emerald-600">
-                              {aCotise ? `${cotisMembre.montant_verse?.toLocaleString()}F` : '-'}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* VUE 4 : ÉTAT MEMBRE */}
+        {/* VUE : ÉTAT MEMBRE */}
         {sousVue === 'etat_membre' && (
-          <div className="space-y-2.5 animate-fadeIn w-full">
-            <div className={`p-3 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 shadow-2xs ${headerBarBg}`}>
-              <div>
-                <span className={`block font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>📊 Cycle Sélectionné (État Membre) :</span>
-                <span className="font-black text-xs uppercase">
+          <div className="space-y-2.5 animate-fadeIn">
+            <div className="p-2.5 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-slate-50 border-slate-200">
+              <div className="flex-1 min-w-[150px]">
+                <span className="block font-black text-[8.5px] uppercase mb-0.5 text-slate-500">📊 CYCLE SÉLECTIONNÉ (ÉTAT MEMBRE) :</span>
+                <span className="font-black text-xs uppercase text-slate-900">
                   {cycleEtatObj ? (cycleEtatObj.nom_cycle || cycleEtatObj.libelle) : '⚠️ Aucun cycle sélectionné'}
                 </span>
               </div>
@@ -1388,125 +1266,63 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
               <button
                 type="button"
                 onClick={() => setModalEtatCycleOuverte(true)}
-                className={`font-black px-3 py-1.5 rounded-lg uppercase text-[10px] transition border shadow cursor-pointer flex items-center gap-1.5 ${
-                  isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'
-                }`}
+                className="py-1 px-3 rounded-lg font-black transition text-center text-[9.5px] uppercase flex items-center gap-1 border bg-orange-600 hover:bg-orange-700 text-white border-orange-700 shadow-xs cursor-pointer"
               >
-                <span>🎯</span> Choisir un cycle <span>▼</span>
+                <span>🎯</span> <span>CHOISIR UN CYCLE ▼</span>
               </button>
             </div>
 
             {!etatCycleId ? (
-              <div className={`p-8 text-center rounded-xl border ${isDarkMode ? 'bg-slate-900/60 text-slate-300 border-slate-700' : 'bg-gray-100 text-gray-700 border-gray-300'}`}>
+              <div className="p-8 text-center rounded-xl border bg-slate-50 border-slate-200 text-slate-500">
                 <p className="font-bold text-xs mb-2">Veuillez choisir un cycle pour afficher l'état des membres.</p>
-                <button
-                  type="button"
-                  onClick={() => setModalEtatCycleOuverte(true)}
-                  className="px-3 py-1.5 rounded-lg font-black text-xs bg-slate-800 hover:bg-slate-700 text-white uppercase shadow cursor-pointer border border-slate-600"
-                >
-                  🎯 Choisir un cycle
-                </button>
               </div>
             ) : (
               <div className="space-y-2">
                 <div className="flex justify-between items-center px-1">
-                  <h4 className={`font-black uppercase text-[11px] ${titleColor}`}>
-                    Situation des membres : {cycleEtatObj?.nom_cycle || cycleEtatObj?.libelle} {aDelaiEtat ? '(Avec Échéance)' : '(Rotation / Standard)'}
+                  <h4 className="font-black uppercase text-[10px] text-slate-900">
+                    SITUATION DES MEMBRES : {cycleEtatObj?.nom_cycle || cycleEtatObj?.libelle} {estCycleEpargne(cycleEtatObj) ? '(Épargne)' : '(ROTATION / STANDARD)'}
                   </h4>
-                  <span className={`text-[10px] ${subtitleColor}`}>
-                    {aDelaiEtat ? `${membresEtatCycle.length} membres` : `${listePartsEtat.length} parts`}
-                  </span>
+                  <span className="text-[9.5px] font-bold text-slate-600">{listePartsEtat.length} parts</span>
                 </div>
 
-                <div className="overflow-x-auto border border-gray-300 rounded-xl bg-white shadow-2xs max-h-[65vh] overflow-y-auto">
+                <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs border-slate-200">
                   <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 uppercase text-[9px] font-black bg-gray-100 text-black z-10 border-b border-gray-300">
-                      <tr>
-                        <th className="p-2.5">Nom & Prénom</th>
-                        {aDelaiEtat ? (
-                          <>
-                            <th className="p-2.5 text-right">Montant Attendu</th>
-                            <th className="p-2.5 text-right">Déjà Cotisé</th>
-                            <th className="p-2.5 text-right">Reste à Cotiser</th>
-                            <th className="p-2.5 text-center">Échéance</th>
-                          </>
-                        ) : (
-                          <th className="p-2.5 text-right">Montant</th>
-                        )}
-                        <th className="p-2.5 text-center">Statut</th>
+                    <thead>
+                      <tr className={tableHeaderStyle}>
+                        <th className="p-2">Nom & Prénom</th>
+                        <th className="p-2 text-right">Montant</th>
+                        <th className="p-2 text-center">Statut</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-200 text-[10px] text-black">
-                      {aDelaiEtat ? (
-                        membresEtatCycle.length === 0 ? (
-                          <tr><td colSpan="6" className="p-4 text-center font-bold text-gray-600">Aucun membre inscrit dans ce cycle.</td></tr>
-                        ) : (
-                          membresEtatCycle.map((m, idx) => {
-                            const nomComplet = `${m.nom_participant || m.nom_complet || ''} ${m.prenom || ''}`;
-                            const montantBaseCycle = cycleEtatObj ? (parseFloat(cycleEtatObj.montant_cotisation || cycleEtatObj.montant_mise || 0)) : 0;
-                            const parts = m.nombre_parts || 1;
-                            const montantAttendu = montantBaseCycle * parts;
-                            
-                            const cotisMembre = cotisations.filter(c => 
-                              c.id_cycle?.toString() === etatCycleId?.toString() && 
-                              (c.id_participant?.toString() === m.id?.toString() || c.participant_id?.toString() === m.id?.toString())
-                            );
-                            const dejaCotise = cotisMembre.reduce((acc, c) => acc + (parseFloat(c.montant_verse) || 0), 0);
-                            const resteACotiser = Math.max(0, montantAttendu - dejaCotise);
-                            const dateEcheance = cycleEtatObj?.date_fin ? new Date(cycleEtatObj.date_fin).toLocaleDateString() : '-';
-                            const estSolde = montantAttendu > 0 ? dejaCotise >= montantAttendu : dejaCotise > 0;
-
-                            return (
-                              <tr key={`${m.id}_${idx}`} className={`transition ${estSolde ? 'bg-emerald-50/70 font-bold text-black' : 'hover:bg-gray-50 text-black'}`}>
-                                <td className="p-2.5 uppercase font-black text-black">{nomComplet}</td>
-                                <td className="p-2.5 text-right font-mono font-bold text-black">{montantAttendu.toLocaleString()} F</td>
-                                <td className="p-2.5 text-right font-mono font-bold text-blue-700">{dejaCotise.toLocaleString()} F</td>
-                                <td className="p-2.5 text-right font-mono font-black text-orange-600">{resteACotiser.toLocaleString()} F</td>
-                                <td className="p-2.5 text-center font-mono text-[9px] text-gray-700">{dateEcheance}</td>
-                                <td className="p-2.5 text-center">
-                                  {estSolde ? (
-                                    <span className="bg-emerald-600 text-white font-black px-2 py-0.5 rounded-full text-[9px] uppercase">Soldé</span>
-                                  ) : dejaCotise > 0 ? (
-                                    <span className="bg-amber-500 text-white font-black px-2 py-0.5 rounded-full text-[9px] uppercase">Partiel</span>
-                                  ) : (
-                                    <span className="bg-red-600 text-white font-black px-2 py-0.5 rounded-full text-[9px] uppercase">En attente</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )
+                    <tbody className={tableRowStyle}>
+                      {listePartsEtat.length === 0 ? (
+                        <tr><td colSpan={3} className="p-4 text-center font-bold text-slate-400">Aucun membre dans ce cycle.</td></tr>
                       ) : (
-                        listePartsEtat.length === 0 ? (
-                          <tr><td colSpan="3" className="p-4 text-center font-bold text-gray-600">Aucun membre inscrit dans ce cycle.</td></tr>
-                        ) : (
-                          listePartsEtat.map((partie, idx) => {
-                            const montantBaseCycle = cycleEtatObj ? (parseFloat(cycleEtatObj.montant_cotisation || cycleEtatObj.montant_mise || 0)) : 0;
-                            const estEp = estCycleEpargne(cycleEtatObj);
-
-                            return (
-                              <tr key={`${partie.id}_${partie.numeroPart}_${idx}`} className={`transition ${partie.dejaServie ? 'bg-emerald-50/60 font-bold text-black' : 'hover:bg-gray-50 text-black'}`}>
-                                <td className="p-2.5 uppercase font-black text-black">{partie.affichageNom}</td>
-                                <td className="p-2.5 text-right font-mono font-bold text-black">{montantBaseCycle.toLocaleString()} F</td>
-                                <td className="p-2.5 text-center">
-                                  {estEp ? (
-                                    <span className="bg-blue-100 text-blue-900 font-black px-2.5 py-1 rounded-full text-[9px] uppercase border border-blue-300 inline-flex items-center gap-1">
-                                      <span>🏦</span> Épargnant actif
-                                    </span>
-                                  ) : partie.dejaServie ? (
-                                    <span className="bg-emerald-800 text-white font-black px-2.5 py-1 rounded-full text-[9px] uppercase shadow-2xs inline-flex items-center gap-1">
-                                      <span>🏆</span> Servi (Tour n° {partie.tourServi})
-                                    </span>
-                                  ) : (
-                                    <span className="bg-amber-100 text-amber-900 font-black px-2.5 py-1 rounded-full text-[9px] uppercase border border-amber-300 inline-flex items-center gap-1">
-                                      <span>⏳</span> En attente
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )
+                        listePartsEtat.map((part) => {
+                          const montantBase = parseFloat(cycleEtatObj?.montant_cotisation || cycleEtatObj?.montant_mise || 0);
+                          const montantPart = montantBase * (estCycleEpargne(cycleEtatObj) ? 1 : 1);
+                          return (
+                            <tr key={`${part.id}_${part.numeroPart}`} className="hover:bg-slate-50">
+                              <td className="p-2 uppercase font-black text-slate-900">{part.affichageNom}</td>
+                              <td className="p-2 text-right font-mono font-bold text-slate-900">{montantPart.toLocaleString()} F</td>
+                              <td className="p-2 text-center">
+                                {estCycleEpargne(cycleEtatObj) ? (
+                                  <span className="bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-full text-[8.5px] font-black uppercase">
+                                    🏦 Épargne active
+                                  </span>
+                                ) : part.dejaServie ? (
+                                  <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[8.5px] font-black uppercase inline-flex items-center gap-1">
+                                    🏆 SERVI (TOUR N° {part.tourServi || 1})
+                                  </span>
+                                ) : (
+                                  <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full text-[8.5px] font-black uppercase inline-flex items-center gap-1">
+                                    ⏳ EN ATTENTE
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -1516,212 +1332,262 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         )}
 
-        {/* VUE 5 : CAISSE DES ÉPARGNES */}
+        {/* VUE : CAISSE ( ÉPARGNE ) */}
         {sousVue === 'caisse' && (
-          <div className="space-y-2.5 animate-fadeIn w-full">
-            <div className={`p-3 rounded-xl border flex flex-col gap-2 shadow-2xs ${headerBarBg}`}>
-              <div className="flex justify-between items-center">
-                <div>
-                  <span className={`block font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>🏦 Caisse Sélectionnée :</span>
-                  <span className="font-black text-xs uppercase">
-                    {caisseCycleId ? (cycleCaisseObj?.nom_cycle || cycleCaisseObj?.libelle) : '🌟 TOUTES LES CAISSES (CUMUL)'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setModalCaisseCycleOuverte(true)}
-                  className={`font-black px-3 py-1.5 rounded-lg uppercase text-[10px] transition border shadow cursor-pointer flex items-center gap-1.5 ${
-                    isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'
-                  }`}
-                >
-                  <span>🎯</span> Changer Caisse <span>▼</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-700/20">
-                <div className="flex flex-col">
-                  <label className={`font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>Filtrer par membre :</label>
-                  <button
-                    type="button"
-                    onClick={() => setModalCaisseMembreOuverte(true)}
-                    className={`font-black p-2 rounded-lg uppercase text-[10px] transition border shadow cursor-pointer flex justify-between items-center ${inputBg}`}
-                  >
-                    <span className="truncate">👤 {caisseFiltreMembre ? (() => {
-                      const m = participants.find(mem => mem.id?.toString() === caisseFiltreMembre?.toString());
-                      return m ? `${m.nom_participant || m.nom_complet || ''} ${m.prenom || ''}` : 'Membre filtré';
-                    })() : 'Tous les membres'}</span>
-                    <span>▼</span>
-                  </button>
-                  {caisseFiltreMembre && (
-                    <button 
-                      type="button" 
-                      onClick={() => setCaisseFiltreMembre('')} 
-                      className="text-[9px] text-red-400 underline mt-0.5 text-right cursor-pointer"
-                    >
-                      Effacer membre
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-col">
-                  <label className={`font-black text-[9px] uppercase mb-0.5 ${labelColor}`}>Filtrer par date :</label>
-                  <div className="flex gap-1">
-                    <input
-                      type="date"
-                      value={caisseFiltreDate}
-                      onChange={(e) => setCaisseFiltreDate(e.target.value)}
-                      className={`w-full p-1.5 rounded-lg font-mono font-bold text-center border text-xs ${inputBg}`}
-                    />
-                    {caisseFiltreDate && (
-                      <button 
-                        type="button" 
-                        onClick={() => setCaisseFiltreDate('')} 
-                        className="px-2 py-1 rounded bg-red-800 text-white font-bold text-[10px]"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-900 to-slate-900 text-white border border-emerald-700 flex justify-between items-center shadow-md">
-                <div>
-                  <span className="block text-[9px] uppercase font-bold text-emerald-300">
-                    {caisseCycleId ? 'Solde Total de cette Caisse' : 'Solde Cumulé (Toutes Caisses)'}
-                  </span>
-                  <span className="text-lg sm:text-xl font-black font-mono text-emerald-400">
-                    {totalCaisseActuel.toLocaleString()} FCFA
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="block text-[9px] uppercase font-bold text-slate-300">Sessions</span>
-                  <span className="text-sm font-bold font-mono">
-                    {listeCaisseSessionsFiltrees.length}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center px-1 pt-1">
-                <h4 className={`font-black uppercase text-[11px] ${titleColor}`}>
-                  Sessions de cotisations (Cliquer pour voir les détails)
-                </h4>
-              </div>
-
-              <div className="overflow-x-auto border border-gray-300 rounded-xl bg-white shadow-2xs max-h-72 overflow-y-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead className="sticky top-0 uppercase text-[9px] font-black bg-gray-100 text-black z-10 border-b border-gray-300">
-                    <tr>
-                      <th className="p-2.5">Date & Tour</th>
-                      <th className="p-2.5">Caisse / Cycle</th>
-                      <th className="p-2.5 text-center">Cotisants</th>
-                      <th className="p-2.5 text-right">Total Session</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200 text-[10px] text-black">
-                    {listeCaisseSessionsFiltrees.length === 0 ? (
-                      <tr><td colSpan="4" className="p-4 text-center font-bold text-gray-600">Aucune session trouvée pour ces filtres.</td></tr>
-                    ) : (
-                      listeCaisseSessionsFiltrees.map((session) => (
-                        <tr 
-                          key={session.key} 
-                          onClick={() => { setCaisseDetailSession(session); setSousVue('caisse_detail'); }}
-                          className="hover:bg-emerald-50 transition cursor-pointer font-bold"
-                        >
-                          <td className="p-2.5 font-mono text-gray-700">
-                            {new Date(session.date_versement).toLocaleDateString()} (Tour n° {session.numero_tour})
-                          </td>
-                          <td className="p-2.5 uppercase font-black text-slate-900 truncate max-w-[120px]">
-                            {session.nom_cycle}
-                          </td>
-                          <td className="p-2.5 text-center font-mono">
-                            {session.nb_cotisants}
-                          </td>
-                          <td className="p-2.5 text-right font-mono font-black text-emerald-600">
-                            {session.total_verse.toLocaleString()} F ➔
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* VUE 5-BIS : DÉTAILS D'UNE SESSION DE CAISSE */}
-        {sousVue === 'caisse_detail' && caisseDetailSession && (
           <div className="space-y-2.5 animate-fadeIn">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center px-1 border-b pb-2 border-slate-700/30 gap-2">
-              <div>
-                <h4 className={`font-black uppercase text-[11px] ${titleColor}`}>
-                  🔍 DÉTAILS CAISSE : {caisseDetailSession.nom_cycle} (TOUR N° {caisseDetailSession.numero_tour})
-                </h4>
-                <span className={`text-[10px] ${labelColor}`}>
-                  Date : {new Date(caisseDetailSession.date_versement).toLocaleDateString()} | Total : <b className="text-emerald-600">{caisseDetailSession.total_verse.toLocaleString()} FCFA</b>
+            <div className="p-2.5 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-slate-50 border-slate-200">
+              <div className="flex-1 min-w-[150px]">
+                <span className="block font-black text-[8.5px] uppercase mb-0.5 text-slate-500">🏦 CAISSE SÉLECTIONNÉE :</span>
+                <span className="font-black text-xs uppercase text-slate-900">
+                  {caisseCycleId ? (cycleCaisseObj?.nom_cycle || cycleCaisseObj?.libelle || `Caisse #${caisseCycleId}`) : '🌟 TOUTES LES CAISSES (CUMUL)'}
                 </span>
               </div>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => { setSousVue('caisse'); setCaisseDetailSession(null); }}
-                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg font-bold text-[10px] border cursor-pointer ${
-                    isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'
-                  }`}
+
+              <button
+                type="button"
+                onClick={() => setModalCaisseCycleOuverte(true)}
+                className="py-1 px-3 rounded-lg font-black transition text-center text-[9.5px] uppercase flex items-center gap-1 border bg-orange-600 hover:bg-orange-700 text-white border-orange-700 shadow-xs cursor-pointer"
+              >
+                <span>🏦</span> <span>CHANGER CAISSE ▼</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="block font-black text-[8.5px] uppercase text-slate-600">Filtrer par Membre :</label>
+                <select
+                  value={caisseFiltreMembre}
+                  onChange={(e) => setCaisseFiltreMembre(e.target.value)}
+                  className={inputStyle}
                 >
-                  ⬅ Retour à la caisse
-                </button>
+                  <option value="">TOUS LES MEMBRES</option>
+                  {membresDuCaisseCycle.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.nom_participant || m.nom_complet || ''} {m.prenom || ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block font-black text-[8.5px] uppercase text-slate-600">Filtrer par Date :</label>
+                <input
+                  type="date"
+                  value={caisseFiltreDate}
+                  onChange={(e) => setCaisseFiltreDate(e.target.value)}
+                  className={`${inputStyle} text-center`}
+                />
               </div>
             </div>
 
-            <div className="bg-white text-black p-3 rounded-xl border border-gray-300 space-y-3">
-              <div className="overflow-x-auto border border-gray-300 rounded-xl bg-white shadow-2xs">
+            {/* BANDE SOLDE CUMULÉ : FOND ROUGE DÉGRADÉ AVEC ÉCRITURES BLANCHES */}
+            <div className="p-3.5 rounded-xl border border-rose-500 bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 text-white flex justify-between items-center shadow-lg">
+              <div>
+                <span className="text-[8.5px] font-black uppercase tracking-wider text-rose-100 opacity-95 block">
+                  SOLDE CUMULÉ ({caisseCycleId ? (cycleCaisseObj?.nom_cycle || cycleCaisseObj?.libelle) : 'TOUTES CAISSES'})
+                </span>
+                <span className="font-mono font-black text-base sm:text-lg text-white tracking-tight">
+                  {totalCaisseActuel.toLocaleString()} FCFA
+                </span>
+              </div>
+              <div className="text-right bg-white/15 px-2.5 py-1 rounded-lg border border-white/20">
+                <span className="text-[8.5px] font-black uppercase text-rose-100 block">SESSIONS</span>
+                <span className="font-mono font-black text-xs text-white">{listeCaisseSessionsFiltrees.length}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="font-black uppercase text-[10px] text-slate-900 px-1">
+                SESSIONS DE COTISATIONS (CLIQUER POUR VOIR LES DÉTAILS)
+              </h4>
+
+              {listeCaisseSessionsFiltrees.length === 0 ? (
+                <div className="p-8 text-center rounded-xl border bg-slate-50 border-slate-200 text-slate-500">
+                  <p className="font-bold text-xs">Aucune session trouvée pour ces filtres.</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {listeCaisseSessionsFiltrees.map((session) => (
+                    <div
+                      key={session.key}
+                      onClick={() => { setCaisseDetailSession(session); setSousVue('caisse_detail'); }}
+                      className={`p-3 rounded-xl border cursor-pointer transition flex justify-between items-center shadow-2xs w-full gap-2 ${cardStyle} hover:bg-orange-50/50`}
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="font-black text-xs uppercase flex items-center gap-1.5 text-slate-900 truncate">
+                          <span>🏦</span> 
+                          <span>{session.nom_cycle} — Tour n° {session.numero_tour}</span>
+                        </div>
+                        <div className="text-[9px] flex gap-2 text-slate-500">
+                          <span>📅 {new Date(session.date_versement).toLocaleDateString()}</span>
+                          <span>👥 <b>{session.nb_cotisants}</b> cotisants</span>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="font-black font-mono text-[10px] text-emerald-600 block">
+                          {session.total_verse.toLocaleString()} F
+                        </span>
+                        <span className="text-[8.5px] underline text-slate-400">
+                          Détails ➔
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* VUE : DÉTAIL SESSION CAISSE */}
+        {sousVue === 'caisse_detail' && caisseDetailSession && (
+          <div className="space-y-3 animate-fadeIn">
+            <div className="flex justify-between items-center">
+              <button
+                type="button"
+                onClick={() => { setSousVue('caisse'); setCaisseDetailSession(null); }}
+                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-3 py-1.5 rounded-xl text-[9.5px] uppercase cursor-pointer"
+              >
+                ⬅️ Retour à la caisse
+              </button>
+
+              <button
+                type="button"
+                onClick={imprimerDetailsSession}
+                className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-3 py-1.5 rounded-xl text-[9.5px] uppercase cursor-pointer flex items-center gap-1 shadow-xs"
+              >
+                <span>🖨️</span> Imprimer
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl border bg-slate-50 border-slate-200 space-y-1">
+              <h4 className="font-black text-xs uppercase text-slate-900">
+                🏦 {caisseDetailSession.nom_cycle} — Tour n° {caisseDetailSession.numero_tour}
+              </h4>
+              <p className="text-[9.5px] text-slate-600">
+                Date : <b>{new Date(caisseDetailSession.date_versement).toLocaleDateString()}</b> | Total Versé : <b className="text-emerald-600 font-mono">{caisseDetailSession.total_verse.toLocaleString()} FCFA</b>
+              </p>
+            </div>
+
+            <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs border-slate-200">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className={tableHeaderStyle}>
+                    <th className="p-2">Membre</th>
+                    <th className="p-2 text-right">Montant Épargné (F)</th>
+                  </tr>
+                </thead>
+                <tbody className={tableRowStyle}>
+                  {caisseDetailSession.lignesCotisations.map((cotis, idx) => {
+                    const pObj = participants.find(p => p.id?.toString() === (cotis.id_participant || cotis.participant_id)?.toString()) || cotis.tontine_participants;
+                    const nomP = pObj ? `${pObj.nom_participant || pObj.nom_complet || ''} ${pObj.prenom || ''}` : `Membre #${cotis.id_participant}`;
+                    return (
+                      <tr key={idx} className="hover:bg-slate-50">
+                        <td className="p-2 uppercase font-black text-slate-900">{nomP}</td>
+                        <td className="p-2 text-right font-mono font-bold text-emerald-600">{parseFloat(cotis.montant_verse || 0).toLocaleString()}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* MODALE D'ATTRIBUTION DE LA CAGNOTTE */}
+        {modalAttributionOuverte && (
+          <div className="fixed inset-0 z-70 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+            <div className={`w-[95%] sm:w-full max-w-lg rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${cardStyle}`}>
+              <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                <h5 className="font-black text-xs uppercase text-orange-600">🏆 ATTRIBUTION DE LA CAGNOTTE (TOUR N° {tourEnCours})</h5>
+                <button type="button" onClick={() => setModalAttributionOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
+              </div>
+
+              <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center">
+                <span className="font-bold text-slate-700 uppercase">Montant Total Cagnotte :</span>
+                <span className="font-mono font-black text-emerald-600 text-sm">{montantCagnotteGlobal.toLocaleString()} FCFA</span>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block font-black text-[9px] uppercase text-slate-600">Sélectionner le Bénéficiaire :</label>
+                <select
+                  value={`${beneficiaireSelection.participantId}_${beneficiaireSelection.numeroPart}`}
+                  onChange={(e) => {
+                    const [pId, nPart] = e.target.value.split('_');
+                    setBeneficiaireSelection({ participantId: pId, numeroPart: parseInt(nPart || 1) });
+                  }}
+                  className={inputStyle}
+                >
+                  {obtenirListePartsCycle(cycleId).map((part, idx) => (
+                    <option key={`${part.id}_${part.numeroPart}`} value={`${part.id}_${part.numeroPart}`} disabled={part.dejaServie}>
+                      {idx + 1}. {part.affichageNom} {part.dejaServie ? '❌ (Déjà bénéficié)' : '✅ (Disponible)'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs max-h-48 overflow-y-auto border-slate-200">
                 <table className="w-full text-left border-collapse">
-                  <thead className="sticky top-0 uppercase text-[9px] font-black bg-gray-100 text-black z-10 border-b border-gray-300">
-                    <tr>
-                      <th className="p-2.5">Nom & Prénom du Membre</th>
-                      <th className="p-2.5 text-center">Date & Heure</th>
-                      <th className="p-2.5 text-right">Montant Versé</th>
+                  <thead>
+                    <tr className={tableHeaderStyle}>
+                      <th className="p-2">Membre / Part</th>
+                      <th className="p-2 text-center">Statut (Tour)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-200 text-[10px] text-black">
-                    {caisseDetailSession.lignesCotisations.map((c, idx) => {
-                      const p = participants.find(part => part.id?.toString() === (c.id_participant || c.participant_id)?.toString());
-                      const nomMembre = p ? `${p.nom_participant || p.nom_complet || ''} ${p.prenom || ''}` : `Membre #${c.id_participant}`;
-                      return (
-                        <tr key={c.id || idx} className="hover:bg-gray-50 transition">
-                          <td className="p-2.5 font-black uppercase text-black">{nomMembre}</td>
-                          <td className="p-2.5 text-center font-mono text-gray-600">
-                            {new Date(c.date_versement).toLocaleString()}
-                          </td>
-                          <td className="p-2.5 text-right font-black font-mono text-emerald-600">
-                            {(parseFloat(c.montant_verse) || 0).toLocaleString()} FCFA
-                          </td>
-                        </tr>
-                      );
-                    })}
+                  <tbody className={tableRowStyle}>
+                    {obtenirListePartsCycle(cycleId).map((part) => (
+                      <tr key={`${part.id}_${part.numeroPart}`} className={part.dejaServie ? 'bg-slate-100 text-slate-400 font-normal' : 'bg-white text-slate-900 font-bold'}>
+                        <td className="p-2 uppercase">{part.affichageNom}</td>
+                        <td className="p-2 text-center">
+                          {part.dejaServie ? (
+                            <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full text-[8px] font-black uppercase">
+                              Déjà bénéficié (Tour {part.tourServi})
+                            </span>
+                          ) : (
+                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full text-[8px] font-black uppercase">
+                              Disponible
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={passerAttributionCagnotte}
+                  className="bg-slate-200 text-slate-800 font-bold px-3 py-2 rounded-xl text-[9.5px] uppercase cursor-pointer hover:bg-slate-300"
+                >
+                  Passer / Ignorer
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmerRemiseCagnotte}
+                  className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-2 rounded-xl text-[9.5px] uppercase shadow-xs cursor-pointer border border-orange-700"
+                >
+                  🏆 Confirmer l'attribution
+                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* MODALE DE SÉLECTION DU CYCLE (POUR SAISIE) */}
+        {/* MODALE DE SÉLECTION DU CYCLE (SAISIE) */}
         {modalCycleOuverte && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase">🎯 CHOISIR UN CYCLE</h5>
-                <button type="button" onClick={() => setModalCycleOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+          <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${cardStyle}`}>
+              <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                <h5 className="font-black text-xs uppercase text-orange-600">🎯 CHOISIR UN CYCLE</h5>
+                <button type="button" onClick={() => setModalCycleOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
               </div>
               
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {cycles.length === 0 ? (
-                  <p className="text-xs text-center py-4 text-gray-500">Aucun cycle enregistré.</p>
+                  <p className="text-xs text-center py-4 text-slate-400">Aucun cycle enregistré.</p>
                 ) : (
                   cycles.map((cycle) => {
                     const estActif = cycleId?.toString() === cycle.id?.toString();
@@ -1735,16 +1601,16 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                         onClick={() => selectionnerCycleModal(cycle.id)}
                         className={`p-2.5 rounded-xl border cursor-pointer transition flex flex-col gap-0.5 ${
                           estActif 
-                            ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                            : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
+                            ? 'bg-orange-600 text-white font-bold border-orange-700' 
+                            : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-900'
                         }`}
                       >
                         <div className="flex justify-between items-center">
                           <span className="font-black text-xs uppercase">🎯 {nomC} {estEp && '🏦 (Épargne)'} {aDel && '⏳ (Avec délai)'}</span>
                           {estActif && <span className="text-[10px]">✓ Sélectionné</span>}
                         </div>
-                        <span className="text-[10px] opacity-80">
-                          Montant : {montantRef > 0 ? `${montantRef.toLocaleString()}F` : 'Libre'} {aDel && `| Échéance: ${cycle.date_fin || '-'}`}
+                        <span className="text-[9.5px] opacity-80 font-mono">
+                          Montant : {montantRef > 0 ? `${montantRef.toLocaleString()}F` : 'Libre'}
                         </span>
                       </div>
                     );
@@ -1752,8 +1618,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                 )}
               </div>
 
-              <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <button type="button" onClick={() => setModalCycleOuverte(false)} className={`font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'}`}>
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button type="button" onClick={() => setModalCycleOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                   Fermer
                 </button>
               </div>
@@ -1761,18 +1627,18 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         )}
 
-        {/* MODALE DE SÉLECTION DU CYCLE (POUR ÉTAT MEMBRE) */}
+        {/* MODALE DE SÉLECTION DU CYCLE (ÉTAT MEMBRE) */}
         {modalEtatCycleOuverte && (
-          <div className="fixed inset-0 z-65 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase">📊 CHOISIR UN CYCLE ( ÉTAT MEMBRE )</h5>
-                <button type="button" onClick={() => setModalEtatCycleOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+          <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${cardStyle}`}>
+              <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                <h5 className="font-black text-xs uppercase text-orange-600">📊 CHOISIR UN CYCLE ( ÉTAT MEMBRE )</h5>
+                <button type="button" onClick={() => setModalEtatCycleOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
               </div>
               
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {cycles.length === 0 ? (
-                  <p className="text-xs text-center py-4 text-gray-500">Aucun cycle enregistré.</p>
+                  <p className="text-xs text-center py-4 text-slate-400">Aucun cycle enregistré.</p>
                 ) : (
                   cycles.map((cycle) => {
                     const estActif = etatCycleId?.toString() === cycle.id?.toString();
@@ -1780,14 +1646,11 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                     return (
                       <div
                         key={cycle.id}
-                        onClick={() => {
-                          setEtatCycleId(cycle.id);
-                          setModalEtatCycleOuverte(false);
-                        }}
+                        onClick={() => { setEtatCycleId(cycle.id); setModalEtatCycleOuverte(false); }}
                         className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
                           estActif 
-                            ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                            : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
+                            ? 'bg-orange-600 text-white font-bold border-orange-700' 
+                            : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-900'
                         }`}
                       >
                         <span className="font-black text-xs uppercase">🎯 {nomC}</span>
@@ -1798,8 +1661,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                 )}
               </div>
 
-              <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <button type="button" onClick={() => setModalEtatCycleOuverte(false)} className={`font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'}`}>
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button type="button" onClick={() => setModalEtatCycleOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                   Fermer
                 </button>
               </div>
@@ -1807,110 +1670,41 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         )}
 
-        {/* MODALE DE SÉLECTION DE LA CAISSE */}
+        {/* MODALE DE SÉLECTION DE LA CAISSE (ÉPARGNE) */}
         {modalCaisseCycleOuverte && (
-          <div className="fixed inset-0 z-65 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase">🏦 CHOISIR UNE CAISSE ( ÉPARGNE )</h5>
-                <button type="button" onClick={() => setModalCaisseCycleOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+          <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${cardStyle}`}>
+              <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                <h5 className="font-black text-xs uppercase text-orange-600">🏦 CHOISIR UNE CAISSE ( ÉPARGNE )</h5>
+                <button type="button" onClick={() => setModalCaisseCycleOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
               </div>
               
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <div
-                  onClick={() => {
-                    setCaisseCycleId('');
-                    setCaisseFiltreMembre('');
-                    setModalCaisseCycleOuverte(false);
-                  }}
-                  className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                    !caisseCycleId 
-                      ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                      : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
-                  }`}
+                  onClick={() => { setCaisseCycleId(''); setModalCaisseCycleOuverte(false); }}
+                  className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${!caisseCycleId ? 'bg-orange-600 text-white font-bold border-orange-700' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}
                 >
                   <span className="font-black text-xs uppercase">🌟 TOUTES LES CAISSES (CUMUL GLOBAL)</span>
                   {!caisseCycleId && <span className="text-[10px]">✓ Sélectionné</span>}
                 </div>
 
-                {cycles.filter(c => estCycleEpargne(c)).map((cycle) => {
-                  const estActif = caisseCycleId?.toString() === cycle.id?.toString();
-                  const nomC = cycle.nom_cycle || cycle.libelle || `Cycle #${cycle.id}`;
-                  return (
-                    <div
-                      key={cycle.id}
-                      onClick={() => {
-                        setCaisseCycleId(cycle.id);
-                        setCaisseFiltreMembre('');
-                        setModalCaisseCycleOuverte(false);
-                      }}
-                      className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                        estActif 
-                          ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                          : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
-                      }`}
-                    >
-                      <span className="font-black text-xs uppercase">🏦 {nomC}</span>
-                      {estActif && <span className="text-[10px]">✓ Sélectionné</span>}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <button type="button" onClick={() => setModalCaisseCycleOuverte(false)} className={`font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'}`}>
-                  Fermer
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODALE DE SÉLECTION DU MEMBRE (POUR CAISSE) */}
-        {modalCaisseMembreOuverte && (
-          <div className="fixed inset-0 z-65 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase">👤 FILTRER PAR MEMBRE (CAISSE)</h5>
-                <button type="button" onClick={() => setModalCaisseMembreOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
-              </div>
-              
-              <div className="space-y-2 max-h-[60vh] overflow-y-auto">
-                <div
-                  onClick={() => {
-                    setCaisseFiltreMembre('');
-                    setModalCaisseMembreOuverte(false);
-                  }}
-                  className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                    !caisseFiltreMembre 
-                      ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                      : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
-                  }`}
-                >
-                  <span className="font-black text-xs uppercase">👤 Tous les membres</span>
-                  {!caisseFiltreMembre && <span className="text-[10px]">✓ Actif</span>}
-                </div>
-
-                {membresDuCaisseCycle.length === 0 ? (
-                  <p className="text-xs text-center py-4 text-gray-500">Aucun membre trouvé.</p>
+                {cyclesEpargne.length === 0 ? (
+                  <p className="text-xs text-center py-2 text-slate-400">Aucune caisse / cycle d'épargne trouvé.</p>
                 ) : (
-                  membresDuCaisseCycle.map((m) => {
-                    const estActif = caisseFiltreMembre?.toString() === m.id?.toString();
-                    const nom = `${m.nom_participant || m.nom_complet || ''} ${m.prenom || ''}`;
+                  cyclesEpargne.map((cycle) => {
+                    const estActif = caisseCycleId?.toString() === cycle.id?.toString();
+                    const nomC = cycle.nom_cycle || cycle.libelle || `Caisse #${cycle.id}`;
                     return (
                       <div
-                        key={m.id || nom}
-                        onClick={() => {
-                          setCaisseFiltreMembre(m.id);
-                          setModalCaisseMembreOuverte(false);
-                        }}
+                        key={cycle.id}
+                        onClick={() => { setCaisseCycleId(cycle.id); setModalCaisseCycleOuverte(false); }}
                         className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
                           estActif 
-                            ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                            : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
+                            ? 'bg-orange-600 text-white font-bold border-orange-700' 
+                            : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-900'
                         }`}
                       >
-                        <span className="font-black text-xs uppercase">{nom}</span>
+                        <span className="font-black text-xs uppercase">🏦 {nomC}</span>
                         {estActif && <span className="text-[10px]">✓ Sélectionné</span>}
                       </div>
                     );
@@ -1918,8 +1712,8 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
                 )}
               </div>
 
-              <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <button type="button" onClick={() => setModalCaisseMembreOuverte(false)} className={`font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'}`}>
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button type="button" onClick={() => setModalCaisseCycleOuverte(false)} className="bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-[9px] cursor-pointer">
                   Fermer
                 </button>
               </div>
@@ -1927,169 +1721,78 @@ export default function GestionTontineCotisations({ entrepriseId = '4TS-234321',
           </div>
         )}
 
-        {/* MODALE DE FILTRE PAR CYCLE (POUR LA LISTE) */}
-        {modalFiltreCycleOuverte && (
-          <div className="fixed inset-0 z-70 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase text-slate-200">🎯 FILTRER PAR TYPE DE CYCLE</h5>
-                <button type="button" onClick={() => setModalFiltreCycleOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
+        {/* MODALE DE CHOIX APRÈS VALIDATION RÉUSSIE */}
+        {modalChoixApresValidationOuverte && (
+          <div className="fixed inset-0 z-80 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+            <div className={`w-[95%] sm:w-full max-w-sm rounded-2xl shadow-2xl border p-4 space-y-3 ${cardStyle}`}>
+              <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+                <span className="text-base">✅</span>
+                <h5 className="font-black text-xs uppercase text-emerald-600">Validation réussie !</h5>
               </div>
-              
-              <div className="space-y-2">
+
+              <p className="text-[10px] font-bold text-slate-700 leading-relaxed">
+                Que souhaitez-vous faire maintenant ?
+              </p>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalChoixApresValidationOuverte(false);
+                    setSousVue('saisie');
+                    setCycleId('');
+                    setSelectionMembres({});
+                    setModalCycleOuverte(true);
+                  }}
+                  className="w-full bg-orange-600 hover:bg-orange-700 text-white font-black py-2.5 px-3 rounded-xl uppercase text-[9.5px] shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>🔄</span> Saisir une autre cotisation
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalChoixApresValidationOuverte(false);
+                    setSousVue('liste');
+                  }}
+                  className="w-full bg-slate-800 hover:bg-slate-700 text-white font-black py-2.5 px-3 rounded-xl uppercase text-[9.5px] shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>📋</span> Aller dans la liste des cotisations
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODALE DE FILTRE CYCLE LISTE */}
+        {modalFiltreCycleOuverte && (
+          <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 animate-fadeIn">
+            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${cardStyle}`}>
+              <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                <h5 className="font-black text-xs uppercase text-orange-600">🎯 FILTRER PAR CYCLE</h5>
+                <button type="button" onClick={() => setModalFiltreCycleOuverte(false)} className="font-bold text-sm cursor-pointer text-slate-400 hover:text-slate-700">✕</button>
+              </div>
+
+              <div className="space-y-1.5">
                 <div
                   onClick={() => { setFiltreCycleId(''); setModalFiltreCycleOuverte(false); }}
-                  className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                    !filtreCycleId 
-                      ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                      : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
-                  }`}
+                  className={`p-2.5 rounded-xl border cursor-pointer transition ${!filtreCycleId ? 'bg-orange-600 text-white font-bold border-orange-700' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}
                 >
-                  <span className="font-black text-xs uppercase">🎯 Tous les cycles</span>
-                  {!filtreCycleId && <span className="text-[10px]">✓ Actif</span>}
+                  Tous les cycles
                 </div>
-
-                {cycles.map((cycle) => {
-                  const estActif = filtreCycleId?.toString() === cycle.id?.toString();
-                  const nomC = cycle.nom_cycle || cycle.libelle || `Cycle #${cycle.id}`;
+                {cycles.map((c) => {
+                  const actif = filtreCycleId?.toString() === c.id?.toString();
                   return (
                     <div
-                      key={cycle.id}
-                      onClick={() => { setFiltreCycleId(cycle.id); setModalFiltreCycleOuverte(false); }}
-                      className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${
-                        estActif 
-                          ? 'bg-slate-800 text-white font-bold border-slate-600' 
-                          : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black')
-                      }`}
+                      key={c.id}
+                      onClick={() => { setFiltreCycleId(c.id); setModalFiltreCycleOuverte(false); }}
+                      className={`p-2.5 rounded-xl border cursor-pointer transition flex justify-between items-center ${actif ? 'bg-orange-600 text-white font-bold border-orange-700' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}
                     >
-                      <span className="font-black text-xs uppercase">🎯 {nomC}</span>
-                      {estActif && <span className="text-[10px]">✓ Actif</span>}
+                      <span className="uppercase font-bold">{c.nom_cycle || c.libelle}</span>
+                      {actif && <span className="text-[10px]">✓</span>}
                     </div>
                   );
                 })}
-              </div>
-
-              <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <button type="button" onClick={() => setModalFiltreCycleOuverte(false)} className={`font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'}`}>
-                  Fermer
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODALE DE SÉLECTION DU BÉNÉFICIAIRE */}
-        {modalBeneficiaireOuverte && (
-          <div className="fixed inset-0 z-80 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase text-slate-200">👤 SÉLECTIONNER LE BÉNÉFICIAIRE</h5>
-                <button type="button" onClick={() => setModalBeneficiaireOuverte(false)} className="font-bold text-sm cursor-pointer">✖</button>
-              </div>
-              
-              <div className="space-y-2 max-h-[60vh] overflow-y-auto">
-                {listePartsCycleActuel.length === 0 ? (
-                  <p className="text-xs text-center py-4 text-gray-500">Aucun membre dans ce cycle.</p>
-                ) : (
-                  listePartsCycleActuel.map((partie, idx) => {
-                    const estActif = beneficiaireSelection.participantId?.toString() === partie.id?.toString() && beneficiaireSelection.numeroPart === partie.numeroPart;
-                    const dejaServie = partie.dejaServie;
-
-                    return (
-                      <div
-                        key={`${partie.id}_${partie.numeroPart}_${idx}`}
-                        onClick={() => {
-                          if (dejaServie) return;
-                          setBeneficiaireSelection({ participantId: partie.id, numeroPart: partie.numeroPart });
-                          setModalBeneficiaireOuverte(false);
-                        }}
-                        className={`p-2.5 rounded-xl border transition flex justify-between items-center ${
-                          dejaServie
-                            ? 'bg-slate-900/90 border-slate-700 text-slate-300 cursor-not-allowed shadow-inner'
-                            : estActif 
-                              ? 'bg-slate-800 text-white font-bold border-slate-600 cursor-pointer' 
-                              : (isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer' : 'bg-gray-100 border-gray-300 hover:bg-gray-200 text-black cursor-pointer')
-                        }`}
-                      >
-                        <span className={`font-black text-xs uppercase ${dejaServie ? 'text-slate-300' : ''}`}>
-                          {partie.affichageNom}
-                        </span>
-                        {dejaServie ? (
-                          <span className="text-[9px] font-bold bg-red-950 text-red-400 px-2 py-0.5 rounded border border-red-800">❌ Déjà servi</span>
-                        ) : estActif ? (
-                          <span className="text-[10px] text-emerald-400">✓ Sélectionné</span>
-                        ) : null}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className={`flex justify-end pt-2 border-t ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <button type="button" onClick={() => setModalBeneficiaireOuverte(false)} className={`font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer border ${isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600' : 'bg-gray-200 hover:bg-gray-300 text-black border-gray-400'}`}>
-                  Fermer
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODALE DE REMISE DE CAGNOTTE */}
-        {modalAttributionOuverte && (
-          <div className="fixed inset-0 z-70 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-fadeIn">
-            <div className={`w-[95%] sm:w-full max-w-md rounded-2xl shadow-2xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto ${isDarkMode ? 'bg-[#0b1329] border-slate-700 text-white' : 'bg-white border-gray-300 text-black'}`}>
-              <div className={`flex justify-between items-center border-b pb-2 ${isDarkMode ? 'border-slate-700' : 'border-gray-300'}`}>
-                <h5 className="font-black text-sm uppercase text-slate-200">🏆 REMISE DE LA CAGNOTTE</h5>
-                <button type="button" onClick={passerAttributionCagnotte} className="font-bold text-sm cursor-pointer">✖</button>
-              </div>
-
-              <div className="space-y-2.5 text-xs">
-                <div className="p-2 rounded-lg bg-slate-800/50 border border-slate-700">
-                  <span className="block font-bold text-gray-400 text-[10px] uppercase">Cycle & Tour :</span>
-                  <span className="font-black uppercase">{cycleActuelObj?.nom_cycle || cycleActuelObj?.libelle} — Tour n° {tourEnCours}</span>
-                </div>
-
-                <div>
-                  <label className="block font-black text-[10px] uppercase mb-1">Bénéficiaire de ce tour :</label>
-                  <button
-                    type="button"
-                    onClick={() => setModalBeneficiaireOuverte(true)}
-                    className={`w-full p-2 rounded-lg border font-bold text-xs flex justify-between items-center cursor-pointer ${inputBg}`}
-                  >
-                    <span className="truncate">
-                      {beneficiaireActuelObj ? `${beneficiaireActuelObj.affichageNom}` : '-- Cliquer pour choisir --'}
-                    </span>
-                    <span className="text-slate-400 font-black">▼</span>
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block font-black text-[10px] uppercase mb-1">Montant total (FCFA) :</label>
-                  <input
-                    type="number"
-                    value={montantCagnotteGlobal}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => setMontantCagnotteGlobal(parseFloat(e.target.value) || 0)}
-                    className={`w-full p-2 rounded-lg border font-mono font-bold text-emerald-600 text-sm ${inputBg}`}
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-700">
-                <button
-                  type="button"
-                  onClick={passerAttributionCagnotte}
-                  className="px-3 py-2 rounded-lg font-bold text-xs bg-slate-700 hover:bg-slate-600 text-white cursor-pointer"
-                >
-                  Passer
-                </button>
-                <button
-                  type="button"
-                  onClick={confirmerRemiseCagnotte}
-                  className="px-4 py-2 rounded-lg font-black text-xs bg-slate-800 hover:bg-slate-700 text-white uppercase shadow cursor-pointer border border-slate-600"
-                >
-                  Valider & Remettre
-                </button>
               </div>
             </div>
           </div>

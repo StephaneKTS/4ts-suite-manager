@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 
-export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
+export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false, onSelectionnerPourEdition }) {
   const [historique, setHistorique] = useState([]);
   const [chargement, setChargement] = useState(true);
   const [notificationSelectionnee, setNotificationSelectionnee] = useState(null);
@@ -62,7 +62,19 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
   const ouvrirDetails = (notif) => {
     setNotificationSelectionnee(notif);
     setTitreEditable(notif.titre || '');
-    setMessageEditable(notif.message || '');
+    // Nettoyer le message des balises de planification pour l'affichage/édition propre
+    const msgBrut = notif.message || '';
+    const msgNettoye = msgBrut.replace(/\[\s*📅\s*Planification\s*:[\s\S]*?\]/gi, '').trim();
+    setMessageEditable(msgNettoye);
+  };
+
+  // Fonction pour basculer vers le formulaire principal de modification
+  const gererModification = (notif) => {
+    if (onSelectionnerPourEdition) {
+      onSelectionnerPourEdition(notif);
+    } else {
+      ouvrirDetails(notif);
+    }
   };
 
   const executerRediffusion = async () => {
@@ -122,7 +134,6 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
     setEnvoiEnCours(true);
 
     try {
-      // Suppression effective via Supabase avec vérification d'erreur stricte
       const { error } = await supabase
         .from('notifications_globales')
         .delete()
@@ -232,7 +243,7 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
                     className="w-4 h-4 rounded accent-[#0d2347] cursor-pointer shrink-0"
                   />
                   <div 
-                    onClick={() => ouvrirDetails(notif)}
+                    onClick={() => gererModification(notif)}
                     className="space-y-1 flex-1 cursor-pointer"
                   >
                     <div className="flex items-center gap-2 flex-wrap">
@@ -252,15 +263,11 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setTitreEditable(notif.titre || '');
-                      setMessageEditable(notif.message || '');
-                      setNotificationARenvoyer(notif);
-                    }}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-2.5 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer shadow-xs flex items-center gap-1"
-                    title="Renvoyer cette notification"
+                    onClick={() => gererModification(notif)}
+                    className="bg-amber-600 hover:bg-amber-500 text-white font-black px-2.5 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer shadow-xs flex items-center gap-1"
+                    title="Modifier cette notification dans le formulaire"
                   >
-                    <span>🔄</span> Renvoyer
+                    <span>✏️</span> Modifier
                   </button>
                   <button
                     type="button"
@@ -300,7 +307,7 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
               
               <div className="space-y-1">
                 <label className={`block font-bold uppercase text-[9px] ${subTitleColor}`}>
-                  Titre de l'annonce (Modifiable)
+                  Titre de l'annonce
                 </label>
                 <input
                   type="text"
@@ -312,7 +319,7 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
 
               <div className="space-y-1">
                 <label className={`block font-bold uppercase text-[9px] ${subTitleColor}`}>
-                  Message détaillé (Modifiable)
+                  Message détaillé
                 </label>
                 <textarea
                   rows={4}
@@ -326,11 +333,21 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
             <div className="pt-2 flex flex-wrap justify-between gap-2">
               <button
                 type="button"
+                onClick={() => {
+                  setNotificationSelectionnee(null);
+                  gererModification(notificationSelectionnee);
+                }}
+                className="bg-amber-600 hover:bg-amber-500 text-white py-3 px-4 rounded-xl font-black text-xs uppercase cursor-pointer shadow-md transition flex items-center justify-center gap-1.5"
+              >
+                <span>✏️</span> Modifier dans le formulaire 🚀
+              </button>
+              <button
+                type="button"
                 onClick={() => setNotificationARenvoyer(notificationSelectionnee)}
                 disabled={envoiEnCours}
                 className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-xl font-black text-xs uppercase cursor-pointer shadow-md transition flex items-center justify-center gap-1.5"
               >
-                <span>🔄</span> Renvoyer modifiée 🚀
+                <span>🔄</span> Rediffuser 🚀
               </button>
               <button
                 type="button"
@@ -342,13 +359,6 @@ export default function HistoriqueDiffusionsSuperAdmin({ isDarkMode = false }) {
                 className="bg-rose-600 hover:bg-rose-500 text-white py-3 px-4 rounded-xl font-black text-xs uppercase cursor-pointer shadow-md transition flex items-center justify-center gap-1.5"
               >
                 <span>🗑️</span> Supprimer
-              </button>
-              <button
-                type="button"
-                onClick={() => setNotificationSelectionnee(null)}
-                className={`py-3 px-4 rounded-xl font-black text-xs uppercase cursor-pointer ${secondaryBtnBg}`}
-              >
-                Fermer
               </button>
             </div>
           </div>
