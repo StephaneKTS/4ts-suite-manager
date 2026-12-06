@@ -10,7 +10,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const [sousOngletControle, setSousOngletControle] = useState('nouveau_controle');
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
 
-  // --- RÉSOLUTION DYNAMIQUE DE L'UTILISATEUR CONNECTÉ ---
   const [utilisateurConnecte, setUtilisateurConnecte] = useState(() => {
     if (utilisateurActif) return utilisateurActif.toUpperCase();
     if (typeof window !== 'undefined') {
@@ -83,7 +82,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const premierJourMoisStr = obtenirPremierJourDuMois();
   const dernierJourMoisStr = obtenirDernierJourDuMois();
 
-  // --- DÉCLARATION DE TOUS LES ÉTATS EN AMONT ---
   const [limiteHistorique, setLimiteHistorique] = useState(20);
   const [limiteGrandLivre, setLimiteGrandLivre] = useState(20);
   const [limiteJournal, setLimiteJournal] = useState(20);
@@ -123,7 +121,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   const [filtreCaisseId, setFiltreCaisseId] = useState('');
   const [filtreCaissierId, setFiltreCaissierId] = useState('');
 
-  // --- EFFETS DE RÉINITIALISATION DE PAGINATION ---
   useEffect(() => {
     setLimiteHistorique(20);
   }, [caisseHistoriqueId]);
@@ -158,7 +155,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     setAfficherFormulaireNouveauCompte(false);
   };
 
-  // --- HELPER : DÉTERMINER LE SENS RÉEL D'UN COMPTE (ENTREE vs SORTIE) ---
   const determinerTypeMouvementDepuisCompte = (compteObj, fallbackType = 'SORTIE') => {
     if (!compteObj) return fallbackType;
     const natureCompte = (compteObj.nature || compteObj.type_compte || compteObj.classe || '').trim().toUpperCase();
@@ -651,20 +647,21 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const calculerSoldeCaisse = (caisseId) => {
     if (!caisseId) return 0;
+    const cibleStr = String(caisseId).trim();
 
-    const caisseObj = caisses.find(c => String(c.id).trim() === String(caisseId).trim());
+    const caisseObj = caisses.find(c => String(c.id).trim() === cibleStr);
     const estCaissePrin = estCaissePrincipale(caisseObj);
 
     let totalMvts = mouvements
-      .filter(m => mouvementCorrespondCaisse(m, caisseId))
+      .filter(m => mouvementCorrespondCaisse(m, cibleStr))
       .reduce((acc, m) => {
         const typeEff = obtenirTypeMouvementEffectif(m);
-        return typeEff === 'ENTREE' ? acc + Number(m.montant) : acc - Number(m.montant);
+        return typeEff === 'ENTREE' ? acc + Number(m.montant || 0) : acc - Number(m.montant || 0);
       }, 0);
 
     if (estCaissePrin) {
       const listePiecesCaisse = mouvements
-        .filter(m => mouvementCorrespondCaisse(m, caisseId) && m.piece_physique)
+        .filter(m => mouvementCorrespondCaisse(m, cibleStr) && m.piece_physique)
         .map(m => String(m.piece_physique).trim().toUpperCase());
 
       const piecesDejaDansMvts = new Set(listePiecesCaisse);
@@ -687,7 +684,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
       const totalVersementsCloturesNonDoublonnes = cloturesCaissesList
         .filter(cl => {
-          const destOk = !cl.id_caisse_destination || String(cl.id_caisse_destination).trim() === String(caisseId).trim();
+          const destStr = cl.id_caisse_destination !== null && cl.id_caisse_destination !== undefined ? String(cl.id_caisse_destination).trim() : '';
+          const destOk = !destStr || destStr === cibleStr;
           const codeCl = String(cl.code_cloture || '').trim().toUpperCase();
           return destOk && (!codeCl || !pieceDejaDansCaisse(codeCl));
         })
@@ -696,7 +694,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       totalMvts += (totalVersementsEtats + totalVersementsCloturesNonDoublonnes);
     } else {
       const totalVentesCaisse = ventes
-        .filter(v => String(v.id_caisse).trim() === String(caisseId).trim())
+        .filter(v => v.id_caisse !== null && v.id_caisse !== undefined && String(v.id_caisse).trim() === cibleStr)
         .reduce((acc, v) => acc + Number(v.montant_regle ?? v.total_montant ?? 0), 0);
       totalMvts += totalVentesCaisse;
     }
@@ -1259,7 +1257,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       if (v.id_caisse && !idsCaissesModuleActuel.has(String(v.id_caisse).trim())) return false;
 
       if (caisseSelectionneeJournal) {
-        if (String(v.id_caisse).trim() !== String(caisseSelectionneeJournal).trim()) return false;
+        if (!v.id_caisse || String(v.id_caisse).trim() !== String(caisseSelectionneeJournal).trim()) return false;
       }
       const dateVente = v.created_at ? v.created_at.split('T')[0] : '';
       if (dateDebutJournal && dateVente < dateDebutJournal) return false;
@@ -1362,7 +1360,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   const reportAnterieurVentes = ventes.filter(v => {
     if (v.id_caisse && !idsCaissesModuleActuel.has(String(v.id_caisse).trim())) return false;
-    if (caisseSelectionneeJournal && String(v.id_caisse).trim() !== String(caisseSelectionneeJournal).trim()) return false;
+    if (caisseSelectionneeJournal && (!v.id_caisse || String(v.id_caisse).trim() !== String(caisseSelectionneeJournal).trim())) return false;
     const dateVente = v.created_at ? v.created_at.split('T')[0] : '';
     return dateDebutJournal && dateVente < dateDebutJournal;
   }).reduce((acc, v) => {
@@ -1412,7 +1410,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     : (caisseControleId
         ? ventes
             .filter(v => {
-              if (String(v.id_caisse) !== String(caisseControleId)) return false;
+              if (!v.id_caisse || String(v.id_caisse).trim() !== String(caisseControleId).trim()) return false;
               const dateVente = v.created_at ? v.created_at.split('T')[0] : '';
               if (dateControle && dateVente !== dateControle) return false;
               if (caissierFiltre && String(v.id_utilisateur || v.vender) !== String(caissierFiltre)) return false;
@@ -1891,11 +1889,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   return (
     <div className="space-y-2 text-[11px] font-sans max-w-full overflow-hidden px-0.5 sm:px-0 relative">
 
-      {/* 1. VUE : SAISIE DES OPÉRATIONS */}
       {vueInitiale === 'saisie_operations' && (
         <div className="space-y-2">
 
-          {/* BARRE DE NAVIGATION SUPÉRIEURE */}
           <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="font-extrabold text-slate-900 text-[11px] uppercase leading-tight">
@@ -1964,7 +1960,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           </div>
 
-          {/* MODALE POUR LA CRÉATION / MODIFICATION D'UNE OPÉRATION */}
           {modalNouveauOuverte && (
             <div
               onClick={() => setModalNouveauOuverte(false)}
@@ -1992,7 +1987,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   setModalNouveauOuverte(false);
                 }} onKeyDown={gererKeyDownFormulaire} className="p-4 space-y-3 bg-slate-50 max-h-[80vh] overflow-y-auto">
                   
-                  {/* LIGNE 1 : Date | Caisse | Solde caisse à sa place exacte */}
                   <div className="flex items-center gap-2">
                     <input
                       type="date"
@@ -2027,7 +2021,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     )}
                   </div>
 
-                  {/* LIGNE 2 : Compte et Tiers forcés sur la même ligne */}
                   <div className="grid grid-cols-2 gap-2 items-center">
                     <button
                       type="button"
@@ -2052,7 +2045,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     </button>
                   </div>
 
-                  {/* LIGNE 3 : N° Pièce et Motif forcés sur la même ligne */}
                   <div className="grid grid-cols-12 gap-2 items-center">
                     <div className="col-span-4 sm:col-span-4">
                       <input
@@ -2078,7 +2070,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                     </div>
                   </div>
 
-                  {/* LIGNE 4 : Montant et Bouton Valider forcés sur la même ligne */}
                   <div className="grid grid-cols-12 gap-2 items-center">
                     <div className="col-span-6 sm:col-span-6">
                       <input
@@ -2125,7 +2116,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : HISTORIQUE (chargement par vagues de 20 lignes) */}
           {modeSaisie === 'historique' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
               <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
@@ -2144,7 +2134,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </button>
               </div>
 
-              {/* Hauteur réduite ici pour garder le bouton de chargement accessible */}
               <div className="overflow-x-auto max-h-[60vh] sm:max-h-[470px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
@@ -2207,7 +2196,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : GRAND LIVRE (chargement par vagues de 20 lignes) */}
           {modeSaisie === 'grand_livre' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
               
@@ -2255,7 +2243,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              {/* Hauteur réduite ici pour garder le bouton de chargement accessible */}
               <div className="overflow-x-auto max-h-[45vh] sm:max-h-[380px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
@@ -2320,7 +2307,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
             </div>
           )}
 
-          {/* CONTENU : JOURNAL DE CAISSE (chargement par vagues de 20 lignes) */}
           {modeSaisie === 'journal_caisse' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
               
@@ -2357,7 +2343,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              {/* Hauteur réduite ici pour garder le bouton de chargement accessible */}
               <div className="overflow-x-auto max-h-[45vh] sm:max-h-[380px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
@@ -2469,7 +2454,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   <button
                     type="button"
                     onClick={() => setLimiteJournal(prev => prev + 20)}
-                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-2xs cursor-pointer"
+                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition cursor-pointer"
                   >
                     📥 Charger 20 lignes de plus ({limiteJournal} / {mouvementsJournalTries.length})
                   </button>
@@ -2481,7 +2466,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         </div>
       )}
 
-      {/* 2. VUE : CONTRÔLE & CLÔTURE & ÉTATS DE CAISSE */}
       {vueInitiale === 'controle_cloture' && (
         <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
           <div className="flex gap-1.5 border-b border-slate-200 pb-1.5">
@@ -2703,7 +2687,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   <button
                     type="button"
                     onClick={() => setLimiteEtatsCaisse(prev => prev + 20)}
-                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-2xs cursor-pointer"
+                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition cursor-pointer"
                   >
                     📥 Charger 20 lignes de plus ({limiteEtatsCaisse} / {etatsCaisseTries.length})
                   </button>
@@ -2714,7 +2698,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         </div>
       )}
 
-      {/* --- MODALE UNIVERSELLE DE SÉLECTION (AVEC PAGINATION PAR VAGUES DE 20) --- */}
       {modaleSelection && (
         <div
           onClick={fermerModaleSelection}
@@ -3109,7 +3092,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
         </div>
       )}
 
-      {/* --- NOTIFICATIONS --- */}
       {modalNotification && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-2xs p-4">
           <div className="bg-white text-slate-900 w-full max-w-sm rounded-2xl border border-slate-200 shadow-2xl overflow-hidden p-5 space-y-4 text-center">

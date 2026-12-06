@@ -40,6 +40,13 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
   const [modalConfirmationSoumissionOuverte, setModalConfirmationSoumissionOuverte] = useState(false);
   const [resultatsDetails, setResultatsDetails] = useState([]);
 
+  // 🔔 Gestion des modales d'alerte / notification unifiées
+  const [modalNotification, setModalNotification] = useState(null);
+
+  const afficherNotification = (titre, texte, type = 'info', onConfirm = null, avecAnnulation = false) => {
+    setModalNotification({ titre, texte, type, onConfirm, avecAnnulation });
+  };
+
   const [chargement, setChargement] = useState(false);
   const [actionEnCours, setActionEnCours] = useState(false);
   const [estAdmin, setEstAdmin] = useState(false);
@@ -156,7 +163,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
       localStorage.setItem(`4ts_elections_queue_${entrepriseId}`, JSON.stringify(resteQueue));
       mettreAJourCompteurFileAttente();
       if (resteQueue.length === 0) {
-        alert('✅ Synchronisation des élections effectuée avec succès !');
+        afficherNotification('Succès', 'Synchronisation des élections effectuée avec succès !', 'succes');
         chargerDonneesInitiales();
       }
     } catch (err) {
@@ -298,7 +305,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
   const creerElection = async (e) => {
     e.preventDefault();
     if (!estAdmin) {
-      alert('⛔ Action réservée aux administrateurs.');
+      afficherNotification('Accès refusé', 'Action réservée aux administrateurs.', 'erreur');
       return;
     }
     if (!nouveauTitre.trim() || actionEnCours) return;
@@ -321,7 +328,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         setElections(majElecs);
         localStorage.setItem(`4ts_cache_elections_list_${entrepriseId}`, JSON.stringify(majElecs));
 
-        alert('📴 Mode Hors Ligne : Élection enregistrée localement.');
+        afficherNotification('Mode Hors Ligne', 'Élection enregistrée localement.', 'info');
         setNouveauTitre('');
         setActionEnCours(false);
         setVue('liste');
@@ -333,12 +340,12 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         .insert([payload]);
 
       if (error) throw error;
-      alert('✅ Élection créée avec succès !');
+      afficherNotification('Succès', 'Élection créée avec succès !', 'succes');
       setNouveauTitre('');
       await chargerDonneesInitiales();
       setVue('liste');
     } catch (err) {
-      alert('❌ Erreur : ' + err.message);
+      afficherNotification('Erreur', err.message, 'erreur');
     } finally {
       setActionEnCours(false);
     }
@@ -349,7 +356,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
     const nouveauTitreSaisi = window.prompt("Modifier le titre de l'élection :", el.titre_election);
     if (nouveauTitreSaisi === null) return;
     if (!nouveauTitreSaisi.trim()) {
-      alert("Le titre ne peut pas être vide.");
+      afficherNotification('Attention', "Le titre ne peut pas être vide.", 'erreur');
       return;
     }
 
@@ -368,7 +375,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         const majElecs = elections.map(e => e.id === el.id ? { ...e, ...dataUpdate } : e);
         setElections(majElecs);
         localStorage.setItem(`4ts_cache_elections_list_${entrepriseId}`, JSON.stringify(majElecs));
-        alert('📴 Mode Hors Ligne : Modification enregistrée localement.');
+        afficherNotification('Mode Hors Ligne', 'Modification enregistrée localement.', 'info');
         setActionEnCours(false);
         return;
       }
@@ -379,10 +386,10 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         .eq('id', el.id);
 
       if (error) throw error;
-      alert('✅ Élection modifiée avec succès !');
+      afficherNotification('Succès', 'Élection modifiée avec succès !', 'succes');
       await chargerDonneesInitiales();
     } catch (err) {
-      alert('❌ Erreur lors de la modification : ' + err.message);
+      afficherNotification('Erreur', 'Erreur lors de la modification : ' + err.message, 'erreur');
     } finally {
       setActionEnCours(false);
     }
@@ -391,44 +398,49 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
   const supprimerElection = async (el) => {
     const isSuperAdmin = (emailConnecte || '').trim().toLowerCase() === 'stephs7352@gmail.com';
     if (!isSuperAdmin) {
-      alert("❌ Action non autorisée : Réservé uniquement au super administrateur (stephs7352@gmail.com).");
+      afficherNotification('Accès refusé', "Action non autorisée : Réservé uniquement au super administrateur (stephs7352@gmail.com).", 'erreur');
       return;
     }
 
-    const confirmation = window.confirm(`⚠️ Voulez-vous vraiment supprimer définitivement l'élection "${el.titre_election}" ? Cette action est irréversible.`);
-    if (!confirmation) return;
+    afficherNotification(
+      'Confirmation de suppression',
+      `Voulez-vous vraiment supprimer définitivement l'élection "${el.titre_election}" ? Cette action est irréversible.`,
+      'info',
+      async () => {
+        setActionEnCours(true);
+        try {
+          if (!navigator.onLine) {
+            afficherNotification('Attention', 'Impossible de supprimer une élection en mode hors ligne.', 'erreur');
+            setActionEnCours(false);
+            return;
+          }
 
-    setActionEnCours(true);
-    try {
-      if (!navigator.onLine) {
-        alert('⚠️ Impossible de supprimer une élection en mode hors ligne.');
-        setActionEnCours(false);
-        return;
-      }
+          await supabase.from('tontine_votes').delete().eq('id_election', el.id);
+          await supabase.from('tontine_candidatures').delete().eq('id_election', el.id);
+          await supabase.from('tontine_postes_electoraux').delete().eq('id_election', el.id);
 
-      await supabase.from('tontine_votes').delete().eq('id_election', el.id);
-      await supabase.from('tontine_candidatures').delete().eq('id_election', el.id);
-      await supabase.from('tontine_postes_electoraux').delete().eq('id_election', el.id);
+          const { error } = await supabase
+            .from('tontine_elections')
+            .delete()
+            .eq('id', el.id);
 
-      const { error } = await supabase
-        .from('tontine_elections')
-        .delete()
-        .eq('id', el.id);
-
-      if (error) throw error;
-      alert('✅ Élection supprimée avec succès !');
-      await chargerDonneesInitiales();
-    } catch (err) {
-      alert('❌ Erreur lors de la suppression : ' + err.message);
-    } finally {
-      setActionEnCours(false);
-    }
+          if (error) throw error;
+          afficherNotification('Succès', 'Élection supprimée avec succès !', 'succes');
+          await chargerDonneesInitiales();
+        } catch (err) {
+          afficherNotification('Erreur', 'Erreur lors de la suppression : ' + err.message, 'erreur');
+        } finally {
+          setActionEnCours(false);
+        }
+      },
+      true
+    );
   };
 
   const ajouterPoste = async (e) => {
     e.preventDefault();
     if (!estAdmin) {
-      alert('⛔ Action réservée aux administrateurs.');
+      afficherNotification('Accès refusé', 'Action réservée aux administrateurs.', 'erreur');
       return;
     }
     if (!nouveauPoste.trim() || !electionActive || actionEnCours || electionActive.statut === 'VALIDE') return;
@@ -450,7 +462,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         setPostes(majPostes);
         localStorage.setItem(`4ts_cache_postes_${electionActive.id}`, JSON.stringify(majPostes));
 
-        alert('📴 Mode Hors Ligne : Poste enregistré localement.');
+        afficherNotification('Mode Hors Ligne', 'Poste enregistré localement.', 'info');
         setNouveauPoste('');
         setModalPosteOuverte(false);
         setActionEnCours(false);
@@ -466,7 +478,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
       setModalPosteOuverte(false);
       await chargerDetailsElection(electionActive);
     } catch (err) {
-      alert('❌ Erreur : ' + err.message);
+      afficherNotification('Erreur', err.message, 'erreur');
     } finally {
       setActionEnCours(false);
     }
@@ -474,17 +486,17 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
   const enregistrerCandidaturesMultiples = async () => {
     if (!estAdmin) {
-      alert('⛔ Action réservée aux administrateurs.');
+      afficherNotification('Accès refusé', 'Action réservée aux administrateurs.', 'erreur');
       return;
     }
     if (!posteCandidatureId || actionEnCours || electionActive.statut === 'VALIDE') {
-      alert('⚠️ Veuillez sélectionner un poste à pourvoir.');
+      afficherNotification('Attention', 'Veuillez sélectionner un poste à pourvoir.', 'erreur');
       return;
     }
 
     const idsCoched = Object.keys(participantsCoches).filter(id => participantsCoches[id]);
     if (idsCoched.length === 0) {
-      alert('⚠️ Veuillez cocher au moins un membre candidat.');
+      afficherNotification('Attention', 'Veuillez cocher au moins un membre candidat.', 'erreur');
       return;
     }
 
@@ -505,7 +517,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         setCandidats(majCands);
         localStorage.setItem(`4ts_cache_candidats_${electionActive.id}`, JSON.stringify(majCands));
 
-        alert('📴 Mode Hors Ligne : Candidatures enregistrées localement.');
+        afficherNotification('Mode Hors Ligne', 'Candidatures enregistrées localement.', 'info');
         setParticipantsCoches({});
         setPosteCandidatureId('');
         setModalCandidatOuverte(false);
@@ -518,13 +530,13 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         .insert(inserts);
 
       if (error) throw error;
-      alert('✅ Candidatures enregistrées avec succès !');
+      afficherNotification('Succès', 'Candidatures enregistrées avec succès !', 'succes');
       setParticipantsCoches({});
       setPosteCandidatureId('');
       setModalCandidatOuverte(false);
       await chargerDetailsElection(electionActive);
     } catch (err) {
-      alert('❌ Erreur : ' + err.message);
+      afficherNotification('Erreur', err.message, 'erreur');
     } finally {
       setActionEnCours(false);
     }
@@ -532,52 +544,59 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
   const supprimerCandidature = async (candidatId) => {
     if (electionActive.statut === 'EN_COURS' || electionActive.statut === 'VALIDE') {
-      alert("⚠️ Impossible de modifier les candidatures une fois le scrutin ouvert ou validé.");
+      afficherNotification('Attention', "Impossible de modifier les candidatures une fois le scrutin ouvert ou validé.", 'erreur');
       return;
     }
-    if (!confirm("Voulez-vous vraiment retirer cette candidature ?")) return;
 
-    setActionEnCours(true);
-    try {
-      if (!navigator.onLine) {
-        ajouterActionHorsLigne('DELETE_CANDIDATURE', { id: candidatId });
-        const majCands = candidats.filter(c => c.id !== candidatId);
-        setCandidats(majCands);
-        localStorage.setItem(`4ts_cache_candidats_${electionActive.id}`, JSON.stringify(majCands));
-        alert('📴 Mode Hors Ligne : Candidature retirée localement.');
-        setActionEnCours(false);
-        return;
-      }
+    afficherNotification(
+      'Confirmation',
+      'Voulez-vous vraiment retirer cette candidature ?',
+      'info',
+      async () => {
+        setActionEnCours(true);
+        try {
+          if (!navigator.onLine) {
+            ajouterActionHorsLigne('DELETE_CANDIDATURE', { id: candidatId });
+            const majCands = candidats.filter(c => c.id !== candidatId);
+            setCandidats(majCands);
+            localStorage.setItem(`4ts_cache_candidats_${electionActive.id}`, JSON.stringify(majCands));
+            afficherNotification('Mode Hors Ligne', 'Candidature retirée localement.', 'info');
+            setActionEnCours(false);
+            return;
+          }
 
-      const { error } = await supabase
-        .from('tontine_candidatures')
-        .delete()
-        .eq('id', candidatId);
+          const { error } = await supabase
+            .from('tontine_candidatures')
+            .delete()
+            .eq('id', candidatId);
 
-      if (error) throw error;
-      alert('✅ Candidature retirée avec succès !');
-      await chargerDetailsElection(electionActive);
-    } catch (err) {
-      alert('❌ Erreur : ' + err.message);
-    } finally {
-      setActionEnCours(false);
-    }
+          if (error) throw error;
+          afficherNotification('Succès', 'Candidature retirée avec succès !', 'succes');
+          await chargerDetailsElection(electionActive);
+        } catch (err) {
+          afficherNotification('Erreur', err.message, 'erreur');
+        } finally {
+          setActionEnCours(false);
+        }
+      },
+      true
+    );
   };
 
   const soumettreBulletinGlobal = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     if (electionActive.statut !== 'EN_COURS') {
-      alert("⚠️ Le scrutin n'est pas ouvert par l'administrateur.");
+      afficherNotification('Attention', "Le scrutin n'est pas ouvert par l'administrateur.", 'erreur');
       return;
     }
     if (!electeurId || actionEnCours) {
-      alert('⚠️ Action impossible.');
+      afficherNotification('Attention', 'Action impossible.', 'erreur');
       return;
     }
 
     const choixPostes = Object.entries(bulletinVote);
     if (choixPostes.length === 0) {
-      alert('⚠️ Veuillez sélectionner au moins un candidat pour voter.');
+      afficherNotification('Attention', 'Veuillez sélectionner au moins un candidat pour voter.', 'erreur');
       return;
     }
 
@@ -603,12 +622,13 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
         }
       }
 
-      alert('🗳️ Votre bulletin a été soumis avec succès dans l’urne !');
-      setBulletinVote({});
-      await chargerResultats(electionActive.id);
-      setVue('resultats');
+      afficherNotification('Succès', 'Votre bulletin a été soumis avec succès dans l’urne !', 'succes', () => {
+        setBulletinVote({});
+        chargerResultats(electionActive.id);
+        setVue('resultats');
+      });
     } catch (err) {
-      alert('❌ Erreur lors de l’enregistrement du vote : ' + err.message);
+      afficherNotification('Erreur', 'Erreur lors de l’enregistrement du vote : ' + err.message, 'erreur');
     } finally {
       setActionEnCours(false);
     }
@@ -631,30 +651,37 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
   const gererOuvertureScrutin = async () => {
     if (!estAdmin) {
-      alert('⛔ Action réservée aux administrateurs.');
+      afficherNotification('Accès refusé', 'Action réservée aux administrateurs.', 'erreur');
       return;
     }
 
     if (electionActive.statut === 'EN_COURS') {
-      const confirmationFermeture = window.confirm("Voulez-vous bloquer/suspendre le scrutin en cours ?");
-      if (confirmationFermeture) {
-        await changerStatutElection('BROUILLON');
-      }
+      afficherNotification(
+        'Confirmation',
+        'Voulez-vous bloquer/suspendre le scrutin en cours ?',
+        'info',
+        async () => {
+          await changerStatutElection('BROUILLON');
+        },
+        true
+      );
       return;
     }
 
     if (candidats.length === 0) {
-      alert("⚠️ Impossible d'ouvrir le scrutin : aucune candidature n'a été créée pour cette élection.");
+      afficherNotification('Attention', "Impossible d'ouvrir le scrutin : aucune candidature n'a été créée pour cette élection.", 'erreur');
       return;
     }
 
-    const confirmation = window.confirm(
-      "Voulez-vous valider la liste des candidatures et ouvrir officiellement le scrutin pour permettre aux membres de voter?\n\nCliquez sur [OK] pour VALIDER et OUVRIR."
+    afficherNotification(
+      'Confirmation d\'ouverture',
+      "Voulez-vous valider la liste des candidatures et ouvrir officiellement le scrutin pour permettre aux membres de voter ?",
+      'info',
+      async () => {
+        await changerStatutElection('EN_COURS');
+      },
+      true
     );
-
-    if (confirmation) {
-      await changerStatutElection('EN_COURS');
-    }
   };
 
   const changerStatutElection = async (nouveauStatut) => {
@@ -663,7 +690,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
       if (!navigator.onLine) {
         ajouterActionHorsLigne('UPDATE_ELECTION', { id: electionActive.id, data: { statut: nouveauStatut } });
         setElectionActive({ ...electionActive, statut: nouveauStatut });
-        alert(`📴 Mode Hors Ligne : Statut mis à jour localement : ${nouveauStatut}`);
+        afficherNotification('Mode Hors Ligne', `Statut mis à jour localement : ${nouveauStatut}`, 'info');
         setActionEnCours(false);
         return;
       }
@@ -675,10 +702,10 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
 
       if (error) throw error;
       setElectionActive({ ...electionActive, statut: nouveauStatut });
-      alert(`✅ Statut mis à jour : ${nouveauStatut === 'EN_COURS' ? 'SCRUTIN OUVERT AUX VOTES' : nouveauStatut}`);
+      afficherNotification('Succès', `Statut mis à jour : ${nouveauStatut === 'EN_COURS' ? 'SCRUTIN OUVERT AUX VOTES' : nouveauStatut}`, 'succes');
       await chargerDonneesInitiales();
     } catch (err) {
-      alert('❌ Erreur : ' + err.message);
+      afficherNotification('Erreur', err.message, 'erreur');
     } finally {
       setActionEnCours(false);
     }
@@ -703,7 +730,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
   const imprimerPV = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      alert("Veuillez autoriser les pop-ups pour imprimer le PV.");
+      afficherNotification('Attention', "Veuillez autoriser les pop-ups pour imprimer le PV.", 'erreur');
       return;
     }
 
@@ -915,7 +942,7 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
                         onClick={() => {
                           chargerDetailsElection(el);
                           if (el.statut !== 'EN_COURS') {
-                            alert("⚠️ Le scrutin n'est pas ouvert par l'administrateur.");
+                            afficherNotification('Information', "Le scrutin n'est pas ouvert par l'administrateur.", 'info');
                           } else {
                             setVue('vote');
                           }
@@ -1570,6 +1597,40 @@ export default function GestionElections({ entrepriseId = '4TS-290136', isDarkMo
               )}
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* 🔔 MODALE DE NOTIFICATION / CONFIRMATION UNIFIÉE */}
+      {modalNotification && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-2xs p-4 animate-fadeIn">
+          <div className="bg-white text-slate-900 w-full max-w-sm rounded-2xl border border-slate-200 shadow-2xl overflow-hidden p-5 space-y-4 text-center">
+            <h3 className="font-black text-slate-900 text-sm uppercase">{modalNotification.titre}</h3>
+            <p className="text-slate-600 font-medium text-xs leading-relaxed">{modalNotification.texte}</p>
+            <div className="flex gap-2">
+              {modalNotification.avecAnnulation && (
+                <button
+                  type="button"
+                  onClick={() => setModalNotification(null)}
+                  className="flex-1 py-2.5 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer"
+                >
+                  Annuler
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const callback = modalNotification.onConfirm;
+                  setModalNotification(null);
+                  if (typeof callback === 'function') {
+                    callback();
+                  }
+                }}
+                className="flex-1 py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md cursor-pointer"
+              >
+                {modalNotification.avecAnnulation ? 'Confirmer' : 'OK'}
+              </button>
+            </div>
           </div>
         </div>
       )}
