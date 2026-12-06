@@ -50,7 +50,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
   const moduleActuel = obtenirModuleActuel();
   const cleCacheComptes = `comptes_comptables_${entrepriseId}_${moduleActuel}`;
 
-  // Compte système par défaut pour la livraison
+  // Comptes système spécifiques par module
   const COMPTE_SYSTEME_LIVRAISON = {
     code_compte: '705867',
     intitule_compte: 'LIVRAISON',
@@ -58,27 +58,93 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
     est_systeme: true
   };
 
+  const COMPTE_SYSTEME_VENTE_BOUTIQUE = {
+    code_compte: '701867',
+    intitule_compte: 'VENTES BOUTIQUE',
+    type_compte: 'PRODUIT',
+    est_systeme: true
+  };
+
+  const estCompteSystemeProtege = (compte) => {
+    if (!compte) return false;
+    const code = (compte.code_compte || '').trim();
+    const intitule = (compte.intitule_compte || '').trim().toUpperCase();
+    return (
+      compte.est_systeme === true ||
+      code === '705867' ||
+      intitule === 'LIVRAISON' ||
+      code === '701867' ||
+      intitule === 'VENTES BOUTIQUE'
+    );
+  };
+
   const verifierEtCreerCompteSysteme = async (listeActuelle) => {
-    const existe = listeActuelle.some(c => c.code_compte === COMPTE_SYSTEME_LIVRAISON.code_compte || (c.intitule_compte || '').toUpperCase() === 'LIVRAISON');
-    if (!existe) {
-      const payloadSysteme = {
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        ...COMPTE_SYSTEME_LIVRAISON
-      };
-      try {
-        const { data, error } = await supabase.from('comptes_comptables').insert([payloadSysteme]).select().maybeSingle();
-        if (!error && data) {
-          return [data, ...listeActuelle];
-        } else {
-          localSync.ajouterFileAttente('INSERT', 'comptes_comptables', payloadSysteme);
-          return [{ ...payloadSysteme, id: 'sys_' + Date.now() }, ...listeActuelle];
+    let listeMaj = [...listeActuelle];
+    
+    // Déterminer le compte système unique autorisé pour ce module précis
+    let compteSystemeCible = null;
+    if (moduleActuel === 'BOUTIQUE') {
+      compteSystemeCible = COMPTE_SYSTEME_VENTE_BOUTIQUE;
+    } else if (moduleActuel === 'LIVRAISON') {
+      compteSystemeCible = COMPTE_SYSTEME_LIVRAISON;
+    }
+
+    if (compteSystemeCible) {
+      const existe = listeMaj.some(
+        (c) =>
+          (c.code_compte || '').trim() === compteSystemeCible.code_compte ||
+          (c.intitule_compte || '').trim().toUpperCase() === compteSystemeCible.intitule_compte
+      );
+
+      if (!existe) {
+        const payloadSysteme = {
+          id_entreprise: entrepriseId,
+          module: moduleActuel,
+          ...compteSystemeCible,
+        };
+        try {
+          const { data: existDb } = await supabase
+            .from('comptes_comptables')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .eq('code_compte', compteSystemeCible.code_compte)
+            .maybeSingle();
+
+          if (!existDb) {
+            const { data, error } = await supabase
+              .from('comptes_comptables')
+              .insert([payloadSysteme])
+              .select()
+              .maybeSingle();
+
+            if (!error && data) {
+              listeMaj = [data, ...listeMaj];
+            } else {
+              localSync.ajouterFileAttente('INSERT', 'comptes_comptables', payloadSysteme);
+              listeMaj = [
+                { ...payloadSysteme, id: 'sys_' + compteSystemeCible.code_compte + '_' + Date.now() },
+                ...listeMaj,
+              ];
+            }
+          } else if (existDb && !listeMaj.some(c => c.code_compte === existDb.code_compte)) {
+            listeMaj = [existDb, ...listeMaj];
+          }
+        } catch (err) {
+          console.error('Erreur compte système :', err.message);
         }
-      } catch (err) {
-        return [{ ...payloadSysteme, id: 'sys_' + Date.now() }, ...listeActuelle];
       }
     }
-    return listeActuelle;
+
+    // Filtrer strictement pour s'assurer qu'aucun compte système d'un autre module ne s'affiche ici par erreur
+    listeMaj = listeMaj.filter(c => {
+      const code = (c.code_compte || '').trim();
+      if (code === '701867' && moduleActuel !== 'BOUTIQUE') return false;
+      if (code === '705867' && moduleActuel !== 'LIVRAISON') return false;
+      return true;
+    });
+
+    return listeMaj;
   };
 
   const chargerPermissionsEtComptes = async () => {
@@ -100,7 +166,6 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
 
         if (nomRoleUser && nomRoleUser !== 'ADMINISTRATEUR' && nomRoleUser !== 'SUPER_ADMIN') {
           const pComptable = userObj.permissions?.['plan_comptable'] || userObj.permissions?.['comptabilite'];
-          
           if (pComptable) {
             setPermissions({
               lecture: pComptable.lecture ?? true,
@@ -151,7 +216,6 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
     }
 
     const comptesMemePrefixe = comptes.filter(c => (c.code_compte || '').startsWith(prefixe));
-    
     let maxSuffixe = 0;
     comptesMemePrefixe.forEach(c => {
       const suffixeStr = c.code_compte.replace(prefixe, '');
@@ -178,11 +242,9 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
   const gererChangementIntitule = (e) => {
     const val = e.target.value.toUpperCase();
     let codeGenere = nouveauCompte.code_compte;
-    
     if (!compteEnEdition && nouveauCompte.type_compte) {
       codeGenere = genererCodeAutomatique(nouveauCompte.type_compte, val);
     }
-
     setNouveauCompte({
       ...nouveauCompte,
       intitule_compte: val,
@@ -270,8 +332,8 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
   };
 
   const ouvrirEdition = (compte) => {
-    if (compte.code_compte === '705867' || (compte.intitule_compte || '').toUpperCase() === 'LIVRAISON') {
-      afficherNotification('Compte Système', 'Le compte de livraison est un compte système et ne peut pas être modifié ou supprimé.', 'info');
+    if (estCompteSystemeProtege(compte)) {
+      afficherNotification('Compte Système', `Le compte "${compte.intitule_compte}" (${compte.code_compte}) est un compte système et ne peut pas être modifié ou supprimé.`, 'info');
       return;
     }
     if (!permissions.modification) {
@@ -300,7 +362,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
 
   const executerSuppressionCompte = async () => {
     if (!compteEnEdition || enTrainDeSauvegarder) return;
-    if (compteEnEdition.code_compte === '705867' || (compteEnEdition.intitule_compte || '').toUpperCase() === 'LIVRAISON') {
+    if (estCompteSystemeProtege(compteEnEdition)) {
       afficherNotification('Action Interdite', 'Impossible de supprimer un compte système.', 'erreur');
       return;
     }
@@ -326,7 +388,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
 
   const supprimerCompte = () => {
     if (!compteEnEdition || enTrainDeSauvegarder) return;
-    if (compteEnEdition.code_compte === '705867' || (compteEnEdition.intitule_compte || '').toUpperCase() === 'LIVRAISON') {
+    if (estCompteSystemeProtege(compteEnEdition)) {
       afficherNotification('Action Interdite', 'Impossible de supprimer un compte système.', 'erreur');
       return;
     }
@@ -468,7 +530,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
             {compteEnEdition && permissions.suppression ? (
               <button
                 type="button"
-                disabled={enTrainDeSauvegarder || compteEnEdition.code_compte === '705867'}
+                disabled={enTrainDeSauvegarder || estCompteSystemeProtege(compteEnEdition)}
                 onClick={supprimerCompte}
                 className="bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white font-black px-3 py-1 rounded text-[10px] shadow-xs cursor-pointer"
               >
@@ -563,7 +625,7 @@ export default function GestionPlanComptable({ entrepriseId = '4TS-234321' }) {
                   <tbody className="divide-y divide-slate-100 text-slate-900 font-medium">
                     {comptesAffiches.map((c) => {
                       const estCharge = c.type_compte === 'CHARGE';
-                      const estSysteme = c.code_compte === '705867' || (c.intitule_compte || '').toUpperCase() === 'LIVRAISON';
+                      const estSysteme = estCompteSystemeProtege(c);
                       return (
                         <tr
                           key={c.id}

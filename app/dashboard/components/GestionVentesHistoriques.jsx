@@ -112,6 +112,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [afficherModalCaisse, setAfficherModalCaisse] = useState(false);
   const [rechercheCaisseInput, setRechercheCaisseInput] = useState('');
 
+  // NOUVEAU : Modale dédiée pour la sélection des CAISSIERS (en plus des caisses)
+  const [afficherModalCaissier, setAfficherModalCaissier] = useState(false);
+  const [rechercheCaissierInput, setRechercheCaissierInput] = useState('');
+
   const [depotId, setDepotId] = useState('');
   const [depotNomSelectionne, setDepotNomSelectionne] = useState('-- Aucun dépôt --');
   const [afficherModalDepot, setAfficherModalDepot] = useState(false);
@@ -512,6 +516,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     setAfficherModalCaisse(false);
   };
 
+  const selectionnerCaissierModale = (caissierObj) => {
+    if (enTrainDeSauvegarder) return;
+    const nomCaissierSel = (caissierObj.nom_complet || caissierObj.email || 'UTILISATEUR').toUpperCase();
+    setCaissierNomActuel(nomCaissierSel);
+    setAfficherModalCaissier(false);
+  };
+
   const selectionnerDepotModale = (depotObj) => {
     if (enTrainDeSauvegarder) return;
     const idDepotSel = depotObj.id || depotObj.ID;
@@ -608,7 +619,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         if (clientDivers) {
           setClientId(clientDivers.id);
           setClientSelectionneObj(clientDivers);
-          setClientNomSelectionne((clientDivers.nom_client || clientDivers.nom || clientDivers.libelle || 'CLIENTS DIVERS').toUpperCase());
+          setClientNomSelectionne((clientDivers.nom_client || clientDivers.libelle || 'CLIENTS DIVERS').toUpperCase());
         }
         const nbTixCaisse = ventes.filter(v => String(v.id_caisse) === String(caisseId)).length;
         setNumeroTicket(genererNumeroTicket(codeCaisseActif, nbTixCaisse));
@@ -624,12 +635,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    // Vérification si le dépôt sélectionné est bien un dépôt de facturation / vente
     const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
     const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
 
     if (!estDepotVenteValide) {
-      setModalAlerteMessage('Opération bloquée ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple. Il est interdit d’effectuer des ventes ou des mises en attente dans ce dépôt. Veuillez sélectionner un dépôt de facturation et de vente.');
+      setModalAlerteMessage('Opération bloquée ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple. Veuillez sélectionner un dépôt de facturation et de vente.');
       return;
     }
 
@@ -665,7 +675,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     if (clientDivers) {
       setClientId(clientDivers.id);
       setClientSelectionneObj(clientDivers);
-      setClientNomSelectionne((clientDivers.nom_client || clientDivers.nom || clientDivers.libelle || 'CLIENTS DIVERS').toUpperCase());
+      setClientNomSelectionne((clientDivers.nom_client || clientDivers.libelle || 'CLIENTS DIVERS').toUpperCase());
     }
     const nbTixCaisse = ventes.filter(v => String(v.id_caisse) === String(caisseId)).length;
     setNumeroTicket(genererNumeroTicket(codeCaisseActif, nbTixCaisse));
@@ -720,12 +730,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    // Vérification si le dépôt sélectionné est bien un dépôt de facturation / vente autorisé
     const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
     const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
 
     if (!estDepotVenteValide) {
-      setModalAlerteMessage('Opération bloquée ! Le dépôt actuel ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple (magasin). Il est interdit d’effectuer des ventes dans ce dépôt. Veuillez sélectionner un dépôt de facturation et de vente.');
+      setModalAlerteMessage('Opération bloquée ! Le dépôt actuel ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple (magasin). Veuillez sélectionner un dépôt de facturation et de vente.');
       return;
     }
 
@@ -877,12 +886,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    // Double vérification stricte : le dépôt doit être un dépôt de vente / facturation autorisé
     const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
     const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
 
     if (!estDepotVenteValide) {
-      setModalAlerteMessage('Échec de la facturation ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage (magasin) et ne peut pas émettre de factures ni effectuer de ventes. Veuillez basculer sur un dépôt de vente autorisé.');
+      setModalAlerteMessage('Échec de la facturation ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage (magasin) et ne peut pas émettre de factures.');
       return;
     }
 
@@ -952,7 +960,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       if (clientDefaut) {
         setClientId(clientDefaut.id);
         setClientSelectionneObj(clientDefaut);
-        setClientNomSelectionne((clientDefaut.nom_client || clientDefaut.nom || clientDefaut.libelle || 'CLIENTS DIVERS').toUpperCase());
+        setClientNomSelectionne((clientDefaut.nom_client || clientDefaut.libelle || 'CLIENTS DIVERS').toUpperCase());
       } else {
         setClientNomSelectionne('CLIENTS DIVERS');
       }
@@ -1021,7 +1029,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  // --- REGLEMENT & ENCAISSEMENT INSTANTANÉ (FERMETURE MODALE DÉTAIL PUIS AFFICHAGE MODALE CONFIRMATION) ---
   const declencherReglementFacture = (ticket) => {
     if (!ticket) return;
 
@@ -1034,10 +1041,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    // Fermeture immédiate du panneau de détail du ticket pour afficher tout de suite la modale de confirmation
     setTicketSelectionne(null);
 
-    // Ouvre immédiatement l'unique JoliModal de confirmation
     setModalConfirmationData({
       titre: "Régler et encaisser",
       message: `Confirmer le règlement de ${resteDu.toLocaleString('fr-FR')} CFA pour #${formaterNumeroTicket(ticket.numero_ticket)} ?`,
@@ -1063,7 +1068,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           });
           setVentesHistoriques(prev => prev.map(v => v.id === ticket.id ? ticketMisAJour : v));
           
-          // Retourne automatiquement à la liste des tickets
           setOngletActif('tickets');
 
           const { error } = await supabase
@@ -1500,9 +1504,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const clientsFiltres = clientsList.filter(c => (c.nom_client || c.nom || c.libelle || '').toLowerCase().includes(rechercheClientInput.toLowerCase()));
   const caissesFiltrees = caissesList.filter(c => (c.nom_caisse || '').toLowerCase().includes(rechercheCaisseInput.toLowerCase()));
+  const caissiersFiltres = utilisateursList.filter(u => (u.nom_complet || u.email || '').toLowerCase().includes(rechercheCaissierInput.toLowerCase()));
   const depotsFiltres = depotsList.filter(d => (d.nom_depot || d.designation || '').toLowerCase().includes(rechercheDepotInput.toLowerCase()));
 
-  // --- TRI DES ARTICLES : STOCK DISPONIBLE EN PREMIER, PUIS ORDRE ALPHABÉTIQUE ---
   const articlesFiltres = articlesStock
     .filter(a => (a.Designation || a.nom || '').toLowerCase().includes(rechercheArticleInput.toLowerCase()))
     .sort((a, b) => {
@@ -1514,11 +1518,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       const stockB = estSuiviB ? getStockReelArticle(b) : 999999;
       const disponibleB = !estSuiviB || stockB > 0;
 
-      // 1. Les articles qui ont du stock (ou non suivis) passent avant les articles épuisés
       if (disponibleA && !disponibleB) return -1;
       if (!disponibleA && disponibleB) return 1;
 
-      // 2. Ensuite, tri alphabétique par désignation
       const desA = (a.Designation || a.nom || '').toUpperCase();
       const desB = (b.Designation || b.nom || '').toUpperCase();
       return desA.localeCompare(desB, 'fr', { sensitivity: 'base' });
@@ -1539,7 +1541,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   return (
     <div className="h-full max-h-[82vh] flex flex-col space-y-1 text-[10px] font-sans overflow-hidden">
       
-      {/* MODALE JOLIMODAL DE CONFIRMATION PERSONNALISÉE */}
       {modalConfirmationData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
@@ -1572,7 +1573,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {/* MODALE JOLIMODAL D'ALERTE / NOTIFICATION PERSONNALISÉE */}
       {modalAlerteMessage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
@@ -1957,13 +1957,14 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </div>
 
               <div className="col-span-4">
-                <label className="block text-[7.5px] font-extrabold text-slate-400 uppercase tracking-tighter">CAISSIER</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={caissierNomActuel}
-                  className="w-full bg-slate-100 border border-slate-200 rounded-lg px-1 py-0.5 font-extrabold uppercase text-slate-800 text-[8.5px] truncate h-[22px]"
-                />
+                <label className="block text-[7.5px] font-extrabold text-slate-400 uppercase tracking-tighter">CAISSIER *</label>
+                <div
+                  onClick={() => !enTrainDeSauvegarder && setAfficherModalCaissier(true)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-1 py-0.5 font-extrabold uppercase text-slate-900 cursor-pointer flex justify-between items-center h-[22px]"
+                >
+                  <span className="truncate">{caissierNomActuel}</span>
+                  <span className="text-[7.5px] text-slate-400">🔍</span>
+                </div>
               </div>
 
               <div className="col-span-2 text-right bg-slate-50 border border-slate-100 rounded-lg p-0.5 h-[22px] flex flex-col justify-center">
@@ -2015,10 +2016,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           <div className="flex-1 min-h-0 grid grid-cols-2 gap-1.5 overflow-hidden">
             
-            {/* 1. BANDE ARTICLE (STOCK DISPONIBLE EN PREMIER + ALPHABÉTIQUE) */}
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
               <div className="flex justify-between items-center mb-1 gap-1 shrink-0">
-                <span className="font-extrabold text-slate-700 text-[11px] uppercase flex-1">Articles</span>
+                <span className="font-extrabold text-slate-700 uppercase text-[11px] flex-1">Articles</span>
                 <button
                   disabled={enTrainDeSauvegarder}
                   onClick={() => {
@@ -2078,7 +2078,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </div>
             </div>
 
-            {/* 2. BANDE PANIER */}
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
               <div className="flex justify-between items-center border-b border-slate-100 pb-1 mb-1 shrink-0">
                 <span className="font-extrabold text-slate-800 uppercase text-[11px]">PANIER</span>
@@ -2132,7 +2131,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           </div>
 
-          {/* 3. PIED DE PAGE */}
           <div className="bg-white border border-slate-200 rounded-xl p-2 space-y-2 shrink-0 shadow-2xs">
             
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center bg-slate-50 p-1.5 rounded-xl border border-slate-100">
@@ -2802,13 +2800,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {cloturesHistoriqueFiltrees.map((cl) => {
+                    {cloturesHistoriqueFiltrees.map((cl, index) => {
                       const mttAttendu = Number(cl.montant_attendu || 0);
                       const mttVerse = Number(cl.montant_reel_verse || cl.montant_attendu || 0);
                       const ecartVal = Number(cl.ecart_caisse || (mttVerse - mttAttendu));
+                      // Clé unique et sécurisée pour éviter l'avertissement React
+                      const cleUniqueLigne = cl.id ? String(cl.id) : `cloture_${cl.date_debut}_${cl.date_fin}_${index}`;
 
                       return (
-                        <tr key={cl.id} className="hover:bg-slate-50 transition">
+                        <tr key={cleUniqueLigne} className="hover:bg-slate-50 transition">
                           <td className="p-2 text-slate-900 font-bold">{cl.date_debut} au {cl.date_fin}</td>
                           <td className="p-2 text-right font-mono font-bold text-blue-700">{mttAttendu.toLocaleString('fr-FR')} CFA</td>
                           <td className="p-2 text-right font-mono font-black text-emerald-700">{mttVerse.toLocaleString('fr-FR')} CFA</td>
@@ -2899,14 +2899,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
+      {/* MODALE JOLIE POUR LA SÉLECTION DE LA CAISSE */}
       {afficherModalCaisse && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>SÉLECTIONNER UNE CAISSE</span>
-              <button onClick={() => setAfficherModalCaisse(false)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>💼 SÉLECTIONNER UNE CAISSE</span>
+              <button onClick={() => setAfficherModalCaisse(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
+            <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
@@ -2914,11 +2915,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 value={rechercheCaisseInput}
                 onChange={(e) => setRechercheCaisseInput(e.target.value.toUpperCase())}
                 placeholder="RECHERCHER UNE CAISSE..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
-              <div className="space-y-1 pt-1">
+              <div className="space-y-1.5 pt-1">
                 {caissesFiltrees.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucune caisse trouvée.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse trouvée.</p>
                 ) : (
                   caissesFiltrees.map((c) => {
                     const nomC = c.nom_caisse || 'CAISSE';
@@ -2926,12 +2927,57 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                       <div
                         key={c.id}
                         onClick={() => !enTrainDeSauvegarder && selectionnerCaisseModale(c)}
-                        className="p-2.5 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-[11px]">{nomC}</p>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomC}</p>
                         </div>
-                        <span className="font-bold text-orange-600 text-[10px] bg-orange-100 px-2 py-0.5 rounded-lg">Sélectionner</span>
+                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE JOLIE POUR LA SÉLECTION DU CAISSIER */}
+      {afficherModalCaissier && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>👤 SÉLECTIONNER UN CAISSIER</span>
+              <button onClick={() => setAfficherModalCaissier(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <input
+                type="text"
+                autoFocus
+                disabled={enTrainDeSauvegarder}
+                value={rechercheCaissierInput}
+                onChange={(e) => setRechercheCaissierInput(e.target.value.toUpperCase())}
+                placeholder="RECHERCHER UN CAISSIER..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
+              />
+              <div className="space-y-1.5 pt-1">
+                {caissiersFiltres.length === 0 ? (
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun utilisateur trouvé.</p>
+                ) : (
+                  caissiersFiltres.map((u) => {
+                    const nomU = (u.nom_complet || u.email || 'UTILISATEUR').toUpperCase();
+                    return (
+                      <div
+                        key={u.id}
+                        onClick={() => !enTrainDeSauvegarder && selectionnerCaissierModale(u)}
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                      >
+                        <div>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomU}</p>
+                          <p className="text-[9.5px] text-slate-500">{u.email || ''}</p>
+                        </div>
+                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
                     );
                   })
@@ -3320,7 +3366,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
             <div className="p-3 overflow-y-auto space-y-2 font-mono text-[10px] bg-slate-50">
               
-              {/* BOUTON "Régler et encaisser" AVEC POLICE HARMONISÉE */}
               {Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant) < Number(ticketSelectionne.total_montant || 0) && (
                 <div className="bg-orange-50 border border-orange-200 p-2 rounded-xl flex flex-col gap-1.5 mb-2">
                   <div className="flex justify-between items-center text-[9.5px] font-sans font-bold text-orange-800">
