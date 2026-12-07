@@ -2179,7 +2179,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </span>
               </div>
 
-              <div className="overflow-x-auto max-h-[55vh] sm:max-h-[445px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur ajustée pour remplir la zone verticale sans masquer le bouton de chargement */}
+              <div className="overflow-x-auto max-h-[62vh] sm:max-h-[540px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
@@ -2288,7 +2289,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[45vh] sm:max-h-[380px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur ajustée pour remplir la zone verticale sans masquer le bouton de chargement */}
+              <div className="overflow-x-auto max-h-[62vh] sm:max-h-[540px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2388,7 +2390,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[45vh] sm:max-h-[380px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[50vh] sm:max-h-[460px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
