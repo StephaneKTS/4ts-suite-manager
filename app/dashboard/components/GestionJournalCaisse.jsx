@@ -2179,7 +2179,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </span>
               </div>
 
-              <div className="overflow-x-auto max-h-[55vh] sm:max-h-[450px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[55vh] sm:max-h-[445px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
