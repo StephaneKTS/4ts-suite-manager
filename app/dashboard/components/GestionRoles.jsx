@@ -153,6 +153,21 @@ export default function GestionRoles({ entrepriseId = '4TS-TEST', isDarkMode = f
       if (error) throw error;
       let listRoles = data || [];
 
+      // FILTRAGE ANTI-DOUBLONS STRICT POUR LE RÔLE ADMINISTRATEUR
+      // On s'assure de ne garder qu'un seul rôle "ADMINISTRATEUR" normalisé
+      const rolesMap = new Map();
+      listRoles.forEach((r) => {
+        const nomNorm = (r.nom_role || '').trim().toUpperCase();
+        if (nomNorm === 'ADMINISTRATEUR') {
+          if (!rolesMap.has('ADMINISTRATEUR')) {
+            rolesMap.set('ADMINISTRATEUR', r); // Conserve le premier rencontré
+          }
+        } else {
+          rolesMap.set(r.id, r);
+        }
+      });
+      listRoles = Array.from(rolesMap.values());
+
       const adminExiste = listRoles.some(r => (r.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR');
 
       if (!adminExiste) {

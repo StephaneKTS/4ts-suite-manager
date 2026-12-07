@@ -287,6 +287,14 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
       localStorage.setItem('module_actif', modUpper);
       localStorage.setItem('moduleActif', modUpper);
     }
+    try {
+      await supabase
+        .from('entreprises')
+        .update({ module_actif: modUpper })
+        .eq('id_entreprise', idEffectif);
+    } catch (err) {
+      console.warn("Erreur mise à jour module_actif :", err.message);
+    }
     window.location.reload();
   };
 
@@ -540,7 +548,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
               <button type="button" onClick={() => setModeAction(null)} className={`text-xs font-bold px-3 py-1 rounded-lg ${secondaryBtnBg}`}>Fermer ✕</button>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              {['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE']
+              {['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE', 'ELECTORAT']
                 .filter(mod => espacesVisiblesUtilisateur.includes(mod))
                 .map((mod) => {
                   const estActif = moduleActif === mod;

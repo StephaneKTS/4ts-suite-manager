@@ -33,6 +33,7 @@ export default function SouscriptionWizard() {
     Logistique: false,
     Livraison: false,
     Tontine: false,
+    Electorat: false,
   });
 
   const [tarifsConfig, setTarifsConfig] = useState({
@@ -40,6 +41,7 @@ export default function SouscriptionWizard() {
     Logistique: { installation: 20000, mensuelPerUser: 4000 },
     Livraison: { installation: 25000, mensuelPerUser: 5000 },
     Tontine: { installation: 25000, mensuelPerUser: 2500 },
+    Electorat: { installation: 30000, mensuelPerUser: 5000 },
     remisesDuree: [
       { seuil: 3, taux: 5 },
       { seuil: 6, taux: 10 },
@@ -100,6 +102,7 @@ export default function SouscriptionWizard() {
       localStorage.setItem('emailConnecte', targetForm.email.trim());
       localStorage.setItem('utilisateurConnecte', targetForm.nomEntreprise.trim());
       localStorage.setItem('module_actif', modulePrincipalInitial);
+      localStorage.setItem('moduleActif', modulePrincipalInitial);
       localStorage.removeItem('pending_enterprise');
     }
 
@@ -129,6 +132,7 @@ export default function SouscriptionWizard() {
             Logistique: parsedTarifs.Logistique || { installation: 20000, mensuelPerUser: 4000 },
             Livraison: parsedTarifs.Livraison || { installation: 25000, mensuelPerUser: 5000 },
             Tontine: parsedTarifs.Tontine || { installation: 25000, mensuelPerUser: 2500 },
+            Electorat: parsedTarifs.Electorat || { installation: 30000, mensuelPerUser: 5000 },
             remisesDuree: Array.isArray(parsedTarifs.remisesDuree) ? parsedTarifs.remisesDuree : [
               { seuil: 3, taux: 5 }, { seuil: 6, taux: 10 }, { seuil: 12, taux: 15 }
             ],
@@ -500,7 +504,7 @@ export default function SouscriptionWizard() {
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-left text-sm space-y-2">
                 <p><strong>ID Unique :</strong> <span className="text-[#005a5b] font-mono font-bold">{formData.entrepriseId}</span></p>
                 <p><strong>Administrateur :</strong> {formData.email}</p>
-                <p><strong>Modules :</strong> {Object.keys(modules).filter(m => modules[m]).join(', ') || 'BOUTIQUE'}</p>
+                <p><strong>Modules :</strong> {Object.keys(modules).filter(m => modules[m]).map(m => m.toUpperCase()).join(', ') || 'BOUTIQUE'}</p>
               </div>
 
               <div className="space-y-3 pt-2">
@@ -703,7 +707,7 @@ export default function SouscriptionWizard() {
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-orange-600 mb-2">
                       Espaces Souhaités
                     </label>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                       {Object.keys(modules).map((mod) => (
                         <div
                           key={mod}

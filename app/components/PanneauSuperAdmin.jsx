@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import CentreNotificationSuperAdmin from './CentreNotificationSuperAdmin';
 
-const LISTE_MODULES_DISPONIBLES = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE'];
+const LISTE_MODULES_DISPONIBLES = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE', 'ELECTORAT'];
 
 export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const router = useRouter();
@@ -77,6 +77,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     Logistique: { installation: 20000, mensuelPerUser: 4000 },
     Livraison: { installation: 25000, mensuelPerUser: 5000 },
     Tontine: { installation: 25000, mensuelPerUser: 2500 },
+    Electorat: { installation: 30000, mensuelPerUser: 5000 },
     remisesDuree: [
       { seuil: 3, taux: 5 },
       { seuil: 6, taux: 10 },
@@ -95,6 +96,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       Logistique: { installation: 20000, mensuelPerUser: 4000 },
       Livraison: { installation: 25000, mensuelPerUser: 5000 },
       Tontine: { installation: 25000, mensuelPerUser: 2500 },
+      Electorat: { installation: 30000, mensuelPerUser: 5000 },
       remisesDuree: [
         { seuil: 3, taux: 5 },
         { seuil: 6, taux: 10 },
@@ -152,6 +154,10 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         if (tarifsRes.data && tarifsRes.data.valeur) {
           const parsedTarifs = typeof tarifsRes.data.valeur === 'string' ? JSON.parse(tarifsRes.data.valeur) : tarifsRes.data.valeur;
           
+          if (!parsedTarifs.Electorat) {
+            parsedTarifs.Electorat = { installation: 30000, mensuelPerUser: 5000 };
+          }
+
           if (parsedTarifs.remisesDuree && !Array.isArray(parsedTarifs.remisesDuree)) {
             parsedTarifs.remisesDuree = [
               { seuil: 3, taux: parsedTarifs.remisesDuree.mois3 || 5 },
@@ -359,6 +365,13 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
           souscription_active: true
         },
         {
+          code_espace: 'ESPACE_ELECTORAT',
+          nom_espace: 'ESPACE ELECTORAT',
+          description: 'Gestion des listes électorales, scrutins et dépouillements',
+          visible: true,
+          souscription_active: true
+        },
+        {
           code_espace: 'ESPACE_LOGISTIQUE',
           nom_espace: 'ESPACE LOGISTIQUE',
           description: 'Gestion de la flotte et du transport (En cours de développement)',
@@ -382,7 +395,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         setListeModulesSupabase(refreshed.filter(mod => LISTE_MODULES_DISPONIBLES.some(m => (mod.code_espace || '').toUpperCase().includes(m))));
       }
 
-      afficherMessageModal("Synchronisé", "La base de données a été alignée avec vos 4 modules officiels.", "succes");
+      afficherMessageModal("Synchronisé", "La base de données a été alignée avec vos modules officiels.", "succes");
     } catch (err) {
       afficherMessageModal("Erreur", "Échec de la synchronisation : " + err.message, "erreur");
     } finally {
@@ -915,7 +928,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
               <div className="space-y-2.5">
                 <h4 className={`font-black uppercase text-[10px] sm:text-[11px] ${titleColor}`}>1. Tarifs par Module</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {['Boutique', 'Logistique', 'Livraison', 'Tontine'].map((mod) => (
+                  {['Boutique', 'Logistique', 'Livraison', 'Tontine', 'Electorat'].map((mod) => (
                     <div key={mod} className={`p-3 rounded-xl border ${innerCardBg} space-y-2 shadow-2xs`}>
                       <h5 className={`font-black text-xs uppercase ${titleColor}`}>{mod}</h5>
                       <div className="grid grid-cols-2 gap-2">

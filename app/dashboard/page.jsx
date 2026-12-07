@@ -40,6 +40,13 @@ import GestionTontineCotisations from './components/GestionTontineCotisations';
 import GestionTontineEmprunts from './components/GestionTontineEmprunts';
 import GestionElections from './components/GestionElections';
 
+// ✅ INTÉGRATION DES COMPOSANTS DU MODULE ELECTORAT & CARTOGRAPHIE
+import SaisieTerrainScanPv from './components/SaisieTerrainScanPv';
+import WarRoomQgCompilation from './components/WarRoomQgCompilation';
+import GestionBureauxVote from './components/GestionBureauxVote';
+import GestionListesPartis from './components/GestionListesPartis';
+import GestionCartographieCameroun from './components/GestionCartographieCameroun';
+
 import WidgetNotificationsUtilisateur from './components/WidgetNotificationsUtilisateur';
 
 function DashboardContent() {
@@ -485,13 +492,13 @@ function DashboardContent() {
   const estModeLivraison = moduleCourant === 'LIVRAISON';
   const estModeTontine = moduleCourant === 'TONTINE';
   const estModeLogistique = moduleCourant === 'LOGISTIQUE';
+  const estModeElectorat = moduleCourant === 'ELECTORAT';
   const emailActuel = (emailConnecte || '').toLowerCase().trim();
   const emailProprietaireEntreprise = (infosEntreprise.email || '').toLowerCase().trim();
   
   const estSuperAdmin = emailActuel === 'stephs7352@gmail.com';
   const estProprietaireEntreprise = emailActuel !== '' && emailProprietaireEntreprise !== '' && emailActuel === emailProprietaireEntreprise;
   
-  // 🔓 PLEIN ACCÈS GARANTI : Super-Admin, Rôle ADMINISTRATEUR, ou Propriétaire créateur de l'entreprise
   const estAdministrateurGlobal = estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise;
 
   const { 
@@ -549,6 +556,22 @@ function DashboardContent() {
     }
     if (moduleActif === 'tontine_elections') {
       return <GestionElections entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+
+    if (moduleActif === 'electorat_terrain') {
+      return <SaisieTerrainScanPv entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+    if (moduleActif === 'electorat_qg') {
+      return <WarRoomQgCompilation entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+    if (moduleActif === 'electorat_bureaux') {
+      return <GestionBureauxVote entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+    if (moduleActif === 'electorat_partis') {
+      return <GestionListesPartis entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+    if (moduleActif === 'electorat_cartographie') {
+      return <GestionCartographieCameroun entrepriseId={entrepriseId} userEmail={emailConnecte} />;
     }
 
     if (moduleActif === 'super_admin_panel' && estSuperAdmin) {
@@ -787,7 +810,6 @@ function DashboardContent() {
   const contenuApp = (
     <div className={`h-full w-full min-h-[100vh] md:min-h-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}>
       
-      {/* ⚠️ BANDEAU D'ALERTE HORS LIGNE */}
       {!isOnline && (
         <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between shrink-0 shadow-lg z-30 animate-pulse w-full">
           <div className="flex items-center gap-1.5">
@@ -859,7 +881,7 @@ function DashboardContent() {
         </div>
       </div>
 
-      {/* 2. ZONE CENTRALE : OCCUPE TOUT L'ESPACE RESTANT EN HAUTEUR */}
+      {/* 2. ZONE CENTRALE */}
       <div className="p-2.5 sm:p-4 space-y-4 flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full flex flex-col items-stretch min-h-0">
         {ongletNavigation === 'explorer' && !moduleActif ? (
           <div className="w-full flex-1">
@@ -1051,6 +1073,52 @@ function DashboardContent() {
                 <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Taxes & Promos</span>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : !moduleActif && moduleCourant === 'ELECTORAT' ? (
+          <div className="space-y-2.5 w-full">
+            <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-amber-400' : 'text-slate-600'}`}>
+              ACCUEIL - MODULE ELECTORAT (SURVEILLANCE DES SCRUTINS)
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 w-full">
+              <div onClick={() => setModuleActif('electorat_terrain')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group border-2 border-amber-500/50`}>
+                <span className="text-3xl group-hover:scale-110 transition">📱</span>
+                <span className="font-black text-xs leading-tight text-amber-500">Saisie Terrain & Scan PV</span>
+              </div>
+
+              <div onClick={() => setModuleActif('electorat_qg')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group border-2 border-amber-500/50`}>
+                <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
+                <span className="font-black text-xs leading-tight text-amber-500">War Room QG & Compilation</span>
+              </div>
+
+              <div onClick={() => setModuleActif('electorat_bureaux')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <span className="text-3xl group-hover:scale-110 transition">📍</span>
+                <span className="font-bold text-xs leading-tight">Bureaux de Vote</span>
+              </div>
+
+              <div onClick={() => setModuleActif('electorat_partis')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <span className="text-3xl group-hover:scale-110 transition">🏳️</span>
+                <span className="font-bold text-xs leading-tight">Listes & Partis</span>
+              </div>
+
+              <div onClick={() => setModuleActif('electorat_cartographie')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group border-2 border-amber-500/50`}>
+                <span className="text-3xl group-hover:scale-110 transition">🗺️</span>
+                <span className="font-black text-xs leading-tight text-amber-500">Cartographie Cameroun</span>
+              </div>
+
+              {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion des Scrutateurs')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                  <span className="text-3xl group-hover:scale-110 transition">🔑</span>
+                  <span className="font-bold text-xs leading-tight">Gestion des Scrutateurs</span>
+                </div>
+              )}
+
+              {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                  <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
+                  <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
             </div>

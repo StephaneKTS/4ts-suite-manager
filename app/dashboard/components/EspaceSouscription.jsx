@@ -14,6 +14,7 @@ export default function EspaceSouscription({ entrepriseId: propEntrepriseId }) {
     Logistique: { installation: 20000, mensuelPerUser: 4000 },
     Livraison: { installation: 25000, mensuelPerUser: 5000 },
     Tontine: { installation: 25000, mensuelPerUser: 2500 },
+    Electorat: { installation: 30000, mensuelPerUser: 5000 },
     remisesDuree: [
       { seuil: 3, taux: 5 },
       { seuil: 6, taux: 10 },
@@ -37,6 +38,7 @@ export default function EspaceSouscription({ entrepriseId: propEntrepriseId }) {
     Logistique: false,
     Livraison: false,
     Tontine: false,
+    Electorat: false,
   });
   const [activationEnCours, setActivationEnCours] = useState(false);
 
@@ -49,7 +51,7 @@ export default function EspaceSouscription({ entrepriseId: propEntrepriseId }) {
     onConfirmer: null
   });
 
-  const LISTE_MODULES_PRINCIPAUX = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE'];
+  const LISTE_MODULES_PRINCIPAUX = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE', 'ELECTORAT'];
 
   // Récupération blindée de l'ID d'entreprise (Prop -> URL -> LocalStorage -> Fallback)
   const getEntrepriseIdEffectif = () => {
@@ -98,6 +100,7 @@ export default function EspaceSouscription({ entrepriseId: propEntrepriseId }) {
           Logistique: parsedTarifs.Logistique || { installation: 20000, mensuelPerUser: 4000 },
           Livraison: parsedTarifs.Livraison || { installation: 25000, mensuelPerUser: 5000 },
           Tontine: parsedTarifs.Tontine || { installation: 25000, mensuelPerUser: 2500 },
+          Electorat: parsedTarifs.Electorat || { installation: 30000, mensuelPerUser: 5000 },
           remisesDuree: Array.isArray(parsedTarifs.remisesDuree) ? parsedTarifs.remisesDuree : [
             { seuil: 3, taux: 5 }, { seuil: 6, taux: 10 }, { seuil: 12, taux: 15 }
           ],
@@ -441,30 +444,31 @@ export default function EspaceSouscription({ entrepriseId: propEntrepriseId }) {
               Cochez les modules à activer pour votre entreprise :
             </p>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {LISTE_MODULES_PRINCIPAUX.map((mod) => {
                 const estDejaSouscrit = espacesSouscrits.includes(mod);
                 if (estDejaSouscrit) return null;
 
-                const tarifMod = tarifsPlateforme[mod.charAt(0) + mod.slice(1).toLowerCase()] || { installation: 25000, mensuelPerUser: 5000 };
+                const modKey = mod.charAt(0) + mod.slice(1).toLowerCase();
+                const tarifMod = tarifsPlateforme[modKey] || { installation: 25000, mensuelPerUser: 5000 };
 
                 return (
                   <label
                     key={mod}
                     className={`flex flex-col p-2 rounded-lg border cursor-pointer transition gap-1 ${
-                      nouveauxModulesChoisis[mod] ? 'bg-orange-600 text-white border-orange-600 font-bold' : 'bg-white text-slate-800 border-slate-300'
+                      nouveauxModulesChoisis[modKey] ? 'bg-orange-600 text-white border-orange-600 font-bold' : 'bg-white text-slate-800 border-slate-300'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-black">{mod}</span>
                       <input
                         type="checkbox"
-                        checked={!!nouveauxModulesChoisis[mod]}
-                        onChange={(e) => setNouveauxModulesChoisis({ ...nouveauxModulesChoisis, [mod]: e.target.checked })}
+                        checked={!!nouveauxModulesChoisis[modKey]}
+                        onChange={(e) => setNouveauxModulesChoisis({ ...nouveauxModulesChoisis, [modKey]: e.target.checked })}
                         className="accent-orange-700 w-4 h-4 cursor-pointer"
                       />
                     </div>
-                    <div className={`text-[8.5px] ${nouveauxModulesChoisis[mod] ? 'text-orange-100' : 'text-slate-500'}`}>
+                    <div className={`text-[8.5px] ${nouveauxModulesChoisis[modKey] ? 'text-orange-100' : 'text-slate-500'}`}>
                       Installation : {Number(tarifMod.installation).toLocaleString()} F<br />
                       User/Mois : {Number(tarifMod.mensuelPerUser).toLocaleString()} F
                     </div>

@@ -27,7 +27,33 @@ const MODULES_DISPONIBLES = [
   { id: 'LIVRAISON', label: '🚚 Livraison / Transport' },
   { id: 'LOGISTIQUE', label: '📦 Stock & Logistique' },
   { id: 'TONTINE', label: '👥 Tontine & Épargne' },
+  { id: 'ELECTORAT', label: '🗳️ Électorat & Scrutins' },
 ];
+
+const dedupliquerRolesAdmin = (listeRoles, listeUtilisateurs = []) => {
+  if (!Array.isArray(listeRoles)) return [];
+  const rolesMap = new Map();
+  const idsRolesUtilises = new Set(
+    (listeUtilisateurs || []).map((u) => String(u.id_role || '')).filter(Boolean)
+  );
+
+  listeRoles.forEach((r) => {
+    const nomNorm = (r.nom_role || '').trim().toUpperCase();
+    if (nomNorm === 'ADMINISTRATEUR') {
+      const existant = rolesMap.get('ADMINISTRATEUR');
+      if (!existant) {
+        rolesMap.set('ADMINISTRATEUR', r);
+      } else if (!idsRolesUtilises.has(String(existant.id)) && idsRolesUtilises.has(String(r.id))) {
+        // Remplace par celui qui est réellement rattaché à au moins un utilisateur
+        rolesMap.set('ADMINISTRATEUR', r);
+      }
+    } else {
+      rolesMap.set(String(r.id), r);
+    }
+  });
+
+  return Array.from(rolesMap.values());
+};
 
 export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkMode = false }) {
   const obtenirModuleActuel = () => {
@@ -39,18 +65,24 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
   const moduleActuel = obtenirModuleActuel();
   const estTontine = moduleActuel === 'TONTINE';
+  const estElectorat = moduleActuel === 'ELECTORAT';
+  
   const cleCacheUtilisateurs = `utilisateurs_${entrepriseId}_${moduleActuel}`;
   const cleCacheRoles = `roles_${entrepriseId}_${moduleActuel}`;
   const cleCacheCaisses = `caisses_${entrepriseId}_${moduleActuel}`;
 
   const [utilisateurs, setUtilisateurs] = useState(() => localSync.recupererDonneesLocales(cleCacheUtilisateurs) || []);
   const [utilisateursBruts, setUtilisateursBruts] = useState(() => localSync.recupererDonneesLocales(cleCacheUtilisateurs) || []);
-  const [roles, setRoles] = useState(() => localSync.recupererDonneesLocales(cleCacheRoles) || []);
+  const [roles, setRoles] = useState(() => {
+    const cachedRoles = localSync.recupererDonneesLocales(cleCacheRoles) || [];
+    const cachedUsers = localSync.recupererDonneesLocales(cleCacheUtilisateurs) || [];
+    return dedupliquerRolesAdmin(cachedRoles, cachedUsers);
+  });
   const [caisses, setCaisses] = useState(() => localSync.recupererDonneesLocales(cleCacheCaisses) || []);
   
   const [emplacements, setEmplacements] = useState([]);
   const [entrepriseInfo, setEntrepriseInfo] = useState(null);
-  const [modulesSouscrits, setModulesSouscrits] = useState(['BOUTIQUE']);
+  const [modulesSouscrits, setModulesSouscrits] = useState(['BOUTIQUE', 'ELECTORAT']);
   const [chargement, setChargement] = useState(() => {
     const cached = localSync.recupererDonneesLocales(cleCacheUtilisateurs);
     return !cached || cached.length === 0;
@@ -114,7 +146,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     { id: 'tontine_attributions', nom: '🏆 Attributions & Cagnottes' }
   ];
 
-  const modulesApp = estTontine ? modulesTontine : modulesBoutique;
+  const modulesElectorat = [
+    { id: 'electorat_bureaux_vote', nom: '📍 Bureaux de Vote' },
+    { id: 'electorat_listes_candidates', nom: '🏳️ Partis & Listes' },
+    { id: 'electorat_pv_resultats', nom: '📊 Procès-Verbaux & Résultats (PV)' },
+    { id: 'roles_utilisateurs', nom: '👥 Scrutateurs & Rôles' }
+  ];
+
+  const modulesApp = estTontine ? modulesTontine : (estElectorat ? modulesElectorat : modulesBoutique);
   const estModeLivraison = moduleActuel === 'LIVRAISON';
 
   const initialiserPermissionsDefaut = () => {
@@ -177,7 +216,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         } else if (dataEnt.module) {
           setModulesSouscrits([dataEnt.module.toUpperCase().replace('ESPACE_', '')]);
         } else {
-          setModulesSouscrits([moduleActuel, 'BOUTIQUE']);
+          setModulesSouscrits([moduleActuel, 'BOUTIQUE', 'ELECTORAT']);
         }
       }
 
@@ -186,31 +225,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         .select('*')
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel);
-
-      let adminRole = dataRoles?.find(r => (r.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR');
-      if (!adminRole) {
-        const { data: newRole } = await supabase
-          .from('roles')
-          .insert([{
-            id_entreprise: entrepriseId,
-            module: moduleActuel,
-            nom_role: 'ADMINISTRATEUR',
-            description: 'Rôle système administrateur avec tous les droits par défaut.',
-            permissions: { _plein_acces: true }
-          }])
-          .select()
-          .single();
-        
-        if (newRole) {
-          adminRole = newRole;
-          dataRoles = dataRoles ? [...dataRoles, newRole] : [newRole];
-        }
-      }
-
-      if (dataRoles) {
-        setRoles(dataRoles);
-        localSync.sauvegarderDonneesLocales(cleCacheRoles, dataRoles);
-      }
 
       const { data: dataCaisses } = await supabase
         .from('caisses')
@@ -238,6 +252,32 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       if (error) throw error;
       
       let rawUsers = dataUsers || [];
+
+      // Déduplication stricte des rôles ADMINISTRATEUR en privilégiant celui déjà rattaché à un utilisateur
+      let rolesNettoyes = dedupliquerRolesAdmin(dataRoles || [], rawUsers);
+
+      let adminRole = rolesNettoyes.find(r => (r.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR');
+      if (!adminRole) {
+        const { data: newRole } = await supabase
+          .from('roles')
+          .insert([{
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            nom_role: 'ADMINISTRATEUR',
+            description: 'Rôle système administrateur avec tous les droits par défaut.',
+            permissions: { _plein_acces: true }
+          }])
+          .select()
+          .single();
+        
+        if (newRole) {
+          adminRole = newRole;
+          rolesNettoyes = [newRole, ...rolesNettoyes];
+        }
+      }
+
+      setRoles(rolesNettoyes);
+      localSync.sauvegarderDonneesLocales(cleCacheRoles, rolesNettoyes);
 
       if (rawUsers.length === 0 && dataEnt) {
         const payloadAdminAuto = {
@@ -281,8 +321,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         if (u.module) {
           return String(u.module).toUpperCase() === moduleActuel;
         }
-        // Par défaut si aucun module spécifié, on l'attache au module boutique ou actuel
-        return moduleActuel === 'BOUTIQUE';
+        return moduleActuel === 'BOUTIQUE' || moduleActuel === 'ELECTORAT';
       });
 
       const mapUniques = new Map();
@@ -489,7 +528,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const chiffresPur = (nouveauUser.telephone || '').replace(/[^0-9]/g, '');
 
     const modulesPayload = Array.isArray(nouveauUser.modules_cibles) && nouveauUser.modules_cibles.length > 0 
-      ? [...new Set(nouveauUser.modules_cibles.map(m => m.toUpperCase()))].filter(m => ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE'].includes(m))
+      ? [...new Set(nouveauUser.modules_cibles.map(m => m.toUpperCase()))].filter(m => ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE', 'ELECTORAT'].includes(m))
       : [moduleActuel];
 
     const numeroComplet = chiffresPur ? `${paysObj.indicatif}${chiffresPur}` : null;
@@ -814,7 +853,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const roleSelectionneObj = roles.find(r => String(r.id) === String(nouveauUser.id_role));
   const libelleRoleActuel = roleSelectionneObj ? roleSelectionneObj.nom_role : (nouveauUser.nom_role || 'Sélectionner un rôle...');
 
-  const rolesFiltresModale = roles.filter(r => (r.nom_role || '').toLowerCase().includes(rechercheRoleModale.toLowerCase()));
+  const rolesNettoyesPourModale = dedupliquerRolesAdmin(roles, utilisateursBruts);
+  const rolesFiltresModale = rolesNettoyesPourModale.filter(r =>
+    (r.nom_role || '').toLowerCase().includes(rechercheRoleModale.toLowerCase())
+  );
 
   return (
     <div className="space-y-2 font-sans text-[10px]">
@@ -1058,7 +1100,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               <div className="space-y-2 animate-fadeIn">
                 <div className="p-2.5 rounded-xl space-y-1.5 border border-slate-200 bg-slate-50">
                   <span className="font-black text-[9.5px] uppercase block text-slate-900">
-                    💳 Modules autorisés :
+                    💳 Modules autorisés (Électorat inclus) :
                   </span>
                   <div className="grid grid-cols-1 gap-1.5 pt-1">
                     {MODULES_DISPONIBLES.map((mod) => {
