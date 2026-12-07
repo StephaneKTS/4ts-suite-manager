@@ -21,6 +21,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [raisonAbsenceScan, setRaisonAbsenceScan] = useState('');
   const [certifieAbsenceScan, setCertifieAbsenceScan] = useState(false);
 
+  // Modale de consultation détaillée d'un PV transmis
+  const [pvConsulte, setPvConsulte] = useState(null);
+
   const [bureauSelectionneId, setBureauSelectionneId] = useState('');
   const [rechercheBureauInput, setRechercheBureauInput] = useState('');
   const [modalBureauOuverte, setModalBureauOuverte] = useState(false);
@@ -239,14 +242,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       return setNotificationMsg({ type: 'erreur', texte: `INCOHÉRENCE : Le total des voix (${totalVoixSaisies}) doit égaler les exprimés (${suffragesExprimesCalcules}).` });
     }
 
-    // Réinitialise les champs de justification au moment d'ouvrir la modale
     setRaisonAbsenceScan('');
     setCertifieAbsenceScan(false);
     setModaleConfirmationOuverte(true);
   };
 
   const envoyerPvAuQg = async () => {
-    // Validation stricte du scan dans la modale
     if (pagesScannees.length === 0) {
       if (!certifieAbsenceScan) {
         return alert('Veuillez cocher la case certifiant l\'impossibilité de scanner le PV.');
@@ -303,7 +304,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         nom_scrutateur: nomScrutateur.trim().toUpperCase(),
         telephone_scrutateur: telScrutateur.trim(),
         statut_validation: 'EN_ATTENTE',
-        // Ajout des métadonnées de justification si pas de scan
         raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null
       };
 
@@ -344,6 +344,15 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     const q = rechercheBureauInput.toLowerCase();
     return (b.nom_bureau || '').toLowerCase().includes(q) || (b.commune || '').toLowerCase().includes(q) || (b.centre_vote || '').toLowerCase().includes(q);
   });
+
+  // Récupération du bureau associé au PV consulté
+  const bureauPvConsulte = pvConsulte
+    ? bureaux.find((bx) => String(bx.id) === String(pvConsulte.id_bureau))
+    : null;
+
+  const detailVoixConsulte = pvConsulte && Array.isArray(pvConsulte.detail_voix)
+    ? pvConsulte.detail_voix
+    : [];
 
   return (
     <div className="space-y-4 text-xs font-sans text-slate-900">
@@ -659,14 +668,14 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         </button>
       </form>
 
-      {/* SECTION 4 : HISTORIQUE ET VISUALISATION DES PV TRANSMIS */}
+      {/* SECTION 4 : HISTORIQUE ET CONSULTATION DES PV TRANSMIS */}
       <div className="bg-white rounded-xl border border-slate-300 overflow-hidden shadow-xl text-slate-900 mt-6">
         <div className="p-3.5 bg-slate-100 border-b border-slate-200 flex justify-between items-center">
           <span className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
             <span>📋</span> PV TRANSMIS ({mesPvTransmis.length})
           </span>
           <span className="text-[10px] text-red-600 font-extrabold uppercase bg-red-50 px-2 py-0.5 rounded border border-red-200">
-            Historique du terrain
+            Cliquer pour consulter
           </span>
         </div>
 
@@ -677,26 +686,25 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             mesPvTransmis.map((pv) => {
               const b = bureaux.find(bx => String(bx.id) === String(pv.id_bureau));
               return (
-                <div key={pv.id} className="p-3.5 flex justify-between items-center hover:bg-slate-50 transition">
-                  <div>
-                    <span className="font-black text-slate-900 uppercase text-xs block">
-                      {b ? `${b.commune} — ${b.nom_bureau}` : `Bureau #${pv.id_bureau}`} ({pv.type_scrutin})
+                <div 
+                  key={pv.id} 
+                  onClick={() => setPvConsulte(pv)}
+                  title="Cliquez pour ouvrir et consulter le détail complet de ce PV"
+                  className="p-3.5 flex justify-between items-center hover:bg-red-50/60 active:bg-red-50 cursor-pointer transition group"
+                >
+                  <div className="min-w-0 pr-2">
+                    <span className="font-black text-slate-900 group-hover:text-red-700 uppercase text-xs block truncate transition">
+                      {b ? `${b.commune ? b.commune + ' — ' : ''}${b.nom_bureau}` : `Bureau #${pv.id_bureau}`} ({pv.type_scrutin})
                     </span>
                     <span className="text-[10px] text-slate-600 mt-0.5 block font-medium">
-                      Inscrits : {pv.inscrits_pv} • Votants : {pv.votants_pv} • Exprimés : {pv.suffrages_exprimes} {pv.raison_absence_scan ? `• ⚠️ Sans scan (${pv.raison_absence_scan})` : ''}
+                      Inscrits : {pv.inscrits_pv} • Votants : {pv.votants_pv} • Exprimés : {pv.suffrages_exprimes}
+                      {pv.raison_absence_scan ? ` • ⚠️ Sans scan (${pv.raison_absence_scan})` : ''}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {pv.url_pv_pdf && (
-                      <a 
-                        href={pv.url_pv_pdf} 
-                        target="_blank" 
-                        rel="noopener noreferrer" 
-                        className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition shadow-xs"
-                      >
-                        📄 Voir le PV
-                      </a>
-                    )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="bg-slate-100 group-hover:bg-red-600 text-slate-700 group-hover:text-white border border-slate-300 group-hover:border-red-600 font-black px-2.5 py-1 rounded-lg text-[9.5px] uppercase transition">
+                      👁️ Consulter
+                    </span>
                     <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
                       Transmis ✓
                     </span>
@@ -707,6 +715,172 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           )}
         </div>
       </div>
+
+      {/* MODALE DE CONSULTATION DÉTAILLÉE D'UN PV TRANSMIS */}
+      {pvConsulte && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+            
+            {/* EN-TÊTE MODALE */}
+            <div className="bg-slate-900 text-white px-4 py-3.5 flex justify-between items-center">
+              <div className="flex items-center gap-2">
+                <span className="text-lg">📄</span>
+                <div>
+                  <h4 className="font-black uppercase text-xs tracking-wider">
+                    PROCÈS-VERBAL — {pvConsulte.type_scrutin}
+                  </h4>
+                  <p className="text-[10px] text-slate-300">
+                    {bureauPvConsulte
+                      ? `${bureauPvConsulte.commune ? bureauPvConsulte.commune + ' • ' : ''}${bureauPvConsulte.centre_vote || ''} (${bureauPvConsulte.nom_bureau})`
+                      : `Bureau #${pvConsulte.id_bureau}`}
+                  </p>
+                </div>
+              </div>
+              <button 
+                type="button" 
+                onClick={() => setPvConsulte(null)} 
+                className="text-slate-300 hover:text-white bg-slate-800 hover:bg-red-600 w-7 h-7 rounded-lg flex items-center justify-center font-bold transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* CORPS DE LA MODALE */}
+            <div className="p-4 overflow-y-auto space-y-4">
+              
+              {/* STATUT & MÉTADONNÉES */}
+              <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div className="text-[10px] text-slate-700 space-y-0.5">
+                  <div>Scrutateur : <strong className="text-slate-900 uppercase">{pvConsulte.nom_scrutateur || 'Non renseigné'}</strong></div>
+                  {pvConsulte.telephone_scrutateur && (
+                    <div>Téléphone : <strong className="font-mono text-slate-900">{pvConsulte.telephone_scrutateur}</strong></div>
+                  )}
+                  {pvConsulte.created_at && (
+                    <div>Transmis le : <strong>{new Date(pvConsulte.created_at).toLocaleString('fr-FR')}</strong></div>
+                  )}
+                </div>
+                <span className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase border ${
+                  pvConsulte.statut_validation === 'VALIDE'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                    : pvConsulte.statut_validation === 'REJETE'
+                      ? 'bg-red-50 text-red-700 border-red-300'
+                      : 'bg-amber-50 text-amber-700 border-amber-300'
+                }`}>
+                  {pvConsulte.statut_validation || 'EN_ATTENTE'}
+                </span>
+              </div>
+
+              {/* CHIFFRES CLÉS DU SCRUTIN */}
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
+                  <span className="block text-[9px] font-black text-slate-600 uppercase">Inscrits</span>
+                  <span className="font-mono font-black text-sm text-slate-900">{pvConsulte.inscrits_pv ?? 0}</span>
+                </div>
+                <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
+                  <span className="block text-[9px] font-black text-slate-600 uppercase">Votants</span>
+                  <span className="font-mono font-black text-sm text-red-600">{pvConsulte.votants_pv ?? 0}</span>
+                </div>
+                <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
+                  <span className="block text-[9px] font-black text-slate-600 uppercase">Nuls</span>
+                  <span className="font-mono font-black text-sm text-slate-900">{pvConsulte.bulletins_nuls ?? 0}</span>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-2.5">
+                  <span className="block text-[9px] font-black text-emerald-700 uppercase">Exprimés</span>
+                  <span className="font-mono font-black text-sm text-emerald-800">{pvConsulte.suffrages_exprimes ?? 0}</span>
+                </div>
+              </div>
+
+              {/* TAUX DE PARTICIPATION */}
+              {pvConsulte.inscrits_pv > 0 && (
+                <div className="text-[10px] text-slate-600 font-bold text-right">
+                  Taux de participation : <span className="text-slate-900 font-black">{((pvConsulte.votants_pv / pvConsulte.inscrits_pv) * 100).toFixed(1)}%</span>
+                </div>
+              )}
+
+              {/* RÉSULTATS PAR LISTE / PARTI */}
+              <div className="space-y-2">
+                <h5 className="font-black uppercase text-[10px] text-slate-800 border-b border-slate-200 pb-1.5">
+                  Répartition des suffrages exprimés par liste
+                </h5>
+                {detailVoixConsulte.length === 0 ? (
+                  <p className="text-center text-slate-500 italic py-3 text-[11px]">Aucun détail de voix enregistré.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {detailVoixConsulte.map((item, index) => {
+                      const pct = pvConsulte.suffrages_exprimes > 0
+                        ? ((item.voix / pvConsulte.suffrages_exprimes) * 100).toFixed(1)
+                        : '0.0';
+                      return (
+                        <div 
+                          key={item.id_liste || index} 
+                          className={`flex items-center justify-between p-2.5 rounded-xl border ${
+                            item.est_parti_client ? 'bg-amber-50/70 border-amber-400' : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                            <span 
+                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-slate-400" 
+                              style={{ backgroundColor: item.couleur || '#334155' }} 
+                            />
+                            <div className="min-w-0">
+                              <span className="font-black text-slate-900 text-xs uppercase block truncate">
+                                {item.sigle} {item.est_parti_client && <span className="bg-amber-600 text-white px-1.5 py-0.5 rounded text-[8px] ml-1">NOTRE PARTI</span>}
+                              </span>
+                              <span className="text-[10px] text-slate-600 block truncate">{item.nom_parti}</span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-mono font-black text-xs text-slate-900 block">{item.voix} voix</span>
+                            <span className="font-mono text-[10px] font-bold text-slate-500">{pct}%</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* PIÈCE JOINTE PDF OU JUSTIFICATION D'ABSENCE DE SCAN */}
+              {pvConsulte.url_pv_pdf ? (
+                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center justify-between gap-3">
+                  <div className="text-[10px] text-emerald-900 font-bold">
+                    ✅ Copie numérique du PV signée disponible
+                  </div>
+                  <a 
+                    href={pvConsulte.url_pv_pdf} 
+                    target="_blank" 
+                    rel="noopener noreferrer" 
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3.5 py-2 rounded-lg text-[10px] uppercase shadow-xs transition shrink-0"
+                  >
+                    📄 Ouvrir le PDF scanné
+                  </a>
+                </div>
+              ) : (
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-1">
+                  <span className="font-black text-[10px] text-amber-900 uppercase block">
+                    ⚠️ PV transmis sans scan numérique
+                  </span>
+                  <p className="text-[10px] text-slate-700 font-medium">
+                    Motif indiqué : <strong>{pvConsulte.raison_absence_scan || 'Aucune justification enregistrée'}</strong>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* PIED DE MODALE */}
+            <div className="bg-slate-100 px-4 py-3 border-t border-slate-200 flex justify-end">
+              <button 
+                type="button" 
+                onClick={() => setPvConsulte(null)} 
+                className="bg-slate-900 hover:bg-slate-800 text-white font-black px-5 py-2 rounded-xl text-xs uppercase transition cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
 
       {/* MODALE DE CONFIRMATION D'ENVOI DU PV & CONTRÔLE DE SCAN */}
       {modaleConfirmationOuverte && (
