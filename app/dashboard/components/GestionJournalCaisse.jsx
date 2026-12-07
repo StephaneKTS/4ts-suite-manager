@@ -1904,7 +1904,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   };
 
   return (
-    <div className="space-y-2 text-[11px] font-sans max-w-full overflow-hidden px-0.5 sm:px-0 relative">
+    <div className="space-y-2 text-[11px] font-sans max-w-full overflow-hidden px-0.5 sm:px-0 pb-20 relative">
 
       {vueInitiale === 'saisie_operations' && (
         <div className="space-y-2">
@@ -2179,8 +2179,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </span>
               </div>
 
-              {/* Hauteur ajustée pour remplir la zone verticale sans masquer le bouton de chargement */}
-              <div className="overflow-x-auto max-h-[62vh] sm:max-h-[200px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur dynamique optimisée pour téléphones et tablettes */}
+              <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
@@ -2229,11 +2229,11 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               </div>
 
               {limiteHistorique < mouvementsManuelsFiltres.length && (
-                <div className="pt-2 text-center">
+                <div className="pt-2 pb-4 text-center">
                   <button
                     type="button"
                     onClick={() => setLimiteHistorique(prev => prev + 20)}
-                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-2xs cursor-pointer"
+                    className="py-2.5 px-5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-md cursor-pointer"
                   >
                     📥 Charger 20 lignes de plus ({limiteHistorique} / {mouvementsManuelsFiltres.length})
                   </button>
@@ -2289,8 +2289,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              {/* Hauteur ajustée pour remplir la zone verticale sans masquer le bouton de chargement */}
-              <div className="overflow-x-auto max-h-[62vh] sm:max-h-[540px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur dynamique optimisée pour téléphones et tablettes */}
+              <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2341,11 +2341,11 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               </div>
 
               {limiteGrandLivre < resultatGrandLivreTries.length && (
-                <div className="pt-2 text-center">
+                <div className="pt-2 pb-4 text-center">
                   <button
                     type="button"
                     onClick={() => setLimiteGrandLivre(prev => prev + 20)}
-                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-2xs cursor-pointer"
+                    className="py-2.5 px-5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-md cursor-pointer"
                   >
                     📥 Charger 20 lignes de plus ({limiteGrandLivre} / {resultatGrandLivreTries.length})
                   </button>
@@ -2390,7 +2390,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[50vh] sm:max-h-[460px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              {/* Hauteur dynamique optimisée pour téléphones et tablettes */}
+              <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2497,11 +2498,11 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
               </div>
 
               {limiteJournal < mouvementsJournalTries.length && (
-                <div className="pt-2 text-center">
+                <div className="pt-2 pb-4 text-center">
                   <button
                     type="button"
                     onClick={() => setLimiteJournal(prev => prev + 20)}
-                    className="py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition cursor-pointer"
+                    className="py-2.5 px-5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-md cursor-pointer"
                   >
                     📥 Charger 20 lignes de plus ({limiteJournal} / {mouvementsJournalTries.length})
                   </button>
