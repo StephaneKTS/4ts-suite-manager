@@ -26,20 +26,32 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   const [pvEnAudit, setPvEnAudit] = useState(null);
   const [motifContestationInput, setMotifContestationInput] = useState('');
 
+  // ALIGNEMENT STRICT DE L'ID ENTREPRISE AVEC SaisieTerrainScanPv
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const entParam = params.get('entreprise');
+      
+      let sessionEntId = null;
+      try {
+        const userStr = localStorage.getItem('user_session') || localStorage.getItem('4ts_user') || localStorage.getItem('utilisateur');
+        if (userStr) {
+          const parsed = JSON.parse(userStr);
+          sessionEntId = parsed.id_entreprise || parsed.entreprise_id;
+        }
+      } catch (e) {}
+
       if (entParam) setEntrepriseId(entParam);
-      else if (!entrepriseId && propEntrepriseId) setEntrepriseId(propEntrepriseId);
+      else if (sessionEntId && (!propEntrepriseId || propEntrepriseId === '4TS-234321')) setEntrepriseId(sessionEntId);
+      else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
     }
   }, [propEntrepriseId]);
 
-  // CHARGEMENT SÉCURISÉ AVEC FUSION INTELLIGENTE (Empêche l'effacement des PV locaux)
+  // CHARGEMENT SÉCURISÉ AVEC SYNCHRONISATION CLOUD PRIORITAIRE
   const chargerDonneesQg = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     
-    // 1. Récupération immédiate des données locales existantes
+    // 1. Récupération immédiate des données locales existantes pour affichage rapide
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`) || [];
     const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
     
@@ -52,30 +64,29 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         supabase.from('electorat_pv_resultats').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: false })
       ]);
 
-      if (resBv.data && resBv.data.length > 0) {
+      if (resBv.data) {
         setBureaux(resBv.data);
         localSync.sauvegarderDonneesLocales(`electorat_bv_${currentEntId}`, resBv.data);
       }
 
-      // Fusion intelligente pour garantir qu'aucun PV transmis localement ne disparaisse à l'ouverture de la War Room
-      const pvCloud = resPv.data || [];
-      const mapPv = new Map();
+      if (resPv.data) {
+        // Conserver les données du serveur + uniquement les éléments locaux pas encore poussés (local_)
+        const pvNonPousses = pvLocaux.filter((p) => String(p.id).startsWith('local_'));
+        const mapPv = new Map();
 
-      // Charger d'abord les PV locaux
-      pvLocaux.forEach((p) => {
-        const cleUnique = `${p.id_bureau}_${p.type_scrutin}`;
-        mapPv.set(cleUnique, p);
-      });
+        resPv.data.forEach((p) => {
+          const cleUnique = `${p.id_bureau}_${p.type_scrutin}`;
+          mapPv.set(cleUnique, p);
+        });
 
-      // Mettre à jour / enrichir avec les PV du Cloud
-      pvCloud.forEach((p) => {
-        const cleUnique = `${p.id_bureau}_${p.type_scrutin}`;
-        mapPv.set(cleUnique, p);
-      });
+        pvNonPousses.forEach((p) => {
+          const cleUnique = `${p.id_bureau}_${p.type_scrutin}`;
+          if (!mapPv.has(cleUnique)) {
+            mapPv.set(cleUnique, p);
+          }
+        });
 
-      const pvFusionnes = Array.from(mapPv.values()).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-
-      if (pvFusionnes.length > 0) {
+        const pvFusionnes = Array.from(mapPv.values()).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
         setPvResultats(pvFusionnes);
         localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, pvFusionnes);
       }
@@ -85,7 +96,11 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   };
 
   useEffect(() => {
-    if (entrepriseId) chargerDonneesQg();
+    if (entrepriseId) {
+      localSync.synchroniserVersCloud(supabase).then(() => {
+        chargerDonneesQg();
+      });
+    }
   }, [entrepriseId]);
 
   const changerStatutPvQg = async (pvObj, nouveauStatut) => {
@@ -132,7 +147,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   const pvScrutinFiltres = pvResultats.filter((pv) => {
     if (pv.type_scrutin !== typeScrutinActif) return false;
     const bv = bureaux.find((b) => String(b.id) === String(pv.id_bureau));
-    if (!bv) return true; // Permet d'afficher même si le BV n'est pas trouvé dans le référentiel filtré
+    if (!bv) return true;
     if (filtreRegionQg && bv.region !== filtreRegionQg) return false;
     if (filtreDepartementQg && bv.departement !== filtreDepartementQg) return false;
     if (filtreArrondissementQg && bv.arrondissement !== filtreArrondissementQg) return false;
@@ -186,7 +201,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
           <span className="text-xl">🏛️</span>
           <div>
             <h3 className="font-black uppercase text-xs sm:text-sm text-slate-900 tracking-wider">WAR ROOM QG &amp; COMPILATION</h3>
-            <p className="text-[10px] text-slate-600 mt-0.5">Suivi en temps réel, statistiques et validation des PV</p>
+            <p className="text-[10px] text-slate-600 mt-0.5">Suivi en temps réel, statistiques et validation des PV • Entité : <strong>{entrepriseId}</strong></p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">

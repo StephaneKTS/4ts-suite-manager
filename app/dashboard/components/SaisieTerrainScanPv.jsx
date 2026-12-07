@@ -47,16 +47,27 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const entParam = params.get('entreprise');
+      
+      let sessionEntId = null;
+      try {
+        const userStr = localStorage.getItem('user_session') || localStorage.getItem('4ts_user') || localStorage.getItem('utilisateur');
+        if (userStr) {
+          const parsed = JSON.parse(userStr);
+          sessionEntId = parsed.id_entreprise || parsed.entreprise_id;
+        }
+      } catch (e) {}
+
       if (entParam) setEntrepriseId(entParam);
-      else if (!entrepriseId && propEntrepriseId) setEntrepriseId(propEntrepriseId);
+      else if (sessionEntId && (!propEntrepriseId || propEntrepriseId === '4TS-234321')) setEntrepriseId(sessionEntId);
+      else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
     }
   }, [propEntrepriseId]);
 
-  // CHARGEMENT ROBUSTE AVEC FUSION GARANTIE POUR ÉVITER LES PERTES D'AFFICHAGE
+  // CHARGEMENT ROBUSTE AVEC SYNCHRONISATION CLOUD PRIORITAIRE
   const chargerReferentiels = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     
-    // 1. Chargement immédiat du stockage local (garantit l'affichage instantané)
+    // 1. Chargement immédiat du stockage local (affichage instantané)
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`);
     const listesLocales = localSync.recupererDonneesLocales(`electorat_listes_${currentEntId}`);
     const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
@@ -72,27 +83,27 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         supabase.from('electorat_pv_resultats').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: false })
       ]);
 
-      if (resBv.data && resBv.data.length > 0) {
+      if (resBv.data) {
         setBureaux(resBv.data);
         localSync.sauvegarderDonneesLocales(`electorat_bv_${currentEntId}`, resBv.data);
       }
-      if (resListes.data && resListes.data.length > 0) {
+      if (resListes.data) {
         setListesCandidates(resListes.data);
         localSync.sauvegarderDonneesLocales(`electorat_listes_${currentEntId}`, resListes.data);
       }
       
-      // Fusion intelligente : Ne jamais écraser les PV locaux si le cloud renvoie vide (mode hors-ligne ou latence)
-      const pvCloud = resPv.data || [];
-      const mapPv = new Map();
-      
-      // On charge d'abord les locaux
-      pvLocaux.forEach(p => mapPv.set(String(p.id_bureau) + '_' + String(p.type_scrutin), p));
-      // On fusionne/met à jour avec le cloud
-      pvCloud.forEach(p => mapPv.set(String(p.id_bureau) + '_' + String(p.type_scrutin), p));
-      
-      const fusionPv = Array.from(mapPv.values()).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-      
-      if (fusionPv.length > 0) {
+      if (resPv.data) {
+        // Conserver les données du serveur + uniquement les éléments locaux pas encore envoyés
+        const pvNonPousses = pvLocaux.filter(p => String(p.id).startsWith('local_'));
+        const mapPv = new Map();
+        
+        resPv.data.forEach(p => mapPv.set(`${p.id_bureau}_${p.type_scrutin}`, p));
+        pvNonPousses.forEach(p => {
+          const cle = `${p.id_bureau}_${p.type_scrutin}`;
+          if (!mapPv.has(cle)) mapPv.set(cle, p);
+        });
+        
+        const fusionPv = Array.from(mapPv.values()).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
         setMesPvTransmis(fusionPv);
         localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, fusionPv);
       }
@@ -103,8 +114,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
   useEffect(() => {
     if (entrepriseId) {
-      chargerReferentiels();
-      localSync.synchroniserVersCloud(supabase);
+      localSync.synchroniserVersCloud(supabase).then(() => {
+        chargerReferentiels();
+      });
     }
   }, [entrepriseId]);
 
@@ -332,31 +344,61 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         nom_scrutateur: nomScrutateur.trim().toUpperCase(),
         telephone_scrutateur: telScrutateur.trim(),
         statut_validation: 'EN_ATTENTE',
-        raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null,
-        created_at: new Date().toISOString()
+        raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null
       };
 
-      const { data: savedPv, error: errInsert } = await supabase
+      // Vérification explicite sans onConflict pour garantir l'insertion sur Supabase
+      const { data: existant } = await supabase
         .from('electorat_pv_resultats')
-        .upsert([payloadPv], { onConflict: 'id_entreprise,id_bureau,type_scrutin' })
-        .select()
-        .single();
+        .select('id')
+        .eq('id_entreprise', currentEntId)
+        .eq('id_bureau', bureauActif.id)
+        .eq('type_scrutin', typeScrutinActif)
+        .maybeSingle();
 
-      const pvFinal = savedPv || { id: `local_${Date.now()}`, ...payloadPv };
-      
-      // Mise à jour immédiate et persistante de l'état local et de la liste globale
-      setMesPvTransmis((prev) => {
-        const filtres = prev.filter((p) => !(String(p.id_bureau) === String(bureauActif.id) && String(p.type_scrutin) === String(typeScrutinActif)));
-        const maj = [pvFinal, ...filtres];
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
-        return maj;
-      });
+      let savedPv = null;
+      let errDb = null;
 
-      if (errInsert) {
-        localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPv);
-        setNotificationMsg({ type: 'succes', texte: '✅ PV enregistré en local (synchronisation en attente).' });
+      if (existant && existant.id) {
+        const resUpdate = await supabase
+          .from('electorat_pv_resultats')
+          .update(payloadPv)
+          .eq('id', existant.id)
+          .select()
+          .single();
+        savedPv = resUpdate.data;
+        errDb = resUpdate.error;
       } else {
-        setNotificationMsg({ type: 'succes', texte: `✅ PV transmis avec succès au QG pour ${bureauActif.nom_bureau}.` });
+        const resInsert = await supabase
+          .from('electorat_pv_resultats')
+          .insert([payloadPv])
+          .select()
+          .single();
+        savedPv = resInsert.data;
+        errDb = resInsert.error;
+      }
+
+      if (errDb) {
+        if (navigator.onLine) {
+          throw new Error(`Erreur serveur Supabase : ${errDb.message} (Code: ${errDb.code})`);
+        }
+        const pvLocal = { id: `local_${Date.now()}`, created_at: new Date().toISOString(), ...payloadPv };
+        localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPv);
+        setMesPvTransmis((prev) => {
+          const filtres = prev.filter((p) => !(String(p.id_bureau) === String(bureauActif.id) && String(p.type_scrutin) === String(typeScrutinActif)));
+          const maj = [pvLocal, ...filtres];
+          localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+          return maj;
+        });
+        setNotificationMsg({ type: 'succes', texte: '✅ Hors-ligne : PV sauvegardé en local (synchronisation en attente).' });
+      } else {
+        setMesPvTransmis((prev) => {
+          const filtres = prev.filter((p) => !(String(p.id_bureau) === String(bureauActif.id) && String(p.type_scrutin) === String(typeScrutinActif)));
+          const maj = [savedPv, ...filtres];
+          localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+          return maj;
+        });
+        setNotificationMsg({ type: 'succes', texte: `✅ PV transmis en temps réel au QG pour ${bureauActif.nom_bureau}.` });
       }
 
       setPagesScannees([]);
@@ -367,7 +409,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       setCertifieAbsenceScan(false);
       setBureauSelectionneId('');
     } catch (err) {
-      setNotificationMsg({ type: 'erreur', texte: 'Erreur : ' + err.message });
+      setNotificationMsg({ type: 'erreur', texte: err.message });
     } finally {
       setSauvegardeEnCours(false);
     }
@@ -388,7 +430,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
     try {
       if (navigator.onLine && !String(pvId).startsWith('local_')) {
-        await supabase.from('electorat_pv_resultats').delete().eq('id', pvId);
+        const { error } = await supabase.from('electorat_pv_resultats').delete().eq('id', pvId);
+        if (error) throw error;
       }
 
       const majPv = mesPvTransmis.filter((p) => p.id !== pvId);
@@ -429,34 +472,43 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             <p className="text-[10px] text-slate-600 mt-0.5">Remontée rapide des résultats et numérisation des PV</p>
           </div>
         </div>
-        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300">
-          <button 
-            type="button" 
-            onClick={() => setTypeScrutinActif('LEGISLATIVES')} 
-            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
-              typeScrutinActif === 'LEGISLATIVES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
-            }`}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={chargerReferentiels}
+            className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer shadow-xs"
           >
-            Législatives
+            🔄 Synchro
           </button>
-          <button 
-            type="button" 
-            onClick={() => setTypeScrutinActif('MUNICIPALES')} 
-            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
-              typeScrutinActif === 'MUNICIPALES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
-            }`}
-          >
-            Municipales
-          </button>
-          <button 
-            type="button" 
-            onClick={() => setTypeScrutinActif('NATIONALES')} 
-            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
-              typeScrutinActif === 'NATIONALES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
-            }`}
-          >
-            Nationales
-          </button>
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300">
+            <button 
+              type="button" 
+              onClick={() => setTypeScrutinActif('LEGISLATIVES')} 
+              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+                typeScrutinActif === 'LEGISLATIVES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
+              }`}
+            >
+              Législatives
+            </button>
+            <button 
+              type="button" 
+              onClick={() => setTypeScrutinActif('MUNICIPALES')} 
+              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+                typeScrutinActif === 'MUNICIPALES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
+              }`}
+            >
+              Municipales
+            </button>
+            <button 
+              type="button" 
+              onClick={() => setTypeScrutinActif('NATIONALES')} 
+              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+                typeScrutinActif === 'NATIONALES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
+              }`}
+            >
+              Nationales
+            </button>
+          </div>
         </div>
       </div>
 
@@ -743,6 +795,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           ) : (
             mesPvTransmis.map((pv) => {
               const b = bureaux.find(bx => String(bx.id) === String(pv.id_bureau));
+              const estLocalUniquement = String(pv.id).startsWith('local_');
               return (
                 <div 
                   key={pv.id} 
@@ -763,9 +816,15 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                     <span className="bg-slate-100 group-hover:bg-red-600 text-slate-700 group-hover:text-white border border-slate-300 group-hover:border-red-600 font-black px-2.5 py-1 rounded-lg text-[9.5px] uppercase transition">
                       👁️ Consulter
                     </span>
-                    <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
-                      Transmis ✓
-                    </span>
+                    {estLocalUniquement ? (
+                      <span className="bg-amber-100 text-amber-800 border border-amber-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
+                        ⏳ Local uniquement
+                      </span>
+                    ) : (
+                      <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
+                        Cloud ✓
+                      </span>
+                    )}
                   </div>
                 </div>
               );
