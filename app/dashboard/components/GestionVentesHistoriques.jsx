@@ -17,6 +17,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [ventesHistoriques, setVentesHistoriques] = useState([]);
   const [utilisateursList, setUtilisateursList] = useState([]);
   const [cloturesList, setCloturesList] = useState([]);
+  const [comptesList, setComptesList] = useState([]);
   
   const [reglesPromotions, setReglesPromotions] = useState([]);
 
@@ -56,12 +57,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const [afficherModalVersementCloture, setAfficherModalVersementCloture] = useState(false);
   const [caisseDestinationVersementId, setCaisseDestinationVersementId] = useState('');
+  const [caisseDestinationNomSelectionnee, setCaisseDestinationNomSelectionnee] = useState('-- Choisir caisse principale --');
+  const [afficherModalDestVersement, setAfficherModalDestVersement] = useState(false);
   const [clotureDetailSelectionnee, setClotureDetailSelectionnee] = useState(null);
 
   const [afficherModalSuccesTicket, setAfficherModalSuccesTicket] = useState(false);
   const [ticketDernierValide, setTicketDernierValide] = useState(null);
 
-  // Modales JoliModal pour alertes et confirmations
   const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
   const [modalConfirmationData, setModalConfirmationData] = useState(null);
 
@@ -97,8 +99,17 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const [clotureDateDebut, setClotureDateDebut] = useState(dateDuJourStr);
   const [clotureDateFin, setClotureDateFin] = useState(dateDuJourStr);
-  const [clotureCaisseId, setClotureCaisseId] = useState('TOUTES');
-  const [clotureCaissierId, setClotureCaissierId] = useState('TOUS');
+  
+  const [clotureCaisseId, setClotureCaisseId] = useState('');
+  const [clotureCaisseNomSelectionnee, setClotureCaisseNomSelectionnee] = useState('-- Choisir une caisse facturation --');
+  const [afficherModalClotureCaisse, setAfficherModalClotureCaisse] = useState(false);
+  const [rechercheClotureCaisseInput, setRechercheClotureCaisseInput] = useState('');
+
+  const [clotureCaissierId, setClotureCaissierId] = useState('');
+  const [clotureCaissierNomSelectionne, setClotureCaissierNomSelectionne] = useState('-- Choisir un caissier --');
+  const [afficherModalClotureCaissier, setAfficherModalClotureCaissier] = useState(false);
+  const [rechercheClotureCaissierInput, setRechercheClotureCaissierInput] = useState('');
+
   const [montantReelVerseCloture, setMontantReelVerseCloture] = useState('');
 
   const premierJourMoisStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`;
@@ -108,11 +119,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [filtreDateFin, setFiltreDateFin] = useState(dernierJourMoisStr);
 
   const [caisseId, setCaisseId] = useState('');
-  const [caisseNomSelectionnee, setCaisseNomSelectionne] = useState('-- Saisir une caisse --');
+  const [caisseNomSelectionnee, setCaisseNomSelectionnee] = useState('-- Saisir une caisse --');
   const [afficherModalCaisse, setAfficherModalCaisse] = useState(false);
   const [rechercheCaisseInput, setRechercheCaisseInput] = useState('');
 
-  // NOUVEAU : Modale dédiée pour la sélection des CAISSIERS (en plus des caisses)
   const [afficherModalCaissier, setAfficherModalCaissier] = useState(false);
   const [rechercheCaissierInput, setRechercheCaissierInput] = useState('');
 
@@ -163,7 +173,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const map = new Map();
     [...liste2, ...liste1].forEach(item => {
       if (item) {
-        const cleUnique = item.id ? String(item.id) : `${item.numero_ticket}_${item.created_at?.split('T')[0]}_${item.id_caisse}`;
+        const cleUnique = item.id ? String(item.id) : `${item.numero_ticket || item.code_cloture}_${item.created_at?.split('T')[0]}_${item.id_caisse || ''}`;
         if (map.has(cleUnique)) {
           const existant = map.get(cleUnique);
           if (String(existant.id).startsWith('local_') && !String(item.id).startsWith('local_')) {
@@ -178,14 +188,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const mapFinale = new Map();
     Array.from(map.values()).forEach(item => {
       const dateJourSimple = item.created_at ? item.created_at.split('T')[0] : '';
-      const cleTicketJour = `${item.numero_ticket}_${dateJourSimple}_${item.id_caisse}`;
-      if (mapFinale.has(cleTicketJour)) {
-        const existant = mapFinale.get(cleTicketJour);
+      const cleMetier = item.code_cloture
+        ? `cloture_${item.code_cloture}_${item.date_debut}_${item.date_fin}`
+        : `${item.numero_ticket}_${dateJourSimple}_${item.id_caisse}`;
+      if (mapFinale.has(cleMetier)) {
+        const existant = mapFinale.get(cleMetier);
         if (String(existant.id).startsWith('local_') && !String(item.id).startsWith('local_')) {
-          mapFinale.set(cleTicketJour, item);
+          mapFinale.set(cleMetier, item);
         }
       } else {
-        mapFinale.set(cleTicketJour, item);
+        mapFinale.set(cleMetier, item);
       }
     });
 
@@ -232,6 +244,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setApprovisionnements(cacheBrut.approvisionnements || []);
         setUtilisateursList(cacheBrut.utilisateursList || []);
         setCloturesList(cacheBrut.cloturesList || []);
+        setComptesList(cacheBrut.comptesList || []);
         if (cacheBrut.reglesPromotions) setReglesPromotions(cacheBrut.reglesPromotions);
         return true;
       }
@@ -300,29 +313,20 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setCaissierNomActuel(fallbackNom);
       }
 
-      let ventesCloud = [];
-      const { data: ventesRpc, error: rpcError } = await supabase.rpc('recuperer_ventes_historiques', {
-        p_entreprise_id: entrepriseId,
-        p_module: moduleActuel
-      });
+      const resVentes = await supabase
+        .from('ventes_historiques')
+        .select('*')
+        .eq('id_entreprise', entrepriseId)
+        .eq('module', moduleActuel)
+        .order('created_at', { ascending: false });
 
-      if (rpcError) {
-        const resVentes = await supabase
-          .from('ventes_historiques')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .order('created_at', { ascending: false });
-        ventesCloud = resVentes.data || [];
-      } else {
-        ventesCloud = ventesRpc || [];
-      }
+      const ventesCloud = resVentes.data || [];
 
       const cacheActuel = localSync.recupererDonneesLocales(cacheKey);
       const ventesLocales = cacheActuel?.ventes || [];
       const ventesData = fusionnerParId(ventesCloud, ventesLocales);
 
-      const [resArticles, resFamilles, resClients, resCategories, resCaisses, resDepots, resMouvements, resAppro, resUsers, resClotures, resPromos] = await Promise.all([
+      const [resArticles, resFamilles, resClients, resCategories, resCaisses, resDepots, resMouvements, resAppro, resUsers, resClotures, resPromos, resComptes] = await Promise.all([
         supabase.from('articles_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
         supabase.from('familles_articles').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
         supabase.from('clients').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
@@ -333,7 +337,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         supabase.from('approvisionnements').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
         supabase.from('utilisateurs').select('*').eq('id_entreprise', entrepriseId),
         supabase.from('clotures_caisses').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel).order('created_at', { ascending: false }),
-        supabase.from('types_taxes_ristournes').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel)
+        supabase.from('types_taxes_ristournes').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+        supabase.from('comptes_comptables').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel)
       ]);
 
       const dataArticles = resArticles.data || [];
@@ -347,6 +352,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       const dataUsers = resUsers.data || [];
       const dataClotures = fusionnerParId(resClotures.data || [], cacheActuel?.cloturesList || []);
       const dataPromos = resPromos.data || [];
+      const dataComptes = resComptes.data || [];
 
       setVentes(ventesData);
       setVentesHistoriques(ventesData);
@@ -356,6 +362,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setCategoriesList(dataCategories);
       setCaissesList(dataCaisses);
       setReglesPromotions(dataPromos);
+      setComptesList(dataComptes);
 
       const caisseParDefaut = dataCaisses.find(c => c.est_defaut === true) || 
                               dataCaisses.find(c => 
@@ -366,13 +373,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       if (caisseParDefaut) {
         setCaisseId(caisseParDefaut.id);
-        setCaisseNomSelectionne(caisseParDefaut.nom_caisse || 'CAISSE');
+        setCaisseNomSelectionnee(caisseParDefaut.nom_caisse || 'CAISSE');
         const codeCaisseDefaut = caisseParDefaut.code_caisse || 'C01';
         setCodeCaisseActif(codeCaisseDefaut);
         
         const nbTixCaisse = ventesData.filter(v => String(v.id_caisse) === String(caisseParDefaut.id)).length;
         setNumeroTicket(genererNumeroTicket(codeCaisseDefaut, nbTixCaisse));
-        setCaisseDestinationVersementId(caisseParDefaut.id);
       }
 
       setDepotsList(dataDepots);
@@ -414,7 +420,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         approvisionnements: dataAppro,
         utilisateursList: dataUsers,
         cloturesList: dataClotures,
-        reglesPromotions: dataPromos
+        reglesPromotions: dataPromos,
+        comptesList: dataComptes
       });
 
     } catch (err) {
@@ -428,7 +435,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     chargerDonneesEtPermissions();
     localSync.synchroniserVersCloud(supabase);
 
-    const gererRafraichissementExterne = (event) => {
+    const gererRafraichissementExterne = () => {
       localStorage.removeItem(cacheKey);
       chargerDonneesEtPermissions();
     };
@@ -454,7 +461,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           table: 'ventes_historiques',
           filter: `id_entreprise=eq.${entrepriseId}`
         },
-        (payload) => {
+        () => {
           localStorage.removeItem(cacheKey);
           chargerDonneesEtPermissions();
         }
@@ -495,19 +502,46 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   }, [clientSelectionneObj]);
 
   const idsTicketsClotures = new Set();
+  const clesTicketsClotures = new Set();
+
   cloturesList.forEach(cl => {
     if (cl.ids_tickets && Array.isArray(cl.ids_tickets)) {
-      cl.ids_tickets.forEach(id => idsTicketsClotures.add(id));
+      cl.ids_tickets.forEach(id => {
+        if (id !== null && id !== undefined) {
+          idsTicketsClotures.add(String(id));
+        }
+      });
+    }
+    if (cl.details_tickets && Array.isArray(cl.details_tickets)) {
+      cl.details_tickets.forEach(t => {
+        if (t && t.id !== null && t.id !== undefined) {
+          idsTicketsClotures.add(String(t.id));
+        }
+        if (t && t.numero_ticket) {
+          const dateSimple = t.created_at ? t.created_at.split('T')[0] : '';
+          clesTicketsClotures.add(`${String(t.numero_ticket).trim().toUpperCase()}_${dateSimple}_${String(t.id_caisse || '')}`);
+        }
+      });
     }
   });
 
-  const ventesNonCloturees = ventes.filter(v => !idsTicketsClotures.has(v.id));
+  const estTicketDejaCloture = (v) => {
+    if (!v) return false;
+    if (v.id !== null && v.id !== undefined && idsTicketsClotures.has(String(v.id))) {
+      return true;
+    }
+    const dateSimple = v.created_at ? v.created_at.split('T')[0] : '';
+    const cleMetier = `${String(v.numero_ticket || '').trim().toUpperCase()}_${dateSimple}_${String(v.id_caisse || '')}`;
+    return clesTicketsClotures.has(cleMetier);
+  };
+
+  const ventesNonCloturees = ventes.filter(v => !estTicketDejaCloture(v));
 
   const selectionnerCaisseModale = (caisseObj) => {
     if (enTrainDeSauvegarder) return;
     const idCaisseSel = caisseObj.id;
     setCaisseId(idCaisseSel);
-    setCaisseNomSelectionne(caisseObj.nom_caisse || 'CAISSE');
+    setCaisseNomSelectionnee(caisseObj.nom_caisse || 'CAISSE');
     const code = caisseObj.code_caisse || 'C01';
     setCodeCaisseActif(code);
     
@@ -944,7 +978,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       setVentes(prev => {
         const listeMaj = fusionnerParId(prev, [ticketValideFinal]);
-        sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList });
+        sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList, comptesList });
         return listeMaj;
       });
       setVentesHistoriques(prev => fusionnerParId(prev, [ticketValideFinal]));
@@ -982,7 +1016,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         };
         setVentes(prev => {
           const listeMaj = fusionnerParId(prev, [mergedTicket]);
-          sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList });
+          sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList, comptesList });
           return listeMaj;
         });
       }
@@ -1063,7 +1097,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           setVentes(prev => {
             const listeMaj = prev.map(v => v.id === ticket.id ? ticketMisAJour : v);
-            sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList });
+            sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList, comptesList });
             return listeMaj;
           });
           setVentesHistoriques(prev => prev.map(v => v.id === ticket.id ? ticketMisAJour : v));
@@ -1182,7 +1216,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       setVentes(prev => {
         const listeMaj = prev.filter(v => v.id !== ticketEnCoursDeSuppression.id);
-        sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList });
+        sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList, comptesList });
         return listeMaj;
       });
 
@@ -1273,6 +1307,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   };
 
   const ventesJournalFiltrees = ventes.filter((v) => {
+    const numTicket = (v.numero_ticket || '').toUpperCase();
+    const motif = (v.motif_remarque || v.libelle || '').toUpperCase();
+    
+    if (numTicket.startsWith('PC-') || motif.includes('VERSEMENT') || motif.includes('CLOTURE')) {
+      return false;
+    }
+
     let matchDate = true;
     if (v.created_at) {
       const dateVente = v.created_at.split('T')[0];
@@ -1373,17 +1414,17 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         matchDate = dateVente <= clotureDateFin;
       }
     }
-    let matchCaisse = clotureCaisseId === 'TOUTES' || !clotureCaisseId || String(v.id_caisse) === String(clotureCaisseId);
-    let matchCaissier = clotureCaissierId === 'TOUS' || !clotureCaissierId || String(v.caissier || v.caissier_email || '') === String(clotureCaissierId);
+    let matchCaisse = !clotureCaisseId || String(v.id_caisse) === String(clotureCaisseId);
+    let matchCaissier = !clotureCaissierId || String(v.caissier || v.caissier_email || '').toUpperCase() === String(clotureCaissierId).toUpperCase();
 
     return matchDate && matchCaisse && matchCaissier;
   });
 
-  const totalFactureCloture = ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.total_montant || 0), 0);
-  const totalEncaisseCloture = ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.montant_regle ?? 0), 0);
+  const totalFactureCloture = clotureCaisseId && clotureCaissierId ? ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.total_montant || 0), 0) : 0;
+  const totalEncaisseCloture = clotureCaisseId && clotureCaissierId ? ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.montant_regle ?? 0), 0) : 0;
   const montantAttenduCloture = totalEncaisseCloture;
-  const montantReelClotureNum = Number(montantReelVerseCloture || 0);
-  const ecartCaisseCloture = montantReelClotureNum - montantAttenduCloture;
+  const montantReelClotureNum = montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture;
+  const ecartCaisseCloture = montantReelVerseCloture !== '' ? (montantReelClotureNum - montantAttenduCloture) : 0;
 
   const cloturesHistoriqueFiltrees = cloturesList.filter((cl) => {
     let matchDate = true;
@@ -1392,29 +1433,49 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         matchDate = cl.date_debut >= clotureDateDebut && cl.date_fin <= clotureDateFin;
       }
     }
-    let matchCaisse = clotureCaisseId === 'TOUTES' || !clotureCaisseId || String(cl.id_caisse_destination) === String(clotureCaisseId) || String(cl.id_caisse) === String(clotureCaisseId);
-    let matchCaissier = clotureCaissierId === 'TOUS' || !clotureCaissierId || String(cl.caissier || '') === String(clotureCaissierId);
+    let matchCaisse = !clotureCaisseId || String(cl.id_caisse_destination) === String(clotureCaisseId) || String(cl.id_caisse) === String(clotureCaisseId);
+    let matchCaissier = !clotureCaissierId || String(cl.caissier || '').toUpperCase() === String(clotureCaissierId).toUpperCase();
 
     return matchDate && matchCaisse && matchCaissier;
   });
 
   const ouvrirModalCloture = () => {
+    if (!clotureCaisseId || !clotureCaissierId) {
+      setModalAlerteMessage('Veuillez obligatoirement sélectionner la caisse et le caissier avant de valider la clôture.');
+      return;
+    }
     if (montantAttenduCloture <= 0) {
       setModalAlerteMessage('Aucun montant encaissé à verser pour cette période/caisse.');
       return;
     }
 
-    const caissePrincipale = caissesList.find(c => 
-      c.est_defaut === true ||
-      (c.nom_caisse || '').toUpperCase().includes('PRINCIPALE') || 
-      (c.code_caisse || '').toUpperCase().includes('CP')
-    ) || caissesList[0];
+    const caissesPrincipales = caissesList.filter(c => {
+      const nat = (c.nature || c.type_caisse || c.nature_caisse || '').toUpperCase();
+      const nom = (c.nom_caisse || '').toUpperCase();
+      return nat.includes('PRINCIPALE') || nat.includes('PRINCIPAL') || nat.includes('CP') || nom.includes('PRINCIPALE') || nom.includes('CP');
+    });
+    const caissePrincipaleDefaut = caissesPrincipales[0] || caissesList.filter(c => {
+      const nat = (c.nature || c.type_caisse || c.nature_caisse || '').toUpperCase();
+      return !nat.includes('FACTURATION');
+    })[0] || caissesList[0];
 
-    if (caissePrincipale) {
-      setCaisseDestinationVersementId(caissePrincipale.id);
+    if (caissePrincipaleDefaut) {
+      setCaisseDestinationVersementId(caissePrincipaleDefaut.id);
+      setCaisseDestinationNomSelectionnee(caissePrincipaleDefaut.nom_caisse || 'Caisse Principale');
     }
 
     setAfficherModalVersementCloture(true);
+  };
+
+  const trouverCompteVenteBoutique = () => {
+    if (!comptesList || comptesList.length === 0) return null;
+    return (
+      comptesList.find(c => (c.intitule_compte || '').toUpperCase().includes('VENTE BOUTIQUE')) ||
+      comptesList.find(c => (c.intitule_compte || '').toUpperCase().includes('VENTE')) ||
+      comptesList.find(c => String(c.code_compte || '').startsWith('7')) ||
+      comptesList.find(c => (c.type_compte || '').toUpperCase().includes('PRODUIT')) ||
+      null
+    );
   };
 
   const validerClotureCaisseEtVerser = async (e) => {
@@ -1429,9 +1490,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     try {
       const caisseDestObj = caissesList.find(c => String(c.id) === String(caisseDestinationVersementId));
       const nomCaisseDest = caisseDestObj ? (caisseDestObj.nom_caisse || caisseDestObj.code_caisse || 'Caisse Principale') : 'Caisse Principale';
+      const montantAVerser = montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture;
 
       const idsTicketsInclus = ventesClotureFiltrees.map(v => v.id);
-      const codeClotureRef = `CLOTURE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
+      
+      const premierTicket = ventesClotureFiltrees[0];
+      const numeroPieceTicket = premierTicket ? formaterNumeroTicket(premierTicket.numero_ticket) : `CL-${(clotureDateFin || dateDuJourStr).replace(/-/g, '')}`;
+
+      const codeClotureRef = numeroPieceTicket;
+      const dateIsoCloture = `${clotureDateFin || dateDuJourStr}T12:00:00.000Z`;
 
       const payloadCloture = {
         id_entreprise: entrepriseId,
@@ -1442,58 +1509,101 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         montant_total_facture: totalFactureCloture,
         montant_total_encaisse: totalEncaisseCloture,
         montant_attendu: montantAttenduCloture,
-        montant_reel_verse: montantReelClotureNum,
-        ecart_caisse: ecartCaisseCloture,
-        id_caisse_destination: parseInt(caisseDestinationVersementId),
+        montant_reel_verse: montantAVerser,
+        ecart_caisse: montantAVerser - montantAttenduCloture,
+        id_caisse_destination: caisseDestinationVersementId,
         ids_tickets: idsTicketsInclus,
         details_tickets: ventesClotureFiltrees,
-        caissier: caissierNomActuel,
-        created_at: new Date().toISOString()
+        caissier: clotureCaissierId,
+        created_at: dateIsoCloture
       };
 
-      const { error: errClotureTable } = await supabase.from('clotures_caisses').insert([payloadCloture]);
+      const { data: dataClotureIns, error: errClotureTable } = await supabase
+        .from('clotures_caisses')
+        .insert([payloadCloture])
+        .select()
+        .single();
+
       if (errClotureTable) {
         localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
       }
 
-      const payloadJournalCaisse = {
+      const compteVente = trouverCompteVenteBoutique();
+      
+      const tiersAssocie = clientsList.find(c => (c.nom_client || c.nom || '').toUpperCase() === clotureCaissierId.toUpperCase()) || 
+                           utilisateursList.find(u => (u.nom_complet || u.email || '').toUpperCase() === clotureCaissierId.toUpperCase());
+
+      const libelleVersementSimple = `VERSEMENT ${clotureCaissierId}`;
+
+      const payloadMouvementCaisse = {
         id_entreprise: entrepriseId,
         module: moduleActuel,
-        id_caisse: parseInt(caisseDestinationVersementId),
+        id_caisse: caisseDestinationVersementId,
         type_mouvement: 'ENTREE',
-        type_flux: 'ENTREE',
-        montant: montantAttenduCloture,
-        libelle: 'VERSEMENT',
-        motif: `CLÔTURE CAISSE [${codeClotureRef}] (${clotureDateDebut} au ${clotureDateFin}) - Écart: ${ecartCaisseCloture} F`,
-        caissier: caissierNomActuel,
-        created_at: new Date().toISOString()
+        montant: montantAVerser,
+        libelle: libelleVersementSimple,
+        id_compte: compteVente ? compteVente.id : null,
+        piece_physique: codeClotureRef,
+        id_utilisateur_tiers: tiersAssocie ? tiersAssocie.id : null,
+        created_at: dateIsoCloture
       };
 
-      const { error: errMvtCaisse } = await supabase.from('mouvements_caisse').insert([payloadJournalCaisse]);
+      const { error: errMvtCaisse } = await supabase
+        .from('mouvements_caisse')
+        .insert([payloadMouvementCaisse]);
+
       if (errMvtCaisse) {
-        localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadJournalCaisse);
+        console.error('Erreur insertion mouvements_caisse :', errMvtCaisse.message);
+        localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMouvementCaisse);
       }
 
-      const { error: errJnlCaisse } = await supabase.from('journal_caisses').insert([payloadJournalCaisse]);
-      if (errJnlCaisse) {
-        localSync.ajouterFileAttente('INSERT', 'journal_caisses', payloadJournalCaisse);
+      const payloadEtatCaisse = {
+        id_entreprise: entrepriseId,
+        module: moduleActuel,
+        id_caisse: clotureCaisseId,
+        date_debut: clotureDateDebut,
+        date_fin: clotureDateFin,
+        caissier: clotureCaissierId,
+        montant_attendu: montantAttenduCloture,
+        montant_verse: montantAVerser,
+        ecart: montantAVerser - montantAttenduCloture,
+        statut_versement: 'VERSE',
+        responsable: clotureCaissierId,
+        code_piece: codeClotureRef,
+        created_at: dateIsoCloture
+      };
+
+      const { error: errEtatCaisse } = await supabase
+        .from('etats_caisse')
+        .insert([payloadEtatCaisse]);
+
+      if (errEtatCaisse) {
+        localSync.ajouterFileAttente('INSERT', 'etats_caisse', payloadEtatCaisse);
       }
 
+      const clotureEnregistree = dataClotureIns || { ...payloadCloture, id: `local_${codeClotureRef}_${Date.now()}` };
+      
       setCloturesList(prev => {
-        const listeMaj = fusionnerParId(prev, [payloadCloture]);
-        sauvegarderCacheLocal({ ventes, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList: listeMaj, reglesPromotions });
+        const listeMaj = [clotureEnregistree, ...prev.filter(c => c.id !== clotureEnregistree.id)];
+        sauvegarderCacheLocal({ ventes, articlesStock, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList: listeMaj, reglesPromotions, comptesList });
         return listeMaj;
       });
 
-      setModalAlerteMessage(`Clôture de caisse validée ! Montant de ${montantAttenduCloture.toLocaleString('fr-FR')} CFA versé dans "${nomCaisseDest}".`);
+      const infoCompte = compteVente ? ` sur le compte [${compteVente.code_compte || ''} ${compteVente.intitule_compte}]` : '';
+      setModalAlerteMessage(`Clôture [${codeClotureRef}] validée ! Montant de ${montantAVerser.toLocaleString('fr-FR')} CFA versé dans "${nomCaisseDest}" et reflété dans le journal de caisse${infoCompte}.`);
       
       setAfficherModalVersementCloture(false);
       setMontantReelVerseCloture('');
       setClotureDateDebut(dateDuJourStr);
       setClotureDateFin(dateDuJourStr);
-      setClotureCaisseId('TOUTES');
-      setClotureCaissierId('TOUS');
+      setClotureCaisseId('');
+      setClotureCaisseNomSelectionnee('-- Choisir une caisse facturation --');
+      setClotureCaissierId('');
+      setClotureCaissierNomSelectionne('-- Choisir un caissier --');
 
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(cacheKey);
+      }
       await chargerDonneesEtPermissions();
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
@@ -1501,6 +1611,25 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setEnTrainDeSauvegarder(false);
     }
   };
+
+  const caissesFacturationList = caissesList.filter(c => {
+    const nat = (c.nature || c.type_caisse || c.nature_caisse || '').toUpperCase();
+    return nat.includes('FACTURATION');
+  });
+  const caissesClotureDisponibles = (caissesFacturationList.length > 0 ? caissesFacturationList : caissesList).filter(c => 
+    (c.nom_caisse || '').toUpperCase().includes(rechercheClotureCaisseInput) || 
+    (c.code_caisse || '').toUpperCase().includes(rechercheClotureCaisseInput)
+  );
+
+  const caissesPrincipalesVersementList = caissesList.filter(c => {
+    const nat = (c.nature || c.type_caisse || c.nature_caisse || '').toUpperCase();
+    const nom = (c.nom_caisse || '').toUpperCase();
+    return nat.includes('PRINCIPALE') || nat.includes('PRINCIPAL') || nat.includes('CP') || nom.includes('PRINCIPALE') || nom.includes('CP') || (!nat.includes('FACTURATION') && !nom.includes('FACTURATION'));
+  });
+
+  const caissiersClotureDisponibles = utilisateursList.filter(u => 
+    (u.nom_complet || u.email || '').toUpperCase().includes(rechercheClotureCaissierInput)
+  );
 
   const clientsFiltres = clientsList.filter(c => (c.nom_client || c.nom || c.libelle || '').toLowerCase().includes(rechercheClientInput.toLowerCase()));
   const caissesFiltrees = caissesList.filter(c => (c.nom_caisse || '').toLowerCase().includes(rechercheCaisseInput.toLowerCase()));
@@ -1542,7 +1671,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     <div className="h-full max-h-[82vh] flex flex-col space-y-1 text-[10px] font-sans overflow-hidden">
       
       {modalConfirmationData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>⚠️ {modalConfirmationData.titre || "Confirmation"}</span>
@@ -1574,7 +1703,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {modalAlerteMessage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>🔔 INFORMATION</span>
@@ -1683,7 +1812,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           formatImpression === 'TICKET_80' ? (
             <div style={{ width: '100%' }}>
               <div style={{ textAlign: 'center', marginBottom: '5px', borderBottom: '1px dashed #000', paddingBottom: '4px' }}>
-                <h2 style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 2px 0' }}>4TS : ISMA LOGISTIQUE</h2>
+                <h2 style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 2px 0' }}>4TS : KEITA SHOP</h2>
                 <p style={{ fontSize: '8.5px', margin: '0' }}>Tél : +237 600 000 000</p>
               </div>
 
@@ -1767,14 +1896,14 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
               <div style={{ textAlign: 'center', fontSize: '8.5px', borderTop: '1px dashed #000', paddingTop: '4px' }}>
                 <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE ACHAT !</p>
-                <p style={{ margin: '0' }}>À bientôt chez ISMA LOGISTIQUE</p>
+                <p style={{ margin: '0' }}>À bientôt chez KEITA SHOP</p>
               </div>
             </div>
           ) : (
             <div style={{ width: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #000', paddingBottom: '10px', marginBottom: '15px' }}>
                 <div>
-                  <h1 style={{ fontSize: '18px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 4px 0' }}>4TS : ISMA LOGISTIQUE</h1>
+                  <h1 style={{ fontSize: '18px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 4px 0' }}>4TS : KEITA SHOP</h1>
                   <p style={{ fontSize: '11px', margin: '0 0 2px 0' }}>Yaoundé, Cameroun</p>
                   <p style={{ fontSize: '11px', margin: '0' }}>Tél : +237 600 000 000</p>
                 </div>
@@ -1879,7 +2008,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
               <div style={{ textAlign: 'center', fontSize: '10px', borderTop: '1px solid #000', paddingTop: '8px', marginTop: '20px' }}>
                 <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE CONFIANCE !</p>
-                <p style={{ margin: '0' }}>4TS : ISMA LOGISTIQUE - À bientôt</p>
+                <p style={{ margin: '0' }}>4TS : KEITA SHOP - À bientôt</p>
               </div>
             </div>
           )
@@ -2263,13 +2392,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Type de remise :</label>
                 <div className="grid grid-cols-2 gap-2">
                   <div
-                    onClick={() => setTypeRemise('POURCENTAGE')}
+                    onClick={() => {
+                      setTypeRemise('POURCENTAGE');
+                      if (Number(valeurRemise) > 100) setValeurRemise(100);
+                    }}
                     className={`p-2.5 rounded-xl border cursor-pointer transition flex flex-col justify-between ${
                       typeRemise === 'POURCENTAGE' ? 'bg-orange-50 border-orange-500 text-orange-800 shadow-2xs' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     <span className="font-black text-xs">Pourcentage (%)</span>
-                    <span className="text-[8.5px] text-slate-500 mt-1">Accorder une remise en pourcentage sur le total de la commande.</span>
+                    <span className="text-[8.5px] text-slate-500 mt-1">Accorder une remise en pourcentage sur le total de la commande (max 100%).</span>
                   </div>
 
                   <div
@@ -2291,9 +2423,17 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <input
                   type="number"
                   min="0"
+                  max={typeRemise === 'POURCENTAGE' ? "100" : undefined}
                   autoFocus
                   value={valeurRemise}
-                  onChange={(e) => setValeurRemise(e.target.value)}
+                  onChange={(e) => {
+                    let val = Number(e.target.value);
+                    if (typeRemise === 'POURCENTAGE') {
+                      if (val > 100) val = 100;
+                      if (val < 0) val = 0;
+                    }
+                    setValeurRemise(val);
+                  }}
                   onFocus={(e) => e.target.select()}
                   className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-bold text-xs text-slate-900"
                 />
@@ -2686,93 +2826,93 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </div>
 
               <div>
-                <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caisse</label>
-                <select
-                  disabled={enTrainDeSauvegarder}
-                  value={clotureCaisseId}
-                  onChange={(e) => setClotureCaisseId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-slate-900"
+                <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caisse (Facturation) *</label>
+                <div
+                  onClick={() => !enTrainDeSauvegarder && setAfficherModalClotureCaisse(true)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-extrabold text-slate-900 cursor-pointer flex justify-between items-center h-[28px]"
                 >
-                  <option value="TOUTES">Toutes les caisses</option>
-                  {caissesList.map(c => (
-                    <option key={c.id} value={c.id}>{c.nom_caisse}</option>
-                  ))}
-                </select>
+                  <span className="truncate">{clotureCaisseNomSelectionnee}</span>
+                  <span className="text-[9px] text-slate-400">🔍</span>
+                </div>
               </div>
 
               <div>
-                <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caissier</label>
-                <select
-                  disabled={enTrainDeSauvegarder}
-                  value={clotureCaissierId}
-                  onChange={(e) => setClotureCaissierId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-slate-900"
+                <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caissier *</label>
+                <div
+                  onClick={() => !enTrainDeSauvegarder && setAfficherModalClotureCaissier(true)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-extrabold text-slate-900 cursor-pointer flex justify-between items-center h-[28px]"
                 >
-                  <option value="TOUS">Tous les caissiers</option>
-                  {utilisateursList.map(u => (
-                    <option key={u.id} value={u.nom_complet || u.email}>{u.nom_complet || u.email}</option>
-                  ))}
-                </select>
+                  <span className="truncate">{clotureCaissierNomSelectionne}</span>
+                  <span className="text-[9px] text-slate-400">🔍</span>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-            <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-[8.5px] text-slate-500 uppercase font-bold block">MONTANT TOTAL FACTURÉ :</span>
-              <span className="text-sm font-black font-mono text-slate-900 block">
-                {totalFactureCloture.toLocaleString('fr-FR')} CFA
-              </span>
+          {(!clotureCaisseId || !clotureCaissierId) ? (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center text-amber-800 font-bold text-xs space-y-1">
+              <p>⚠️ Veuillez impérativement sélectionner une caisse (facturation) et un caissier pour afficher les recettes et effectuer la clôture.</p>
             </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
+                  <span className="text-[8.5px] text-slate-500 uppercase font-bold block">MONTANT TOTAL FACTURÉ :</span>
+                  <span className="text-sm font-black font-mono text-slate-900 block">
+                    {totalFactureCloture.toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
 
-            <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-[8.5px] text-slate-500 uppercase font-bold block">MONTANT TOTAL ENCAISSÉ :</span>
-              <span className="text-sm font-black font-mono text-emerald-700 block">
-                {totalEncaisseCloture.toLocaleString('fr-FR')} CFA
-              </span>
-            </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
+                  <span className="text-[8.5px] text-slate-500 uppercase font-bold block">MONTANT TOTAL ENCAISSÉ :</span>
+                  <span className="text-sm font-black font-mono text-emerald-700 block">
+                    {totalEncaisseCloture.toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
 
-            <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-[8.5px] text-slate-500 uppercase font-bold block">MONTANT ATTENDU :</span>
-              <span className="text-sm font-black font-mono text-blue-700 block">
-                {montantAttenduCloture.toLocaleString('fr-FR')} CFA
-              </span>
-            </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
+                  <span className="text-[8.5px] text-slate-500 uppercase font-bold block">MONTANT ATTENDU :</span>
+                  <span className="text-sm font-black font-mono text-blue-700 block">
+                    {montantAttenduCloture.toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
 
-            <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-[8.5px] text-slate-500 uppercase font-bold block">ÉCART DE CAISSE :</span>
-              <span className={`text-sm font-black font-mono block ${ecartCaisseCloture < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                {ecartCaisseCloture.toLocaleString('fr-FR')} CFA
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-3 shadow-2xs">
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-              <div className="w-full sm:w-auto flex-1">
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Montant réellement versé (Comptage physique) :</label>
-                <input
-                  type="number"
-                  min="0"
-                  disabled={enTrainDeSauvegarder}
-                  value={montantReelVerseCloture}
-                  onChange={(e) => setMontantReelVerseCloture(e.target.value)}
-                  placeholder="EX: 50000"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-xs text-slate-900"
-                />
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1">
+                  <span className="text-[8.5px] text-slate-500 uppercase font-bold block">ÉCART DE CAISSE :</span>
+                  <span className={`text-sm font-black font-mono block ${ecartCaisseCloture < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    {ecartCaisseCloture.toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
               </div>
-              <div className="w-full sm:w-auto pt-4">
-                <button
-                  type="button"
-                  disabled={enTrainDeSauvegarder || montantAttenduCloture <= 0}
-                  onClick={ouvrirModalCloture}
-                  className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black px-5 py-2 rounded-xl text-xs transition shadow-2xs"
-                >
-                  🔒 Valider la clôture & Verser
-                </button>
+
+              <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-3 shadow-2xs">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+                  <div className="w-full sm:w-auto flex-1">
+                    <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Montant réellement versé (Comptage physique) :</label>
+                    <input
+                      type="number"
+                      min="0"
+                      disabled={enTrainDeSauvegarder}
+                      value={montantReelVerseCloture}
+                      onChange={(e) => setMontantReelVerseCloture(e.target.value)}
+                      placeholder={`EX: ${montantAttenduCloture}`}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-xs text-slate-900"
+                    />
+                  </div>
+                  <div className="w-full sm:w-auto pt-4">
+                    <button
+                      type="button"
+                      disabled={enTrainDeSauvegarder || montantAttenduCloture <= 0}
+                      onClick={ouvrirModalCloture}
+                      className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black px-5 py-2 rounded-xl text-xs transition shadow-2xs"
+                    >
+                      🔒 Valider la clôture & Verser
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            </>
+          )}
 
           <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-2">
             <div className="flex justify-between items-center border-b border-slate-100 pb-1">
@@ -2780,7 +2920,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 📁 HISTORIQUE DES CAISSES CLÔTURÉES ({cloturesHistoriqueFiltrees.length})
               </span>
               <div className="text-[8.5px] font-bold text-slate-500">
-                Filtre actif : {clotureDateDebut} au {clotureDateFin} | Caisse: {clotureCaisseId === 'TOUTES' ? 'Toutes' : caissesList.find(c => String(c.id) === String(clotureCaisseId))?.nom_caisse || ''} | Caissier: {clotureCaissierId}
+                Filtre actif : {clotureDateDebut} au {clotureDateFin} | Caisse: {clotureCaisseNomSelectionnee} | Caissier: {clotureCaissierNomSelectionne}
               </div>
             </div>
             
@@ -2804,7 +2944,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                       const mttAttendu = Number(cl.montant_attendu || 0);
                       const mttVerse = Number(cl.montant_reel_verse || cl.montant_attendu || 0);
                       const ecartVal = Number(cl.ecart_caisse || (mttVerse - mttAttendu));
-                      // Clé unique et sécurisée pour éviter l'avertissement React
                       const cleUniqueLigne = cl.id ? String(cl.id) : `cloture_${cl.date_debut}_${cl.date_fin}_${index}`;
 
                       return (
@@ -2828,6 +2967,104 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {afficherModalClotureCaisse && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>💼 SÉLECTIONNER LA CAISSE (FACTURATION)</span>
+              <button onClick={() => setAfficherModalClotureCaisse(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <input
+                type="text"
+                autoFocus
+                disabled={enTrainDeSauvegarder}
+                value={rechercheClotureCaisseInput}
+                onChange={(e) => setRechercheClotureCaisseInput(e.target.value.toUpperCase())}
+                placeholder="RECHERCHER UNE CAISSE DE FACTURATION..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
+              />
+              <div className="space-y-1.5 pt-1">
+                {caissesClotureDisponibles.length === 0 ? (
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse de facturation trouvée.</p>
+                ) : (
+                  caissesClotureDisponibles.comptes((c) => {
+                    const nomC = c.nom_caisse || 'CAISSE';
+                    return (
+                      <div
+                        key={c.id}
+                        onClick={() => {
+                          if (enTrainDeSauvegarder) return;
+                          setClotureCaisseId(c.id);
+                          setClotureCaisseNomSelectionnee(nomC);
+                          setAfficherModalClotureCaisse(false);
+                        }}
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                      >
+                        <div>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomC}</p>
+                          <span className="text-[8.5px] bg-orange-100 text-orange-800 px-2 py-0.5 rounded-md font-bold">Facturation</span>
+                        </div>
+                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {afficherModalClotureCaissier && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>👤 SÉLECTIONNER LE CAISSIER</span>
+              <button onClick={() => setAfficherModalClotureCaissier(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <input
+                type="text"
+                autoFocus
+                disabled={enTrainDeSauvegarder}
+                value={rechercheClotureCaissierInput}
+                onChange={(e) => setRechercheClotureCaissierInput(e.target.value.toUpperCase())}
+                placeholder="RECHERCHER UN CAISSIER..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
+              />
+              <div className="space-y-1.5 pt-1">
+                {caissiersClotureDisponibles.length === 0 ? (
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun caissier trouvé.</p>
+                ) : (
+                  caissiersClotureDisponibles.map((u) => {
+                    const nomU = (u.nom_complet || u.email || 'UTILISATEUR').toUpperCase();
+                    return (
+                      <div
+                        key={u.id}
+                        onClick={() => {
+                          if (enTrainDeSauvegarder) return;
+                          setClotureCaissierId(nomU);
+                          setClotureCaissierNomSelectionne(nomU);
+                          setAfficherModalClotureCaissier(false);
+                        }}
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                      >
+                        <div>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomU}</p>
+                          <p className="text-[9.5px] text-slate-500">{u.email || ''}</p>
+                        </div>
+                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -2899,9 +3136,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {/* MODALE JOLIE POUR LA SÉLECTION DE LA CAISSE */}
       {afficherModalCaisse && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>💼 SÉLECTIONNER UNE CAISSE</span>
@@ -2943,9 +3179,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {/* MODALE JOLIE POUR LA SÉLECTION DU CAISSIER */}
       {afficherModalCaissier && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>👤 SÉLECTIONNER UN CAISSIER</span>
@@ -3053,7 +3288,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 autoFocus
                 disabled={enTrainDeSauvegarder}
                 value={rechercheClientInput}
-                onChange={(e) => setRechercheClientInput(e.target.value.toUpperCase())}
+                onChange={(e) => setSearchClientInput(e.target.value.toUpperCase())}
                 placeholder={moduleActuel === 'LIVRAISON' ? "RECHERCHER UN LIVREUR..." : "RECHERCHER UN CLIENT..."}
                 className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
               />
@@ -3094,23 +3329,18 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             
             <form onSubmit={validerClotureCaisseEtVerser} className="p-4 space-y-3">
               <p className="text-[10px] text-slate-600 font-bold">
-                Indiquez la caisse dans laquelle vous souhaitez verser la recette de clôture d'un montant de <strong className="text-emerald-700 font-mono">{montantAttenduCloture.toLocaleString('fr-FR')} CFA</strong>.
+                Indiquez la caisse principale dans laquelle vous souhaitez verser la recette de clôture globale d'un montant de <strong className="text-emerald-700 font-mono">{(montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture).toLocaleString('fr-FR')} CFA</strong>.
               </p>
 
               <div>
-                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Caisse de Destination *</label>
-                <select
-                  required
-                  disabled={enTrainDeSauvegarder}
-                  value={caisseDestinationVersementId}
-                  onChange={(e) => setCaisseDestinationVersementId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-slate-900 text-[11px] shadow-2xs"
+                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Caisse de Destination (Principale) *</label>
+                <div
+                  onClick={() => !enTrainDeSauvegarder && setAfficherModalDestVersement(true)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-slate-900 text-[11px] cursor-pointer flex justify-between items-center shadow-2xs"
                 >
-                  <option value="">-- Sélectionner une caisse --</option>
-                  {caissesList.map(c => (
-                    <option key={c.id} value={c.id}>{c.nom_caisse}</option>
-                  ))}
-                </select>
+                  <span className="truncate">{caisseDestinationNomSelectionnee}</span>
+                  <span className="text-xs text-slate-400">🔍</span>
+                </div>
               </div>
 
               <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
@@ -3131,6 +3361,43 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {afficherModalDestVersement && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🏛️ SÉLECTIONNER LA CAISSE PRINCIPALE</span>
+              <button onClick={() => setAfficherModalDestVersement(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-2 overflow-y-auto">
+              {caissesPrincipalesVersementList.length === 0 ? (
+                <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse principale trouvée.</p>
+              ) : (
+                caissesPrincipalesVersementList.map((c) => {
+                  const nomC = c.nom_caisse || 'CAISSE PRINCIPALE';
+                  return (
+                    <div
+                      key={c.id}
+                      onClick={() => {
+                        setCaisseDestinationVersementId(c.id);
+                        setCaisseDestinationNomSelectionnee(nomC);
+                        setAfficherModalDestVersement(false);
+                      }}
+                      className="p-3 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                    >
+                      <div>
+                        <p className="font-extrabold uppercase text-slate-900 text-xs">{nomC}</p>
+                        <span className="text-[8.5px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md font-bold">Caisse Principale</span>
+                      </div>
+                      <span className="font-bold text-emerald-600 text-xs bg-emerald-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -3180,7 +3447,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalSuccesTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-4 bg-emerald-600 text-white text-center space-y-1">
               <div className="text-3xl">✅</div>
@@ -3249,7 +3516,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalArticle && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">

@@ -101,6 +101,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
   });
 
   const [caisseHistoriqueId, setCaisseHistoriqueId] = useState('');
+  const [historiqueDateDebut, setHistoriqueDateDebut] = useState(premierJourMoisStr);
+  const [historiqueDateFin, setHistoriqueDateFin] = useState(dateDuJourStr);
+
   const [dateDebutJournal, setDateDebutJournal] = useState(dateDuJourStr);
   const [dateFinJournal, setDateFinJournal] = useState(dateDuJourStr);
   const [caisseSelectionneeJournal, setCaisseSelectionneeJournal] = useState('');
@@ -123,7 +126,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
   useEffect(() => {
     setLimiteHistorique(20);
-  }, [caisseHistoriqueId]);
+  }, [caisseHistoriqueId, historiqueDateDebut, historiqueDateFin]);
 
   useEffect(() => {
     setLimiteGrandLivre(20);
@@ -1383,8 +1386,9 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (caisseHistoriqueId) {
       if (!mouvementCorrespondCaisse(m, caisseHistoriqueId)) return false;
     }
-    const lib = (m.libelle || '').toUpperCase();
-    if (lib === 'VERSEMENT' || lib.includes('VERSEMENT ÉTAT') || lib.includes('CLÔTURE')) return false;
+    const dateMvt = m.created_at ? m.created_at.split('T')[0] : '';
+    if (historiqueDateDebut && dateMvt < historiqueDateDebut) return false;
+    if (historiqueDateFin && dateMvt > historiqueDateFin) return false;
     return true;
   }).map((m, idx) => {
     const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
@@ -1451,6 +1455,17 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return true;
   };
 
+  const trouverCompteVenteParDefaut = () => {
+    if (!comptes || comptes.length === 0) return null;
+    return (
+      comptes.find(c => (c.intitule_compte || '').toUpperCase().includes('VENTE BOUTIQUE')) ||
+      comptes.find(c => (c.intitule_compte || '').toUpperCase().includes('VENTE')) ||
+      comptes.find(c => String(c.code_compte || '').startsWith('7')) ||
+      comptes.find(c => (c.type_compte || '').toUpperCase().includes('PRODUIT')) ||
+      null
+    );
+  };
+
   const validerClotureCaisse = async () => {
     if (!validerFormulaireControle()) return;
     if (enTrainDeSauvegarder) return;
@@ -1504,6 +1519,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       }
 
       if (caissePrincipaleObj) {
+        const compteVente = trouverCompteVenteParDefaut();
         const payloadMvt = {
           id_entreprise: entrepriseId,
           module: moduleActuel,
@@ -1513,6 +1529,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           libelle: moduleActuel === 'LIVRAISON'
             ? `[${auteurEffectif}] Frais Livr. (${livreurControle}) - ${codePieceActuel}`
             : `[${auteurEffectif}] VERS. CLÔTURE ${codePieceActuel}`,
+          id_compte: compteVente ? compteVente.id : null,
           piece_physique: codePieceActuel,
           created_at: dateIsoCloture
         };
@@ -2117,24 +2134,52 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           )}
 
           {modeSaisie === 'historique' && (
-            <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
+            <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
+              
+              {/* FILTRES PLAGE DE DATES ET CAISSE POUR L'HISTORIQUE */}
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-1 min-w-[130px]">
+                  <span className="text-[9px] font-bold text-slate-600 uppercase">Du :</span>
+                  <input
+                    type="date"
+                    value={historiqueDateDebut}
+                    onChange={(e) => setHistoriqueDateDebut(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-bold text-slate-900 text-[10px]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 flex-1 min-w-[130px]">
+                  <span className="text-[9px] font-bold text-slate-600 uppercase">Au :</span>
+                  <input
+                    type="date"
+                    value={historiqueDateFin}
+                    onChange={(e) => setHistoriqueDateFin(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-bold text-slate-900 text-[10px]"
+                  />
+                </div>
+                <div className="flex-1 min-w-[150px]">
+                  <button
+                    type="button"
+                    onClick={() => ouvrirModaleSelection('caisse_historique')}
+                    className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate"
+                  >
+                    <span className="truncate uppercase">
+                      💵 {caisseHistoriqueId ? (caisses.find(c => String(c.id) === String(caisseHistoriqueId))?.nom_caisse || 'CAISSE') : 'TOUTES LES CAISSES'}
+                    </span>
+                    <span className="text-slate-400 text-[8px] shrink-0">▼</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
                 <h5 className="font-extrabold text-slate-900 text-[11px] uppercase">
                   Historique ({mouvementsManuelsAffiches.length} / {mouvementsManuelsFiltres.length})
                 </h5>
-                <button
-                  type="button"
-                  onClick={() => ouvrirModaleSelection('caisse_historique')}
-                  className="bg-slate-100 hover:bg-orange-50 border border-slate-300 rounded-xl px-2.5 py-1 font-black text-slate-900 text-[10px] flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                >
-                  <span className="uppercase">
-                    💵 {caisseHistoriqueId ? (caisses.find(c => String(c.id) === String(caisseHistoriqueId))?.nom_caisse || 'CAISSE') : 'Toutes les caisses'}
-                  </span>
-                  <span className="text-orange-600 text-[9px]">▼</span>
-                </button>
+                <span className="text-[9px] font-bold text-slate-500">
+                  Du {historiqueDateDebut} au {historiqueDateFin}
+                </span>
               </div>
 
-              <div className="overflow-x-auto max-h-[60vh] sm:max-h-[470px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[55vh] sm:max-h-[450px] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
@@ -2149,7 +2194,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                   <tbody className="divide-y divide-slate-100 font-medium text-slate-900">
                     {mouvementsManuelsAffiches.length === 0 ? (
                       <tr>
-                        <td colSpan="6" className="p-3 text-center text-slate-500 font-bold text-[10px]">Aucune opération.</td>
+                        <td colSpan="6" className="p-3 text-center text-slate-500 font-bold text-[10px]">Aucune opération trouvée pour cette période.</td>
                       </tr>
                     ) : (
                       mouvementsManuelsAffiches.map((m, indexMvt) => {
