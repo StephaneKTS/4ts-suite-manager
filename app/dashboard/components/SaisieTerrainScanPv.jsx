@@ -81,7 +81,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   }, [bureauActif]);
 
   const listesPourScrutinActif = listesCandidates.filter((l) => {
-    if (l.type_scrutin !== typeScrutinActif) return false;
+    if (typeScrutinActif === 'LEGISLATIVES' && !l.participe_legislatives && l.type_scrutin !== 'LEGISLATIVES') return false;
+    if (typeScrutinActif === 'MUNICIPALES' && !l.participe_municipales && l.type_scrutin !== 'MUNICIPALES') return false;
+    if (typeScrutinActif === 'NATIONALES' && !l.participe_nationales && l.type_scrutin !== 'NATIONALES') return false;
     if (!bureauActif) return true;
     const circNorm = (l.circonscription || '').trim().toUpperCase();
     if (!circNorm || circNorm === 'NATIONALE' || circNorm === 'TOUTES') return true;
@@ -159,9 +161,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const envoyerPvAuQg = async (e) => {
     e.preventDefault();
     if (sauvegardeEnCours) return;
-    if (!bureauActif) return setNotificationMsg('Veuillez sélectionner votre bureau de vote.');
-    if (!nomScrutateur.trim()) return setNotificationMsg('Veuillez renseigner votre nom.');
-    if (numVotants <= 0) return setNotificationMsg('Veuillez saisir le nombre de votants.');
+    if (!bureauActif) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez sélectionner votre bureau de vote.' });
+    if (!nomScrutateur.trim()) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez renseigner votre nom.' });
+    if (numVotants <= 0) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez saisir le nombre de votants.' });
 
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
@@ -206,16 +208,16 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPv);
         const pvLocalTemp = [{ id: `local_${Date.now()}`, created_at: new Date().toISOString(), ...payloadPv }, ...pvLocaux];
         localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, pvLocalTemp);
-        setNotificationMsg('⚠️ Réseau instable : PV sauvegardé en local.');
+        setNotificationMsg({ type: 'erreur', texte: '⚠️ Réseau instable : PV sauvegardé en local.' });
       } else {
         const majPv = [savedPv, ...pvLocaux.filter((p) => p.id !== savedPv.id)];
         localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
-        setNotificationMsg(`✅ PV transmis avec succès pour ${bureauActif.nom_bureau}.`);
+        setNotificationMsg({ type: 'succes', texte: `✅ PV transmis avec succès pour ${bureauActif.nom_bureau}.` });
       }
 
       setPagesScannees([]); setVoixParListe({}); setVotantsPv(''); setBulletinsNuls('');
     } catch (err) {
-      setNotificationMsg('Erreur : ' + err.message);
+      setNotificationMsg({ type: 'erreur', texte: 'Erreur : ' + err.message });
     } finally {
       setSauvegardeEnCours(false);
     }
@@ -227,89 +229,178 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   });
 
   return (
-    <div className="space-y-3 text-[11px] font-sans text-slate-100">
-      <div className="bg-slate-900 px-3.5 py-3 rounded-xl border border-emerald-600/50 shadow-md flex flex-wrap justify-between items-center gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-lg">📱</span>
+    <div className="space-y-4 text-xs font-sans text-slate-900">
+      
+      {/* 1. EN-TÊTE PRINCIPALE & SÉLECTION SCRUTIN */}
+      <div className="bg-white px-4 py-3.5 rounded-xl border border-slate-300 shadow-md flex flex-wrap justify-between items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="text-xl">📱</span>
           <div>
-            <h3 className="font-black uppercase text-xs text-emerald-400">SAISIE TERRAIN &amp; SCAN PV</h3>
-            <p className="text-[9.5px] text-slate-300">Remontée rapide des résultats et numérisation des PV</p>
+            <h3 className="font-black uppercase text-xs sm:text-sm text-slate-900 tracking-wider">SAISIE TERRAIN &amp; SCAN PV</h3>
+            <p className="text-[10px] text-slate-600 mt-0.5">Remontée rapide des résultats et numérisation des PV</p>
           </div>
         </div>
-        <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-700">
-          <button type="button" onClick={() => setTypeScrutinActif('LEGISLATIVES')} className={`px-3 py-1 rounded text-[10px] font-black uppercase ${typeScrutinActif === 'LEGISLATIVES' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Législatives</button>
-          <button type="button" onClick={() => setTypeScrutinActif('MUNICIPALES')} className={`px-3 py-1 rounded text-[10px] font-black uppercase ${typeScrutinActif === 'MUNICIPALES' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}>Municipales</button>
+        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300">
+          <button 
+            type="button" 
+            onClick={() => setTypeScrutinActif('LEGISLATIVES')} 
+            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+              typeScrutinActif === 'LEGISLATIVES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
+            }`}
+          >
+            Législatives
+          </button>
+          <button 
+            type="button" 
+            onClick={() => setTypeScrutinActif('MUNICIPALES')} 
+            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+              typeScrutinActif === 'MUNICIPALES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
+            }`}
+          >
+            Municipales
+          </button>
+          <button 
+            type="button" 
+            onClick={() => setTypeScrutinActif('NATIONALES')} 
+            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+              typeScrutinActif === 'NATIONALES' ? 'bg-red-600 text-white shadow-sm' : 'text-slate-700 hover:text-black'
+            }`}
+          >
+            Nationales
+          </button>
         </div>
       </div>
 
-      <form onSubmit={envoyerPvAuQg} className="space-y-3">
-        <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-700 space-y-2.5">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-            <span className="font-black text-emerald-400 uppercase text-xs">1. IDENTIFICATION DU BUREAU ({typeScrutinActif})</span>
-            <span className="bg-emerald-950 text-emerald-300 border border-emerald-600 px-2.5 py-0.5 rounded-full text-[9px] font-black">Hors-ligne prêt ✓</span>
+      <form onSubmit={envoyerPvAuQg} className="space-y-4">
+        
+        {/* SECTION 1 : IDENTIFICATION DU BUREAU */}
+        <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
+          <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
+            <span className="font-black text-black uppercase text-xs flex items-center gap-1.5">
+              <span>📍</span> 1. IDENTIFICATION DU BUREAU ({typeScrutinActif})
+            </span>
+            <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 px-2.5 py-0.5 rounded-full text-[9px] font-black">
+              Hors-ligne prêt ✓
+            </span>
           </div>
+
           <div>
-            <label className="block font-black mb-1 text-[9.5px] text-slate-300 uppercase">Bureau de Vote Assigné *</label>
-            <button type="button" onClick={() => { setRechercheBureauInput(''); setModalBureauOuverte(true); }} className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 font-black text-white text-[11px] text-left flex justify-between items-center hover:border-emerald-500">
+            <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase">Bureau de Vote Assigné *</label>
+            <button 
+              type="button" 
+              onClick={() => { setRechercheBureauInput(''); setModalBureauOuverte(true); }} 
+              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 font-black text-slate-900 text-xs text-left flex justify-between items-center hover:border-red-600 transition cursor-pointer"
+            >
               <span className="truncate">{bureauActif ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau})` : '-- Cliquez pour sélectionner votre bureau de vote --'}</span>
-              <span className="text-amber-400 shrink-0">🔍</span>
+              <span className="text-red-600 shrink-0">🔍</span>
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-slate-300 uppercase">Nom du Représentant *</label>
-              <input type="text" required value={nomScrutateur} onChange={(e) => setNomScrutateur(e.target.value)} placeholder="Ex: KAMGA PAUL" className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 font-bold text-white text-[11px] uppercase" />
+              <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase">Nom du Représentant *</label>
+              <input 
+                type="text" 
+                required 
+                value={nomScrutateur} 
+                onChange={(e) => setNomScrutateur(e.target.value)} 
+                placeholder="EX: KAMGA PAUL" 
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-slate-900 text-xs uppercase focus:outline-none focus:border-red-600" 
+              />
             </div>
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-slate-300 uppercase">Téléphone Scrutateur</label>
-              <input type="tel" value={telScrutateur} onChange={(e) => setTelScrutateur(e.target.value)} placeholder="6XXXXXXXX" className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 font-mono font-bold text-white text-[11px]" />
+              <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase">Téléphone Scrutateur</label>
+              <input 
+                type="tel" 
+                value={telScrutateur} 
+                onChange={(e) => setTelScrutateur(e.target.value)} 
+                placeholder="6XXXXXXXX" 
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-bold text-slate-900 text-xs focus:outline-none focus:border-red-600" 
+              />
             </div>
           </div>
         </div>
 
-        <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-700 space-y-3">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-            <span className="font-black text-amber-400 uppercase text-xs">2. RÉSULTATS DU PROCÈS-VERBAL</span>
+        {/* SECTION 2 : RÉSULTATS DU PROCÈS-VERBAL */}
+        <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3.5">
+          <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
+            <span className="font-black text-black uppercase text-xs flex items-center gap-1.5">
+              <span>📊</span> 2. RÉSULTATS DU PROCÈS-VERBAL
+            </span>
             {numVotants > 0 && (
-              <span className={`px-2.5 py-0.5 rounded text-[9px] font-black uppercase ${coherenceArithmetique ? 'bg-emerald-950 text-emerald-300 border border-emerald-600' : 'bg-rose-950 text-rose-300 border border-rose-600'}`}>
+              <span className={`px-2.5 py-0.5 rounded text-[9px] font-black uppercase ${coherenceArithmetique ? 'bg-emerald-50 text-emerald-700 border border-emerald-300' : 'bg-red-50 text-red-700 border border-red-300'}`}>
                 {coherenceArithmetique ? '✓ Total cohérent' : `⚠️ Écart: ${suffragesExprimesCalcules - totalVoixSaisies} voix`}
               </span>
             )}
           </div>
-          <div className="grid grid-cols-4 gap-2">
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
-              <label className="block font-black mb-1 text-[9px] text-slate-300 uppercase">Inscrits</label>
-              <input type="number" min="0" value={inscritsPv} onChange={(e) => setInscritsPv(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded p-2 font-mono font-black text-white text-center text-xs" />
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">Inscrits</label>
+              <input 
+                type="number" 
+                min="0" 
+                value={inscritsPv} 
+                onChange={(e) => setInscritsPv(e.target.value)} 
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-black text-slate-900 text-center text-xs focus:outline-none focus:border-red-600" 
+              />
             </div>
             <div>
-              <label className="block font-black mb-1 text-[9px] text-slate-300 uppercase">Votants *</label>
-              <input type="number" min="0" required value={votantsPv} onChange={(e) => setVotantsPv(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded p-2 font-mono font-black text-amber-300 text-center text-xs" />
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">Votants *</label>
+              <input 
+                type="number" 
+                min="0" 
+                required 
+                value={votantsPv} 
+                onChange={(e) => setVotantsPv(e.target.value)} 
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-black text-red-600 text-center text-xs focus:outline-none focus:border-red-600" 
+              />
             </div>
             <div>
-              <label className="block font-black mb-1 text-[9px] text-slate-300 uppercase">Nuls</label>
-              <input type="number" min="0" value={bulletinsNuls} onChange={(e) => setBulletinsNuls(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded p-2 font-mono font-black text-rose-400 text-center text-xs" />
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">Nuls</label>
+              <input 
+                type="number" 
+                min="0" 
+                value={bulletinsNuls} 
+                onChange={(e) => setBulletinsNuls(e.target.value)} 
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-black text-slate-900 text-center text-xs focus:outline-none focus:border-red-600" 
+              />
             </div>
             <div>
-              <label className="block font-black mb-1 text-[9px] text-emerald-400 uppercase">Exprimés</label>
-              <div className="w-full bg-emerald-950 border border-emerald-600 rounded p-2 font-mono font-black text-emerald-300 text-center text-xs">{suffragesExprimesCalcules}</div>
+              <label className="block font-black mb-1 text-[9.5px] text-emerald-700 uppercase">Exprimés</label>
+              <div className="w-full bg-emerald-50 border border-emerald-300 rounded-lg p-2 font-mono font-black text-emerald-800 text-center text-xs">
+                {suffragesExprimesCalcules}
+              </div>
             </div>
           </div>
+
           <div className="space-y-2 pt-1">
-            <span className="block font-black text-[10px] text-slate-200 uppercase">Voix par liste ({typeScrutinActif}) :</span>
+            <span className="block font-black text-[10px] text-slate-800 uppercase">Voix par liste ({typeScrutinActif}) :</span>
             {listesPourScrutinActif.length === 0 ? (
-              <div className="p-3 bg-amber-950/60 border border-amber-600 rounded-lg text-amber-200 font-bold text-[10px]">Aucune liste enregistrée pour ce scrutin.</div>
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-amber-800 font-bold text-[10px]">
+                Aucune liste enregistrée pour ce scrutin.
+              </div>
             ) : (
               <div className="space-y-2">
                 {listesPourScrutinActif.map((liste) => (
-                  <div key={liste.id} className={`flex items-center justify-between p-2.5 rounded-lg border ${liste.est_parti_client ? 'bg-amber-950/40 border-amber-500' : 'bg-slate-950 border-slate-800'}`}>
+                  <div key={liste.id} className={`flex items-center justify-between p-2.5 rounded-lg border ${liste.est_parti_client ? 'bg-amber-50/60 border-amber-400' : 'bg-slate-50 border-slate-300'}`}>
                     <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                      <span className="w-4 h-4 rounded-full shrink-0 border border-white/30" style={{ backgroundColor: liste.couleur_hex || '#334155' }} />
+                      <span className="w-4 h-4 rounded-full shrink-0 border border-slate-400 shadow-xs" style={{ backgroundColor: liste.couleur_hex || '#334155' }} />
                       <div className="min-w-0">
-                        <span className="font-black text-white text-[11px] uppercase block truncate">{liste.sigle_parti} {liste.est_parti_client && <span className="bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded text-[8.5px] ml-1">NOTRE PARTI</span>}</span>
-                        <span className="text-[9.5px] text-slate-300 block truncate">{liste.nom_parti}</span>
+                        <span className="font-black text-slate-900 text-xs uppercase block truncate">
+                          {liste.sigle_parti} {liste.est_parti_client && <span className="bg-amber-600 text-white px-1.5 py-0.5 rounded text-[8.5px] ml-1">NOTRE PARTI</span>}
+                        </span>
+                        <span className="text-[10px] text-slate-600 block truncate">{liste.nom_parti}</span>
                       </div>
                     </div>
-                    <input type="number" min="0" placeholder="0" value={voixParListe[liste.id] || ''} onChange={(e) => setVoixParListe((prev) => ({ ...prev, [liste.id]: e.target.value }))} className="w-24 bg-slate-900 border border-slate-700 rounded-lg p-2 font-mono font-black text-right text-amber-300 text-xs" />
+                    <input 
+                      type="number" 
+                      min="0" 
+                      placeholder="0" 
+                      value={voixParListe[liste.id] || ''} 
+                      onChange={(e) => setVoixParListe((prev) => ({ ...prev, [liste.id]: e.target.value }))} 
+                      className="w-24 bg-white border border-slate-300 rounded-lg p-2 font-mono font-black text-right text-red-600 text-xs focus:outline-none focus:border-red-600 shadow-xs" 
+                    />
                   </div>
                 ))}
               </div>
@@ -317,58 +408,115 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           </div>
         </div>
 
-        <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-700 space-y-3">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-            <span className="font-black text-amber-400 uppercase text-xs">📸 3. SCANNER LE PROCÈS-VERBAL SIGNÉ (PDF)</span>
-            <label className="flex items-center gap-1.5 text-[9.5px] font-bold text-slate-200 cursor-pointer">
-              <input type="checkbox" checked={filtreContrasteActif} onChange={(e) => setFiltreContrasteActif(e.target.checked)} className="accent-amber-500 w-3.5 h-3.5" />
+        {/* SECTION 3 : SCANNER LE PROCÈS-VERBAL */}
+        <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
+          <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
+            <span className="font-black text-black uppercase text-xs flex items-center gap-1.5">
+              <span>📸</span> 3. SCANNER LE PROCÈS-VERBAL SIGNÉ (PDF)
+            </span>
+            <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-700 cursor-pointer">
+              <input 
+                type="checkbox" 
+                checked={filtreContrasteActif} 
+                onChange={(e) => setFiltreContrasteActif(e.target.checked)} 
+                className="accent-red-600 w-3.5 h-3.5" 
+              />
               <span>Mode N&amp;B Haute Lisibilité</span>
             </label>
           </div>
+
           <input ref={fileInputScanRef} type="file" accept="image/*" capture="environment" multiple onChange={traiterPhotoScan} className="hidden" />
-          <div className="flex gap-2">
-            <button type="button" disabled={traitementScanEnCours} onClick={() => fileInputScanRef.current?.click()} className="flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-2.5 px-3 rounded-xl text-[10.5px] uppercase shadow-md transition flex items-center justify-center gap-2">
+          
+          <div className="flex gap-2 flex-wrap">
+            <button 
+              type="button" 
+              disabled={traitementScanEnCours} 
+              onClick={() => fileInputScanRef.current?.click()} 
+              className="flex-1 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+            >
               <span>📷</span>
               <span>{traitementScanEnCours ? 'Amélioration en cours...' : pagesScannees.length === 0 ? 'Photographier / Scanner le PV' : `Ajouter une page (${pagesScannees.length} scannée(s))` }</span>
             </button>
             {pagesScannees.length > 0 && (
-              <button type="button" onClick={telechargerPdfLocal} className="bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-600 font-black py-2.5 px-3 rounded-xl text-[10px] uppercase">📄 Voir PDF</button>
+              <button 
+                type="button" 
+                onClick={telechargerPdfLocal} 
+                className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-black py-3 px-4 rounded-xl text-xs uppercase transition cursor-pointer"
+              >
+                📄 Voir PDF
+              </button>
             )}
           </div>
+
           {pagesScannees.length > 0 && (
             <div className="grid grid-cols-3 gap-2 pt-1">
               {pagesScannees.map((src, idx) => (
-                <div key={idx} className="relative bg-slate-950 rounded-xl p-1.5 border border-slate-700">
+                <div key={idx} className="relative bg-slate-100 rounded-xl p-1.5 border border-slate-300 shadow-xs">
                   <img src={src} alt={`Page ${idx + 1}`} className="w-full h-24 object-cover rounded-lg" />
-                  <span className="absolute bottom-2.5 left-2.5 bg-slate-900 text-amber-300 text-[8.5px] font-black px-1.5 py-0.5 rounded border border-slate-700">Page {idx + 1}</span>
-                  <button type="button" onClick={() => setPagesScannees((prev) => prev.filter((_, i) => i !== idx))} className="absolute top-2.5 right-2.5 bg-rose-600 text-white w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center">✕</button>
+                  <span className="absolute bottom-2.5 left-2.5 bg-white text-slate-900 text-[9px] font-black px-1.5 py-0.5 rounded border border-slate-300">
+                    Page {idx + 1}
+                  </span>
+                  <button 
+                    type="button" 
+                    onClick={() => setPagesScannees((prev) => prev.filter((_, i) => i !== idx))} 
+                    className="absolute top-2.5 right-2.5 bg-red-600 text-white w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center cursor-pointer shadow-xs"
+                  >
+                    ✕
+                  </button>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        <button type="submit" disabled={sauvegardeEnCours} className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg transition">
+        {/* BOUTON DE TRANSMISSION */}
+        <button 
+          type="submit" 
+          disabled={sauvegardeEnCours} 
+          className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer"
+        >
           {sauvegardeEnCours ? 'Transmission au QG...' : '🚀 Transmettre le PV et les Résultats au QG'}
         </button>
       </form>
 
+      {/* MODALE DE SÉLECTION DU BUREAU */}
       {modalBureauOuverte && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-start justify-center pt-8 z-50 p-4">
-          <div className="bg-slate-900 text-slate-100 rounded-2xl shadow-2xl border border-slate-700 w-full max-w-lg p-4 space-y-3">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-2.5">
-              <h4 className="font-black text-white uppercase text-xs">🔍 SÉLECTIONNER UN BUREAU DE VOTE</h4>
-              <button type="button" onClick={() => setModalBureauOuverte(false)} className="text-slate-300 font-black text-sm">✕</button>
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
+              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">🔍 SÉLECTIONNER UN BUREAU DE VOTE</h4>
+              <button 
+                type="button" 
+                onClick={() => setModalBureauOuverte(false)} 
+                className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-6 h-6 rounded-md flex items-center justify-center font-bold transition cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
-            <input type="text" autoFocus value={rechercheBureauInput} onChange={(e) => setRechercheBureauInput(e.target.value)} placeholder="Rechercher par commune, centre ou code..." className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 font-bold text-xs text-white" />
-            <div className="max-h-72 overflow-y-auto space-y-1.5">
+            
+            <div className="p-3 border-b border-slate-200 bg-slate-50">
+              <input 
+                type="text" 
+                autoFocus 
+                value={rechercheBureauInput} 
+                onChange={(e) => setRechercheBureauInput(e.target.value)} 
+                placeholder="Rechercher par commune, centre ou code..." 
+                className="w-full bg-white border border-slate-300 rounded-lg p-2.5 font-bold text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-red-600 shadow-xs" 
+              />
+            </div>
+
+            <div className="overflow-y-auto divide-y divide-slate-100 p-2 flex-1 space-y-1">
               {bureauxFiltresModal.length === 0 ? (
-                <p className="text-center text-slate-400 italic py-4">Aucun bureau trouvé.</p>
+                <p className="text-center text-slate-500 italic py-8 text-xs font-bold">Aucun bureau trouvé.</p>
               ) : (
                 bureauxFiltresModal.map((b) => (
-                  <div key={b.id} onClick={() => { setBureauSelectionneId(b.id); setModalBureauOuverte(false); }} className="p-3 rounded-xl border border-slate-800 hover:border-emerald-500 hover:bg-slate-800/50 cursor-pointer">
-                    <span className="font-black text-white uppercase block text-[11px]">{b.commune} — {b.nom_bureau}</span>
-                    <span className="text-[9.5px] text-slate-300">{b.centre_vote} ({b.nombre_inscrits} inscrits)</span>
+                  <div 
+                    key={b.id} 
+                    onClick={() => { setBureauSelectionneId(b.id); setModalBureauOuverte(false); }} 
+                    className="p-3 rounded-xl border border-slate-200 hover:border-red-600 hover:bg-red-50/50 cursor-pointer transition"
+                  >
+                    <span className="font-black text-slate-900 uppercase block text-xs">{b.commune} — {b.nom_bureau}</span>
+                    <span className="text-[10px] text-slate-600 font-medium">{b.centre_vote} ({b.nombre_inscrits} inscrits)</span>
                   </div>
                 ))
               )}
@@ -377,15 +525,34 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         </div>
       )}
 
+      {/* MODALE DE NOTIFICATION */}
       {notificationMsg && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-slate-900 text-slate-100 rounded-2xl shadow-2xl border border-slate-700 w-full max-w-sm p-4 text-center space-y-3">
-            <h4 className="font-black text-amber-400 uppercase text-xs">INFORMATION</h4>
-            <p className="text-[11px] text-slate-200 font-bold">{notificationMsg}</p>
-            <button type="button" onClick={() => setNotificationMsg(null)} className="w-full bg-slate-800 hover:bg-slate-700 text-white font-black py-2.5 rounded-xl text-[10.5px] uppercase border border-slate-600">OK</button>
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-sm p-5 text-center space-y-4">
+            <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
+              notificationMsg.type === 'erreur' 
+                ? 'bg-red-100 border-red-300 text-red-600' 
+                : 'bg-emerald-100 border-emerald-300 text-emerald-600'
+            }`}>
+              {notificationMsg.type === 'erreur' ? '❌' : '✅'}
+            </div>
+            <div>
+              <h4 className="font-black text-slate-900 uppercase text-xs">
+                {notificationMsg.type === 'erreur' ? 'ERREUR' : 'INFORMATION'}
+              </h4>
+              <p className="text-xs font-bold text-slate-700 mt-1.5">{notificationMsg.texte}</p>
+            </div>
+            <button 
+              type="button" 
+              onClick={() => setNotificationMsg(null)} 
+              className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+            >
+              OK
+            </button>
           </div>
         </div>
       )}
+
     </div>
   );
 }
