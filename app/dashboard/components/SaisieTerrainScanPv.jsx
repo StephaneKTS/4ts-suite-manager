@@ -16,13 +16,16 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
 
-  // Modale de confirmation d'envoi & gestion sans scan
+  const [estAdminOuSuperAdmin, setEstAdminOuSuperAdmin] = useState(true);
+
   const [modaleConfirmationOuverte, setModaleConfirmationOuverte] = useState(false);
   const [raisonAbsenceScan, setRaisonAbsenceScan] = useState('');
   const [certifieAbsenceScan, setCertifieAbsenceScan] = useState(false);
 
-  // Modale de consultation détaillée d'un PV transmis
   const [pvConsulte, setPvConsulte] = useState(null);
+
+  const [modaleConfirmationSuppressionOuverte, setModaleConfirmationSuppressionOuverte] = useState(false);
+  const [pvASupprimer, setPvASupprimer] = useState(null);
 
   const [bureauSelectionneId, setBureauSelectionneId] = useState('');
   const [rechercheBureauInput, setRechercheBureauInput] = useState('');
@@ -49,14 +52,18 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     }
   }, [propEntrepriseId]);
 
+  // CHARGEMENT ROBUSTE AVEC FUSION GARANTIE POUR ÉVITER LES PERTES D'AFFICHAGE
   const chargerReferentiels = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    
+    // 1. Chargement immédiat du stockage local (garantit l'affichage instantané)
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`);
     const listesLocales = localSync.recupererDonneesLocales(`electorat_listes_${currentEntId}`);
-    const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`);
+    const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
+    
     if (bvLocaux) setBureaux(bvLocaux);
     if (listesLocales) setListesCandidates(listesLocales);
-    if (pvLocaux) setMesPvTransmis(pvLocaux);
+    if (pvLocaux.length > 0) setMesPvTransmis(pvLocaux);
 
     try {
       const [resBv, resListes, resPv] = await Promise.all([
@@ -64,20 +71,33 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         supabase.from('electorat_listes_candidates').select('*').eq('id_entreprise', currentEntId).order('ordre_affichage', { ascending: true }),
         supabase.from('electorat_pv_resultats').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: false })
       ]);
-      if (resBv.data) {
+
+      if (resBv.data && resBv.data.length > 0) {
         setBureaux(resBv.data);
         localSync.sauvegarderDonneesLocales(`electorat_bv_${currentEntId}`, resBv.data);
       }
-      if (resListes.data) {
+      if (resListes.data && resListes.data.length > 0) {
         setListesCandidates(resListes.data);
         localSync.sauvegarderDonneesLocales(`electorat_listes_${currentEntId}`, resListes.data);
       }
-      if (resPv.data) {
-        setMesPvTransmis(resPv.data);
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, resPv.data);
+      
+      // Fusion intelligente : Ne jamais écraser les PV locaux si le cloud renvoie vide (mode hors-ligne ou latence)
+      const pvCloud = resPv.data || [];
+      const mapPv = new Map();
+      
+      // On charge d'abord les locaux
+      pvLocaux.forEach(p => mapPv.set(String(p.id_bureau) + '_' + String(p.type_scrutin), p));
+      // On fusionne/met à jour avec le cloud
+      pvCloud.forEach(p => mapPv.set(String(p.id_bureau) + '_' + String(p.type_scrutin), p));
+      
+      const fusionPv = Array.from(mapPv.values()).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+      
+      if (fusionPv.length > 0) {
+        setMesPvTransmis(fusionPv);
+        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, fusionPv);
       }
     } catch (err) {
-      console.error('Mode hors-ligne actif :', err.message);
+      console.error('Mode hors-ligne actif ou erreur réseau :', err.message);
     }
   };
 
@@ -87,6 +107,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       localSync.synchroniserVersCloud(supabase);
     }
   }, [entrepriseId]);
+
+  const pvDejaTransmisPourCeBureau = (bureauId) => {
+    return mesPvTransmis.some(
+      (pv) => String(pv.id_bureau) === String(bureauId) && String(pv.type_scrutin) === String(typeScrutinActif)
+    );
+  };
 
   const bureauActif = bureaux.find((b) => String(b.id) === String(bureauSelectionneId)) || null;
 
@@ -111,7 +137,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     return circNorm === (bureauActif.departement || '').trim().toUpperCase() || circNorm === (bureauActif.commune || '').trim().toUpperCase();
   });
 
-  // --- CALCULS ÉLECTORAUX & CONTRÔLES ANTI-FRAUDE ---
   const numInscrits = Math.max(0, parseInt(inscritsPv || '0', 10));
   const numVotants = Math.max(0, parseInt(votantsPv || '0', 10));
   const numNuls = Math.max(0, parseInt(bulletinsNuls || '0', 10));
@@ -232,6 +257,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const verifierAvantEnvoi = (e) => {
     e.preventDefault();
     if (!bureauActif) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez sélectionner votre bureau de vote.' });
+    if (pvDejaTransmisPourCeBureau(bureauActif.id)) {
+      return setNotificationMsg({ type: 'erreur', texte: `Ce bureau (${bureauActif.nom_bureau}) a déjà transmis son PV pour ce scrutin (${typeScrutinActif}). Un doublon est impossible.` });
+    }
     if (!nomScrutateur.trim()) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez renseigner le nom du représentant.' });
     if (numInscrits <= 0) return setNotificationMsg({ type: 'erreur', texte: 'Ce bureau de vote ne possède aucun inscrit enregistré.' });
     if (numVotants <= 0) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez saisir un nombre de votants supérieur à 0.' });
@@ -304,7 +332,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         nom_scrutateur: nomScrutateur.trim().toUpperCase(),
         telephone_scrutateur: telScrutateur.trim(),
         statut_validation: 'EN_ATTENTE',
-        raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null
+        raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null,
+        created_at: new Date().toISOString()
       };
 
       const { data: savedPv, error: errInsert } = await supabase
@@ -313,30 +342,65 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         .select()
         .single();
 
-      const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
-      let majPv;
+      const pvFinal = savedPv || { id: `local_${Date.now()}`, ...payloadPv };
+      
+      // Mise à jour immédiate et persistante de l'état local et de la liste globale
+      setMesPvTransmis((prev) => {
+        const filtres = prev.filter((p) => !(String(p.id_bureau) === String(bureauActif.id) && String(p.type_scrutin) === String(typeScrutinActif)));
+        const maj = [pvFinal, ...filtres];
+        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        return maj;
+      });
+
       if (errInsert) {
         localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPv);
-        const pvLocalTemp = { id: `local_${Date.now()}`, created_at: new Date().toISOString(), ...payloadPv };
-        majPv = [pvLocalTemp, ...pvLocaux];
         setNotificationMsg({ type: 'succes', texte: '✅ PV enregistré en local (synchronisation en attente).' });
       } else {
-        majPv = [savedPv, ...pvLocaux.filter((p) => p.id !== savedPv.id)];
         setNotificationMsg({ type: 'succes', texte: `✅ PV transmis avec succès au QG pour ${bureauActif.nom_bureau}.` });
       }
 
-      setMesPvTransmis(majPv);
-      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
       setPagesScannees([]);
       setVoixParListe({});
       setVotantsPv('');
       setBulletinsNuls('');
       setRaisonAbsenceScan('');
       setCertifieAbsenceScan(false);
+      setBureauSelectionneId('');
     } catch (err) {
       setNotificationMsg({ type: 'erreur', texte: 'Erreur : ' + err.message });
     } finally {
       setSauvegardeEnCours(false);
+    }
+  };
+
+  const demanderSuppressionPv = (pv) => {
+    if (!estAdminOuSuperAdmin) {
+      return alert("Action réservée aux Administrateurs et Super Administrateurs.");
+    }
+    setPvASupprimer(pv);
+    setModaleConfirmationSuppressionOuverte(true);
+  };
+
+  const confirmerSuppressionPv = async () => {
+    if (!pvASupprimer) return;
+    const pvId = pvASupprimer.id;
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+
+    try {
+      if (navigator.onLine && !String(pvId).startsWith('local_')) {
+        await supabase.from('electorat_pv_resultats').delete().eq('id', pvId);
+      }
+
+      const majPv = mesPvTransmis.filter((p) => p.id !== pvId);
+      setMesPvTransmis(majPv);
+      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
+
+      setModaleConfirmationSuppressionOuverte(false);
+      setPvASupprimer(null);
+      setPvConsulte(null); 
+      setNotificationMsg({ type: 'succes', texte: '🗑️ PV supprimé avec succès. Le bureau est de nouveau disponible pour saisie.' });
+    } catch (err) {
+      setNotificationMsg({ type: 'erreur', texte: 'Erreur lors de la suppression : ' + err.message });
     }
   };
 
@@ -345,7 +409,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     return (b.nom_bureau || '').toLowerCase().includes(q) || (b.commune || '').toLowerCase().includes(q) || (b.centre_vote || '').toLowerCase().includes(q);
   });
 
-  // Récupération du bureau associé au PV consulté
   const bureauPvConsulte = pvConsulte
     ? bureaux.find((bx) => String(bx.id) === String(pvConsulte.id_bureau))
     : null;
@@ -417,9 +480,18 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               onClick={() => { setRechercheBureauInput(''); setModalBureauOuverte(true); }} 
               className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 font-black text-slate-900 text-xs text-left flex justify-between items-center hover:border-red-600 transition cursor-pointer"
             >
-              <span className="truncate">{bureauActif ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau})` : '-- Cliquez pour sélectionner votre bureau de vote --'}</span>
+              <span className="truncate">
+                {bureauActif 
+                  ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau}) ${pvDejaTransmisPourCeBureau(bureauActif.id) ? ' [✅ PV DÉJÀ TRANSMIS]' : ''}` 
+                  : '-- Cliquez pour sélectionner votre bureau de vote --'}
+              </span>
               <span className="text-red-600 shrink-0">🔍</span>
             </button>
+            {bureauActif && pvDejaTransmisPourCeBureau(bureauActif.id) && (
+              <p className="text-[10px] text-red-600 font-bold mt-1">
+                ⚠️ Ce bureau a déjà transmis son PV pour le scrutin {typeScrutinActif}. La saisie est verrouillée pour éviter les doublons.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -492,13 +564,13 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 type="number" 
                 min="0"
                 max={numInscrits > 0 ? numInscrits : undefined}
-                disabled={!bureauActif}
+                disabled={!bureauActif || pvDejaTransmisPourCeBureau(bureauActif?.id)}
                 required 
                 value={votantsPv} 
                 onChange={(e) => handleChangeVotants(e.target.value)} 
                 placeholder="0"
                 className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
-                  !bureauActif
+                  !bureauActif || pvDejaTransmisPourCeBureau(bureauActif?.id)
                     ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                     : depassementInscrits
                       ? 'bg-red-50 border-red-600 text-red-700'
@@ -515,12 +587,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 type="number" 
                 min="0"
                 max={numVotants}
-                disabled={!bureauActif || numVotants === 0}
+                disabled={!bureauActif || numVotants === 0 || pvDejaTransmisPourCeBureau(bureauActif?.id)}
                 value={bulletinsNuls} 
                 onChange={(e) => handleChangeNuls(e.target.value)} 
                 placeholder="0"
                 className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
-                  !bureauActif || numVotants === 0
+                  !bureauActif || numVotants === 0 || pvDejaTransmisPourCeBureau(bureauActif?.id)
                     ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                     : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-red-600'
                 }`}
@@ -536,20 +608,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               </div>
             </div>
           </div>
-
-          {numVotants > 0 && (
-            <div className="bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 flex flex-wrap justify-between items-center gap-2 text-[10px]">
-              <span className="font-bold text-slate-700">
-                Participation : <strong className="text-slate-900">{numInscrits > 0 ? ((numVotants / numInscrits) * 100).toFixed(1) : 0}%</strong> ({numVotants}/{numInscrits})
-              </span>
-              <span className="font-bold text-slate-700">
-                Voix réparties : <strong className={coherenceArithmetique ? 'text-emerald-700' : 'text-red-600'}>{totalVoixSaisies} / {suffragesExprimesCalcules}</strong>
-              </span>
-              <span className="font-bold text-slate-700">
-                Reste à répartir : <strong className={voixRestantesARepartir === 0 ? 'text-emerald-700' : 'text-amber-700'}>{voixRestantesARepartir}</strong>
-              </span>
-            </div>
-          )}
 
           <div className="space-y-2 pt-1">
             <span className="block font-black text-[10px] text-slate-800 uppercase">Voix par liste ({typeScrutinActif}) :</span>
@@ -577,12 +635,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                         type="number" 
                         min="0"
                         max={maxPourCetteListe}
-                        disabled={suffragesExprimesCalcules === 0}
+                        disabled={suffragesExprimesCalcules === 0 || pvDejaTransmisPourCeBureau(bureauActif?.id)}
                         placeholder="0" 
                         value={voixParListe[liste.id] || ''} 
                         onChange={(e) => handleChangeVoixListe(liste.id, e.target.value)} 
                         className={`w-24 border rounded-lg p-2 font-mono font-black text-right text-xs focus:outline-none shadow-xs ${
-                          suffragesExprimesCalcules === 0
+                          suffragesExprimesCalcules === 0 || pvDejaTransmisPourCeBureau(bureauActif?.id)
                             ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                             : 'bg-white border-slate-300 text-red-600 focus:border-red-600'
                         }`}
@@ -617,7 +675,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           <div className="flex gap-2 flex-wrap">
             <button 
               type="button" 
-              disabled={traitementScanEnCours} 
+              disabled={traitementScanEnCours || pvDejaTransmisPourCeBureau(bureauActif?.id)} 
               onClick={() => fileInputScanRef.current?.click()} 
               className={`flex-1 font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 cursor-pointer ${
                 pagesScannees.length > 0 ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white'
@@ -661,10 +719,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         {/* BOUTON DE TRANSMISSION */}
         <button 
           type="submit" 
-          disabled={sauvegardeEnCours} 
-          className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer"
+          disabled={sauvegardeEnCours || !bureauActif || pvDejaTransmisPourCeBureau(bureauActif?.id)} 
+          className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer"
         >
-          {sauvegardeEnCours ? 'Transmission au QG...' : '🚀 Transmettre le PV et les Résultats au QG'}
+          {sauvegardeEnCours ? 'Transmission au QG...' : pvDejaTransmisPourCeBureau(bureauActif?.id) ? '🔒 PV DÉJÀ TRANSMIS POUR CE BUREAU' : '🚀 Transmettre le PV et les Résultats au QG'}
         </button>
       </form>
 
@@ -721,7 +779,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
             
-            {/* EN-TÊTE MODALE */}
             <div className="bg-slate-900 text-white px-4 py-3.5 flex justify-between items-center">
               <div className="flex items-center gap-2">
                 <span className="text-lg">📄</span>
@@ -745,10 +802,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               </button>
             </div>
 
-            {/* CORPS DE LA MODALE */}
             <div className="p-4 overflow-y-auto space-y-4">
-              
-              {/* STATUT & MÉTADONNÉES */}
               <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
                 <div className="text-[10px] text-slate-700 space-y-0.5">
                   <div>Scrutateur : <strong className="text-slate-900 uppercase">{pvConsulte.nom_scrutateur || 'Non renseigné'}</strong></div>
@@ -770,7 +824,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 </span>
               </div>
 
-              {/* CHIFFRES CLÉS DU SCRUTIN */}
               <div className="grid grid-cols-4 gap-2 text-center">
                 <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
                   <span className="block text-[9px] font-black text-slate-600 uppercase">Inscrits</span>
@@ -790,14 +843,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 </div>
               </div>
 
-              {/* TAUX DE PARTICIPATION */}
               {pvConsulte.inscrits_pv > 0 && (
                 <div className="text-[10px] text-slate-600 font-bold text-right">
                   Taux de participation : <span className="text-slate-900 font-black">{((pvConsulte.votants_pv / pvConsulte.inscrits_pv) * 100).toFixed(1)}%</span>
                 </div>
               )}
 
-              {/* RÉSULTATS PAR LISTE / PARTI */}
               <div className="space-y-2">
                 <h5 className="font-black uppercase text-[10px] text-slate-800 border-b border-slate-200 pb-1.5">
                   Répartition des suffrages exprimés par liste
@@ -840,7 +891,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 )}
               </div>
 
-              {/* PIÈCE JOINTE PDF OU JUSTIFICATION D'ABSENCE DE SCAN */}
               {pvConsulte.url_pv_pdf ? (
                 <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center justify-between gap-3">
                   <div className="text-[10px] text-emerald-900 font-bold">
@@ -867,8 +917,19 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               )}
             </div>
 
-            {/* PIED DE MODALE */}
-            <div className="bg-slate-100 px-4 py-3 border-t border-slate-200 flex justify-end">
+            <div className="bg-slate-100 px-4 py-3 border-t border-slate-200 flex justify-between items-center">
+              <div>
+                {estAdminOuSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => demanderSuppressionPv(pvConsulte)}
+                    className="bg-red-600 hover:bg-red-500 text-white font-black px-3 py-2 rounded-xl text-[10px] uppercase shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span>🗑️</span>
+                    <span>Supprimer (Test)</span>
+                  </button>
+                )}
+              </div>
               <button 
                 type="button" 
                 onClick={() => setPvConsulte(null)} 
@@ -878,6 +939,44 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               </button>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* MODALE DE CONFIRMATION DE SUPPRESSION */}
+      {modaleConfirmationSuppressionOuverte && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md p-5 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border bg-red-100 border-red-300 text-red-600">
+              ⚠️
+            </div>
+            <div>
+              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">
+                CONFIRMATION DE SUPPRESSION
+              </h4>
+              <p className="text-xs text-slate-700 mt-2 font-bold">
+                Voulez-vous vraiment supprimer ce PV transmis pour recommencer la saisie ?
+              </p>
+              <p className="text-[10px] text-slate-500 mt-1">
+                Cette action libérera le bureau de vote et effacera les données de test.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 pt-2">
+              <button 
+                type="button" 
+                onClick={() => { setModaleConfirmationSuppressionOuverte(false); setPvASupprimer(null); }} 
+                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2.5 rounded-xl text-xs uppercase border border-slate-300 transition cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button 
+                type="button" 
+                onClick={confirmerSuppressionPv} 
+                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+              >
+                Oui, Supprimer ✓
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -968,12 +1067,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION DU BUREAU */}
+      {/* MODALE DE SÉLECTION DU BUREAU AVEC INDICATEUR DE CLÔTURE */}
       {modalBureauOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]">
             <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
-              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">🔍 SÉLECTIONNER UN BUREAU DE VOTE</h4>
+              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">🔍 SÉLECTIONNER UN BUREAU DE VOTE ({typeScrutinActif})</h4>
               <button 
                 type="button" 
                 onClick={() => setModalBureauOuverte(false)} 
@@ -998,16 +1097,43 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               {bureauxFiltresModal.length === 0 ? (
                 <p className="text-center text-slate-500 italic py-8 text-xs font-bold">Aucun bureau trouvé.</p>
               ) : (
-                bureauxFiltresModal.map((b) => (
-                  <div 
+                bureauxFiltresModal.map((b) => {
+                  const dejaTransmis = pvDejaTransmisPourCeBureau(b.id);
+                  return (
+                    <div 
                     key={b.id} 
-                    onClick={() => { setBureauSelectionneId(b.id); setModalBureauOuverte(false); }} 
-                    className="p-3 rounded-xl border border-slate-200 hover:border-red-600 hover:bg-red-50/50 cursor-pointer transition"
-                  >
-                    <span className="font-black text-slate-900 uppercase block text-xs">{b.commune} — {b.nom_bureau}</span>
-                    <span className="text-[10px] text-slate-600 font-medium">{b.centre_vote} ({b.nombre_inscrits} inscrits)</span>
-                  </div>
-                ))
+                    onClick={() => {
+                        if (dejaTransmis) {
+                          alert(`Ce bureau (${b.nom_bureau}) a déjà transmis son PV pour le scrutin ${typeScrutinActif}. Clôturé.`);
+                          return;
+                        }
+                        setBureauSelectionneId(b.id); 
+                        setModalBureauOuverte(false); 
+                      }} 
+                      className={`p-3 rounded-xl border transition flex justify-between items-center ${
+                        dejaTransmis 
+                          ? 'bg-slate-100 border-slate-300 opacity-75 cursor-not-allowed' 
+                          : 'border-slate-200 hover:border-red-600 hover:bg-red-50/50 cursor-pointer'
+                      }`}
+                    >
+                      <div>
+                        <span className="font-black text-slate-900 uppercase block text-xs">
+                          {b.commune} — {b.nom_bureau}
+                        </span>
+                        <span className="text-[10px] text-slate-600 font-medium">
+                          {b.centre_vote} ({b.nombre_inscrits} inscrits)
+                        </span>
+                      </div>
+                      {dejaTransmis ? (
+                        <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 font-black px-2 py-1 rounded text-[9px] uppercase">
+                          ✓ PV Transmis (Clôturé)
+                        </span>
+                      ) : (
+                        <span className="text-red-600 text-[10px] font-bold">Sélectionner →</span>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
