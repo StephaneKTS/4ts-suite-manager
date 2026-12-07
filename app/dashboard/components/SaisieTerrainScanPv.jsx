@@ -12,8 +12,14 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
   const [bureaux, setBureaux] = useState([]);
   const [listesCandidates, setListesCandidates] = useState([]);
+  const [mesPvTransmis, setMesPvTransmis] = useState([]);
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
+
+  // Modale de confirmation d'envoi & gestion sans scan
+  const [modaleConfirmationOuverte, setModaleConfirmationOuverte] = useState(false);
+  const [raisonAbsenceScan, setRaisonAbsenceScan] = useState('');
+  const [certifieAbsenceScan, setCertifieAbsenceScan] = useState(false);
 
   const [bureauSelectionneId, setBureauSelectionneId] = useState('');
   const [rechercheBureauInput, setRechercheBureauInput] = useState('');
@@ -44,13 +50,16 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`);
     const listesLocales = localSync.recupererDonneesLocales(`electorat_listes_${currentEntId}`);
+    const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`);
     if (bvLocaux) setBureaux(bvLocaux);
     if (listesLocales) setListesCandidates(listesLocales);
+    if (pvLocaux) setMesPvTransmis(pvLocaux);
 
     try {
-      const [resBv, resListes] = await Promise.all([
+      const [resBv, resListes, resPv] = await Promise.all([
         supabase.from('electorat_bureaux_vote').select('*').eq('id_entreprise', currentEntId).order('commune', { ascending: true }),
-        supabase.from('electorat_listes_candidates').select('*').eq('id_entreprise', currentEntId).order('ordre_affichage', { ascending: true })
+        supabase.from('electorat_listes_candidates').select('*').eq('id_entreprise', currentEntId).order('ordre_affichage', { ascending: true }),
+        supabase.from('electorat_pv_resultats').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: false })
       ]);
       if (resBv.data) {
         setBureaux(resBv.data);
@@ -59,6 +68,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       if (resListes.data) {
         setListesCandidates(resListes.data);
         localSync.sauvegarderDonneesLocales(`electorat_listes_${currentEntId}`, resListes.data);
+      }
+      if (resPv.data) {
+        setMesPvTransmis(resPv.data);
+        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, resPv.data);
       }
     } catch (err) {
       console.error('Mode hors-ligne actif :', err.message);
@@ -76,7 +89,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
   useEffect(() => {
     if (bureauActif) {
-      setInscritsPv(String(bureauActif.nombre_inscrits || ''));
+      setInscritsPv(String(bureauActif.nombre_inscrits || '0'));
+      setVotantsPv('');
+      setBulletinsNuls('');
+      setVoixParListe({});
+    } else {
+      setInscritsPv('');
     }
   }, [bureauActif]);
 
@@ -90,12 +108,62 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     return circNorm === (bureauActif.departement || '').trim().toUpperCase() || circNorm === (bureauActif.commune || '').trim().toUpperCase();
   });
 
-  const numInscrits = parseInt(inscritsPv || '0', 10);
-  const numVotants = parseInt(votantsPv || '0', 10);
-  const numNuls = parseInt(bulletinsNuls || '0', 10);
+  // --- CALCULS ÉLECTORAUX & CONTRÔLES ANTI-FRAUDE ---
+  const numInscrits = Math.max(0, parseInt(inscritsPv || '0', 10));
+  const numVotants = Math.max(0, parseInt(votantsPv || '0', 10));
+  const numNuls = Math.max(0, parseInt(bulletinsNuls || '0', 10));
+
+  const depassementInscrits = numInscrits > 0 && numVotants > numInscrits;
+  const depassementVotants = numNuls > numVotants;
   const suffragesExprimesCalcules = Math.max(0, numVotants - numNuls);
-  const totalVoixSaisies = Object.values(voixParListe).reduce((acc, v) => acc + parseInt(v || '0', 10), 0);
-  const coherenceArithmetique = numVotants > 0 && suffragesExprimesCalcules === totalVoixSaisies;
+
+  const totalVoixSaisies = listesPourScrutinActif.reduce(
+    (acc, liste) => acc + Math.max(0, parseInt(voixParListe[liste.id] || '0', 10)),
+    0
+  );
+
+  const voixRestantesARepartir = suffragesExprimesCalcules - totalVoixSaisies;
+  const depassementExprimes = totalVoixSaisies > suffragesExprimesCalcules;
+
+  const coherenceArithmetique =
+    bureauActif !== null &&
+    numInscrits > 0 &&
+    numVotants > 0 &&
+    !depassementInscrits &&
+    !depassementVotants &&
+    suffragesExprimesCalcules === totalVoixSaisies;
+
+  const handleChangeVotants = (val) => {
+    if (val === '') { setVotantsPv(''); return; }
+    let parsed = Math.max(0, parseInt(val, 10) || 0);
+    if (numInscrits > 0 && parsed > numInscrits) parsed = numInscrits;
+    setVotantsPv(String(parsed));
+    if (numNuls > parsed) setBulletinsNuls(String(parsed));
+  };
+
+  const handleChangeNuls = (val) => {
+    if (val === '') { setBulletinsNuls(''); return; }
+    let parsed = Math.max(0, parseInt(val, 10) || 0);
+    if (parsed > numVotants) parsed = numVotants;
+    setBulletinsNuls(String(parsed));
+  };
+
+  const handleChangeVoixListe = (listeId, val) => {
+    if (val === '') {
+      setVoixParListe((prev) => ({ ...prev, [listeId]: '' }));
+      return;
+    }
+    let parsed = Math.max(0, parseInt(val, 10) || 0);
+    const voixAutresListes = listesPourScrutinActif.reduce((acc, l) => {
+      if (l.id === listeId) return acc;
+      return acc + Math.max(0, parseInt(voixParListe[l.id] || '0', 10));
+    }, 0);
+
+    const maxAutorisePourCetteListe = Math.max(0, suffragesExprimesCalcules - voixAutresListes);
+    if (parsed > maxAutorisePourCetteListe) parsed = maxAutorisePourCetteListe;
+
+    setVoixParListe((prev) => ({ ...prev, [listeId]: String(parsed) }));
+  };
 
   const traiterPhotoScan = (e) => {
     const files = Array.from(e.target.files || []);
@@ -158,13 +226,38 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     URL.revokeObjectURL(url);
   };
 
-  const envoyerPvAuQg = async (e) => {
+  const verifierAvantEnvoi = (e) => {
     e.preventDefault();
-    if (sauvegardeEnCours) return;
     if (!bureauActif) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez sélectionner votre bureau de vote.' });
-    if (!nomScrutateur.trim()) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez renseigner votre nom.' });
-    if (numVotants <= 0) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez saisir le nombre de votants.' });
+    if (!nomScrutateur.trim()) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez renseigner le nom du représentant.' });
+    if (numInscrits <= 0) return setNotificationMsg({ type: 'erreur', texte: 'Ce bureau de vote ne possède aucun inscrit enregistré.' });
+    if (numVotants <= 0) return setNotificationMsg({ type: 'erreur', texte: 'Veuillez saisir un nombre de votants supérieur à 0.' });
+    if (depassementInscrits) return setNotificationMsg({ type: 'erreur', texte: `ALERTE FRAUDE : Votants (${numVotants}) > Inscrits (${numInscrits}).` });
+    if (depassementVotants) return setNotificationMsg({ type: 'erreur', texte: `ANOMALIE : Nuls (${numNuls}) > Votants (${numVotants}).` });
+    if (depassementExprimes) return setNotificationMsg({ type: 'erreur', texte: `ALERTE FRAUDE : Cumul des voix (${totalVoixSaisies}) > Exprimés (${suffragesExprimesCalcules}).` });
+    if (totalVoixSaisies !== suffragesExprimesCalcules) {
+      return setNotificationMsg({ type: 'erreur', texte: `INCOHÉRENCE : Le total des voix (${totalVoixSaisies}) doit égaler les exprimés (${suffragesExprimesCalcules}).` });
+    }
 
+    // Réinitialise les champs de justification au moment d'ouvrir la modale
+    setRaisonAbsenceScan('');
+    setCertifieAbsenceScan(false);
+    setModaleConfirmationOuverte(true);
+  };
+
+  const envoyerPvAuQg = async () => {
+    // Validation stricte du scan dans la modale
+    if (pagesScannees.length === 0) {
+      if (!certifieAbsenceScan) {
+        return alert('Veuillez cocher la case certifiant l\'impossibilité de scanner le PV.');
+      }
+      if (!raisonAbsenceScan.trim()) {
+        return alert('Veuillez indiquer les raisons pour lesquelles vous n\'avez pas pu scanner le PV.');
+      }
+    }
+
+    setModaleConfirmationOuverte(false);
+    if (sauvegardeEnCours) return;
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
 
@@ -187,14 +280,31 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       }
 
       const detailVoixArray = listesPourScrutinActif.map((l) => ({
-        id_liste: l.id, sigle: l.sigle_parti, nom_parti: l.nom_parti, couleur: l.couleur_hex, est_parti_client: l.est_parti_client, voix: parseInt(voixParListe[l.id] || '0', 10)
+        id_liste: l.id,
+        sigle: l.sigle_parti,
+        nom_parti: l.nom_parti,
+        couleur: l.couleur_hex,
+        est_parti_client: l.est_parti_client,
+        voix: parseInt(voixParListe[l.id] || '0', 10)
       }));
 
       const payloadPv = {
-        id_entreprise: currentEntId, module: moduleActuel, id_bureau: bureauActif.id, type_scrutin: typeScrutinActif,
-        inscrits_pv: numInscrits, votants_pv: numVotants, bulletins_nuls: numNuls, suffrages_exprimes: suffragesExprimesCalcules,
-        detail_voix: detailVoixArray, url_pv_pdf: urlPdfFinale, nom_fichier_pdf: pagesScannees.length > 0 ? nomFichierPdf : null,
-        nom_scrutateur: nomScrutateur.trim().toUpperCase(), telephone_scrutateur: telScrutateur.trim(), statut_validation: 'EN_ATTENTE'
+        id_entreprise: currentEntId,
+        module: moduleActuel,
+        id_bureau: bureauActif.id,
+        type_scrutin: typeScrutinActif,
+        inscrits_pv: numInscrits,
+        votants_pv: numVotants,
+        bulletins_nuls: numNuls,
+        suffrages_exprimes: suffragesExprimesCalcules,
+        detail_voix: detailVoixArray,
+        url_pv_pdf: urlPdfFinale,
+        nom_fichier_pdf: pagesScannees.length > 0 ? nomFichierPdf : null,
+        nom_scrutateur: nomScrutateur.trim().toUpperCase(),
+        telephone_scrutateur: telScrutateur.trim(),
+        statut_validation: 'EN_ATTENTE',
+        // Ajout des métadonnées de justification si pas de scan
+        raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null
       };
 
       const { data: savedPv, error: errInsert } = await supabase
@@ -204,18 +314,25 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         .single();
 
       const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
+      let majPv;
       if (errInsert) {
         localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPv);
-        const pvLocalTemp = [{ id: `local_${Date.now()}`, created_at: new Date().toISOString(), ...payloadPv }, ...pvLocaux];
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, pvLocalTemp);
-        setNotificationMsg({ type: 'erreur', texte: '⚠️ Réseau instable : PV sauvegardé en local.' });
+        const pvLocalTemp = { id: `local_${Date.now()}`, created_at: new Date().toISOString(), ...payloadPv };
+        majPv = [pvLocalTemp, ...pvLocaux];
+        setNotificationMsg({ type: 'succes', texte: '✅ PV enregistré en local (synchronisation en attente).' });
       } else {
-        const majPv = [savedPv, ...pvLocaux.filter((p) => p.id !== savedPv.id)];
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
-        setNotificationMsg({ type: 'succes', texte: `✅ PV transmis avec succès pour ${bureauActif.nom_bureau}.` });
+        majPv = [savedPv, ...pvLocaux.filter((p) => p.id !== savedPv.id)];
+        setNotificationMsg({ type: 'succes', texte: `✅ PV transmis avec succès au QG pour ${bureauActif.nom_bureau}.` });
       }
 
-      setPagesScannees([]); setVoixParListe({}); setVotantsPv(''); setBulletinsNuls('');
+      setMesPvTransmis(majPv);
+      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
+      setPagesScannees([]);
+      setVoixParListe({});
+      setVotantsPv('');
+      setBulletinsNuls('');
+      setRaisonAbsenceScan('');
+      setCertifieAbsenceScan(false);
     } catch (err) {
       setNotificationMsg({ type: 'erreur', texte: 'Erreur : ' + err.message });
     } finally {
@@ -271,7 +388,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         </div>
       </div>
 
-      <form onSubmit={envoyerPvAuQg} className="space-y-4">
+      <form onSubmit={verifierAvantEnvoi} className="space-y-4">
         
         {/* SECTION 1 : IDENTIFICATION DU BUREAU */}
         <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
@@ -323,56 +440,107 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
         {/* SECTION 2 : RÉSULTATS DU PROCÈS-VERBAL */}
         <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3.5">
-          <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
+          <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200 pb-2.5">
             <span className="font-black text-black uppercase text-xs flex items-center gap-1.5">
               <span>📊</span> 2. RÉSULTATS DU PROCÈS-VERBAL
             </span>
             {numVotants > 0 && (
-              <span className={`px-2.5 py-0.5 rounded text-[9px] font-black uppercase ${coherenceArithmetique ? 'bg-emerald-50 text-emerald-700 border border-emerald-300' : 'bg-red-50 text-red-700 border border-red-300'}`}>
-                {coherenceArithmetique ? '✓ Total cohérent' : `⚠️ Écart: ${suffragesExprimesCalcules - totalVoixSaisies} voix`}
+              <span className={`px-2.5 py-0.5 rounded text-[9.5px] font-black uppercase ${coherenceArithmetique ? 'bg-emerald-50 text-emerald-700 border border-emerald-300' : 'bg-red-50 text-red-700 border border-red-300'}`}>
+                {coherenceArithmetique
+                  ? `✓ PV Cohérent (${totalVoixSaisies} / ${suffragesExprimesCalcules} exprimés)`
+                  : depassementInscrits
+                    ? `🚨 FRAUDE : Votants (${numVotants}) > Inscrits (${numInscrits})`
+                    : depassementVotants
+                      ? `⚠️ Nuls (${numNuls}) > Votants (${numVotants})`
+                      : voixRestantesARepartir > 0
+                        ? `⚠️ Reste ${voixRestantesARepartir} voix à répartir`
+                        : `🚨 Surplus de ${Math.abs(voixRestantesARepartir)} voix`}
               </span>
             )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">Inscrits</label>
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase flex items-center justify-between">
+                <span>Inscrits</span>
+                <span className="text-[8.5px] text-slate-500 font-bold">🔒 Fixe</span>
+              </label>
               <input 
                 type="number" 
-                min="0" 
+                readOnly
+                tabIndex={-1}
                 value={inscritsPv} 
-                onChange={(e) => setInscritsPv(e.target.value)} 
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-black text-slate-900 text-center text-xs focus:outline-none focus:border-red-600" 
+                placeholder="0"
+                className="w-full bg-slate-200/80 border border-slate-300 rounded-lg p-2 font-mono font-black text-slate-700 text-center text-xs cursor-not-allowed select-none" 
               />
             </div>
+
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">Votants *</label>
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">
+                Votants * {numInscrits > 0 && <span className="text-slate-500 font-normal">(max {numInscrits})</span>}
+              </label>
               <input 
                 type="number" 
-                min="0" 
+                min="0"
+                max={numInscrits > 0 ? numInscrits : undefined}
+                disabled={!bureauActif}
                 required 
                 value={votantsPv} 
-                onChange={(e) => setVotantsPv(e.target.value)} 
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-black text-red-600 text-center text-xs focus:outline-none focus:border-red-600" 
+                onChange={(e) => handleChangeVotants(e.target.value)} 
+                placeholder="0"
+                className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
+                  !bureauActif
+                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                    : depassementInscrits
+                      ? 'bg-red-50 border-red-600 text-red-700'
+                      : 'bg-slate-50 border-slate-300 text-red-600 focus:border-red-600'
+                }`}
               />
             </div>
+
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">Nuls</label>
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">
+                Nuls {numVotants > 0 && <span className="text-slate-500 font-normal">(max {numVotants})</span>}
+              </label>
               <input 
                 type="number" 
-                min="0" 
+                min="0"
+                max={numVotants}
+                disabled={!bureauActif || numVotants === 0}
                 value={bulletinsNuls} 
-                onChange={(e) => setBulletinsNuls(e.target.value)} 
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-black text-slate-900 text-center text-xs focus:outline-none focus:border-red-600" 
+                onChange={(e) => handleChangeNuls(e.target.value)} 
+                placeholder="0"
+                className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
+                  !bureauActif || numVotants === 0
+                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-red-600'
+                }`}
               />
             </div>
+
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-emerald-700 uppercase">Exprimés</label>
+              <label className="block font-black mb-1 text-[9.5px] text-emerald-700 uppercase">
+                Exprimés <span className="text-[8.5px] font-normal">(Vot. - Nuls)</span>
+              </label>
               <div className="w-full bg-emerald-50 border border-emerald-300 rounded-lg p-2 font-mono font-black text-emerald-800 text-center text-xs">
                 {suffragesExprimesCalcules}
               </div>
             </div>
           </div>
+
+          {numVotants > 0 && (
+            <div className="bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 flex flex-wrap justify-between items-center gap-2 text-[10px]">
+              <span className="font-bold text-slate-700">
+                Participation : <strong className="text-slate-900">{numInscrits > 0 ? ((numVotants / numInscrits) * 100).toFixed(1) : 0}%</strong> ({numVotants}/{numInscrits})
+              </span>
+              <span className="font-bold text-slate-700">
+                Voix réparties : <strong className={coherenceArithmetique ? 'text-emerald-700' : 'text-red-600'}>{totalVoixSaisies} / {suffragesExprimesCalcules}</strong>
+              </span>
+              <span className="font-bold text-slate-700">
+                Reste à répartir : <strong className={voixRestantesARepartir === 0 ? 'text-emerald-700' : 'text-amber-700'}>{voixRestantesARepartir}</strong>
+              </span>
+            </div>
+          )}
 
           <div className="space-y-2 pt-1">
             <span className="block font-black text-[10px] text-slate-800 uppercase">Voix par liste ({typeScrutinActif}) :</span>
@@ -382,27 +550,37 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               </div>
             ) : (
               <div className="space-y-2">
-                {listesPourScrutinActif.map((liste) => (
-                  <div key={liste.id} className={`flex items-center justify-between p-2.5 rounded-lg border ${liste.est_parti_client ? 'bg-amber-50/60 border-amber-400' : 'bg-slate-50 border-slate-300'}`}>
-                    <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                      <span className="w-4 h-4 rounded-full shrink-0 border border-slate-400 shadow-xs" style={{ backgroundColor: liste.couleur_hex || '#334155' }} />
-                      <div className="min-w-0">
-                        <span className="font-black text-slate-900 text-xs uppercase block truncate">
-                          {liste.sigle_parti} {liste.est_parti_client && <span className="bg-amber-600 text-white px-1.5 py-0.5 rounded text-[8.5px] ml-1">NOTRE PARTI</span>}
-                        </span>
-                        <span className="text-[10px] text-slate-600 block truncate">{liste.nom_parti}</span>
+                {listesPourScrutinActif.map((liste) => {
+                  const voixActuelles = Math.max(0, parseInt(voixParListe[liste.id] || '0', 10));
+                  const maxPourCetteListe = voixActuelles + Math.max(0, voixRestantesARepartir);
+                  return (
+                    <div key={liste.id} className={`flex items-center justify-between p-2.5 rounded-lg border ${liste.est_parti_client ? 'bg-amber-50/60 border-amber-400' : 'bg-slate-50 border-slate-300'}`}>
+                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                        <span className="w-4 h-4 rounded-full shrink-0 border border-slate-400 shadow-xs" style={{ backgroundColor: liste.couleur_hex || '#334155' }} />
+                        <div className="min-w-0">
+                          <span className="font-black text-slate-900 text-xs uppercase block truncate">
+                            {liste.sigle_parti} {liste.est_parti_client && <span className="bg-amber-600 text-white px-1.5 py-0.5 rounded text-[8.5px] ml-1">NOTRE PARTI</span>}
+                          </span>
+                          <span className="text-[10px] text-slate-600 block truncate">{liste.nom_parti}</span>
+                        </div>
                       </div>
+                      <input 
+                        type="number" 
+                        min="0"
+                        max={maxPourCetteListe}
+                        disabled={suffragesExprimesCalcules === 0}
+                        placeholder="0" 
+                        value={voixParListe[liste.id] || ''} 
+                        onChange={(e) => handleChangeVoixListe(liste.id, e.target.value)} 
+                        className={`w-24 border rounded-lg p-2 font-mono font-black text-right text-xs focus:outline-none shadow-xs ${
+                          suffragesExprimesCalcules === 0
+                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                            : 'bg-white border-slate-300 text-red-600 focus:border-red-600'
+                        }`}
+                      />
                     </div>
-                    <input 
-                      type="number" 
-                      min="0" 
-                      placeholder="0" 
-                      value={voixParListe[liste.id] || ''} 
-                      onChange={(e) => setVoixParListe((prev) => ({ ...prev, [liste.id]: e.target.value }))} 
-                      className="w-24 bg-white border border-slate-300 rounded-lg p-2 font-mono font-black text-right text-red-600 text-xs focus:outline-none focus:border-red-600 shadow-xs" 
-                    />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -432,10 +610,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               type="button" 
               disabled={traitementScanEnCours} 
               onClick={() => fileInputScanRef.current?.click()} 
-              className="flex-1 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+              className={`flex-1 font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 cursor-pointer ${
+                pagesScannees.length > 0 ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white'
+              }`}
             >
-              <span>📷</span>
-              <span>{traitementScanEnCours ? 'Amélioration en cours...' : pagesScannees.length === 0 ? 'Photographier / Scanner le PV' : `Ajouter une page (${pagesScannees.length} scannée(s))` }</span>
+              <span>{pagesScannees.length > 0 ? '✅' : '📷'}</span>
+              <span>{traitementScanEnCours ? 'Amélioration en cours...' : pagesScannees.length === 0 ? 'Photographier / Scanner le PV (Requis)' : `PV Scanné (${pagesScannees.length} page(s)) - Ajouter` }</span>
             </button>
             {pagesScannees.length > 0 && (
               <button 
@@ -478,6 +658,141 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           {sauvegardeEnCours ? 'Transmission au QG...' : '🚀 Transmettre le PV et les Résultats au QG'}
         </button>
       </form>
+
+      {/* SECTION 4 : HISTORIQUE ET VISUALISATION DES PV TRANSMIS */}
+      <div className="bg-white rounded-xl border border-slate-300 overflow-hidden shadow-xl text-slate-900 mt-6">
+        <div className="p-3.5 bg-slate-100 border-b border-slate-200 flex justify-between items-center">
+          <span className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
+            <span>📋</span> PV TRANSMIS ({mesPvTransmis.length})
+          </span>
+          <span className="text-[10px] text-red-600 font-extrabold uppercase bg-red-50 px-2 py-0.5 rounded border border-red-200">
+            Historique du terrain
+          </span>
+        </div>
+
+        <div className="divide-y divide-slate-200 max-h-64 overflow-y-auto">
+          {mesPvTransmis.length === 0 ? (
+            <div className="p-6 text-center text-slate-500 font-bold text-xs">Aucun PV transmis pour le moment.</div>
+          ) : (
+            mesPvTransmis.map((pv) => {
+              const b = bureaux.find(bx => String(bx.id) === String(pv.id_bureau));
+              return (
+                <div key={pv.id} className="p-3.5 flex justify-between items-center hover:bg-slate-50 transition">
+                  <div>
+                    <span className="font-black text-slate-900 uppercase text-xs block">
+                      {b ? `${b.commune} — ${b.nom_bureau}` : `Bureau #${pv.id_bureau}`} ({pv.type_scrutin})
+                    </span>
+                    <span className="text-[10px] text-slate-600 mt-0.5 block font-medium">
+                      Inscrits : {pv.inscrits_pv} • Votants : {pv.votants_pv} • Exprimés : {pv.suffrages_exprimes} {pv.raison_absence_scan ? `• ⚠️ Sans scan (${pv.raison_absence_scan})` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {pv.url_pv_pdf && (
+                      <a 
+                        href={pv.url_pv_pdf} 
+                        target="_blank" 
+                        rel="noopener noreferrer" 
+                        className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition shadow-xs"
+                      >
+                        📄 Voir le PV
+                      </a>
+                    )}
+                    <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
+                      Transmis ✓
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* MODALE DE CONFIRMATION D'ENVOI DU PV & CONTRÔLE DE SCAN */}
+      {modaleConfirmationOuverte && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md p-5 text-center space-y-4">
+            <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
+              pagesScannees.length > 0 ? 'bg-emerald-100 border-emerald-300 text-emerald-700' : 'bg-amber-100 border-amber-300 text-amber-700'
+            }`}>
+              {pagesScannees.length > 0 ? '📄' : '⚠️'}
+            </div>
+            
+            <div>
+              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">
+                {pagesScannees.length > 0 ? 'CONFIRMATION DE TRANSMISSION' : 'PROCÈS-VERBAL NON SCANNÉ'}
+              </h4>
+              
+              {pagesScannees.length > 0 ? (
+                <p className="text-xs text-slate-700 mt-1.5 font-bold">
+                  Voulez-vous réellement envoyer ce Procès-Verbal et les résultats au QG pour le bureau <span className="text-red-600">{bureauActif?.nom_bureau}</span> ?
+                </p>
+              ) : (
+                <div className="mt-2 text-left bg-amber-50 border border-amber-300 p-3 rounded-xl space-y-2">
+                  <p className="text-[11px] font-black text-amber-900 uppercase">
+                    Alerte : Vous n'avez pas photographié ou scanné le PV pour ce bureau.
+                  </p>
+                  <p className="text-[10px] text-slate-700">
+                    Il est fortement recommandé de le faire. Si vous êtes dans l'impossibilité technique de le faire, veuillez cocher la case ci-dessous et indiquer la raison exacte pour autoriser l'envoi :
+                  </p>
+
+                  <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                    <input 
+                      type="checkbox" 
+                      checked={certifieAbsenceScan}
+                      onChange={(e) => setCertifieAbsenceScan(e.target.checked)}
+                      className="accent-red-600 w-4 h-4 shrink-0"
+                    />
+                    <span className="text-[10px] font-bold text-slate-900 uppercase">
+                      Je certifie être dans l'impossibilité absolue de scanner le PV
+                    </span>
+                  </label>
+
+                  {certifieAbsenceScan && (
+                    <div className="pt-1">
+                      <label className="block text-[9.5px] font-bold text-slate-700 uppercase mb-1">
+                        Indiquez les raisons (Obligatoire) *
+                      </label>
+                      <textarea 
+                        rows="2"
+                        value={raisonAbsenceScan}
+                        onChange={(e) => setRaisonAbsenceScan(e.target.value)}
+                        placeholder="Ex: Téléphone déchargé, appareil photo cassé, absence de connexion caméra..."
+                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-red-600"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-3 bg-slate-100 p-2.5 rounded-xl border border-slate-200 text-[10px] text-slate-700 font-mono space-y-0.5 text-left">
+                <div>Bureau : <strong>{bureauActif?.nom_bureau}</strong></div>
+                <div>Inscrits : <strong>{numInscrits}</strong> | Votants : <strong>{numVotants}</strong></div>
+                <div>Nuls : <strong>{numNuls}</strong> | Exprimés : <strong>{suffragesExprimesCalcules}</strong></div>
+                <div>Pièce jointe : <strong className={pagesScannees.length > 0 ? 'text-emerald-700' : 'text-red-600'}>{pagesScannees.length > 0 ? `${pagesScannees.length} page(s) scannée(s)` : 'Aucune (Sans scan)'}</strong></div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-2">
+              <button 
+                type="button" 
+                onClick={() => setModaleConfirmationOuverte(false)} 
+                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2.5 rounded-xl text-xs uppercase border border-slate-300 transition cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button 
+                type="button" 
+                onClick={envoyerPvAuQg} 
+                disabled={pagesScannees.length === 0 && (!certifieAbsenceScan || !raisonAbsenceScan.trim())}
+                className="flex-1 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+              >
+                Oui, Envoyer ✓
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODALE DE SÉLECTION DU BUREAU */}
       {modalBureauOuverte && (
