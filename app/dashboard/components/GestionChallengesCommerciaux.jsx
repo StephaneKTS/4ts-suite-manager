@@ -1252,7 +1252,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
           .map(
             (ligne) => `
             <tr>
-              <td class="mono nowrap">${echapperHtml(formaterDateAffichage(ligne.date))}</td>
+              <td class="mono">${echapperHtml(formaterDateAffichage(ligne.date))}</td>
               <td class="center">${Number(ligne.nbCommandes || 0)}</td>
               <td>${echapperHtml(ligne.palier)}</td>
               <td class="right mono">${Number(ligne.montantFrais || 0).toLocaleString('fr-FR')} F<div class="sub-note">Cumul : ${Number(ligne.cumulFraisLivreur || 0).toLocaleString('fr-FR')} F</div></td>
@@ -1294,6 +1294,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       })
       .join('');
 
+    // Tailles de police augmentées sans élargir la page (marges resserrées et paddings optimisés)
     const htmlDocument = `<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1302,7 +1303,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
   <style>
     @page {
       size: A4 portrait;
-      margin: 12mm 12mm 14mm 12mm;
+      margin: 9mm 9mm 10mm 9mm;
     }
     * {
       box-sizing: border-box;
@@ -1313,8 +1314,8 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       background: #ffffff;
       margin: 0;
       padding: 0;
-      font-size: 10.5px;
-      line-height: 1.4;
+      font-size: 12px;
+      line-height: 1.38;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -1323,50 +1324,50 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       justify-content: space-between;
       align-items: flex-start;
       border-bottom: 2.5px solid #0f172a;
-      padding-bottom: 10px;
-      margin-bottom: 12px;
-      gap: 12px;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      gap: 10px;
     }
     .brand-tag {
       display: inline-block;
       background: #0f172a;
       color: #ffffff;
-      font-size: 8.5px;
+      font-size: 9.5px;
       font-weight: 800;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
       padding: 2px 7px;
       border-radius: 3px;
       margin-bottom: 4px;
     }
     .doc-title {
-      font-size: 16px;
+      font-size: 18px;
       font-weight: 900;
       text-transform: uppercase;
       color: #0f172a;
       margin: 0 0 3px 0;
     }
     .doc-subtitle {
-      font-size: 10px;
-      color: #475569;
-      margin: 0;
+      font-size: 11px;
+      color: #334155;
+      margin: 0 0 1px 0;
     }
     .meta-box {
       text-align: right;
       background: #f8fafc;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 7px 10px;
-      font-size: 9.5px;
-      min-width: 210px;
+      padding: 6px 9px;
+      font-size: 10.5px;
+      min-width: 195px;
       margin-left: auto;
     }
     .meta-company {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 900;
       text-transform: uppercase;
       color: #0f172a;
-      margin-bottom: 3px;
+      margin-bottom: 2px;
     }
     .meta-box div {
       margin-bottom: 2px;
@@ -1377,13 +1378,13 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      margin-bottom: 14px;
+      gap: 7px;
+      margin-bottom: 11px;
     }
     .kpi-card {
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 8px 10px;
+      padding: 6px 8px;
       background: #f8fafc;
     }
     .kpi-card.highlight {
@@ -1391,15 +1392,15 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       border-color: #d97706;
     }
     .kpi-label {
-      font-size: 8px;
+      font-size: 9px;
       font-weight: 800;
       text-transform: uppercase;
-      color: #64748b;
+      color: #475569;
       display: block;
       margin-bottom: 2px;
     }
     .kpi-value {
-      font-size: 12.5px;
+      font-size: 14px;
       font-weight: 900;
       font-family: "Consolas", "Courier New", monospace;
       color: #0f172a;
@@ -1408,18 +1409,18 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       color: #92400e;
     }
     .section-title {
-      font-size: 10.5px;
+      font-size: 11.5px;
       font-weight: 900;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.03em;
       color: #0f172a;
       background: #f1f5f9;
       border-left: 4px solid #059669;
       padding: 5px 8px;
-      margin: 12px 0 6px 0;
+      margin: 10px 0 6px 0;
     }
     .driver-sheet {
-      margin-top: 10px;
+      margin-top: 8px;
     }
     .page-break-sheet {
       page-break-before: always;
@@ -1430,26 +1431,27 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 4px 8px;
       background: #eff6ff;
       border: 1px solid #bfdbfe;
       border-left: 4px solid #1d4ed8;
       border-radius: 6px;
-      padding: 6px 10px;
-      margin-bottom: 6px;
-      font-size: 10px;
+      padding: 5px 9px;
+      margin-bottom: 5px;
+      font-size: 11px;
       color: #1e3a8a;
     }
     .driver-sheet-meta {
-      font-size: 8.5px;
+      font-size: 9.5px;
       color: #475569;
       font-weight: 600;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: 12px;
-      font-size: 9.5px;
+      margin-bottom: 10px;
+      font-size: 11px;
+      table-layout: auto;
     }
     thead {
       display: table-header-group;
@@ -1463,16 +1465,17 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       color: #ffffff;
       font-weight: 800;
       text-transform: uppercase;
-      font-size: 8px;
-      letter-spacing: 0.03em;
-      padding: 6px 7px;
+      font-size: 9px;
+      letter-spacing: 0.02em;
+      padding: 5px 6px;
       border: 1px solid #0f172a;
       text-align: left;
     }
     td {
-      padding: 5.5px 7px;
+      padding: 4.5px 6px;
       border: 1px solid #e2e8f0;
       vertical-align: top;
+      word-break: break-word;
     }
     tbody tr:nth-child(even) {
       background: #f8fafc;
@@ -1482,13 +1485,12 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       border: 1px solid #a7f3d0;
       font-weight: 900;
       color: #064e3b;
-      padding: 6.5px 7px;
-      font-size: 10px;
+      padding: 5.5px 6px;
+      font-size: 11.5px;
     }
     .right { text-align: right; }
     .center { text-align: center; }
-    .num-col { text-align: center; width: 28px; color: #64748b; font-weight: 700; }
-    .nowrap { white-space: nowrap; }
+    .num-col { text-align: center; width: 24px; color: #64748b; font-weight: 700; }
     .bold { font-weight: 800; }
     .uppercase { text-transform: uppercase; }
     .mono { font-family: "Consolas", "Courier New", monospace; }
@@ -1501,47 +1503,47 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     }
     .sub-note {
       font-family: "Segoe UI", Arial, sans-serif;
-      font-size: 7.5px;
-      color: #64748b;
+      font-size: 9px;
+      color: #475569;
       font-weight: 600;
       margin-top: 1px;
     }
     .signatures {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 14px;
-      margin-top: 20px;
+      gap: 10px;
+      margin-top: 14px;
       page-break-inside: avoid;
       break-inside: avoid;
     }
     .sig-box {
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 8px 10px;
-      min-height: 76px;
+      padding: 6px 8px;
+      min-height: 68px;
       background: #ffffff;
     }
     .sig-title {
-      font-size: 8.5px;
+      font-size: 9.5px;
       font-weight: 800;
       text-transform: uppercase;
       color: #334155;
       border-bottom: 1px dashed #cbd5e1;
-      padding-bottom: 4px;
-      margin-bottom: 36px;
+      padding-bottom: 3px;
+      margin-bottom: 28px;
     }
     .sig-caption {
-      font-size: 7.5px;
-      color: #94a3b8;
+      font-size: 8.5px;
+      color: #64748b;
       text-align: center;
     }
     .doc-footer {
-      margin-top: 14px;
-      padding-top: 6px;
+      margin-top: 10px;
+      padding-top: 5px;
       border-top: 1px solid #e2e8f0;
       display: flex;
       justify-content: space-between;
-      font-size: 8px;
+      font-size: 9px;
       color: #64748b;
     }
     .no-print-bar {
@@ -1549,7 +1551,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       padding: 10px;
       background: #f1f5f9;
       border-bottom: 1px solid #cbd5e1;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .btn-print-now {
       background: #059669;
@@ -1558,7 +1560,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       padding: 7px 16px;
       border-radius: 6px;
       font-weight: 800;
-      font-size: 11px;
+      font-size: 12px;
       cursor: pointer;
       text-transform: uppercase;
     }
