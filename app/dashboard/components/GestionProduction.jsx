@@ -1,18 +1,19 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
 export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const obtenirModuleActuel = () => {
     if (typeof window !== 'undefined') {
-      return (localStorage.getItem('module_actif') || 'BOUTIQUE').toUpperCase();
+      return (localStorage.getItem('module_actif') || localStorage.getItem('moduleActif') || 'BOUTIQUE').toUpperCase();
     }
     return 'BOUTIQUE';
   };
 
   const moduleActuel = obtenirModuleActuel();
+  const estBoutique = moduleActuel === 'BOUTIQUE';
 
   const cleCacheArticles = `articles_${entrepriseId}_${moduleActuel}`;
   const cleCacheDepots = `depots_${entrepriseId}_${moduleActuel}`;
@@ -20,6 +21,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const cleCacheMouvements = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
   const cleCacheFiches = `fiches_production_${entrepriseId}_${moduleActuel}`;
   const cleCacheHistoriqueProd = `productions_${entrepriseId}_${moduleActuel}`;
+  const cleCacheRolesArticles = `roles_articles_prod_${entrepriseId}_${moduleActuel}`;
 
   const obtenirOperateur = () => {
     if (typeof window === 'undefined') return 'DC KTS';
@@ -34,7 +36,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     return (localStorage.getItem('operateur') || 'ZOA ABATE KATY').toUpperCase();
   };
 
-  const [onglet, setOnglet] = useState('LANCER'); // 'LANCER' | 'FICHES' | 'HISTORIQUE'
+  // 'LANCER' | 'FICHES' | 'ROLES_ARTICLES' | 'HISTORIQUE'
+  const [onglet, setOnglet] = useState('LANCER');
   const [articles, setArticles] = useState([]);
   const [depots, setDepots] = useState([]);
   const [familles, setFamilles] = useState([]);
@@ -43,11 +46,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [lignesFichesMap, setLignesFichesMap] = useState({}); // { [id_fiche]: [...] }
   const [productionsHist, setProductionsHist] = useState([]);
 
+  // Qualification explicite des articles : { [id_article]: 'PRODUCTION' | 'INGREDIENT' | 'MIXTE' }
+  const [rolesArticlesMap, setRolesArticlesMap] = useState({});
+  const [rechercheArticleRole, setRechercheArticleRole] = useState('');
+  const [ficheInspecteeId, setFicheInspecteeId] = useState(null);
+
   const [chargement, setChargement] = useState(false);
   const [enCours, setEnCours] = useState(false);
   const [feedback, setFeedback] = useState(null); // { type: 'succes'|'erreur', texte: '' }
 
-  // --- État onglet FICHES (création / édition d'une fiche de production) ---
+  // --- État onglet FICHES (création / édition d'une nomenclature figée) ---
   const [ficheEnEditionId, setFicheEnEditionId] = useState(null);
   const [produitFicheId, setProduitFicheId] = useState('');
   const [quantiteBaseFiche, setQuantiteBaseFiche] = useState(1);
@@ -55,7 +63,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [ingredientSelectionneId, setIngredientSelectionneId] = useState('');
   const [quantiteIngredientSaisie, setQuantiteIngredientSaisie] = useState(1);
   const [uniteIngredientSaisie, setUniteIngredientSaisie] = useState('UNITE');
-  const [ingredientsFiche, setIngredientsFiche] = useState([]); // [{ id_article_ingredient, designation, quantite_ingredient, unite, prix_achat }]
+  const [ingredientsFiche, setIngredientsFiche] = useState([]);
 
   // --- État onglet LANCER (exécution d'une production) ---
   const [ficheChoisieId, setFicheChoisieId] = useState('');
@@ -70,69 +78,116 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const getPrixAchat = (a) => Number(a?.Prix_Achat ?? a?.prix_achat ?? 0);
   const getNomDepot = (d) => d?.nom_depot || d?.Nom_Depot || d?.nom || `Dépôt #${d?.id}`;
 
-  // Détection automatique de la famille "MATIÈRES PREMIÈRES"
-  const idsFamillesMatieresPremieres = useMemo(() => {
-    return new Set(
-      familles
-        .filter((f) => {
-          const nom = String(f.nom_famille || f.Nom_Famille || '').toUpperCase();
-          return nom.includes('MATIERE') || nom.includes('MATIÈRE') || nom.includes('INGREDIENT') || nom.includes('INGRÉDIENT');
-        })
-        .map((f) => String(f.id))
-    );
-  }, [familles]);
+  // Détermination du rôle d'un article ('PRODUCTION' | 'INGREDIENT' | 'MIXTE')
+  const getRoleArticle = useCallback(
+    (article) => {
+      const id = getIdArticle(article);
+      if (rolesArticlesMap[id]) return rolesArticlesMap[id];
 
-  const articlesIngredients = useMemo(() => {
-    if (idsFamillesMatieresPremieres.size === 0) return articles;
-    const filtres = articles.filter((a) => idsFamillesMatieresPremieres.has(String(a.Famille ?? a.famille ?? '')));
-    return filtres.length > 0 ? filtres : articles;
-  }, [articles, idsFamillesMatieresPremieres]);
-
-  const articlesProduitsFinis = useMemo(() => {
-    if (idsFamillesMatieresPremieres.size === 0) return articles;
-    const filtres = articles.filter((a) => !idsFamillesMatieresPremieres.has(String(a.Famille ?? a.famille ?? '')));
-    return filtres.length > 0 ? filtres : articles;
-  }, [articles, idsFamillesMatieresPremieres]);
-
-  // Stock d'un article dans un dépôt donné (basé sur mouvements_stock)
-  const calculerStockDansDepot = (articleId, depotId) => {
-    if (!articleId || !depotId) return 0;
-    const depotObj = depots.find((d) => String(d.id) === String(depotId));
-    const nomDepotCible = depotObj ? getNomDepot(depotObj).trim().toUpperCase() : '';
-
-    const matchDepot = (val) => {
-      if (!val) return false;
-      if (String(val) === String(depotId)) return true;
-      if (nomDepotCible && String(val).trim().toUpperCase() === nomDepotCible) return true;
-      return false;
-    };
-
-    let stock = 0;
-    const flux = mouvements
-      .filter((m) => String(m.id_article) === String(articleId))
-      .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
-
-    for (const m of flux) {
-      const qte = Number(m.quantite || 0);
-      const type = String(m.type_mouvement || '').toUpperCase();
-      const estSource = matchDepot(m.id_depot_source);
-      const estDest = matchDepot(m.id_depot_destination);
-
-      if (type === 'INVENTAIRE' && estSource) {
-        stock = qte;
-      } else if (type === 'TRANSFERT') {
-        if (estSource) stock -= qte;
-        if (estDest) stock += qte;
-      } else if (type === 'ENTREE_STOCK' || type === 'ENTREE' || type === 'APPROVISIONNEMENT') {
-        if (estSource || estDest) stock += qte;
-      } else if (type === 'SORTIE' || type === 'AVARIES') {
-        if (estSource) stock -= qte;
+      // Repli automatique basé sur la famille si non encore configuré explicitement
+      const famId = String(article?.Famille ?? article?.famille ?? '');
+      const famObj = familles.find((f) => String(f.id) === famId);
+      const nomFam = String(famObj?.nom_famille || famObj?.Nom_Famille || '').toUpperCase();
+      if (
+        nomFam.includes('MATIERE') ||
+        nomFam.includes('MATIÈRE') ||
+        nomFam.includes('INGREDIENT') ||
+        nomFam.includes('INGRÉDIENT')
+      ) {
+        return 'INGREDIENT';
       }
-    }
-    return Math.max(0, stock);
-  };
+      return 'PRODUCTION';
+    },
+    [rolesArticlesMap, familles]
+  );
 
-  const chargerTout = async () => {
+  // Articles à produire (plats, gâteaux, produits finis ou mixtes)
+  const articlesProduitsFinis = useMemo(() => {
+    return articles.filter((a) => {
+      const role = getRoleArticle(a);
+      return role === 'PRODUCTION' || role === 'MIXTE';
+    });
+  }, [articles, getRoleArticle]);
+
+  // Articles matières premières / ingrédients (exclut le produit fini en cours d'édition)
+  const articlesIngredients = useMemo(() => {
+    return articles.filter((a) => {
+      const id = getIdArticle(a);
+      if (produitFicheId && id === String(produitFicheId)) return false;
+      const role = getRoleArticle(a);
+      return role === 'INGREDIENT' || role === 'MIXTE';
+    });
+  }, [articles, getRoleArticle, produitFicheId]);
+
+  // Stock d'un article dans un dépôt donné (calcul chronologique exact sur mouvements_stock)
+  const calculerStockDansDepot = useCallback(
+    (articleId, depotId) => {
+      if (!articleId || !depotId) return 0;
+      const depotObj = depots.find((d) => String(d.id) === String(depotId));
+      const nomDepotCible = depotObj ? getNomDepot(depotObj).trim().toUpperCase() : '';
+
+      const matchDepot = (val) => {
+        if (!val) return false;
+        if (String(val) === String(depotId)) return true;
+        if (nomDepotCible && String(val).trim().toUpperCase() === nomDepotCible) return true;
+        return false;
+      };
+
+      let stock = 0;
+      const flux = [...mouvements]
+        .filter((m) => String(m.id_article) === String(articleId))
+        .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+
+      for (const m of flux) {
+        const qte = Number(m.quantite || 0);
+        const type = String(m.type_mouvement || '').toUpperCase();
+        const estSource = matchDepot(m.id_depot_source);
+        const estDest = matchDepot(m.id_depot_destination);
+
+        if (type === 'INVENTAIRE' && (estSource || estDest)) {
+          stock = qte;
+        } else if (type === 'TRANSFERT') {
+          if (estSource) stock -= qte;
+          if (estDest) stock += qte;
+        } else if (type === 'ENTREE_STOCK' || type === 'ENTREE' || type === 'APPROVISIONNEMENT') {
+          if (estSource || estDest) stock += qte;
+        } else if (type === 'SORTIE' || type === 'AVARIES') {
+          if (estSource || estDest) stock -= qte;
+        }
+      }
+      return Math.max(0, stock);
+    },
+    [depots, mouvements]
+  );
+
+  // Stock global d'un article (ordre chronologique croissant)
+  const calculerStockGlobal = useCallback(
+    (articleId, listeMouvements = mouvements) => {
+      let stock = 0;
+      const flux = [...listeMouvements]
+        .filter((m) => String(m.id_article) === String(articleId))
+        .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+
+      for (const m of flux) {
+        const q = Number(m.quantite || 0);
+        const t = String(m.type_mouvement || '').toUpperCase();
+        if (t === 'INVENTAIRE') {
+          stock = q;
+        } else if (t === 'TRANSFERT') {
+          continue;
+        } else if (t === 'SORTIE' || t === 'AVARIES') {
+          stock -= q;
+        } else {
+          stock += q;
+        }
+      }
+      return Math.max(0, stock);
+    },
+    [mouvements]
+  );
+
+  const chargerTout = useCallback(async () => {
+    if (!estBoutique) return;
     setChargement(true);
     try {
       const artLoc = localSync?.recupererDonneesLocales?.(cleCacheArticles);
@@ -141,6 +196,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const mouvLoc = localSync?.recupererDonneesLocales?.(cleCacheMouvements);
       const fichesLoc = localSync?.recupererDonneesLocales?.(cleCacheFiches);
       const histLoc = localSync?.recupererDonneesLocales?.(cleCacheHistoriqueProd);
+      const rolesLoc = localSync?.recupererDonneesLocales?.(cleCacheRolesArticles);
 
       if (Array.isArray(artLoc)) setArticles(artLoc);
       if (Array.isArray(depLoc)) setDepots(depLoc);
@@ -148,6 +204,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       if (Array.isArray(mouvLoc)) setMouvements(mouvLoc);
       if (Array.isArray(fichesLoc)) setFiches(fichesLoc);
       if (Array.isArray(histLoc)) setProductionsHist(histLoc);
+      if (rolesLoc && typeof rolesLoc === 'object') setRolesArticlesMap(rolesLoc);
 
       const [resArt, resDep, resFam, resMouv, resFiches, resProd] = await Promise.all([
         supabase.from('articles_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
@@ -172,6 +229,18 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       setFiches(fichesList);
       setProductionsHist(prodList);
 
+      // Hydratation des rôles si présents sur les colonnes d'articles_stock
+      const rolesHydrates = { ...(rolesLoc && typeof rolesLoc === 'object' ? rolesLoc : {}) };
+      for (const a of artList) {
+        const id = getIdArticle(a);
+        const roleDb = a?.role_production || a?.type_article_production || a?.categorie_production;
+        if (roleDb) {
+          rolesHydrates[id] = String(roleDb).toUpperCase();
+        }
+      }
+      setRolesArticlesMap(rolesHydrates);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, rolesHydrates);
+
       localSync?.sauvegarderDonneesLocales?.(cleCacheArticles, artList);
       localSync?.sauvegarderDonneesLocales?.(cleCacheDepots, depList);
       localSync?.sauvegarderDonneesLocales?.(cleCacheFamilles, famList);
@@ -179,14 +248,14 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       localSync?.sauvegarderDonneesLocales?.(cleCacheFiches, fichesList);
       localSync?.sauvegarderDonneesLocales?.(cleCacheHistoriqueProd, prodList);
 
-      // Pré-sélection intelligente du sous-dépôt matières premières si présent
-      const depotMP = depList.find((d) => getNomDepot(d).toUpperCase().includes('MATIERE') || getNomDepot(d).toUpperCase().includes('MATIÈRE'));
+      const depotMP = depList.find(
+        (d) => getNomDepot(d).toUpperCase().includes('MATIERE') || getNomDepot(d).toUpperCase().includes('MATIÈRE')
+      );
       const depotPrincipal = depList.find((d) => String(d.id) !== String(depotMP?.id)) || depList[0];
 
       if (depotMP && !depotMatieresPremieresId) setDepotMatieresPremieresId(String(depotMP.id));
       if (depotPrincipal && !depotDestinationId) setDepotDestinationId(String(depotPrincipal.id));
 
-      // Chargement des lignes de toutes les fiches
       if (fichesList.length > 0) {
         const ficheIds = fichesList.map((f) => f.id);
         const { data: lignesData } = await supabase
@@ -201,19 +270,97 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           groupMap[key].push(l);
         }
         setLignesFichesMap(groupMap);
+      } else {
+        setLignesFichesMap({});
       }
     } catch (err) {
       setFeedback({ type: 'erreur', texte: 'Erreur chargement : ' + err.message });
     } finally {
       setChargement(false);
     }
-  };
+  }, [
+    estBoutique,
+    entrepriseId,
+    moduleActuel,
+    cleCacheArticles,
+    cleCacheDepots,
+    cleCacheFamilles,
+    cleCacheMouvements,
+    cleCacheFiches,
+    cleCacheHistoriqueProd,
+    cleCacheRolesArticles,
+    depotMatieresPremieresId,
+    depotDestinationId,
+  ]);
 
   useEffect(() => {
     chargerTout();
-  }, [entrepriseId, moduleActuel]);
+  }, [chargerTout]);
 
-  // --- Calcul du coût de la fiche en cours de saisie ---
+  // Suivi en temps réel des mouvements de stock (déstockages / entrées / ventes / inventaires)
+  useEffect(() => {
+    if (!estBoutique || !entrepriseId) return;
+
+    const canalMouv = supabase
+      .channel(`prod-realtime-stock-${entrepriseId}-${moduleActuel}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'mouvements_stock',
+          filter: `id_entreprise=eq.${entrepriseId}`,
+        },
+        async () => {
+          const { data } = await supabase
+            .from('mouvements_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false });
+          if (Array.isArray(data)) {
+            setMouvements(data);
+            localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, data);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(canalMouv);
+    };
+  }, [estBoutique, entrepriseId, moduleActuel, cleCacheMouvements]);
+
+  // --- Qualification d'un article (Article à produire / Ingrédient / Mixte) ---
+  const definirRoleArticle = async (article, nouveauRole) => {
+    const id = getIdArticle(article);
+    const maj = { ...rolesArticlesMap, [id]: nouveauRole };
+    setRolesArticlesMap(maj);
+    localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, maj);
+
+    // Tentative silencieuse d'enregistrement en base si la colonne existe
+    try {
+      await supabase
+        .from('articles_stock')
+        .update({ role_production: nouveauRole })
+        .eq('id_entreprise', entrepriseId)
+        .eq('module', moduleActuel)
+        .or(`id.eq.${id},id_article.eq.${id}`);
+    } catch {}
+
+    setFeedback({
+      type: 'succes',
+      texte: `"${getDesignation(article)}" défini comme : ${
+        nouveauRole === 'PRODUCTION'
+          ? 'Article à produire'
+          : nouveauRole === 'INGREDIENT'
+          ? 'Ingrédient / Matière première'
+          : 'Article à produire & Ingrédient'
+      }.`,
+    });
+  };
+
+  // --- Calcul du coût de la nomenclature en cours de paramétrage ---
   const resumeFicheSaisie = useMemo(() => {
     const totalIngredients = ingredientsFiche.reduce((acc, ing) => {
       const art = articles.find((a) => getIdArticle(a) === String(ing.id_article_ingredient));
@@ -230,6 +377,10 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const ajouterIngredientALaFiche = () => {
     if (!ingredientSelectionneId) {
       setFeedback({ type: 'erreur', texte: 'Sélectionnez une matière première / ingrédient.' });
+      return;
+    }
+    if (produitFicheId && String(ingredientSelectionneId) === String(produitFicheId)) {
+      setFeedback({ type: 'erreur', texte: 'Un produit ne peut pas être son propre ingrédient.' });
       return;
     }
     const qte = Number(quantiteIngredientSaisie);
@@ -268,14 +419,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setQuantiteIngredientSaisie(1);
   };
 
+  // Enregistrement figé de la nomenclature d'un article à produire
   const enregistrerFicheProduction = async (e) => {
     e.preventDefault();
     if (!produitFicheId) {
-      setFeedback({ type: 'erreur', texte: 'Sélectionnez l’élément à produire (ex. un repas).' });
+      setFeedback({ type: 'erreur', texte: 'Sélectionnez l’article à produire (ex. plat, gâteau, produit fini).' });
       return;
     }
     if (ingredientsFiche.length === 0) {
-      setFeedback({ type: 'erreur', texte: 'Ajoutez au moins un ingrédient dans le tableau de la fiche.' });
+      setFeedback({ type: 'erreur', texte: 'Ajoutez au moins un ingrédient / matière première dans la nomenclature.' });
       return;
     }
 
@@ -322,21 +474,33 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { error: errLignes } = await supabase.from('lignes_fiche_production').insert(lignesPayload);
       if (errLignes) throw errLignes;
 
+      // Marque automatiquement l'article sélectionné comme article de production
+      const rolesMaj = {
+        ...rolesArticlesMap,
+        [String(produitFicheId)]:
+          rolesArticlesMap[String(produitFicheId)] === 'INGREDIENT' ? 'MIXTE' : rolesArticlesMap[String(produitFicheId)] || 'PRODUCTION',
+      };
+      setRolesArticlesMap(rolesMaj);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, rolesMaj);
+
       setFicheEnEditionId(null);
       setProduitFicheId('');
       setQuantiteBaseFiche(1);
       setChargesAdditionnellesFiche(0);
       setIngredientsFiche([]);
       await chargerTout();
-      setFeedback({ type: 'succes', texte: 'Fiche de production enregistrée avec succès.' });
+      setFeedback({
+        type: 'succes',
+        texte: 'Nomenclature figée et enregistrée. Elle sera appliquée automatiquement au lancement de la production.',
+      });
     } catch (err) {
-      setFeedback({ type: 'erreur', texte: 'Erreur fiche : ' + err.message });
+      setFeedback({ type: 'erreur', texte: 'Erreur nomenclature : ' + err.message });
     } finally {
       setEnCours(false);
     }
   };
 
-  // --- Calcul dynamique de l'ordre de production en cours ---
+  // --- Calcul dynamique au lancement de la production à partir de la nomenclature figée ---
   const simulationProduction = useMemo(() => {
     const fiche = fiches.find((f) => String(f.id) === String(ficheChoisieId));
     if (!fiche) return { fiche: null, ratio: 0, lignes: [], coutTotal: 0, coutUnitaire: 0, manqueStock: false };
@@ -354,6 +518,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const pu = artIng ? getPrixAchat(artIng) : 0;
       const qteNecessaire = Number(l.quantite_ingredient || 0) * ratio;
       const stockDispoMP = calculerStockDansDepot(l.id_article_ingredient, depotMatieresPremieresId);
+      const stockApresDestockage = stockDispoMP - qteNecessaire;
       const suffisant = stockDispoMP >= qteNecessaire;
       if (!suffisant) manqueStock = true;
       const coutLigne = qteNecessaire * pu;
@@ -366,6 +531,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         qteFiche: Number(l.quantite_ingredient || 0),
         qteNecessaire,
         stockDispoMP,
+        stockApresDestockage,
         suffisant,
         pu,
         coutLigne,
@@ -377,20 +543,20 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     const coutUnitaire = qteProd > 0 ? coutTotal / qteProd : 0;
 
     return { fiche, ratio, lignes: lignesSimulees, coutTotal, coutUnitaire, manqueStock };
-  }, [ficheChoisieId, quantiteAProduire, fiches, lignesFichesMap, articles, mouvements, depotMatieresPremieresId]);
+  }, [ficheChoisieId, quantiteAProduire, fiches, lignesFichesMap, articles, depotMatieresPremieresId, calculerStockDansDepot]);
 
   const executerProduction = async (e) => {
     e.preventDefault();
     if (!simulationProduction.fiche) {
-      setFeedback({ type: 'erreur', texte: 'Sélectionnez une fiche de production.' });
+      setFeedback({ type: 'erreur', texte: 'Sélectionnez l’article à produire (sa nomenclature figée).' });
       return;
     }
     if (!depotMatieresPremieresId) {
-      setFeedback({ type: 'erreur', texte: 'Sélectionnez le sous-dépôt matières premières pour le déstockage.' });
+      setFeedback({ type: 'erreur', texte: 'Sélectionnez le dépôt / sous-dépôt des matières premières pour le déstockage.' });
       return;
     }
     if (!depotDestinationId) {
-      setFeedback({ type: 'erreur', texte: 'Sélectionnez le dépôt destination pour le produit fini.' });
+      setFeedback({ type: 'erreur', texte: 'Sélectionnez le dépôt destination pour l’entrée du produit fini.' });
       return;
     }
     const qteProd = Number(quantiteAProduire);
@@ -399,7 +565,10 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       return;
     }
     if (simulationProduction.manqueStock) {
-      setFeedback({ type: 'erreur', texte: 'Stock insuffisant dans le sous-dépôt matières premières pour un ou plusieurs ingrédients.' });
+      setFeedback({
+        type: 'erreur',
+        texte: 'Stock insuffisant dans le dépôt matières premières pour un ou plusieurs ingrédients de la nomenclature.',
+      });
       return;
     }
 
@@ -411,10 +580,9 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const idProduit = String(simulationProduction.fiche.id_article_produit);
       const artProduit = articles.find((a) => getIdArticle(a) === idProduit);
       const refDoc = (motifProduction || `PROD - ${artProduit ? getDesignation(artProduit) : idProduit}`).trim().toUpperCase();
-
       const dateIso = dateProduction ? `${dateProduction}T${new Date().toTimeString().slice(0, 8)}.000Z` : new Date().toISOString();
 
-      // 1. Déstockage de chaque matière première dans le sous-dépôt matières premières
+      // 1. Déstockage automatique de chaque ingrédient selon la nomenclature figée
       const mouvementsADeposer = [];
       for (const ing of simulationProduction.lignes) {
         if (ing.qteNecessaire > 0) {
@@ -434,7 +602,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         }
       }
 
-      // 2. Entrée du produit fini / repas dans le dépôt destination
+      // 2. Entrée du produit fini dans le dépôt destination
       mouvementsADeposer.push({
         id_entreprise: entrepriseId,
         module: moduleActuel,
@@ -452,27 +620,13 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { error: errMouv } = await supabase.from('mouvements_stock').insert(mouvementsADeposer);
       if (errMouv) throw errMouv;
 
-      // 3. Mise à jour directe de la table articles_stock (stock ingrédients + stock & coût produit fini)
       const mouvementsMisAJour = [...mouvementsADeposer, ...mouvements];
-      const sommeFluxGlobal = (artId) => {
-        let total = 0;
-        for (const m of mouvementsMisAJour) {
-          if (String(m.id_article) !== String(artId)) continue;
-          const q = Number(m.quantite || 0);
-          const t = String(m.type_mouvement || '').toUpperCase();
-          if (t === 'INVENTAIRE') {
-            total = q;
-            break;
-          }
-          if (t === 'TRANSFERT') continue;
-          if (t === 'SORTIE' || t === 'AVARIES') total -= q;
-          else total += q;
-        }
-        return Math.max(0, total);
-      };
+      setMouvements(mouvementsMisAJour);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, mouvementsMisAJour);
 
+      // 3. Mise à jour temps réel des stocks dans articles_stock
       for (const ing of simulationProduction.lignes) {
-        const nouveauStockIng = sommeFluxGlobal(ing.id_article_ingredient);
+        const nouveauStockIng = calculerStockGlobal(ing.id_article_ingredient, mouvementsMisAJour);
         await supabase
           .from('articles_stock')
           .update({ Quantite_Stock: nouveauStockIng, quantite_stock: nouveauStockIng })
@@ -481,7 +635,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           .or(`id.eq.${ing.id_article_ingredient},id_article.eq.${ing.id_article_ingredient}`);
       }
 
-      const nouveauStockProduit = sommeFluxGlobal(idProduit);
+      const nouveauStockProduit = calculerStockGlobal(idProduit, mouvementsMisAJour);
       const coutUnitaireArrondi = Math.round(simulationProduction.coutUnitaire);
       await supabase
         .from('articles_stock')
@@ -519,7 +673,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       await chargerTout();
       setFeedback({
         type: 'succes',
-        texte: `Production ${numeroProd} validée : +${qteProd} ajouté au stock, coût unitaire ${coutUnitaireArrondi.toLocaleString()} FCFA.`,
+        texte: `Production ${numeroProd} validée : matières premières déstockées selon la nomenclature, +${qteProd} ajouté au stock (PU : ${coutUnitaireArrondi.toLocaleString()} FCFA).`,
       });
     } catch (err) {
       setFeedback({ type: 'erreur', texte: 'Erreur validation production : ' + err.message });
@@ -528,11 +682,24 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     }
   };
 
+  if (!estBoutique) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-xl text-xs font-bold">
+        La gestion de production est réservée au module BOUTIQUE.
+      </div>
+    );
+  }
+
+  const articlesFiltresRoles = articles.filter((a) => {
+    if (!rechercheArticleRole.trim()) return true;
+    return getDesignation(a).toLowerCase().includes(rechercheArticleRole.trim().toLowerCase());
+  });
+
   return (
     <div className="space-y-2.5 font-sans text-xs p-2">
       <div className="bg-slate-900 text-white px-3 py-2 rounded-xl flex flex-wrap justify-between items-center gap-2">
         <span className="font-black uppercase">🏭 GESTION DE LA PRODUCTION [{moduleActuel}]</span>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() => setOnglet('LANCER')}
@@ -549,7 +716,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               onglet === 'FICHES' ? 'bg-orange-600 text-white' : 'bg-slate-800 text-slate-300'
             }`}
           >
-            📋 Fiches ({fiches.length})
+            📋 Nomenclatures ({fiches.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setOnglet('ROLES_ARTICLES')}
+            className={`px-3 py-1 rounded-lg font-black text-[11px] uppercase cursor-pointer ${
+              onglet === 'ROLES_ARTICLES' ? 'bg-orange-600 text-white' : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            🏷️ Articles & Ingrédients
           </button>
           <button
             type="button"
@@ -581,18 +757,20 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* ONGLET 1 : LANCER UNE PRODUCTION */}
+      {/* ONGLET 1 : LANCER UNE PRODUCTION (DÉSTOCKAGE AUTOMATIQUE + SUIVI TEMPS RÉEL) */}
       {onglet === 'LANCER' && (
         <form onSubmit={executerProduction} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
-              <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">Fiche de production *</label>
+              <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">
+                Article à produire (Nomenclature figée) *
+              </label>
               <select
                 value={ficheChoisieId}
                 onChange={(e) => setFicheChoisieId(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900"
               >
-                <option value="">-- Choisir une fiche --</option>
+                <option value="">-- Choisir un article à produire --</option>
                 {fiches.map((f) => {
                   const art = articles.find((a) => getIdArticle(a) === String(f.id_article_produit));
                   return (
@@ -606,14 +784,14 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
             <div>
               <label className="block font-black text-[10px] uppercase text-orange-700 mb-1">
-                Sous-dépôt Matières Premières (Déstockage) *
+                Dépôt Matières Premières (Déstockage) *
               </label>
               <select
                 value={depotMatieresPremieresId}
                 onChange={(e) => setDepotMatieresPremieresId(e.target.value)}
                 className="w-full bg-orange-50/40 border border-orange-300 rounded-xl p-2 font-bold text-slate-900"
               >
-                <option value="">-- Choisir sous-dépôt MP --</option>
+                <option value="">-- Choisir dépôt MP --</option>
                 {depots.map((d) => (
                   <option key={d.id} value={d.id}>
                     {getNomDepot(d)}
@@ -624,7 +802,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
             <div>
               <label className="block font-black text-[10px] uppercase text-emerald-700 mb-1">
-                Dépôt Destination (Entrée produit) *
+                Dépôt Destination (Entrée produit fini) *
               </label>
               <select
                 value={depotDestinationId}
@@ -668,7 +846,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 type="text"
                 value={motifProduction}
                 onChange={(e) => setMotifProduction(e.target.value)}
-                placeholder="Ex: PRODUCTION MIDI"
+                placeholder="Ex: FOURNÉE MATIN / COMMANDE"
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold uppercase text-slate-900"
               />
             </div>
@@ -680,10 +858,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-900 text-white uppercase text-[10px]">
                     <tr>
-                      <th className="p-2">Ingrédient</th>
-                      <th className="p-2 text-center">Qté Fiche</th>
+                      <th className="p-2">Ingrédient / Matière première</th>
+                      <th className="p-2 text-center">Nomenclature (Base)</th>
                       <th className="p-2 text-center">À Déstocker</th>
-                      <th className="p-2 text-center">Stock Sous-Dépôt MP</th>
+                      <th className="p-2 text-center">Stock Actuel MP</th>
+                      <th className="p-2 text-center">Reste Après</th>
                       <th className="p-2 text-right">Coût U.</th>
                       <th className="p-2 text-right">Coût Ligne</th>
                     </tr>
@@ -692,10 +871,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                     {simulationProduction.lignes.map((l) => (
                       <tr key={l.id_article_ingredient}>
                         <td className="p-2 uppercase">{l.designation}</td>
-                        <td className="p-2 text-center">{l.qteFiche} {l.unite}</td>
+                        <td className="p-2 text-center">
+                          {l.qteFiche} {l.unite}
+                        </td>
                         <td className="p-2 text-center text-orange-700 font-black">-{l.qteNecessaire}</td>
                         <td className={`p-2 text-center font-black ${l.suffisant ? 'text-emerald-700' : 'text-rose-600'}`}>
                           {l.stockDispoMP} {l.suffisant ? '✓' : '⚠️'}
+                        </td>
+                        <td className={`p-2 text-center font-mono ${l.stockApresDestockage >= 0 ? 'text-slate-700' : 'text-rose-600'}`}>
+                          {l.stockApresDestockage}
                         </td>
                         <td className="p-2 text-right font-mono">{l.pu.toLocaleString()}</td>
                         <td className="p-2 text-right font-mono">{Math.round(l.coutLigne).toLocaleString()}</td>
@@ -707,15 +891,21 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
               <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl flex flex-wrap justify-between items-center gap-3">
                 <div className="space-y-0.5">
-                  <div>Coût total de production : <strong className="font-mono text-slate-900">{Math.round(simulationProduction.coutTotal).toLocaleString()} FCFA</strong></div>
-                  <div>Coût unitaire de revient : <strong className="font-mono text-emerald-700">{Math.round(simulationProduction.coutUnitaire).toLocaleString()} FCFA</strong></div>
+                  <div>
+                    Coût total de production :{' '}
+                    <strong className="font-mono text-slate-900">{Math.round(simulationProduction.coutTotal).toLocaleString()} FCFA</strong>
+                  </div>
+                  <div>
+                    Coût unitaire de revient :{' '}
+                    <strong className="font-mono text-emerald-700">{Math.round(simulationProduction.coutUnitaire).toLocaleString()} FCFA</strong>
+                  </div>
                 </div>
                 <button
                   type="submit"
                   disabled={enCours || simulationProduction.manqueStock}
                   className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-black px-4 py-2.5 rounded-xl uppercase cursor-pointer"
                 >
-                  {enCours ? 'Validation...' : '✅ Valider la Production'}
+                  {enCours ? 'Déstockage & Validation...' : '✅ Lancer & Déstocker'}
                 </button>
               </div>
             </>
@@ -723,13 +913,13 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </form>
       )}
 
-      {/* ONGLET 2 : TABLEAU DE FICHE DE PRODUCTION */}
+      {/* ONGLET 2 : NOMENCLATURES FIGÉES DES ARTICLES À PRODUIRE */}
       {onglet === 'FICHES' && (
         <div className="space-y-3">
           <form onSubmit={enregistrerFicheProduction} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h3 className="font-black uppercase text-slate-900">
-                {ficheEnEditionId ? '✏️ Modifier une fiche de production' : '➕ Nouvelle fiche de production'}
+                {ficheEnEditionId ? '✏️ Modifier la nomenclature figée' : '➕ Configurer une nomenclature (Article à produire)'}
               </h3>
               {ficheEnEditionId && (
                 <button
@@ -750,13 +940,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">Élément à produire (Repas / Produit) *</label>
+                <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">
+                  Article à produire (Plat / Gâteau / Produit fini) *
+                </label>
                 <select
                   value={produitFicheId}
                   onChange={(e) => setProduitFicheId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900"
                 >
-                  <option value="">-- Choisir un article --</option>
+                  <option value="">-- Choisir un article à produire --</option>
                   {articlesProduitsFinis.map((art) => (
                     <option key={getIdArticle(art)} value={getIdArticle(art)}>
                       {getDesignation(art)}
@@ -790,16 +982,18 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </div>
             </div>
 
-            {/* Ligne de saisie d'un ingrédient dans le tableau */}
+            {/* Ajout d'un ingrédient rattaché à l'article à produire */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div className="sm:col-span-5">
-                <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">Ingrédient (Matière première)</label>
+                <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">
+                  Ingrédient / Matière première rattaché(e)
+                </label>
                 <select
                   value={ingredientSelectionneId}
                   onChange={(e) => setIngredientSelectionneId(e.target.value)}
                   className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900"
                 >
-                  <option value="">-- Choisir matière première --</option>
+                  <option value="">-- Choisir ingrédient / matière première --</option>
                   {articlesIngredients.map((ing) => (
                     <option key={getIdArticle(ing)} value={getIdArticle(ing)}>
                       {getDesignation(ing)} (PA: {getPrixAchat(ing).toLocaleString()})
@@ -809,7 +1003,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">Quantité</label>
+                <label className="block font-black text-[10px] uppercase text-slate-700 mb-1">Quantité nécessaire</label>
                 <input
                   type="number"
                   min="0.01"
@@ -845,7 +1039,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </div>
             </div>
 
-            {/* Tableau des ingrédients définis */}
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-900 text-white uppercase text-[10px]">
@@ -863,7 +1056,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   {ingredientsFiche.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-6 text-center text-slate-400 italic">
-                        Aucun ingrédient ajouté à la fiche.
+                        Aucun ingrédient rattaché à cette nomenclature.
                       </td>
                     </tr>
                   ) : (
@@ -910,63 +1103,59 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 disabled={enCours}
                 className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-2 rounded-xl uppercase cursor-pointer"
               >
-                {enCours ? 'Enregistrement...' : '💾 Enregistrer la fiche'}
+                {enCours ? 'Enregistrement...' : '🔒 Figer et enregistrer la nomenclature'}
               </button>
             </div>
           </form>
 
-          {/* Liste des fiches existantes */}
+          {/* Liste des nomenclatures enregistrées + ingrédients rattachés */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2">
-            <h4 className="font-black uppercase text-slate-900">Fiches enregistrées</h4>
+            <h4 className="font-black uppercase text-slate-900">Nomenclatures enregistrées & ingrédients rattachés</h4>
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-100 text-slate-700 uppercase text-[10px]">
                   <tr>
-                    <th className="p-2">Produit</th>
+                    <th className="p-2">Article à produire</th>
                     <th className="p-2 text-center">Base</th>
-                    <th className="p-2 text-center">Ingrédients</th>
+                    <th className="p-2 text-center">Ingrédients rattachés</th>
                     <th className="p-2 text-right">Coût U. Estimé</th>
-                    <th className="p-2 text-center">Action</th>
+                    <th className="p-2 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-bold">
                   {fiches.map((f) => {
                     const art = articles.find((a) => getIdArticle(a) === String(f.id_article_produit));
-                    const nbIng = (lignesFichesMap[String(f.id)] || []).length;
+                    const lignesFicheCourante = lignesFichesMap[String(f.id)] || [];
+                    const estOuverte = String(ficheInspecteeId) === String(f.id);
                     return (
-                      <tr key={f.id}>
-                        <td className="p-2 uppercase">{art ? getDesignation(art) : `Produit #${f.id_article_produit}`}</td>
-                        <td className="p-2 text-center">{f.quantite_base}</td>
-                        <td className="p-2 text-center">{nbIng}</td>
-                        <td className="p-2 text-right font-mono text-emerald-700">
-                          {Math.round(Number(f.cout_unitaire_estime || 0)).toLocaleString()} FCFA
-                        </td>
-                        <td className="p-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFicheEnEditionId(f.id);
-                              setProduitFicheId(String(f.id_article_produit));
-                              setQuantiteBaseFiche(f.quantite_base || 1);
-                              setChargesAdditionnellesFiche(f.charges_additionnelles || 0);
-                              const lignes = (lignesFichesMap[String(f.id)] || []).map((l) => {
-                                const aIng = articles.find((x) => getIdArticle(x) === String(l.id_article_ingredient));
-                                return {
-                                  id_article_ingredient: String(l.id_article_ingredient),
-                                  designation: aIng ? getDesignation(aIng) : `Ingrédient #${l.id_article_ingredient}`,
-                                  quantite_ingredient: l.quantite_ingredient,
-                                  unite: l.unite || 'UNITE',
-                                  prix_achat: aIng ? getPrixAchat(aIng) : 0,
-                                };
-                              });
-                              setIngredientsFiche(lignes);
-                            }}
-                            className="bg-slate-200 hover:bg-slate-300 px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer"
-                          >
-                            Modifier
-                          </button>
-                        </td>
-                      </tr>
+                      <FragmentRow
+                        key={f.id}
+                        fiche={f}
+                        art={art}
+                        lignes={lignesFicheCourante}
+                        articles={articles}
+                        getIdArticle={getIdArticle}
+                        getDesignation={getDesignation}
+                        estOuverte={estOuverte}
+                        onToggleDetails={() => setFicheInspecteeId(estOuverte ? null : f.id)}
+                        onEdit={() => {
+                          setFicheEnEditionId(f.id);
+                          setProduitFicheId(String(f.id_article_produit));
+                          setQuantiteBaseFiche(f.quantite_base || 1);
+                          setChargesAdditionnellesFiche(f.charges_additionnelles || 0);
+                          const lignes = lignesFicheCourante.map((l) => {
+                            const aIng = articles.find((x) => getIdArticle(x) === String(l.id_article_ingredient));
+                            return {
+                              id_article_ingredient: String(l.id_article_ingredient),
+                              designation: aIng ? getDesignation(aIng) : `Ingrédient #${l.id_article_ingredient}`,
+                              quantite_ingredient: l.quantite_ingredient,
+                              unite: l.unite || 'UNITE',
+                              prix_achat: aIng ? getPrixAchat(aIng) : 0,
+                            };
+                          });
+                          setIngredientsFiche(lignes);
+                        }}
+                      />
                     );
                   })}
                 </tbody>
@@ -976,7 +1165,111 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* ONGLET 3 : HISTORIQUE DES PRODUCTIONS */}
+      {/* ONGLET 3 : DÉFINIR LES ARTICLES DE PRODUCTION ET LES INGRÉDIENTS RATTACHÉS */}
+      {onglet === 'ROLES_ARTICLES' && (
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h3 className="font-black uppercase text-slate-900">
+                Qualification des articles : Articles à produire vs Ingrédients / Matières premières
+              </h3>
+              <p className="text-[11px] text-slate-500 font-semibold">
+                Les articles qualifiés « À produire » apparaissent comme produits finis ; les « Ingrédients » alimentent les nomenclatures.
+              </p>
+            </div>
+            <input
+              type="text"
+              value={rechercheArticleRole}
+              onChange={(e) => setRechercheArticleRole(e.target.value)}
+              placeholder="Rechercher un article..."
+              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 font-bold text-slate-900"
+            />
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-900 text-white uppercase text-[10px]">
+                <tr>
+                  <th className="p-2">Article</th>
+                  <th className="p-2 text-center">Stock Temps Réel</th>
+                  <th className="p-2 text-center">Rôle Actuel</th>
+                  <th className="p-2">Ingrédients rattachés (si produit fini)</th>
+                  <th className="p-2 text-center">Définir le rôle</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-bold">
+                {articlesFiltresRoles.map((art) => {
+                  const id = getIdArticle(art);
+                  const role = getRoleArticle(art);
+                  const stockReel = calculerStockGlobal(id);
+                  const ficheLiee = fiches.find((f) => String(f.id_article_produit) === id);
+                  const lignesLiees = ficheLiee ? lignesFichesMap[String(ficheLiee.id)] || [] : [];
+                  const nomsIngredients = lignesLiees.map((l) => {
+                    const ingObj = articles.find((x) => getIdArticle(x) === String(l.id_article_ingredient));
+                    return `${ingObj ? getDesignation(ingObj) : `#${l.id_article_ingredient}`} (${l.quantite_ingredient} ${l.unite})`;
+                  });
+
+                  return (
+                    <tr key={id}>
+                      <td className="p-2 uppercase">{getDesignation(art)}</td>
+                      <td className="p-2 text-center font-mono text-emerald-700">{stockReel}</td>
+                      <td className="p-2 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                            role === 'PRODUCTION'
+                              ? 'bg-orange-100 text-orange-800'
+                              : role === 'INGREDIENT'
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-purple-100 text-purple-800'
+                          }`}
+                        >
+                          {role === 'PRODUCTION' ? 'À produire' : role === 'INGREDIENT' ? 'Ingrédient' : 'À produire + Ingrédient'}
+                        </span>
+                      </td>
+                      <td className="p-2 text-[11px] text-slate-600">
+                        {nomsIngredients.length > 0 ? nomsIngredients.join(', ') : '—'}
+                      </td>
+                      <td className="p-2 text-center">
+                        <div className="inline-flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() => definirRoleArticle(art, 'PRODUCTION')}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                              role === 'PRODUCTION' ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            À produire
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => definirRoleArticle(art, 'INGREDIENT')}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                              role === 'INGREDIENT' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            Ingrédient
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => definirRoleArticle(art, 'MIXTE')}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                              role === 'MIXTE' ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            Mixte
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET 4 : HISTORIQUE DES PRODUCTIONS */}
       {onglet === 'HISTORIQUE' && (
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -984,7 +1277,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               <tr>
                 <th className="p-2">N° Prod</th>
                 <th className="p-2">Date</th>
-                <th className="p-2">Produit</th>
+                <th className="p-2">Article Produit</th>
                 <th className="p-2 text-center">Qté Produite</th>
                 <th className="p-2 text-right">Coût Total</th>
                 <th className="p-2 text-right">Coût U.</th>
@@ -1021,5 +1314,68 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
     </div>
+  );
+}
+
+function FragmentRow({
+  fiche,
+  art,
+  lignes,
+  articles,
+  getIdArticle,
+  getDesignation,
+  estOuverte,
+  onToggleDetails,
+  onEdit,
+}) {
+  return (
+    <>
+      <tr>
+        <td className="p-2 uppercase">{art ? getDesignation(art) : `Produit #${fiche.id_article_produit}`}</td>
+        <td className="p-2 text-center">{fiche.quantite_base}</td>
+        <td className="p-2 text-center">{lignes.length}</td>
+        <td className="p-2 text-right font-mono text-emerald-700">
+          {Math.round(Number(fiche.cout_unitaire_estime || 0)).toLocaleString()} FCFA
+        </td>
+        <td className="p-2 text-center space-x-1.5">
+          <button
+            type="button"
+            onClick={onToggleDetails}
+            className="bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer"
+          >
+            {estOuverte ? 'Masquer' : 'Ingrédients'}
+          </button>
+          <button
+            type="button"
+            onClick={onEdit}
+            className="bg-slate-200 hover:bg-slate-300 px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer"
+          >
+            Modifier
+          </button>
+        </td>
+      </tr>
+      {estOuverte && (
+        <tr className="bg-slate-50">
+          <td colSpan={5} className="p-2.5 text-[11px]">
+            <div className="font-black uppercase text-slate-700 mb-1">Ingrédients rattachés à cette nomenclature :</div>
+            {lignes.length === 0 ? (
+              <span className="text-slate-400 italic">Aucun ingrédient</span>
+            ) : (
+              <ul className="list-disc pl-5 space-y-0.5 text-slate-800">
+                {lignes.map((l) => {
+                  const ing = articles.find((x) => getIdArticle(x) === String(l.id_article_ingredient));
+                  return (
+                    <li key={l.id || `${l.id_fiche}-${l.id_article_ingredient}`}>
+                      <strong className="uppercase">{ing ? getDesignation(ing) : `Ingrédient #${l.id_article_ingredient}`}</strong> :{' '}
+                      {l.quantite_ingredient} {l.unite || 'UNITE'}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
