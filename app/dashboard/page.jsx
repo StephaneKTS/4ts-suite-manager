@@ -20,6 +20,7 @@ import GestionChallengesCommerciaux from './components/GestionChallengesCommerci
 import GestionFournisseurs from './components/GestionFournisseurs';
 import GestionFamilles from './components/GestionFamilles';
 import GestionMouvements from './components/GestionMouvements';
+import GestionProduction from './components/GestionProduction';
 import GestionJournalCaisse from './components/GestionJournalCaisse';
 import GestionPlanComptable from './components/GestionPlanComptable';
 import GestionRoles from './components/GestionRoles';
@@ -733,6 +734,17 @@ function DashboardContent() {
           />
         );
 
+      case 'production': 
+        return (
+          <GestionProduction 
+            entrepriseId={entrepriseId} 
+            isDarkMode={isDarkMode}
+            autoriserCreation={verifierCreation('mouvements_stock', estAdministrateurGlobal)}
+            autoriserModification={verifierModification('mouvements_stock', estAdministrateurGlobal)}
+            autoriserSuppression={verifierSuppression('mouvements_stock', estAdministrateurGlobal)}
+          />
+        );
+
       case 'plan_comptable': 
         return (
           <GestionPlanComptable 
@@ -1051,6 +1063,12 @@ function DashboardContent() {
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
                 </div>
               )}
+              {verifierPermission('mouvements_stock', estAdministrateurGlobal) && (
+                <div onClick={() => tenterAccesModule('production', 'Gestion de la Production')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
+                  <span className="text-2xl group-hover:scale-110 transition">🏭</span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Production</span>
+                </div>
+              )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
                 <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🛡️</span>
@@ -1174,6 +1192,12 @@ function DashboardContent() {
                 <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🔄</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
+                </div>
+              )}
+              {verifierPermission('mouvements_stock', estAdministrateurGlobal) && (
+                <div onClick={() => tenterAccesModule('production', 'Gestion de la Production')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
+                  <span className="text-2xl group-hover:scale-110 transition">🏭</span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Production</span>
                 </div>
               )}
               {verifierPermission('emplacements_stock', estAdministrateurGlobal) && (

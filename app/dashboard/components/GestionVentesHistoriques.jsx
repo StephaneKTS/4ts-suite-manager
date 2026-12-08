@@ -2992,7 +2992,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 {caissesClotureDisponibles.length === 0 ? (
                   <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse de facturation trouvée.</p>
                 ) : (
-                  caissesClotureDisponibles.comptes((c) => {
+                  caissesClotureDisponibles.map((c) => {
                     const nomC = c.nom_caisse || 'CAISSE';
                     return (
                       <div
@@ -3288,7 +3288,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 autoFocus
                 disabled={enTrainDeSauvegarder}
                 value={rechercheClientInput}
-                onChange={(e) => setSearchClientInput(e.target.value.toUpperCase())}
+                onChange={(e) => setRechercheClientInput(e.target.value.toUpperCase())}
                 placeholder={moduleActuel === 'LIVRAISON' ? "RECHERCHER UN LIVREUR..." : "RECHERCHER UN CLIENT..."}
                 className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
               />
@@ -3775,7 +3775,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             </div>
             
             <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3">
-              <p className="test-[10px] text-slate-600 font-bold">
+              <p className="text-[10px] text-slate-600 font-bold">
                 La suppression du ticket <strong>#{formaterNumeroTicket(ticketEnCoursDeSuppression?.numero_ticket)}</strong> nécessite les identifiants d'un superviseur ou administrateur ayant le droit de suppression.
               </p>
 
