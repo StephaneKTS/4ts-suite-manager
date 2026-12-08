@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
@@ -397,10 +397,10 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     return `PC-${String(indexSeq).padStart(2, '0')}`;
   };
 
-  const chargerDonneesGlobales = async () => {
-    const mouvementsLocaux = localSync.recupererDonneesLocales(cleCacheMouvements) || [];
-    const etatsLocaux = localSync.recupererDonneesLocales(cleCacheEtatsCaisse) || [];
-    const cloturesLocales = localSync.recupererDonneesLocales(cleCacheClotures) || [];
+  const chargerDonneesGlobales = useCallback(async ({ forcerReseau = false } = {}) => {
+    const mouvementsLocaux = localSync.recupererDonneesLocales(cleCacheMouvements, { ignorerExpiration: true }) || [];
+    const etatsLocaux = localSync.recupererDonneesLocales(cleCacheEtatsCaisse, { ignorerExpiration: true }) || [];
+    const cloturesLocales = localSync.recupererDonneesLocales(cleCacheClotures, { ignorerExpiration: true }) || [];
 
     if (mouvementsLocaux.length > 0) {
       setMouvements(mouvementsLocaux);
@@ -412,64 +412,96 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (etatsLocaux.length > 0) setEtatsCaisseList(etatsLocaux);
     if (cloturesLocales.length > 0) setCloturesCaissesList(cloturesLocales);
 
+    const cacheMouvementsFrais =
+      typeof localSync.estCacheFrais === 'function' &&
+      localSync.estCacheFrais(cleCacheMouvements, 5 * 60 * 1000);
+
+    if (
+      !forcerReseau &&
+      cacheMouvementsFrais &&
+      mouvementsLocaux.length > 0 &&
+      caisses.length > 0 &&
+      comptes.length > 0
+    ) {
+      setChargement(false);
+      return;
+    }
+
+    if (typeof window !== 'undefined' && !navigator.onLine) {
+      setChargement(false);
+      return;
+    }
+
     try {
-      const { data: dataUsers } = await supabase
-        .from('utilisateurs')
-        .select('*')
-        .eq('id_entreprise', entrepriseId);
-      const listeUsersFinales = dataUsers || [];
-      setUtilisateurs(listeUsersFinales);
-
-      const { data: dataCaisses } = await supabase
-        .from('caisses')
-        .select('*')
-        .eq('id_entreprise', entrepriseId);
-
-      const caissesModule = (dataCaisses || []).filter(
-        c => !c.module || String(c.module).toUpperCase() === moduleActuel
-      );
-      setCaisses(caissesModule);
-
-      const caisseEntrepriseObj = caissesModule.find(c => (c.nature || '').toUpperCase() === 'CAISSE ENTREPRISE' || (c.nom_caisse || '').toUpperCase().includes('PRINCIPALE')) ||
-                                  caissesModule.find(c => (c.nature || '').toUpperCase() === 'PRINCIPALE') ||
-                                  caissesModule[0];
-
-      if (caisseEntrepriseObj && !caisseSelectionneeJournal) {
-        setCaisseSelectionneeJournal(caisseEntrepriseObj.id);
+      let listeUsersFinales = utilisateurs;
+      if (forcerReseau || utilisateurs.length === 0) {
+        const { data: dataUsers } = await supabase
+          .from('utilisateurs')
+          .select('id, nom_complet, prenom, email, id_role, id_caisse, nom_role')
+          .eq('id_entreprise', entrepriseId);
+        listeUsersFinales = dataUsers || [];
+        setUtilisateurs(listeUsersFinales);
       }
 
-      if (caisseEntrepriseObj && !enteteSaisie.id_caisse) {
-        setEnteteSaisie(prev => ({ ...prev, id_caisse: caisseEntrepriseObj.id }));
+      let caissesModule = caisses;
+      if (forcerReseau || caisses.length === 0) {
+        const { data: dataCaisses } = await supabase
+          .from('caisses')
+          .select('id, nom_caisse, code_caisse, nature, module')
+          .eq('id_entreprise', entrepriseId);
+
+        caissesModule = (dataCaisses || []).filter(
+          c => !c.module || String(c.module).toUpperCase() === moduleActuel
+        );
+        setCaisses(caissesModule);
       }
 
-      const { data: dataComptes } = await supabase
-        .from('comptes_comptables')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      const listeComptesChargés = dataComptes || [];
-      setComptes(listeComptesChargés);
+      const caisseEntrepriseObj =
+        caissesModule.find(c => (c.nature || '').toUpperCase() === 'CAISSE ENTREPRISE' || (c.nom_caisse || '').toUpperCase().includes('PRINCIPALE')) ||
+        caissesModule.find(c => (c.nature || '').toUpperCase() === 'PRINCIPALE') ||
+        caissesModule[0];
 
-      const { data: dataRoles } = await supabase
-        .from('roles')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      setRoles(dataRoles || []);
+      if (caisseEntrepriseObj) {
+        setCaisseSelectionneeJournal(prev => prev || caisseEntrepriseObj.id);
+        setEnteteSaisie(prev => (prev.id_caisse ? prev : { ...prev, id_caisse: caisseEntrepriseObj.id }));
+      }
+
+      let listeComptesCharges = comptes;
+      if (forcerReseau || comptes.length === 0) {
+        const { data: dataComptes } = await supabase
+          .from('comptes_comptables')
+          .select('id, code_compte, intitule_compte, type_compte, nature, classe')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel);
+        listeComptesCharges = dataComptes || [];
+        setComptes(listeComptesCharges);
+      }
+
+      if (forcerReseau || roles.length === 0) {
+        const { data: dataRoles } = await supabase
+          .from('roles')
+          .select('id, nom_role')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel);
+        setRoles(dataRoles || []);
+      }
+
+      const dateLimiteRecent = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
 
       const { data: dataMvts } = await supabase
         .from('mouvements_caisse')
-        .select('*')
+        .select('id, created_at, id_caisse, type_mouvement, montant, libelle, id_compte, piece_physique, id_utilisateur_tiers')
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel)
+        .gte('created_at', dateLimiteRecent)
         .order('created_at', { ascending: true });
 
       const listMvtsCloud = dataMvts || [];
       const listMvtsBruts = listMvtsCloud.length > 0 ? listMvtsCloud : mouvementsLocaux;
 
       const listMvtsFinal = listMvtsBruts.map(m => {
-        if (m.id_compte && listeComptesChargés.length > 0) {
-          const cObj = listeComptesChargés.find(c => String(c.id) === String(m.id_compte));
+        if (m.id_compte && listeComptesCharges.length > 0) {
+          const cObj = listeComptesCharges.find(c => String(c.id) === String(m.id_compte));
           if (cObj) {
             const sensCorrect = determinerTypeMouvementDepuisCompte(cObj, m.type_mouvement);
             if (sensCorrect !== m.type_mouvement) {
@@ -483,33 +515,45 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       setMouvements(listMvtsFinal);
       localSync.sauvegarderDonneesLocales(cleCacheMouvements, listMvtsFinal);
 
-      const { data: dataVentes } = await supabase
-        .from('ventes_historiques')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      setVentes(dataVentes || []);
+      if (forcerReseau || ventes.length === 0) {
+        const { data: dataVentes } = await supabase
+          .from('ventes_historiques')
+          .select('id, created_at, id_caisse, numero_ticket, nom_client, montant_regle, total_montant, id_utilisateur, id_compte')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel)
+          .gte('created_at', dateLimiteRecent)
+          .limit(300);
+        setVentes(dataVentes || []);
+      }
 
-      const { data: dataAppros } = await supabase
-        .from('approvisionnements')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      setApprovisionnements(dataAppros || []);
+      if (forcerReseau || approvisionnements.length === 0) {
+        const { data: dataAppros } = await supabase
+          .from('approvisionnements')
+          .select('id, created_at, date_approvisionnement, reference, nom_fournisseur, montant_total, montant, responsable, id_utilisateur, id_compte')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel)
+          .limit(200);
+        setApprovisionnements(dataAppros || []);
+      }
 
-      const { data: dataCmdLivr } = await supabase
-        .from('commandes_livraison_en_tete')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      setCommandesLivraison(dataCmdLivr || []);
+      if (forcerReseau || commandesLivraison.length === 0) {
+        const { data: dataCmdLivr } = await supabase
+          .from('commandes_livraison_en_tete')
+          .select('id, date_commande, vendeur_livreur, statut_commande, statut_cloture, id_cloture, code_cloture, montant_commande, frais_livraison')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel)
+          .limit(300);
+        setCommandesLivraison(dataCmdLivr || []);
+      }
 
-      const { data: dataEmp } = await supabase
-        .from('emplacements_stock')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      setEmplacementsStock(dataEmp || []);
+      if (forcerReseau || emplacementsStock.length === 0) {
+        const { data: dataEmp } = await supabase
+          .from('emplacements_stock')
+          .select('id, nom_emplacement, responsable_emplacement')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel);
+        setEmplacementsStock(dataEmp || []);
+      }
 
       if (!utilisateurConnecte && !utilisateurActif) {
         const { data: authData } = await supabase.auth.getUser();
@@ -517,7 +561,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           const emailAuth = authData.user.email;
           const userMatch = listeUsersFinales.find(u => u.email === emailAuth || u.id === authData.user.id);
           if (userMatch) {
-            const nomTrouve = (userMatch.nom_complet || userMatch.nom || userMatch.email || '').toUpperCase();
+            const nomTrouve = (userMatch.nom_complet || userMatch.email || '').toUpperCase();
             setUtilisateurConnecte(nomTrouve);
           } else if (authData.user.user_metadata?.nom_complet || authData.user.user_metadata?.name) {
             setUtilisateurConnecte((authData.user.user_metadata.nom_complet || authData.user.user_metadata.name).toUpperCase());
@@ -527,40 +571,52 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
 
       const { data: dataEtats } = await supabase
         .from('etats_caisse')
-        .select('*')
+        .select('id, id_caisse, date_debut, date_fin, caissier, montant_attendu, montant_verse, ecart, statut_versement, responsable, code_piece, created_at')
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(150);
 
-      const listEtatsCloud = dataEtats || [];
-      const listEtatsFinal = fusionnerParId(listEtatsCloud, etatsLocaux);
+      const listEtatsFinal = fusionnerParId(dataEtats || [], etatsLocaux);
       setEtatsCaisseList(listEtatsFinal);
       localSync.sauvegarderDonneesLocales(cleCacheEtatsCaisse, listEtatsFinal);
 
       const { data: dataCloturesCaisses } = await supabase
         .from('clotures_caisses')
-        .select('*')
+        .select('id, id_caisse_destination, date_debut, date_fin, code_cloture, caissier, livreur, responsable, montant_attendu, montant_total_encaisse, montant_reel_verse, created_at')
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(150);
 
-      const listCloturesCloud = dataCloturesCaisses || [];
-      const listCloturesFinal = fusionnerParId(listCloturesCloud, cloturesLocales);
+      const listCloturesFinal = fusionnerParId(dataCloturesCaisses || [], cloturesLocales);
       setCloturesCaissesList(listCloturesFinal);
       localSync.sauvegarderDonneesLocales(cleCacheClotures, listCloturesFinal);
-
-      const prochainNum = genererCodePieceSequentiel(dateControle, listEtatsFinal, listCloturesFinal);
-      setNumeroPieceCloture(prochainNum);
-
     } catch (err) {
       console.error('Erreur chargement :', err.message);
     } finally {
       setChargement(false);
     }
-  };
+  }, [
+    approvisionnements.length,
+    caisses,
+    cleCacheClotures,
+    cleCacheEtatsCaisse,
+    cleCacheMouvements,
+    commandesLivraison.length,
+    comptes,
+    emplacementsStock.length,
+    entrepriseId,
+    moduleActuel,
+    roles.length,
+    utilisateurActif,
+    utilisateurConnecte,
+    utilisateurs,
+    ventes.length
+  ]);
 
   useEffect(() => {
-    chargerDonneesGlobales();
+    chargerDonneesGlobales({ forcerReseau: true });
     localSync.synchroniserVersCloud(supabase);
   }, [entrepriseId, moduleActuel]);
 
@@ -872,8 +928,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       setUtilisateurMotif('');
       setIdOperationEnCoursModif(null);
       setNumeroPieceEnCoursModif('');
-
-      await chargerDonneesGlobales();
     } catch (err) {
       afficherNotification('Erreur', "Erreur lors de l'enregistrement : " + err.message, 'erreur');
     } finally {
@@ -915,7 +969,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
     if (rawId && !isExternaSource) {
       const cleanId = idString.replace(/^mvt-/, '').trim();
       setIdOperationEnCoursModif(cleanId);
-      let pieceCalc = mvt.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
+      const pieceCalc = mvt.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
       setNumeroPieceEnCoursModif(pieceCalc);
 
       const compteLie = comptes.find(c => String(c.id) === String(mvt.id_compte));
@@ -936,7 +990,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       setUtilisateurMotif(motif && !['MOUVEMENT INTERNE', 'MOUV. INT.', 'DEPENSE INTERNE', 'CHARGE INTERNE', '-'].includes(motif) ? motif : '');
       setModalNouveauOuverte(true);
     } else {
-      afficherNotification('Information', 'Cette opération provient d\'un module externe (Vente, Approvisionnement ou Clôture automatique) et ne peut pas être modifiée directement depuis le journal de caisse.', 'info');
+      afficherNotification('Information', "Cette opération provient d'un module externe (Vente, Approvisionnement ou Clôture automatique) et ne peut pas être modifiée directement depuis le journal de caisse.", 'info');
     }
   };
 
@@ -999,9 +1053,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           setLigneUnique({ id_compte: '', montant: '', piece_physique: '', id_utilisateur_tiers: '' });
           setUtilisateurMotif('');
 
-          afficherNotification('Succès', 'Opération supprimée et caisse libérée avec succès !', 'succes', async () => {
-            await chargerDonneesGlobales();
-          });
+          afficherNotification('Succès', 'Opération supprimée et caisse libérée avec succès !', 'succes');
         } catch (err) {
           afficherNotification('Erreur', 'Erreur lors de la suppression : ' + err.message, 'erreur');
         }
@@ -1534,9 +1586,20 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           created_at: dateIsoCloture
         };
 
-        const { error: errMvt } = await supabase.from('mouvements_caisse').insert([payloadMvt]);
+        const { data: dataMvt, error: errMvt } = await supabase
+          .from('mouvements_caisse')
+          .insert([payloadMvt])
+          .select()
+          .single();
+
         if (errMvt) {
           console.error("Erreur lors de l'alimentation automatique de la caisse principale :", errMvt);
+        } else if (dataMvt) {
+          setMouvements(prev => {
+            const listeMaj = fusionnerParId(prev, [dataMvt]);
+            localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
+            return listeMaj;
+          });
         }
       }
 
@@ -1550,7 +1613,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       }
 
       afficherNotification('Clôture validée', `Clôture [${codePieceActuel}] validée avec succès ! Montant de ${montantV.toLocaleString('fr-FR')} CFA versé automatiquement dans la caisse principale à la date du ${dateControle}.`, 'succes');
-      await chargerDonneesGlobales();
     } catch (err) {
       afficherNotification('Erreur de clôture', err.message, 'erreur');
     } finally {
@@ -1670,7 +1732,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
       const compteObj = comptes.find(c => String(c.id) === String(m.id_compte));
       const estEntree = m.type_mouvement === 'ENTREE';
       const montantNum = Number(m.montant) || 0;
-      let pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
+      const pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
 
       lignesHtml += `
         <tr style="border-bottom: 1px solid #e2e8f0;">
@@ -2136,7 +2198,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
           {modeSaisie === 'historique' && (
             <div className="bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
               
-              {/* FILTRES PLAGE DE DATES ET CAISSE POUR L'HISTORIQUE */}
               <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 flex-1 min-w-[130px]">
                   <span className="text-[9px] font-bold text-slate-600 uppercase">Du :</span>
@@ -2179,7 +2240,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </span>
               </div>
 
-              {/* Hauteur dynamique optimisée pour téléphones et tablettes */}
               <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
@@ -2201,8 +2261,8 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                       mouvementsManuelsAffiches.map((m, indexMvt) => {
                         const compteAssocie = comptes.find(c => String(c.id) === String(m.id_compte));
                         const estEntree = m.type_mouvement === 'ENTREE';
-                        let numeroPieceSequence = m.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
-                        let nomCompteAffichage = compteAssocie ? compteAssocie.intitule_compte : '-';
+                        const numeroPieceSequence = m.piece_physique || genererPieceMouvementManuelle(mouvements, indexMvt);
+                        const nomCompteAffichage = compteAssocie ? compteAssocie.intitule_compte : '-';
                         const { auteur, motif } = extraireAuteurEtMotif(m.libelle);
 
                         return (
@@ -2289,7 +2349,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              {/* Hauteur dynamique optimisée pour téléphones et tablettes */}
               <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
@@ -2318,7 +2377,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                               if (m.sourceType === 'mvt') {
                                 preparerModificationOperation(m, indexGl);
                               } else {
-                                afficherNotification('Information', 'Cette opération provient d\'un module externe et ne peut être modifiée qu\'à partir de sa source.', 'info');
+                                afficherNotification('Information', "Cette opération provient d'un module externe et ne peut être modifiée qu'à partir de sa source.", 'info');
                               }
                             }}
                             className="transition cursor-pointer hover:bg-orange-50"
@@ -2390,7 +2449,6 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                 </div>
               </div>
 
-              {/* Hauteur dynamique optimisée pour téléphones et tablettes */}
               <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
@@ -2430,7 +2488,7 @@ export default function GestionJournalCaisse({ entrepriseId = '4TS-234321', vueI
                         const estEntree = m.type_mouvement === 'ENTREE';
                         const montantNum = Number(m.montant) || 0;
 
-                        let pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
+                        const pieceAffichee = m.piece_physique || genererPieceMouvementManuelle(mouvements, idx);
                         let nomLivreurAssocie = '';
                         if (moduleActuel === 'LIVRAISON' && pieceAffichee.toUpperCase().startsWith('LIVR-') && !pieceAffichee.includes(' - ')) {
                           const cmdAssociee = commandesLivraison.find(cmd =>

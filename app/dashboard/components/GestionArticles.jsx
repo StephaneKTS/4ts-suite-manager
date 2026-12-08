@@ -28,11 +28,12 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     onConfirmer: null
   });
 
-  // ⚙️ États pour le menu d'options et l'importation en masse
+  // ⚙️ États pour le menu d'options, l'importation en masse et la migration Cloudinary
   const [afficherModalOptions, setAfficherModalOptions] = useState(false);
   const [afficherModalImport, setAfficherModalImport] = useState(false);
   const [donneesImportees, setDonneesImportees] = useState([]);
   const [nomFichierImport, setNomFichierImport] = useState('');
+  const [migrationEnCours, setMigrationEnCours] = useState(false);
   const importInputRef = useRef(null);
 
   // État pour le menu déroulant du choix de la photo (Galerie vs Caméra)
@@ -174,7 +175,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     suivi_stock: true,
   });
 
-  // Nettoyage des éléments obsolètes dans la file d'attente locale[cite: 35]
+  // Nettoyage des éléments obsolètes dans la file d'attente locale
   const nettoyerFileAttenteSync = () => {
     if (typeof window === 'undefined') return;
     try {
@@ -199,7 +200,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
   };
 
-  // Pré-parsing mémoïsé des détails JSON d'approvisionnements pour accélérer les calculs[cite: 35]
+  // Pré-parsing mémoïsé des détails JSON d'approvisionnements pour accélérer les calculs
   const approvisionnementsParsed = useMemo(() => {
     return approvisionnements.map((app) => {
       let listArt = [];
@@ -262,7 +263,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return '-';
   };
 
-  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)[cite: 35]
+  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)
   const recupererInfosEntrepriseSecurise = async (idCible) => {
     if (!idCible) return null;
     const estUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idCible).trim());
@@ -515,6 +516,114 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     lien.click();
     document.body.removeChild(lien);
     setAfficherModalOptions(false);
+  };
+
+  // 🔄 Migration des images existantes vers Cloudinary et mise à jour de articles_stock.Photo
+  const migrerImagesExistantesVersCloudinary = async () => {
+    if (!permissions.modification) {
+      setEtatModale({
+        ouverte: true,
+        titre: 'Action non autorisée',
+        message: 'Vous n’avez pas les droits de modification pour migrer les images.',
+        type: 'erreur',
+        onConfirmer: null
+      });
+      return;
+    }
+
+    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
+    const uploadPreset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
+
+    if (!cloudName || !uploadPreset) {
+      setEtatModale({
+        ouverte: true,
+        titre: 'Configuration manquante',
+        message: 'Renseignez NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME et NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET avant de lancer la migration.',
+        type: 'erreur',
+        onConfirmer: null
+      });
+      return;
+    }
+
+    const articlesAMigrer = articles.filter((art) => {
+      const urlPhoto = (art.Photo || art.photo || '').trim();
+      return urlPhoto.startsWith('http') && !urlPhoto.includes('res.cloudinary.com');
+    });
+
+    if (articlesAMigrer.length === 0) {
+      setAfficherModalOptions(false);
+      setEtatModale({
+        ouverte: true,
+        titre: 'Aucune image à migrer',
+        message: 'Tous les articles existants sont déjà sur Cloudinary ou n’ont pas de photo externe.',
+        type: 'succes',
+        onConfirmer: null
+      });
+      return;
+    }
+
+    setAfficherModalOptions(false);
+    setEtatModale({
+      ouverte: true,
+      titre: 'Migrer les images vers Cloudinary',
+      message: `Voulez-vous transférer ${articlesAMigrer.length} image(s) d'articles existants vers Cloudinary et mettre à jour leur lien Photo ?`,
+      type: 'confirmation',
+      onConfirmer: async () => {
+        setMigrationEnCours(true);
+        let migres = 0;
+        let echecs = 0;
+        const misesAJour = { ...Object.fromEntries(articles.map(a => [String(a.id_article || a.id), a])) };
+
+        for (const art of articlesAMigrer) {
+          const artId = art.id_article || art.id;
+          const ancienneUrl = (art.Photo || art.photo || '').trim();
+
+          try {
+            const formData = new FormData();
+            formData.append('file', ancienneUrl);
+            formData.append('upload_preset', uploadPreset);
+            formData.append('folder', `4ts_articles/${entrepriseId}`);
+
+            const resCloud = await fetch(
+              `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+              { method: 'POST', body: formData }
+            );
+            const dataCloud = await resCloud.json();
+            if (!resCloud.ok || !dataCloud.secure_url) {
+              throw new Error(dataCloud.error?.message || 'Échec upload Cloudinary');
+            }
+
+            const { error: errDb } = await supabase
+              .from('articles_stock')
+              .update({ Photo: dataCloud.secure_url })
+              .eq(art.id_article ? 'id_article' : 'id', artId)
+              .eq('id_entreprise', entrepriseId);
+
+            if (errDb) {
+              localSync.ajouterFileAttente('UPDATE', 'articles_stock', { id: artId, Photo: dataCloud.secure_url });
+            }
+
+            misesAJour[String(artId)] = { ...misesAJour[String(artId)], Photo: dataCloud.secure_url };
+            migres += 1;
+          } catch {
+            echecs += 1;
+          }
+        }
+
+        const listeMaj = Object.values(misesAJour);
+        setArticles(listeMaj);
+        localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMaj);
+        setMigrationEnCours(false);
+
+        setEtatModale({
+          ouverte: true,
+          titre: 'Migration terminée',
+          message: `${migres} image(s) migrée(s) vers Cloudinary${echecs > 0 ? ` • ${echecs} échec(s)` : ''}.`,
+          type: echecs > 0 && migres === 0 ? 'erreur' : 'succes',
+          onConfirmer: null
+        });
+      }
+    });
   };
 
   const gererFichierImport = (e) => {
@@ -1172,25 +1281,35 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const file = e.target.files[0];
       if (!file) return;
 
+      const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
+      const uploadPreset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
+
+      if (!cloudName || !uploadPreset) {
+        throw new Error("Configuration Cloudinary manquante (NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME / NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET)");
+      }
+
       setUploadingPhoto(true);
       const fichierCompresse = await compresserImage(file, 800, 0.7);
 
-      const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.jpg`;
-      const filePath = `articles/${fileName}`;
+      const formData = new FormData();
+      formData.append('file', fichierCompresse);
+      formData.append('upload_preset', uploadPreset);
+      formData.append('folder', `4ts_articles/${entrepriseId}`);
 
-      const { error: uploadError } = await supabase.storage
-        .from('articles-images')
-        .upload(filePath, fichierCompresse);
+      const reponse = await fetch(
+        `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
 
-      if (uploadError) {
-        throw new Error(uploadError.message);
+      const resultat = await reponse.json();
+      if (!reponse.ok || !resultat.secure_url) {
+        throw new Error(resultat.error?.message || "Échec de l'envoi sur Cloudinary");
       }
 
-      const { data: urlData } = supabase.storage
-        .from('articles-images')
-        .getPublicUrl(filePath);
-
-      setNouveauArticle(prev => ({ ...prev, Photo: urlData.publicUrl }));
+      setNouveauArticle(prev => ({ ...prev, Photo: resultat.secure_url }));
     } catch (err) {
       setEtatModale({ ouverte: true, titre: 'Erreur', message: 'Erreur chargement photo : ' + err.message, type: 'erreur', onConfirmer: null });
     } finally {
@@ -1764,12 +1883,18 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               Périssables
             </span>
           )}
+          {migrationEnCours && (
+            <span className="text-[7.5px] bg-orange-50 text-orange-700 px-1.5 py-0.2 rounded-full font-bold border border-orange-200 shrink-0">
+              Migration...
+            </span>
+          )}
         </div>
         
         {permissions.creation && (
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
+              disabled={migrationEnCours}
               onClick={() => setAfficherModalOptions(true)}
               title="Options"
               className="py-1 px-2 rounded-lg font-black transition text-center text-[9px] uppercase flex items-center justify-center gap-0.5 border bg-slate-800 hover:bg-slate-700 text-white border-slate-700 shadow-xs cursor-pointer"
@@ -1779,7 +1904,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
             <button
               type="button"
-              disabled={enTrainDeSauvegarder}
+              disabled={enTrainDeSauvegarder || migrationEnCours}
               onClick={() => {
                 setModeVue('catalogue');
                 annulerForm();
@@ -2417,7 +2542,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             </div>
 
             <p className="text-[11px] font-semibold text-slate-600 leading-relaxed">
-              Sélectionnez une option pour gérer l'importation ou l'exportation de vos catalogues d'articles.
+              Sélectionnez une option pour gérer l'importation, l'exportation ou la migration de vos images d'articles.
             </p>
 
             <div className="grid grid-cols-1 gap-2.5 pt-1">
@@ -2480,6 +2605,27 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   </span>
                 </div>
               </button>
+
+              {permissions.modification && (
+                <button
+                  type="button"
+                  disabled={migrationEnCours}
+                  onClick={migrerImagesExistantesVersCloudinary}
+                  className="p-3.5 rounded-xl border-2 border-emerald-200 bg-emerald-50 hover:bg-emerald-100/70 transition flex items-center gap-3 text-left cursor-pointer group"
+                >
+                  <span className="text-xl p-2 bg-white rounded-lg shadow-2xs border border-emerald-200 group-hover:scale-105 transition">
+                    ☁️
+                  </span>
+                  <div>
+                    <span className="block font-black text-[11px] uppercase text-emerald-900">
+                      4. Migrer images existantes vers Cloudinary
+                    </span>
+                    <span className="text-[9.5px] font-bold text-emerald-700">
+                      Transfère les photos déjà enregistrées hors Cloudinary et met à jour la base.
+                    </span>
+                  </div>
+                </button>
+              )}
             </div>
 
             <div className="pt-2 border-t border-slate-100 flex justify-end">
