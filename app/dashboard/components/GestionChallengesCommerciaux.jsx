@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
+import { usePermissions } from '@/lib/usePermissions';
 import { localSync } from '../../lib/localSync';
 
 const FUSEAU_HORAIRE = 'Africa/Douala';
@@ -81,17 +82,80 @@ const ROLES_PAR_MODULE_DEFAUT = {
   ELECTORAT: ['SCRUTATEUR', 'SUPERVISEUR', 'ADMINISTRATEUR'],
 };
 
+const PERMISSIONS_VIDES = {
+  lecture: false,
+  creation: false,
+  modification: false,
+  suppression: false,
+};
+
+const PERMISSIONS_ADMIN = {
+  lecture: true,
+  creation: true,
+  modification: true,
+  suppression: true,
+};
+
 const normaliserTexteRole = (val) =>
   String(val || '')
     .trim()
     .toUpperCase()
     .replace(/\s+/g, ' ');
 
+const estRoleAdmin = (roleNorm, permsObj) =>
+  [
+    'ADMINISTRATEUR',
+    'ADMIN',
+    'SUPER_ADMIN',
+    'SUPER ADMINISTRATEUR',
+    'SUPER_ADMINISTRATEUR',
+    'DIRECTEUR GENERAL',
+    'DIRECTEUR GÉNÉRAL',
+  ].includes(roleNorm) || Boolean(permsObj?._plein_acces);
+
 const normaliserCodeModule = (val) =>
   String(val || '')
     .trim()
     .toUpperCase()
     .replace('ESPACE_', '');
+
+const lireObjetUserLocalStorage = () => {
+  if (typeof window === 'undefined') return null;
+  const raw =
+    localStorage.getItem('utilisateur_connecte') || localStorage.getItem('utilisateurConnecte');
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : { nom_complet: String(raw) };
+  } catch (e) {
+    return { nom_complet: String(raw) };
+  }
+};
+
+const lireSessionUtilisateurLocale = () => {
+  if (typeof window === 'undefined') {
+    return { nom: '', email: '', userObj: null };
+  }
+  const userObj = lireObjetUserLocalStorage();
+  const emailRaw =
+    localStorage.getItem('emailConnecte') ||
+    localStorage.getItem('email_connecte') ||
+    userObj?.email ||
+    '';
+  const nomRaw =
+    userObj?.nom_complet ||
+    userObj?.nom ||
+    userObj?.name ||
+    localStorage.getItem('nomConnecte') ||
+    localStorage.getItem('nom_connecte') ||
+    '';
+
+  return {
+    nom: normaliserTexteRole(nomRaw),
+    email: String(emailRaw || '').trim().toLowerCase(),
+    userObj,
+  };
+};
 
 const resoudreEntrepriseIdActif = (propEntrepriseId) => {
   if (propEntrepriseId && String(propEntrepriseId).trim() !== '') {
@@ -105,16 +169,11 @@ const resoudreEntrepriseIdActif = (propEntrepriseId) => {
     if (directLs && String(directLs).trim() !== '') {
       return String(directLs).trim();
     }
-    try {
-      const userStr = localStorage.getItem('utilisateur_connecte');
-      if (userStr) {
-        const userObj = JSON.parse(userStr);
-        const fromUser = userObj?.id_entreprise || userObj?.entreprise_id || userObj?.entrepriseId;
-        if (fromUser && String(fromUser).trim() !== '') {
-          return String(fromUser).trim();
-        }
-      }
-    } catch (e) {}
+    const userObj = lireObjetUserLocalStorage();
+    const fromUser = userObj?.id_entreprise || userObj?.entreprise_id || userObj?.entrepriseId;
+    if (fromUser && String(fromUser).trim() !== '') {
+      return String(fromUser).trim();
+    }
   }
   return '4TS-TEST';
 };
@@ -129,39 +188,121 @@ const resoudreNomEntrepriseInitial = (entrepriseIdActif) => {
     if (directNom && String(directNom).trim() !== '') {
       return String(directNom).trim();
     }
-    try {
-      const userStr = localStorage.getItem('utilisateur_connecte');
-      if (userStr) {
-        const userObj = JSON.parse(userStr);
-        const fromUser =
-          userObj?.nom_entreprise ||
-          userObj?.entreprise_nom ||
-          userObj?.raison_sociale ||
-          userObj?.entreprise?.nom_entreprise ||
-          userObj?.entreprise?.nom;
-        if (fromUser && String(fromUser).trim() !== '') {
-          return String(fromUser).trim();
-        }
-      }
-    } catch (e) {}
+    const userObj = lireObjetUserLocalStorage();
+    const fromUser =
+      userObj?.nom_entreprise ||
+      userObj?.entreprise_nom ||
+      userObj?.raison_sociale ||
+      userObj?.entreprise?.nom_entreprise ||
+      userObj?.entreprise?.nom;
+    if (fromUser && String(fromUser).trim() !== '') {
+      return String(fromUser).trim();
+    }
   }
   return entrepriseIdActif;
 };
 
-export default function GestionChallengesCommerciaux({ entrepriseId }) {
+const parserObjetPermissions = (rawPerms) => {
+  if (!rawPerms) return {};
+  if (typeof rawPerms === 'string') {
+    try {
+      return JSON.parse(rawPerms) || {};
+    } catch (e) {
+      return {};
+    }
+  }
+  return typeof rawPerms === 'object' ? rawPerms : {};
+};
+
+const extraireBlocPermissionChallenge = (permsMap) => {
+  if (!permsMap || typeof permsMap !== 'object') return null;
+  return (
+    permsMap.challenges_commerciaux ||
+    permsMap.challenges ||
+    permsMap.commercial ||
+    permsMap.CHALLENGES_COMMERCIAUX ||
+    permsMap.CHALLENGES ||
+    null
+  );
+};
+
+export default function GestionChallengesCommerciaux({
+  entrepriseId,
+  autoriserCreation,
+  autoriserModification,
+  autoriserSuppression,
+}) {
   const entrepriseIdActif = resoudreEntrepriseIdActif(entrepriseId);
   const [nomEntrepriseActif, setNomEntrepriseActif] = useState(() =>
     resoudreNomEntrepriseInitial(entrepriseIdActif)
   );
 
-  const [challenges, setChallenges] = useState([]);
-  const [commandesLivraison, setCommandesLivraison] = useState([]);
+  const [sessionLocale, setSessionLocale] = useState(() => lireSessionUtilisateurLocale());
+
+  const obtenirModuleActuel = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      return (
+        normaliserCodeModule(
+          localStorage.getItem('module_actif') || localStorage.getItem('moduleActif') || 'LIVRAISON'
+        ) || 'LIVRAISON'
+      );
+    }
+    return 'LIVRAISON';
+  }, []);
+
+  const moduleActuel = obtenirModuleActuel();
+  const estSuperAdmin = sessionLocale.email === 'stephs7352@gmail.com';
+
+  const dateDuJourStr = obtenirDateLocaleIso();
+  const cleCacheChallenges = `challenges_commerciaux_${entrepriseIdActif}_${moduleActuel}`;
+  const cleCacheCommandesLivraison = `commandes_livraison_${entrepriseIdActif}`;
+  const rolesDefautModuleActuel =
+    ROLES_PAR_MODULE_DEFAUT[moduleActuel] || ['LIVREUR', 'SUPERVISEUR', 'ADMINISTRATEUR'];
+
+  const {
+    verifierPermission,
+    verifierCreation,
+    verifierModification,
+    verifierSuppression,
+  } = usePermissions(
+    entrepriseIdActif,
+    sessionLocale.nom,
+    sessionLocale.email,
+    moduleActuel
+  );
+
+  const lecHook = Boolean(verifierPermission('challenges_commerciaux', estSuperAdmin));
+  const creHook =
+    typeof autoriserCreation === 'boolean'
+      ? autoriserCreation
+      : Boolean(verifierCreation('challenges_commerciaux', estSuperAdmin));
+  const modHook =
+    typeof autoriserModification === 'boolean'
+      ? autoriserModification
+      : Boolean(verifierModification('challenges_commerciaux', estSuperAdmin));
+  const supHook =
+    typeof autoriserSuppression === 'boolean'
+      ? autoriserSuppression
+      : Boolean(verifierSuppression('challenges_commerciaux', estSuperAdmin));
+  const lectureHookFinal = lecHook || creHook || modHook || supHook;
+
+  const [challenges, setChallenges] = useState(() => {
+    const cache = localSync.recupererDonneesLocales(cleCacheChallenges);
+    return Array.isArray(cache) ? cache : [];
+  });
+  const [commandesLivraison, setCommandesLivraison] = useState(() => {
+    const cacheCmds = localSync.recupererDonneesLocales(cleCacheCommandesLivraison);
+    return Array.isArray(cacheCmds) ? cacheCmds : [];
+  });
   const [chargementCommandesChallenge, setChargementCommandesChallenge] = useState(false);
 
   const [employesList, setEmployesList] = useState([]);
   const [rolesCatalog, setRolesCatalog] = useState([]);
   const [rolesList, setRolesList] = useState([]);
-  const [chargement, setChargement] = useState(false);
+  const [chargement, setChargement] = useState(() => {
+    const cache = localSync.recupererDonneesLocales(cleCacheChallenges);
+    return !(Array.isArray(cache) && cache.length > 0);
+  });
 
   const [modalChallengeOuverte, setModalChallengeOuverte] = useState(false);
   const [modalSimulationOuverte, setModalSimulationOuverte] = useState(false);
@@ -179,13 +320,41 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     setModalNotification({ message, type, titre });
   };
 
-  const [roleNom, setRoleNom] = useState('');
-  const [permissions, setPermissions] = useState({
-    lecture: true,
-    creation: true,
-    modification: true,
-    suppression: false,
-  });
+  const [roleNom, setRoleNom] = useState(() =>
+    normaliserTexteRole(sessionLocale.userObj?.nom_role || sessionLocale.userObj?.role || '')
+  );
+
+  const [permissions, setPermissions] = useState(() => ({
+    lecture: lectureHookFinal || true,
+    creation: creHook,
+    modification: modHook,
+    suppression: supHook,
+  }));
+
+  useEffect(() => {
+    setPermissions((prev) => {
+      const nextLecture = prev.lecture || lectureHookFinal;
+      const nextCreation = prev.creation || creHook;
+      const nextModification = prev.modification || modHook;
+      const nextSuppression = prev.suppression || supHook;
+
+      if (
+        prev.lecture === nextLecture &&
+        prev.creation === nextCreation &&
+        prev.modification === nextModification &&
+        prev.suppression === nextSuppression
+      ) {
+        return prev;
+      }
+
+      return {
+        lecture: nextLecture,
+        creation: nextCreation,
+        modification: nextModification,
+        suppression: nextSuppression,
+      };
+    });
+  }, [lectureHookFinal, creHook, modHook, supHook]);
 
   const [isOnline, setIsOnline] = useState(typeof window !== 'undefined' ? navigator.onLine : true);
   const [pendingActionsCount, setPendingActionsCount] = useState(0);
@@ -196,24 +365,128 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
   const [triCol, setTriCol] = useState('nom_challenge');
   const [triOrdre, setTriOrdre] = useState('asc');
 
-  const dateDuJourStr = obtenirDateLocaleIso();
+  const resoudrePermissionsUtilisateur = useCallback(async () => {
+    const sess = lireSessionUtilisateurLocale();
+    setSessionLocale(sess);
 
-  const obtenirModuleActuel = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      return (
-        normaliserCodeModule(
-          localStorage.getItem('module_actif') || localStorage.getItem('moduleActif') || 'LIVRAISON'
-        ) || 'LIVRAISON'
-      );
+    const permsHook = {
+      lecture: lectureHookFinal,
+      creation: creHook,
+      modification: modHook,
+      suppression: supHook,
+    };
+
+    if (typeof window === 'undefined') {
+      setRoleNom('');
+      setPermissions(permsHook);
+      return permsHook;
     }
-    return 'LIVRAISON';
-  }, []);
 
-  const moduleActuel = obtenirModuleActuel();
-  const cleCacheChallenges = `challenges_commerciaux_${entrepriseIdActif}_${moduleActuel}`;
-  const cleCacheCommandesLivraison = `commandes_livraison_${entrepriseIdActif}`;
-  const rolesDefautModuleActuel =
-    ROLES_PAR_MODULE_DEFAUT[moduleActuel] || ['LIVREUR', 'SUPERVISEUR', 'ADMINISTRATEUR'];
+    if (estSuperAdmin) {
+      setRoleNom('SUPER_ADMIN');
+      setPermissions(PERMISSIONS_ADMIN);
+      return PERMISSIONS_ADMIN;
+    }
+
+    let userObj = sess.userObj;
+    let nomRoleUser = normaliserTexteRole(userObj?.nom_role || userObj?.role || '');
+
+    if (!userObj && !sess.email && !sess.nom) {
+      setRoleNom('');
+      setPermissions(permsHook);
+      return permsHook;
+    }
+
+    if (navigator.onLine && entrepriseIdActif) {
+      try {
+        const { data: usersRows, error: usersErr } = await supabase
+          .from('utilisateurs')
+          .select('*')
+          .eq('id_entreprise', entrepriseIdActif);
+
+        if (!usersErr && Array.isArray(usersRows) && usersRows.length > 0) {
+          const matchUser =
+            usersRows.find((u) => userObj?.id && String(u.id) === String(userObj.id)) ||
+            usersRows.find(
+              (u) => sess.email && String(u.email || '').trim().toLowerCase() === sess.email
+            ) ||
+            usersRows.find((u) => {
+              if (!sess.nom) return false;
+              const fullName = normaliserTexteRole(
+                [u.nom_complet || u.nom || u.nom_employe, u.prenom].filter(Boolean).join(' ')
+              );
+              return fullName === sess.nom || normaliserTexteRole(u.nom_complet) === sess.nom;
+            }) ||
+            null;
+
+          if (matchUser) {
+            if (matchUser.statut && String(matchUser.statut).toUpperCase() !== 'ACTIF') {
+              setRoleNom(normaliserTexteRole(matchUser.nom_role || matchUser.role));
+              setPermissions(PERMISSIONS_VIDES);
+              return PERMISSIONS_VIDES;
+            }
+            userObj = {
+              ...(userObj || {}),
+              ...matchUser,
+              permissions: {
+                ...parserObjetPermissions(userObj?.permissions),
+                ...parserObjetPermissions(matchUser.permissions),
+              },
+            };
+            const roleTrouve = normaliserTexteRole(matchUser.nom_role || matchUser.role);
+            if (roleTrouve) nomRoleUser = roleTrouve;
+          }
+        }
+      } catch (e) {}
+    }
+
+    const userPerms = parserObjetPermissions(userObj?.permissions);
+    let rolePerms = {};
+    const roleId = userObj?.id_role || userObj?.role_id;
+
+    if (navigator.onLine && roleId) {
+      try {
+        const { data: roleRow } = await supabase
+          .from('roles')
+          .select('nom_role, role, permissions')
+          .eq('id', roleId)
+          .maybeSingle();
+
+        if (roleRow) {
+          const nomRoleDb = normaliserTexteRole(roleRow.nom_role || roleRow.role);
+          if (nomRoleDb) nomRoleUser = nomRoleDb;
+          rolePerms = parserObjetPermissions(roleRow.permissions);
+        }
+      } catch (e) {}
+    }
+
+    setRoleNom(nomRoleUser);
+
+    if (estRoleAdmin(nomRoleUser, userPerms) || estRoleAdmin(nomRoleUser, rolePerms)) {
+      setPermissions(PERMISSIONS_ADMIN);
+      return PERMISSIONS_ADMIN;
+    }
+
+    const blocUser = extraireBlocPermissionChallenge(userPerms);
+    const blocRole = extraireBlocPermissionChallenge(rolePerms);
+    const blocActif = blocUser || blocRole || {};
+
+    const creation = Boolean(blocActif.creation) || permsHook.creation;
+    const modification = Boolean(blocActif.modification) || permsHook.modification;
+    const suppression = Boolean(blocActif.suppression) || permsHook.suppression;
+    const lecture =
+      Boolean(blocActif.lecture) || permsHook.lecture || creation || modification || suppression;
+
+    const resolues = {
+      lecture,
+      creation,
+      modification,
+      suppression,
+    };
+
+    setPermissions(resolues);
+    return resolues;
+  }, [entrepriseIdActif, estSuperAdmin, lectureHookFinal, creHook, modHook, supHook]);
 
   const synchroniserNomEntreprise = useCallback(async () => {
     const nomLocal = resoudreNomEntrepriseInitial(entrepriseIdActif);
@@ -426,11 +699,6 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
 
   const synchroniserCommandesLivraisonTempsReel = useCallback(
     async (silencieux = true) => {
-      const cacheCmds = localSync.recupererDonneesLocales(cleCacheCommandesLivraison);
-      if (Array.isArray(cacheCmds) && cacheCmds.length > 0) {
-        setCommandesLivraison((prev) => (prev.length === 0 ? cacheCmds : prev));
-      }
-
       if (!entrepriseIdActif) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
@@ -553,44 +821,23 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
   const chargerChallenges = useCallback(
     async (silencieux = false) => {
       const challengesLocaux = localSync.recupererDonneesLocales(cleCacheChallenges);
-      if (challengesLocaux && challengesLocaux.length > 0) {
+      const aCacheLocal = Array.isArray(challengesLocaux) && challengesLocaux.length > 0;
+      if (aCacheLocal) {
         setChallenges(challengesLocaux);
         setChargement(false);
       } else if (!silencieux) {
         setChargement(true);
       }
 
+      const permsResolues = await resoudrePermissionsUtilisateur();
+
+      if (!permsResolues.lecture) {
+        setChallenges([]);
+        setChargement(false);
+        return;
+      }
+
       try {
-        const utilisateurConnecteStr =
-          typeof window !== 'undefined' ? localStorage.getItem('utilisateur_connecte') : null;
-        if (utilisateurConnecteStr) {
-          try {
-            const userObj = JSON.parse(utilisateurConnecteStr);
-            const nomRoleUser = normaliserTexteRole(userObj.nom_role || userObj.role);
-            setRoleNom(nomRoleUser);
-
-            if (
-              nomRoleUser &&
-              nomRoleUser !== 'ADMINISTRATEUR' &&
-              nomRoleUser !== 'SUPER_ADMIN' &&
-              nomRoleUser !== 'SUPER_ADMINISTRATEUR'
-            ) {
-              const permChallenges =
-                userObj.permissions?.['challenges_commerciaux'] ||
-                userObj.permissions?.['challenges'] ||
-                userObj.permissions?.['commercial'];
-              if (permChallenges) {
-                setPermissions({
-                  lecture: permChallenges.lecture ?? true,
-                  creation: permChallenges.creation ?? true,
-                  modification: permChallenges.modification ?? true,
-                  suppression: permChallenges.suppression ?? false,
-                });
-              }
-            }
-          } catch (e) {}
-        }
-
         let liste = [];
         if (!navigator.onLine) {
           liste = challengesLocaux || [];
@@ -633,7 +880,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         }
       } catch (err) {
         console.error('Erreur chargement challenges :', err.message);
-        if (!challengesLocaux || challengesLocaux.length === 0) {
+        if (!aCacheLocal) {
           setChallenges([]);
         }
         setRolesList(rolesDefautModuleActuel);
@@ -642,6 +889,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       }
     },
     [
+      resoudrePermissionsUtilisateur,
       cleCacheChallenges,
       entrepriseIdActif,
       moduleActuel,
@@ -651,6 +899,101 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       rolesDefautModuleActuel,
     ]
   );
+
+  const mettreAJourCompteurFileAttente = useCallback(() => {
+    try {
+      const queue = JSON.parse(
+        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
+      );
+      setPendingActionsCount(queue.length);
+    } catch (e) {
+      setPendingActionsCount(0);
+    }
+  }, [entrepriseIdActif, moduleActuel]);
+
+  const ajouterActionHorsLigne = (typeAction, payload) => {
+    try {
+      const queue = JSON.parse(
+        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
+      );
+      queue.push({ id: Date.now(), type: typeAction, payload, timestamp: new Date().toISOString() });
+      localStorage.setItem(
+        `4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`,
+        JSON.stringify(queue)
+      );
+      mettreAJourCompteurFileAttente();
+    } catch (err) {
+      console.error('Erreur mise en cache hors ligne challenges :', err);
+    }
+  };
+
+  const verifierEtSynchroniserFileAttente = useCallback(async () => {
+    if (!navigator.onLine) return;
+    try {
+      const queue = JSON.parse(
+        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
+      );
+      if (queue.length === 0) return;
+
+      const resteQueue = [];
+
+      for (const action of queue) {
+        try {
+          if (action.type === 'INSERT_CHALLENGE') {
+            if (!permissions.creation) {
+              resteQueue.push(action);
+              continue;
+            }
+            const { id, ...cleanPayload } = action.payload || {};
+            const { error } = await supabase.from('challenges_commerciaux').insert([cleanPayload]);
+            if (error) throw error;
+          } else if (action.type === 'UPDATE_CHALLENGE') {
+            if (!permissions.modification) {
+              resteQueue.push(action);
+              continue;
+            }
+            const { id, ...cleanData } = action.payload.data || {};
+            const { error } = await supabase
+              .from('challenges_commerciaux')
+              .update(cleanData)
+              .eq('id', action.payload.id);
+            if (error) throw error;
+          } else if (action.type === 'DELETE_CHALLENGE') {
+            if (!permissions.suppression) {
+              resteQueue.push(action);
+              continue;
+            }
+            const { error } = await supabase
+              .from('challenges_commerciaux')
+              .delete()
+              .eq('id', action.payload.id);
+            if (error) throw error;
+          }
+        } catch (err) {
+          resteQueue.push(action);
+        }
+      }
+
+      localStorage.setItem(
+        `4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`,
+        JSON.stringify(resteQueue)
+      );
+      mettreAJourCompteurFileAttente();
+      if (resteQueue.length === 0) {
+        chargerChallenges(true);
+      }
+    } catch (err) {
+      console.error('Erreur globale synchronisation challenges :', err);
+    }
+  }, [
+    entrepriseIdActif,
+    moduleActuel,
+    permissions.creation,
+    permissions.modification,
+    permissions.suppression,
+    mettreAJourCompteurFileAttente,
+    chargerChallenges,
+  ]);
 
   useEffect(() => {
     let estMonte = true;
@@ -667,6 +1010,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     };
     const handleFocus = () => {
       if (estMonte) {
+        resoudrePermissionsUtilisateur();
         synchroniserCommandesLivraisonTempsReel(true);
         if (navigator.onLine) {
           synchroniserNomEntreprise();
@@ -680,6 +1024,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         estMonte &&
         (!detail || !detail.entrepriseId || String(detail.entrepriseId) === String(entrepriseIdActif))
       ) {
+        resoudrePermissionsUtilisateur();
         if (navigator.onLine) {
           synchroniserPersonnelEtRolesTempsReel();
         }
@@ -702,8 +1047,11 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       if (typeof BroadcastChannel !== 'undefined') {
         bc = new BroadcastChannel(`4ts_personnel_channel_${entrepriseIdActif}`);
         bc.onmessage = () => {
-          if (estMonte && navigator.onLine) {
-            synchroniserPersonnelEtRolesTempsReel();
+          if (estMonte) {
+            resoudrePermissionsUtilisateur();
+            if (navigator.onLine) {
+              synchroniserPersonnelEtRolesTempsReel();
+            }
           }
         };
       }
@@ -733,7 +1081,10 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
           filter: `id_entreprise=eq.${entrepriseIdActif}`,
         },
         () => {
-          if (estMonte) synchroniserPersonnelEtRolesTempsReel();
+          if (estMonte) {
+            resoudrePermissionsUtilisateur();
+            synchroniserPersonnelEtRolesTempsReel();
+          }
         }
       );
 
@@ -746,7 +1097,10 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
           filter: `id_entreprise=eq.${entrepriseIdActif}`,
         },
         () => {
-          if (estMonte) synchroniserPersonnelEtRolesTempsReel();
+          if (estMonte) {
+            resoudrePermissionsUtilisateur();
+            synchroniserPersonnelEtRolesTempsReel();
+          }
         }
       );
 
@@ -774,7 +1128,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     }
 
     mettreAJourCompteurFileAttente();
-    chargerChallenges();
+    chargerChallenges(true);
 
     return () => {
       estMonte = false;
@@ -797,86 +1151,14 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
   }, [
     entrepriseIdActif,
     moduleActuel,
+    resoudrePermissionsUtilisateur,
     chargerChallenges,
     synchroniserNomEntreprise,
     synchroniserPersonnelEtRolesTempsReel,
     synchroniserCommandesLivraisonTempsReel,
+    mettreAJourCompteurFileAttente,
+    verifierEtSynchroniserFileAttente,
   ]);
-
-  const mettreAJourCompteurFileAttente = () => {
-    try {
-      const queue = JSON.parse(
-        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
-      );
-      setPendingActionsCount(queue.length);
-    } catch (e) {
-      setPendingActionsCount(0);
-    }
-  };
-
-  const ajouterActionHorsLigne = (typeAction, payload) => {
-    try {
-      const queue = JSON.parse(
-        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
-      );
-      queue.push({ id: Date.now(), type: typeAction, payload, timestamp: new Date().toISOString() });
-      localStorage.setItem(
-        `4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`,
-        JSON.stringify(queue)
-      );
-      mettreAJourCompteurFileAttente();
-    } catch (err) {
-      console.error('Erreur mise en cache hors ligne challenges :', err);
-    }
-  };
-
-  const verifierEtSynchroniserFileAttente = async () => {
-    if (!navigator.onLine) return;
-    try {
-      const queue = JSON.parse(
-        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
-      );
-      if (queue.length === 0) return;
-
-      const resteQueue = [];
-
-      for (const action of queue) {
-        try {
-          if (action.type === 'INSERT_CHALLENGE') {
-            const { id, ...cleanPayload } = action.payload || {};
-            const { error } = await supabase.from('challenges_commerciaux').insert([cleanPayload]);
-            if (error) throw error;
-          } else if (action.type === 'UPDATE_CHALLENGE') {
-            const { id, ...cleanData } = action.payload.data || {};
-            const { error } = await supabase
-              .from('challenges_commerciaux')
-              .update(cleanData)
-              .eq('id', action.payload.id);
-            if (error) throw error;
-          } else if (action.type === 'DELETE_CHALLENGE') {
-            const { error } = await supabase
-              .from('challenges_commerciaux')
-              .delete()
-              .eq('id', action.payload.id);
-            if (error) throw error;
-          }
-        } catch (err) {
-          resteQueue.push(action);
-        }
-      }
-
-      localStorage.setItem(
-        `4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`,
-        JSON.stringify(resteQueue)
-      );
-      mettreAJourCompteurFileAttente();
-      if (resteQueue.length === 0) {
-        chargerChallenges(true);
-      }
-    } catch (err) {
-      console.error('Erreur globale synchronisation challenges :', err);
-    }
-  };
 
   const [nouveauChallenge, setNouveauChallenge] = useState({
     nom_challenge: '',
@@ -915,6 +1197,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
 
   // Challenges actifs / en cours (selon date_debut / date_fin ou statut non clôturé)
   const challengesEnCours = useMemo(() => {
+    if (!permissions.lecture) return [];
     return challenges.filter((c) => {
       const statutRaw = String(c.statut || c.etat || '').trim().toUpperCase();
       if (['CLOTURE', 'CLÔTURÉ', 'ARCHIVE', 'ARCHIVÉ', 'INACTIF', 'TERMINE', 'TERMINÉ'].includes(statutRaw)) {
@@ -926,7 +1209,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       if (fin && dateDuJourStr > fin) return false;
       return true;
     });
-  }, [challenges, dateDuJourStr]);
+  }, [challenges, dateDuJourStr, permissions.lecture]);
 
   // --- RÉSOLUTION DES LIVREURS CIBLÉS POUR UN CHALLENGE DONNÉ ---
   const resoudreLivreursCiblesChallenge = useCallback(
@@ -986,7 +1269,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
 
   // --- CALCUL INSTANTANÉ ET TEMPS RÉEL DES LIGNES + PRIMES EXCEPTIONNELLES SUR CUMUL GLOBAL ---
   const etatChallengeCalcule = useMemo(() => {
-    if (!challengeEtatActuel) {
+    if (!challengeEtatActuel || !permissions.lecture) {
       return {
         lignesJournalieres: [],
         lignesFiltrees: [],
@@ -1188,6 +1471,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     };
   }, [
     challengeEtatActuel,
+    permissions.lecture,
     commandesLivraison,
     dateDuJourStr,
     normaliserIntervalles,
@@ -1200,6 +1484,14 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
 
   // --- IMPRESSION PROFESSIONNELLE DE L'ÉTAT ACTUALISÉ DES LIVREURS ---
   const imprimerEtatActualiseProfessionnel = useCallback(() => {
+    if (!permissions.lecture) {
+      afficherNotif(
+        'Votre profil n’a pas le droit de consulter ni imprimer cet état.',
+        'erreur',
+        'Accès refusé'
+      );
+      return;
+    }
     if (!challengeEtatActuel || typeof window === 'undefined') return;
 
     const dateEditionStr = obtenirDateHeureImpressionFr();
@@ -1294,7 +1586,6 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       })
       .join('');
 
-    // Tailles de police augmentées sans élargir la page (marges resserrées et paddings optimisés)
     const htmlDocument = `<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1696,6 +1987,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       );
     }
   }, [
+    permissions.lecture,
     challengeEtatActuel,
     nomEntrepriseActif,
     entrepriseIdActif,
@@ -1704,28 +1996,80 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     moduleActuel,
   ]);
 
-  const ouvrirEtatChallengeActualise = async (challengeItem) => {
-    setChallengeEtatActuel(challengeItem);
-    setFiltreLivreurEtat('TOUS');
-    await synchroniserCommandesLivraisonTempsReel(false);
-  };
+  // --- OUVERTURE INSTANTANÉE DE L'ÉTAT ACTUALISÉ ---
+  const ouvrirEtatChallengeActualise = useCallback(
+    (challengeItem) => {
+      if (!permissions.lecture) {
+        afficherNotif(
+          'Votre profil n’a pas le droit de consulter l’état actualisé des challenges.',
+          'erreur',
+          'Accès refusé'
+        );
+        return;
+      }
+      setChallengeEtatActuel(challengeItem);
+      setFiltreLivreurEtat('TOUS');
+      if (commandesLivraison.length === 0) {
+        const cacheCmds = localSync.recupererDonneesLocales(cleCacheCommandesLivraison);
+        if (Array.isArray(cacheCmds) && cacheCmds.length > 0) {
+          setCommandesLivraison(cacheCmds);
+        }
+      }
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        synchroniserCommandesLivraisonTempsReel(true);
+      }
+    },
+    [
+      permissions.lecture,
+      commandesLivraison.length,
+      cleCacheCommandesLivraison,
+      synchroniserCommandesLivraisonTempsReel,
+    ]
+  );
 
-  const ouvrirModaleSimulation = (challengeRef = null) => {
-    if (challengeRef) {
-      setModeSimulation(challengeRef.type_commission || 'INTERVALLES_JOUR');
-      setValeurSimFixe(Number(challengeRef.valeur_commission) || 0);
-      setIntervallesSimulation(normaliserIntervalles(challengeRef.intervalles_journaliers));
-      setPrimesSimulation(normaliserPrimesExceptionnelles(challengeRef.primes_exceptionnelles));
-    } else {
-      setModeSimulation(nouveauChallenge.type_commission || 'INTERVALLES_JOUR');
-      setValeurSimFixe(Number(nouveauChallenge.valeur_commission) || 0);
-      setIntervallesSimulation(normaliserIntervalles(nouveauChallenge.intervalles_journaliers));
-      setPrimesSimulation(normaliserPrimesExceptionnelles(nouveauChallenge.primes_exceptionnelles));
-    }
-    setModalSimulationOuverte(true);
-  };
+  // --- OUVERTURE INSTANTANÉE DU SIMULATEUR ---
+  const ouvrirModaleSimulation = useCallback(
+    (challengeRef = null) => {
+      if (challengeRef) {
+        setModeSimulation(challengeRef.type_commission || 'INTERVALLES_JOUR');
+        setValeurSimFixe(Number(challengeRef.valeur_commission) || 0);
+        setIntervallesSimulation(normaliserIntervalles(challengeRef.intervalles_journaliers));
+        setPrimesSimulation(normaliserPrimesExceptionnelles(challengeRef.primes_exceptionnelles));
+      } else {
+        setModeSimulation(nouveauChallenge.type_commission || 'INTERVALLES_JOUR');
+        setValeurSimFixe(Number(nouveauChallenge.valeur_commission) || 0);
+        setIntervallesSimulation(normaliserIntervalles(nouveauChallenge.intervalles_journaliers));
+        setPrimesSimulation(normaliserPrimesExceptionnelles(nouveauChallenge.primes_exceptionnelles));
+      }
+      setModalSimulationOuverte(true);
+    },
+    [
+      nouveauChallenge.type_commission,
+      nouveauChallenge.valeur_commission,
+      nouveauChallenge.intervalles_journaliers,
+      nouveauChallenge.primes_exceptionnelles,
+      normaliserIntervalles,
+      normaliserPrimesExceptionnelles,
+    ]
+  );
 
   const appliquerSimulationAuChallenge = () => {
+    if (challengeEnEdition && !permissions.modification) {
+      afficherNotif(
+        'Votre profil n’a pas le droit de modifier ce challenge.',
+        'erreur',
+        'Action non autorisée'
+      );
+      return;
+    }
+    if (!challengeEnEdition && !permissions.creation) {
+      afficherNotif(
+        'Votre profil n’a pas le droit de créer un challenge.',
+        'erreur',
+        'Action non autorisée'
+      );
+      return;
+    }
     setNouveauChallenge((prev) => ({
       ...prev,
       type_commission: modeSimulation,
@@ -1950,13 +2294,10 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       } catch (eAuth) {}
 
       if (!userIdAuth && typeof window !== 'undefined') {
-        try {
-          const uStr = localStorage.getItem('utilisateur_connecte');
-          if (uStr) {
-            const uObj = JSON.parse(uStr);
-            userIdAuth = uObj.auth_id || uObj.user_id || null;
-          }
-        } catch (eLs) {}
+        const uObj = lireObjetUserLocalStorage();
+        if (uObj) {
+          userIdAuth = uObj.auth_id || uObj.user_id || null;
+        }
       }
 
       const payloadChallenge = {
@@ -2030,9 +2371,8 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         );
         setChallenges(listeMaj);
         localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
-        localStorage.removeItem(cleCacheChallenges);
         fermerModaleChallenge();
-        await chargerChallenges(true);
+        chargerChallenges(true);
         afficherNotif(
           'Challenge commercial mis à jour avec succès.',
           'succes',
@@ -2074,9 +2414,8 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         setChallenges(listeMaj);
         localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
 
-        localStorage.removeItem(cleCacheChallenges);
         fermerModaleChallenge();
-        await chargerChallenges(true);
+        chargerChallenges(true);
         afficherNotif(
           'Challenge commercial enregistré avec succès.',
           'succes',
@@ -2091,7 +2430,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
     }
   };
 
-  const reinitialiserFormulaireChallenge = () => {
+  const reinitialiserFormulaireChallenge = useCallback(() => {
     setChallengeEnEdition(null);
     setStatutSelectionnePourAffichage(null);
     setNouveauChallenge({
@@ -2107,58 +2446,94 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       intervalles_journaliers: GRILLE_DEFAUT_LIVREUR,
       primes_exceptionnelles: PRIMES_EXCEPTIONNELLES_DEFAUT,
     });
-  };
+  }, [moduleActuel, dateDuJourStr, rolesDefautModuleActuel]);
 
-  const ouvrirModaleNouveauChallenge = async () => {
+  // --- OUVERTURE INSTANTANÉE DU FORMULAIRE NOUVEAU CHALLENGE ---
+  const ouvrirModaleNouveauChallenge = useCallback(() => {
     if (enTrainDeSauvegarder) return;
+    if (!permissions.creation) {
+      afficherNotif(
+        'Votre profil n’a pas le droit de créer des challenges.',
+        'erreur',
+        'Accès refusé'
+      );
+      return;
+    }
     reinitialiserFormulaireChallenge();
     setModalChallengeOuverte(true);
     if (navigator.onLine) {
-      await synchroniserPersonnelEtRolesTempsReel();
+      synchroniserPersonnelEtRolesTempsReel();
     }
-  };
+  }, [
+    enTrainDeSauvegarder,
+    permissions.creation,
+    reinitialiserFormulaireChallenge,
+    synchroniserPersonnelEtRolesTempsReel,
+  ]);
 
-  const ouvrirEdition = async (item) => {
-    if (enTrainDeSauvegarder) return;
-    setChallengeEnEdition(item);
-    let employesParsed = [];
-    let statutsParsed =
-      moduleActuel === 'LIVRAISON' ? ['LIVREUR'] : [rolesDefautModuleActuel[0] || 'COMMERCIAL'];
-    try {
-      if (item.employes_concernes)
-        employesParsed =
-          typeof item.employes_concernes === 'string'
-            ? JSON.parse(item.employes_concernes)
-            : item.employes_concernes;
-      if (item.statuts_concernes)
-        statutsParsed =
-          typeof item.statuts_concernes === 'string'
-            ? JSON.parse(item.statuts_concernes)
-            : item.statuts_concernes;
-    } catch (e) {}
+  // --- OUVERTURE INSTANTANÉE DE L'ÉDITION D'UNE LIGNE ---
+  const ouvrirEdition = useCallback(
+    (item) => {
+      if (enTrainDeSauvegarder) return;
+      if (!permissions.modification) {
+        afficherNotif(
+          'Votre profil n’a pas le droit de modifier des challenges.',
+          'erreur',
+          'Accès refusé'
+        );
+        return;
+      }
+      setChallengeEnEdition(item);
+      let employesParsed = [];
+      let statutsParsed =
+        moduleActuel === 'LIVRAISON' ? ['LIVREUR'] : [rolesDefautModuleActuel[0] || 'COMMERCIAL'];
+      try {
+        if (item.employes_concernes)
+          employesParsed =
+            typeof item.employes_concernes === 'string'
+              ? JSON.parse(item.employes_concernes)
+              : item.employes_concernes;
+        if (item.statuts_concernes)
+          statutsParsed =
+            typeof item.statuts_concernes === 'string'
+              ? JSON.parse(item.statuts_concernes)
+              : item.statuts_concernes;
+      } catch (e) {}
 
-    setNouveauChallenge({
-      nom_challenge: item.nom_challenge || '',
-      type_commission:
-        item.type_commission || (moduleActuel === 'LIVRAISON' ? 'INTERVALLES_JOUR' : 'POURCENTAGE'),
-      valeur_commission: item.valeur_commission || 0,
-      applique_sur:
-        item.applique_sur ||
-        (moduleActuel === 'LIVRAISON' ? 'FRAIS_DE_LIVRAISON' : 'CHIFFRE_DAIRES'),
-      date_debut: normaliserDateIso(item.date_debut) || dateDuJourStr,
-      date_fin: normaliserDateIso(item.date_fin) || dateDuJourStr,
-      employes_concernes: Array.isArray(employesParsed) ? employesParsed.map(String) : [],
-      statuts_concernes: Array.isArray(statutsParsed)
-        ? statutsParsed.map((s) => normaliserTexteRole(s))
-        : [],
-      intervalles_journaliers: normaliserIntervalles(item.intervalles_journaliers),
-      primes_exceptionnelles: normaliserPrimesExceptionnelles(item.primes_exceptionnelles),
-    });
-    setModalChallengeOuverte(true);
-    if (navigator.onLine) {
-      await synchroniserPersonnelEtRolesTempsReel();
-    }
-  };
+      setNouveauChallenge({
+        nom_challenge: item.nom_challenge || '',
+        type_commission:
+          item.type_commission ||
+          (moduleActuel === 'LIVRAISON' ? 'INTERVALLES_JOUR' : 'POURCENTAGE'),
+        valeur_commission: item.valeur_commission || 0,
+        applique_sur:
+          item.applique_sur ||
+          (moduleActuel === 'LIVRAISON' ? 'FRAIS_DE_LIVRAISON' : 'CHIFFRE_DAIRES'),
+        date_debut: normaliserDateIso(item.date_debut) || dateDuJourStr,
+        date_fin: normaliserDateIso(item.date_fin) || dateDuJourStr,
+        employes_concernes: Array.isArray(employesParsed) ? employesParsed.map(String) : [],
+        statuts_concernes: Array.isArray(statutsParsed)
+          ? statutsParsed.map((s) => normaliserTexteRole(s))
+          : [],
+        intervalles_journaliers: normaliserIntervalles(item.intervalles_journaliers),
+        primes_exceptionnelles: normaliserPrimesExceptionnelles(item.primes_exceptionnelles),
+      });
+      setModalChallengeOuverte(true);
+      if (navigator.onLine) {
+        synchroniserPersonnelEtRolesTempsReel();
+      }
+    },
+    [
+      enTrainDeSauvegarder,
+      permissions.modification,
+      moduleActuel,
+      rolesDefautModuleActuel,
+      dateDuJourStr,
+      normaliserIntervalles,
+      normaliserPrimesExceptionnelles,
+      synchroniserPersonnelEtRolesTempsReel,
+    ]
+  );
 
   const fermerModaleChallenge = () => {
     if (enTrainDeSauvegarder) return;
@@ -2169,6 +2544,14 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
 
   const executerSuppressionChallenge = async () => {
     if (!challengeEnEdition) return;
+    if (!permissions.suppression) {
+      afficherNotif(
+        'Votre profil n’a pas le droit de supprimer des challenges.',
+        'erreur',
+        'Action non autorisée'
+      );
+      return;
+    }
     setModalConfirmation(null);
     setEnTrainDeSauvegarder(true);
     try {
@@ -2181,9 +2564,8 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       const listeMaj = challenges.filter((c) => c.id !== challengeEnEdition.id);
       setChallenges(listeMaj);
       localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
-      localStorage.removeItem(cleCacheChallenges);
       fermerModaleChallenge();
-      await chargerChallenges(true);
+      chargerChallenges(true);
       afficherNotif('Challenge supprimé avec succès.', 'succes', 'Suppression confirmée');
     } catch (err) {
       afficherNotif(err?.message || 'Erreur lors de la suppression.', 'erreur', 'Erreur');
@@ -2221,7 +2603,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
   };
 
   const gererTri = (colonne) => {
-    if (enTrainDeSauvegarder) return;
+    if (enTrainDeSauvegarder || !permissions.lecture) return;
     if (triCol === colonne) setTriOrdre(triOrdre === 'asc' ? 'desc' : 'asc');
     else {
       setTriCol(colonne);
@@ -2236,17 +2618,20 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       <span className="text-orange-600">{triOrdre === 'asc' ? '↑' : '↓'}</span>
     );
 
-  const challengesFiltres = challenges
-    .filter((c) => (c.nom_challenge || '').toLowerCase().includes(recherche.toLowerCase()))
-    .sort((a, b) => {
-      let valA = a[triCol] || '';
-      let valB = b[triCol] || '';
-      if (typeof valA === 'string') valA = valA.toLowerCase();
-      if (typeof valB === 'string') valB = valB.toLowerCase();
-      if (valA < valB) return triOrdre === 'asc' ? -1 : 1;
-      if (valA > valB) return triOrdre === 'asc' ? 1 : -1;
-      return 0;
-    });
+  const challengesFiltres = useMemo(() => {
+    if (!permissions.lecture) return [];
+    return challenges
+      .filter((c) => (c.nom_challenge || '').toLowerCase().includes(recherche.toLowerCase()))
+      .sort((a, b) => {
+        let valA = a[triCol] || '';
+        let valB = b[triCol] || '';
+        if (typeof valA === 'string') valA = valA.toLowerCase();
+        if (typeof valB === 'string') valB = valB.toLowerCase();
+        if (valA < valB) return triOrdre === 'asc' ? -1 : 1;
+        if (valA > valB) return triOrdre === 'asc' ? 1 : -1;
+        return 0;
+      });
+  }, [challenges, recherche, triCol, triOrdre, permissions.lecture]);
 
   const challengesAffiches = challengesFiltres.slice(0, limiteChallenges);
   const rolesDisponiblesModule = rolesList.length > 0 ? rolesList : rolesDefautModuleActuel;
@@ -2319,6 +2704,9 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
   const primesForm = normaliserPrimesExceptionnelles(nouveauChallenge.primes_exceptionnelles);
   const intervallesSimForm = normaliserIntervalles(intervallesSimulation);
   const primesSimForm = normaliserPrimesExceptionnelles(primesSimulation);
+
+  const peutEnregistrerFormulaire =
+    (challengeEnEdition && permissions.modification) || (!challengeEnEdition && permissions.creation);
 
   return (
     <div className="space-y-2.5 text-[11px] font-sans">
@@ -2398,7 +2786,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       )}
 
       {/* MODALE : LISTE DES CHALLENGES EN COURS ET DÉTAILS */}
-      {modalListeChallengesEnCours && (
+      {modalListeChallengesEnCours && permissions.lecture && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-emerald-300 w-full max-w-3xl max-h-[88vh] overflow-y-auto p-4 sm:p-5 space-y-3.5">
             <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
@@ -2407,7 +2795,8 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
                   📋 Challenges en Cours [{moduleActuel}] ({challengesEnCours.length})
                 </h4>
                 <p className="text-[10px] text-slate-500">
-                  Sélectionnez un challenge pour consulter son état actualisé ou modifier sa configuration.
+                  Sélectionnez un challenge pour consulter son état actualisé
+                  {permissions.modification ? ' ou modifier sa configuration.' : '.'}
                 </p>
               </div>
               <button
@@ -2478,16 +2867,18 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
                         >
                           📊 Détails & État
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalListeChallengesEnCours(false);
-                            ouvrirEdition(item);
-                          }}
-                          className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-black px-2.5 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
-                        >
-                          ✏️ Éditer
-                        </button>
+                        {permissions.modification && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalListeChallengesEnCours(false);
+                              ouvrirEdition(item);
+                            }}
+                            className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-black px-2.5 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
+                          >
+                            ✏️ Éditer
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -2499,7 +2890,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
       )}
 
       {/* MODALE : ÉTAT ACTUALISÉ DU CHALLENGE */}
-      {challengeEtatActuel && (
+      {challengeEtatActuel && permissions.lecture && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-2.5 sm:p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-emerald-400 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-3.5 sm:p-5 space-y-3.5">
             <div className="flex flex-wrap justify-between items-start gap-2 border-b border-slate-200 pb-2.5">
@@ -2604,7 +2995,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
               </div>
             </div>
 
-            {/* Tableau principal : 1. Date | 2. Nom du livreur | 3. Montant des frais de livraison | 4. Montant du salaire */}
+            {/* Tableau principal */}
             <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-slate-900 text-white uppercase text-[9.5px] font-black">
@@ -3112,7 +3503,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
               >
                 Fermer
               </button>
-              {modalChallengeOuverte && (
+              {modalChallengeOuverte && peutEnregistrerFormulaire && (
                 <button
                   type="button"
                   onClick={appliquerSimulationAuChallenge}
@@ -3126,7 +3517,7 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         </div>
       )}
 
-      {modalChallengeOuverte && (
+      {modalChallengeOuverte && peutEnregistrerFormulaire && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
           <form
             onSubmit={enregistrerChallenge}
@@ -3745,20 +4136,17 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
                 >
                   Annuler
                 </button>
-                {((challengeEnEdition && permissions.modification) ||
-                  (!challengeEnEdition && permissions.creation)) && (
-                  <button
-                    type="submit"
-                    disabled={enTrainDeSauvegarder}
-                    className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
-                  >
-                    {enTrainDeSauvegarder
-                      ? 'Enregistrement...'
-                      : challengeEnEdition
-                        ? 'Mettre à jour'
-                        : 'Enregistrer'}
-                  </button>
-                )}
+                <button
+                  type="submit"
+                  disabled={enTrainDeSauvegarder}
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
+                >
+                  {enTrainDeSauvegarder
+                    ? 'Enregistrement...'
+                    : challengeEnEdition
+                      ? 'Mettre à jour'
+                      : 'Enregistrer'}
+                </button>
               </div>
             </div>
           </form>
@@ -3801,14 +4189,16 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            disabled={enTrainDeSauvegarder}
-            onClick={() => setModalListeChallengesEnCours(true)}
-            className="px-3 py-1.5 rounded-lg font-bold text-[11px] transition shadow-2xs bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white cursor-pointer"
-          >
-            📋 État actualisé ({challengesEnCours.length})
-          </button>
+          {permissions.lecture && (
+            <button
+              type="button"
+              disabled={enTrainDeSauvegarder}
+              onClick={() => setModalListeChallengesEnCours(true)}
+              className="px-3 py-1.5 rounded-lg font-bold text-[11px] transition shadow-2xs bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white cursor-pointer"
+            >
+              📋 État actualisé ({challengesEnCours.length})
+            </button>
+          )}
 
           {permissions.creation && (
             <button
@@ -3823,114 +4213,135 @@ export default function GestionChallengesCommerciaux({ entrepriseId }) {
         </div>
       </div>
 
-      <div className="bg-slate-50 p-1.5 rounded-xl border">
-        <input
-          type="text"
-          disabled={enTrainDeSauvegarder}
-          value={recherche}
-          onFocus={(e) => e.target.select()}
-          onChange={(e) => setRecherche(e.target.value.toUpperCase())}
-          placeholder="RECHERCHER UN CHALLENGE..."
-          className="w-full bg-white border rounded-lg px-2.5 py-1.5 text-xs outline-none text-slate-900 font-extrabold uppercase placeholder:text-slate-400"
-        />
-      </div>
-
-      {chargement ? (
-        <div className="p-4 text-center text-slate-400">Chargement...</div>
-      ) : challengesAffiches.length === 0 ? (
-        <div className="p-4 text-center text-slate-400 bg-white border rounded-xl">
-          Aucun challenge commercial enregistré.
+      {!permissions.lecture ? (
+        <div className="p-6 text-center bg-rose-50/70 border border-rose-200 rounded-xl space-y-1.5">
+          <div className="font-black text-rose-700 uppercase text-xs">
+            🔒 Accès refusé aux challenges commerciaux
+          </div>
+          <p className="text-slate-600 text-[11px] font-medium">
+            Votre rôle ({roleNom || 'NON DÉFINI'}) ne dispose pas de l&apos;autorisation de lecture
+            pour ce module.
+          </p>
         </div>
       ) : (
-        <div className="space-y-2">
-          <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs">
-            <table className="w-full text-left text-xs table-fixed">
-              <thead className="bg-slate-50 text-slate-700 border-b uppercase text-[9px] font-extrabold select-none">
-                <tr>
-                  <th
-                    onClick={() => !enTrainDeSauvegarder && gererTri('nom_challenge')}
-                    className="p-2 w-[30%] cursor-pointer hover:bg-slate-100 transition"
-                  >
-                    <div className="flex items-center gap-1 whitespace-nowrap">
-                      <span>Challenge</span> {rendreFlecheTri('nom_challenge')}
-                    </div>
-                  </th>
-                  <th className="p-2 w-[25%]">Période</th>
-                  <th className="p-2 w-[18%]">Commission & Primes</th>
-                  <th className="p-2 w-[27%] text-right">État & Simulation</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y text-[10.5px]">
-                {challengesAffiches.map((item) => {
-                  const tranchesItem = normaliserIntervalles(item.intervalles_journaliers);
-                  const primesItem = normaliserPrimesExceptionnelles(item.primes_exceptionnelles);
-                  return (
-                    <tr
-                      key={item.id}
-                      onClick={() => !enTrainDeSauvegarder && ouvrirEdition(item)}
-                      className="hover:bg-orange-50/70 cursor-pointer transition select-none"
-                    >
-                      <td className="p-2 font-extrabold uppercase text-slate-900 truncate">
-                        🏆 {item.nom_challenge}
-                      </td>
-                      <td className="p-2 font-mono text-[9.5px] text-slate-600 font-bold">
-                        {formaterDateAffichage(item.date_debut)} au{' '}
-                        {formaterDateAffichage(item.date_fin)}
-                      </td>
-                      <td className="p-2 font-bold text-emerald-600">
-                        <div>
-                          {item.type_commission === 'INTERVALLES_JOUR'
-                            ? `${tranchesItem.length} paliers / j`
-                            : `${item.valeur_commission} ${
-                                item.type_commission === 'POURCENTAGE' ? '%' : 'F CFA'
-                              }`}
-                        </div>
-                        {primesItem.length > 0 && (
-                          <div className="text-[9px] text-purple-700 font-extrabold">
-                            +{primesItem.length} prime(s) cumul
-                          </div>
-                        )}
-                      </td>
-                      <td
-                        className="p-2 text-right space-x-1 whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => ouvrirEtatChallengeActualise(item)}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded font-black text-[9px] shadow-2xs cursor-pointer"
-                        >
-                          📋 État actualisé
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => ouvrirModaleSimulation(item)}
-                          className="bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-0.5 rounded font-black text-[9px] border border-sky-200 cursor-pointer"
-                        >
-                          Évaluer 📊
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <>
+          <div className="bg-slate-50 p-1.5 rounded-xl border">
+            <input
+              type="text"
+              disabled={enTrainDeSauvegarder}
+              value={recherche}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setRecherche(e.target.value.toUpperCase())}
+              placeholder="RECHERCHER UN CHALLENGE..."
+              className="w-full bg-white border rounded-lg px-2.5 py-1.5 text-xs outline-none text-slate-900 font-extrabold uppercase placeholder:text-slate-400"
+            />
           </div>
 
-          {limiteChallenges < challengesFiltres.length && (
-            <div className="text-center pt-2 pb-2">
-              <button
-                type="button"
-                disabled={enTrainDeSauvegarder}
-                onClick={() => setLimiteChallenges((prev) => prev + 20)}
-                className="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-extrabold px-4 py-2 rounded-xl text-xs transition shadow-xs border border-slate-300 w-full cursor-pointer"
-              >
-                📥 Charger 20 challenges de plus ({challengesFiltres.length - limiteChallenges}{' '}
-                restants)
-              </button>
+          {chargement ? (
+            <div className="p-4 text-center text-slate-400">Chargement...</div>
+          ) : challengesAffiches.length === 0 ? (
+            <div className="p-4 text-center text-slate-400 bg-white border rounded-xl">
+              Aucun challenge commercial enregistré.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs">
+                <table className="w-full text-left text-xs table-fixed">
+                  <thead className="bg-slate-50 text-slate-700 border-b uppercase text-[9px] font-extrabold select-none">
+                    <tr>
+                      <th
+                        onClick={() => !enTrainDeSauvegarder && gererTri('nom_challenge')}
+                        className="p-2 w-[30%] cursor-pointer hover:bg-slate-100 transition"
+                      >
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <span>Challenge</span> {rendreFlecheTri('nom_challenge')}
+                        </div>
+                      </th>
+                      <th className="p-2 w-[25%]">Période</th>
+                      <th className="p-2 w-[18%]">Commission & Primes</th>
+                      <th className="p-2 w-[27%] text-right">État & Simulation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y text-[10.5px]">
+                    {challengesAffiches.map((item) => {
+                      const tranchesItem = normaliserIntervalles(item.intervalles_journaliers);
+                      const primesItem = normaliserPrimesExceptionnelles(item.primes_exceptionnelles);
+                      return (
+                        <tr
+                          key={item.id}
+                          onClick={() => {
+                            if (enTrainDeSauvegarder) return;
+                            if (permissions.modification) {
+                              ouvrirEdition(item);
+                            } else {
+                              ouvrirEtatChallengeActualise(item);
+                            }
+                          }}
+                          className="hover:bg-orange-50/70 cursor-pointer transition select-none"
+                        >
+                          <td className="p-2 font-extrabold uppercase text-slate-900 truncate">
+                            🏆 {item.nom_challenge}
+                          </td>
+                          <td className="p-2 font-mono text-[9.5px] text-slate-600 font-bold">
+                            {formaterDateAffichage(item.date_debut)} au{' '}
+                            {formaterDateAffichage(item.date_fin)}
+                          </td>
+                          <td className="p-2 font-bold text-emerald-600">
+                            <div>
+                              {item.type_commission === 'INTERVALLES_JOUR'
+                                ? `${tranchesItem.length} paliers / j`
+                                : `${item.valeur_commission} ${
+                                    item.type_commission === 'POURCENTAGE' ? '%' : 'F CFA'
+                                  }`}
+                            </div>
+                            {primesItem.length > 0 && (
+                              <div className="text-[9px] text-purple-700 font-extrabold">
+                                +{primesItem.length} prime(s) cumul
+                              </div>
+                            )}
+                          </td>
+                          <td
+                            className="p-2 text-right space-x-1 whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => ouvrirEtatChallengeActualise(item)}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded font-black text-[9px] shadow-2xs cursor-pointer"
+                            >
+                              📋 État actualisé
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => ouvrirModaleSimulation(item)}
+                              className="bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-0.5 rounded font-black text-[9px] border border-sky-200 cursor-pointer"
+                            >
+                              Évaluer 📊
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {limiteChallenges < challengesFiltres.length && (
+                <div className="text-center pt-2 pb-2">
+                  <button
+                    type="button"
+                    disabled={enTrainDeSauvegarder}
+                    onClick={() => setLimiteChallenges((prev) => prev + 20)}
+                    className="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-extrabold px-4 py-2 rounded-xl text-xs transition shadow-xs border border-slate-300 w-full cursor-pointer"
+                  >
+                    📥 Charger 20 challenges de plus ({challengesFiltres.length - limiteChallenges}{' '}
+                    restants)
+                  </button>
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );

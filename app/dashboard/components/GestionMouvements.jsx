@@ -24,6 +24,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const cleCacheEmplacements = `emplacements_${entrepriseId}_${moduleActuel}`;
   const cleCacheFournisseurs = `fournisseurs_${entrepriseId}_${moduleActuel}`;
 
+  const obtenirDateLocaleDuJour = () => {
+    const maintenant = new Date();
+    const annee = maintenant.getFullYear();
+    const mois = String(maintenant.getMonth() + 1).padStart(2, '0');
+    const jour = String(maintenant.getDate()).padStart(2, '0');
+    return `${annee}-${mois}-${jour}`;
+  };
+
   const obtenirNomOperateurConnecte = () => {
     if (typeof window === 'undefined') return 'DC KTS';
 
@@ -237,7 +245,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const [enTeteDoc, setEnTeteDoc] = useState({
     numeroDoc: '',
     numeroAffichage: '',
-    dateDoc: new Date().toISOString().split('T')[0],
+    dateDoc: obtenirDateLocaleDuJour(),
     id_depot_source: '',
     id_emplacement_source: '',
     id_depot_destination: '',
@@ -284,6 +292,24 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const afficherMessage = (texte, type = 'info', titre = 'Notification') => {
     setModalMessage({ texte, type, titre });
+  };
+
+  const gererChangementDateDoc = (nouvelleDate) => {
+    const dateDuJour = obtenirDateLocaleDuJour();
+    if (!nouvelleDate) {
+      setEnTeteDoc((prev) => ({ ...prev, dateDoc: dateDuJour }));
+      return;
+    }
+    if (String(nouvelleDate) < dateDuJour) {
+      afficherMessage(
+        'La saisie d’un mouvement à une date antérieure est interdite.',
+        'erreur',
+        'Date antérieure interdite'
+      );
+      setEnTeteDoc((prev) => ({ ...prev, dateDoc: dateDuJour }));
+      return;
+    }
+    setEnTeteDoc((prev) => ({ ...prev, dateDoc: nouvelleDate }));
   };
 
   const estUtilisateurAdminActuel = () => {
@@ -767,6 +793,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setMontantPayeAchat(0);
     setEnTeteDoc((prev) => ({
       ...prev,
+      dateDoc: obtenirDateLocaleDuJour(),
       id_depot_source: '',
       id_emplacement_source: '',
       id_depot_destination: '',
@@ -796,6 +823,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setArticleSelectionneTemp(null);
     setEnTeteDoc((prev) => ({
       ...prev,
+      dateDoc: obtenirDateLocaleDuJour(),
       id_depot_source: '',
       id_emplacement_source: '',
       id_depot_destination: '',
@@ -1145,6 +1173,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   });
 
   const verifierEnTeteRempli = () => {
+    const dateDuJour = obtenirDateLocaleDuJour();
+    if (enTeteDoc.dateDoc && String(enTeteDoc.dateDoc) < dateDuJour) {
+      afficherMessage(
+        'La saisie d’un mouvement à une date antérieure est interdite.',
+        'erreur',
+        'Date antérieure interdite'
+      );
+      return false;
+    }
+
     if (!enTeteDoc.referenceDoc || String(enTeteDoc.referenceDoc).trim() === '') {
       afficherMessage(
         ongletPrincipal === 'ACHATS'
@@ -1514,6 +1552,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             setMontantPayeAchat(0);
             setEnTeteDoc((prev) => ({
               ...prev,
+              dateDoc: obtenirDateLocaleDuJour(),
               id_depot_source: '',
               id_emplacement_source: '',
               id_depot_destination: '',
@@ -1827,6 +1866,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       const typeReset = ongletPrincipal === 'ACHATS' ? 'ENTREE' : typeOperation;
       setEnTeteDoc((prev) => ({
         ...prev,
+        dateDoc: obtenirDateLocaleDuJour(),
         id_depot_source: '',
         id_emplacement_source: '',
         id_depot_destination: '',
@@ -1894,8 +1934,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     const dateDocStr = premier.created_at
       ? premier.created_at.split('T')[0]
-      : new Date().toISOString().split('T')[0];
-    const dateDuJour = new Date().toISOString().split('T')[0];
+      : obtenirDateLocaleDuJour();
+    const dateDuJour = obtenirDateLocaleDuJour();
     const estDateAnterieure = dateDocStr < dateDuJour;
 
     const typeDoc = (premier.type_mouvement || 'TRANSFERT').toUpperCase();
@@ -2075,6 +2115,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const documentsAffiches = documentsTries.slice(0, limiteDocuments);
   const enTeteVerrouille = lignesPanier.length > 0 || enTrainDeSauvegarder || lectureSeuleBloquee;
+  const dateMinimumAutorisee = obtenirDateLocaleDuJour();
 
   const nomPartenaireSelectionne =
     obtenirNomFournisseurParId(enTeteDoc.id_fournisseur) ||
@@ -2218,6 +2259,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               setMontantPayeAchat(0);
               setEnTeteDoc((prev) => ({
                 ...prev,
+                dateDoc: obtenirDateLocaleDuJour(),
                 id_depot_source: '',
                 id_emplacement_source: '',
                 id_depot_destination: '',
@@ -2389,9 +2431,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="w-[32%] shrink-0">
                         <input
                           type="date"
+                          min={dateMinimumAutorisee}
                           disabled={lectureSeuleBloquee || enTrainDeSauvegarder}
                           value={enTeteDoc.dateDoc}
-                          onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })}
+                          onChange={(e) => gererChangementDateDoc(e.target.value)}
                           className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                         />
                       </div>
@@ -2455,9 +2498,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div className="w-[32%] shrink-0">
                         <input
                           type="date"
+                          min={dateMinimumAutorisee}
                           disabled={lectureSeuleBloquee || enTrainDeSauvegarder}
                           value={enTeteDoc.dateDoc}
-                          onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })}
+                          onChange={(e) => gererChangementDateDoc(e.target.value)}
                           className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                         />
                       </div>
@@ -2564,9 +2608,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="w-[24%] shrink-0">
                       <input
                         type="date"
+                        min={dateMinimumAutorisee}
                         disabled={lectureSeuleBloquee || enTrainDeSauvegarder}
                         value={enTeteDoc.dateDoc}
-                        onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })}
+                        onChange={(e) => gererChangementDateDoc(e.target.value)}
                         className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                       />
                     </div>
@@ -2623,9 +2668,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     <div className="w-[28%] shrink-0">
                       <input
                         type="date"
+                        min={dateMinimumAutorisee}
                         disabled={lectureSeuleBloquee || enTrainDeSauvegarder}
                         value={enTeteDoc.dateDoc}
-                        onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })}
+                        onChange={(e) => gererChangementDateDoc(e.target.value)}
                         className="w-full bg-white border border-slate-300 rounded-xl p-1.5 font-bold text-slate-900 text-[11px] shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                       />
                     </div>
@@ -2665,9 +2711,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 <div className="w-[30%] shrink-0">
                   <input
                     type="date"
+                    min={dateMinimumAutorisee}
                     disabled={lectureSeuleBloquee || enTrainDeSauvegarder}
                     value={enTeteDoc.dateDoc}
-                    onChange={(e) => setEnTeteDoc({ ...enTeteDoc, dateDoc: e.target.value })}
+                    onChange={(e) => gererChangementDateDoc(e.target.value)}
                     className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-xs shadow-2xs focus:ring-2 focus:ring-orange-500 focus:outline-none cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                   />
                 </div>
