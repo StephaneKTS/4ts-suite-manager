@@ -64,6 +64,30 @@ const extraireModulesUtilisateur = (u, moduleDefaut = 'BOUTIQUE') => {
   return propres.length > 0 ? propres : [normaliserCodeModule(moduleDefaut) || 'BOUTIQUE'];
 };
 
+const extraireCaissesAutoriseesUtilisateur = (u) => {
+  const ids = [];
+  let raw = u?.caisses_autorisees;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch (e) {
+      raw = raw ? raw.split(',') : [];
+    }
+  }
+  if (Array.isArray(raw)) {
+    raw.forEach((idVal) => {
+      if (idVal !== null && idVal !== undefined && String(idVal).trim() !== '') {
+        ids.push(String(idVal).trim());
+      }
+    });
+  }
+  const defautId = u?.id_caisse_defaut || u?.id_caisse;
+  if (defautId !== null && defautId !== undefined && String(defautId).trim() !== '') {
+    ids.push(String(defautId).trim());
+  }
+  return [...new Set(ids)];
+};
+
 const appartientStrictementEntrepriseEtModule = (u, entrepriseId, moduleActuel) => {
   if (!u || !entrepriseId) return false;
   if (String(u.id_entreprise || '').trim() !== String(entrepriseId).trim()) {
@@ -184,6 +208,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const [afficherModaleRoles, setAfficherModaleRoles] = useState(false);
   const [rechercheRoleModale, setRechercheRoleModale] = useState('');
 
+  const [afficherModaleCaisses, setAfficherModaleCaisses] = useState(false);
+  const [rechercheCaisseModale, setRechercheCaisseModale] = useState('');
+  const [chargementCaissesModale, setChargementCaissesModale] = useState(false);
+
   const [etatModale, setEtatModale] = useState({
     ouverte: false,
     titre: '',
@@ -201,6 +229,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     { id: 'commandes_clients_qr', nom: '📱 Commandes QR Code' },
     { id: 'caisse', nom: '🛒 Caisse & Vente' },
     { id: 'articles_stock', nom: '📦 Articles & Stock' },
+    { id: 'tarifs_articles_caisses', nom: '🏷️ Tarifs par Caisse' },
     { id: 'gestion_tables', nom: '🪑 Gestion des Tables' },
     { id: 'depots_stock', nom: '🏢 Dépôts & Magasins' },
     { id: 'emplacements_stock', nom: '📍 Emplacements & Zones' },
@@ -248,7 +277,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     return perms;
   };
 
-  const [nouveauUser, setNouveauUser] = useState({
+  const creerEtatUtilisateurVide = () => ({
     nom_complet: '',
     prenom: '',
     date_naissance: '',
@@ -267,6 +296,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     id_role: '',
     nom_role: '',
     id_caisse: '',
+    id_caisse_defaut: '',
+    caisses_autorisees: [],
     id_emplacement: '',
     photo: '',
     statut: 'ACTIF',
@@ -274,6 +305,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     modules_cibles: [moduleActuel],
     permissions: initialiserPermissionsDefaut(),
   });
+
+  const [nouveauUser, setNouveauUser] = useState(creerEtatUtilisateurVide);
 
   const roleActuelObj = roles.find((r) => String(r.id) === String(nouveauUser.id_role));
   const estRoleLivreurStrict =
@@ -307,6 +340,35 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     });
 
     return base;
+  };
+
+  const rafraichirCaissesDepuisBase = async () => {
+    if (!entrepriseId) return [];
+    setChargementCaissesModale(true);
+    try {
+      const { data: dataCaisses } = await supabase
+        .from('caisses')
+        .select('*')
+        .eq('id_entreprise', entrepriseId);
+
+      if (Array.isArray(dataCaisses)) {
+        const caissesEntreprise = dataCaisses.filter(
+          (c) => String(c.id_entreprise || '').trim() === String(entrepriseId).trim()
+        );
+        const caissesModule = caissesEntreprise.filter(
+          (c) => !c.module || normaliserCodeModule(c.module) === moduleActuel
+        );
+        const listeFinale = caissesModule.length > 0 ? caissesModule : caissesEntreprise;
+        setCaisses(listeFinale);
+        localSync.sauvegarderDonneesLocales(cleCacheCaisses, listeFinale);
+        return listeFinale;
+      }
+    } catch (err) {
+      console.error('Erreur chargement caisses :', err.message);
+    } finally {
+      setChargementCaissesModale(false);
+    }
+    return caisses;
   };
 
   const chargerDonnees = async () => {
@@ -361,11 +423,15 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         .select('*')
         .eq('id_entreprise', entrepriseId);
       if (dataCaisses) {
-        const caissesFiltrees = dataCaisses.filter(
+        const caissesEntreprise = dataCaisses.filter(
           (c) => String(c.id_entreprise || '').trim() === String(entrepriseId).trim()
         );
-        setCaisses(caissesFiltrees);
-        localSync.sauvegarderDonneesLocales(cleCacheCaisses, caissesFiltrees);
+        const caissesModule = caissesEntreprise.filter(
+          (c) => !c.module || normaliserCodeModule(c.module) === moduleActuel
+        );
+        const listeCaissesFiltrees = caissesModule.length > 0 ? caissesModule : caissesEntreprise;
+        setCaisses(listeCaissesFiltrees);
+        localSync.sauvegarderDonneesLocales(cleCacheCaisses, listeCaissesFiltrees);
       }
 
       const { data: dataEmplacements } = await supabase
@@ -470,6 +536,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               (r.nom_role || '').trim().toUpperCase() === String(u.nom_role).trim().toUpperCase())
         );
         const permissionsFinal = construirePermissionsFusionnees(roleAssocie, u.permissions || {});
+        const caissesAutoriseesFinal = extraireCaissesAutoriseesUtilisateur(u);
+        const caisseDefautFinal =
+          u.id_caisse_defaut || u.id_caisse || caissesAutoriseesFinal[0] || '';
 
         const cleUnique = u.id
           ? String(u.id)
@@ -481,6 +550,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
             id_entreprise: entrepriseId,
             module: modulesFinal[0] || moduleActuel,
             modules_cibles: modulesFinal,
+            id_caisse: caisseDefautFinal || null,
+            id_caisse_defaut: caisseDefautFinal || null,
+            caisses_autorisees: caissesAutoriseesFinal,
             acces_application: aDroitAppli,
             mot_de_passe: aDroitAppli ? u.mot_de_passe || '' : null,
             permissions: permissionsFinal,
@@ -517,6 +589,49 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       };
       lecteur.readAsDataURL(fichier);
     }
+  };
+
+  const basculerCaisseAutorisee = (caisseIdVal) => {
+    const idStr = String(caisseIdVal);
+    setNouveauUser((prev) => {
+      const actuelles = (prev.caisses_autorisees || []).map(String);
+      const existe = actuelles.includes(idStr);
+      let prochaines = [];
+      let prochaineDefaut = prev.id_caisse_defaut ? String(prev.id_caisse_defaut) : '';
+
+      if (existe) {
+        prochaines = actuelles.filter((id) => id !== idStr);
+        if (prochaineDefaut === idStr) {
+          prochaineDefaut = prochaines[0] || '';
+        }
+      } else {
+        prochaines = [...actuelles, idStr];
+        if (!prochaineDefaut) {
+          prochaineDefaut = idStr;
+        }
+      }
+
+      return {
+        ...prev,
+        caisses_autorisees: prochaines,
+        id_caisse_defaut: prochaineDefaut,
+        id_caisse: prochaineDefaut,
+      };
+    });
+  };
+
+  const definirCaisseParDefaut = (caisseIdVal) => {
+    const idStr = String(caisseIdVal);
+    setNouveauUser((prev) => {
+      const actuelles = (prev.caisses_autorisees || []).map(String);
+      const prochaines = actuelles.includes(idStr) ? actuelles : [...actuelles, idStr];
+      return {
+        ...prev,
+        caisses_autorisees: prochaines,
+        id_caisse_defaut: idStr,
+        id_caisse: idStr,
+      };
+    });
   };
 
   const basculerModuleCible = (modId) => {
@@ -673,6 +788,45 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     });
   };
 
+  const sauvegarderAvecRepliColonnes = async (table, mode, payload, filtres = {}) => {
+    const tentativePrincipale =
+      mode === 'update'
+        ? await supabase
+            .from(table)
+            .update(payload)
+            .eq('id', filtres.id)
+            .eq('id_entreprise', filtres.id_entreprise)
+            .select()
+        : await supabase.from(table).insert([payload]).select();
+
+    if (!tentativePrincipale.error) {
+      return tentativePrincipale;
+    }
+
+    const msgErr = String(tentativePrincipale.error.message || '').toLowerCase();
+    if (
+      msgErr.includes('caisses_autorisees') ||
+      msgErr.includes('id_caisse_defaut') ||
+      msgErr.includes('column') ||
+      tentativePrincipale.error.code === 'PGRST204'
+    ) {
+      const payloadSansColonnesAdditionnelles = { ...payload };
+      delete payloadSansColonnesAdditionnelles.caisses_autorisees;
+      delete payloadSansColonnesAdditionnelles.id_caisse_defaut;
+
+      return mode === 'update'
+        ? await supabase
+            .from(table)
+            .update(payloadSansColonnesAdditionnelles)
+            .eq('id', filtres.id)
+            .eq('id_entreprise', filtres.id_entreprise)
+            .select()
+        : await supabase.from(table).insert([payloadSansColonnesAdditionnelles]).select();
+    }
+
+    return tentativePrincipale;
+  };
+
   const enregistrerUtilisateurDefinitif = async () => {
     if (enTrainDeSauvegarder) return;
 
@@ -703,6 +857,20 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const permissionsEffectives = isRoleAdmin
       ? { _plein_acces: true }
       : construirePermissionsFusionnees(selectedRoleObj, nouveauUser.permissions);
+
+    const caissesAutoriseesNettoyees = estModeLivraison
+      ? []
+      : [...new Set((nouveauUser.caisses_autorisees || []).map(String).filter(Boolean))];
+    const caisseDefautNettoyee = estModeLivraison
+      ? null
+      : nouveauUser.id_caisse_defaut
+        ? String(nouveauUser.id_caisse_defaut)
+        : caissesAutoriseesNettoyees[0] || (nouveauUser.id_caisse ? String(nouveauUser.id_caisse) : null);
+    const listeCaissesFinale = estModeLivraison
+      ? []
+      : caisseDefautNettoyee && !caissesAutoriseesNettoyees.includes(String(caisseDefautNettoyee))
+        ? [String(caisseDefautNettoyee), ...caissesAutoriseesNettoyees]
+        : caissesAutoriseesNettoyees;
 
     setEnTrainDeSauvegarder(true);
     try {
@@ -752,7 +920,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         mot_de_passe: aDroitAppli ? nouveauUser.mot_de_passe : null,
         id_role: nouveauUser.id_role || null,
         nom_role: nomRoleFinal,
-        id_caisse: estModeLivraison ? null : nouveauUser.id_caisse || null,
+        id_caisse: caisseDefautNettoyee,
+        id_caisse_defaut: caisseDefautNettoyee,
+        caisses_autorisees: listeCaissesFinale,
         id_emplacement: estRoleLivreurStrict ? emplacementIdFinal || null : null,
         photo: nouveauUser.photo || null,
         statut: nouveauUser.statut,
@@ -764,28 +934,37 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       let savedUser = null;
 
       if (userEnEdition && userEnEdition.id) {
-        const { data: updRows, error: errUpd } = await supabase
-          .from('utilisateurs')
-          .update({ ...basePayload, module: modulePrincipal })
-          .eq('id', userEnEdition.id)
-          .eq('id_entreprise', entrepriseId)
-          .select();
+        const { data: updRows, error: errUpd } = await sauvegarderAvecRepliColonnes(
+          'utilisateurs',
+          'update',
+          { ...basePayload, module: modulePrincipal },
+          { id: userEnEdition.id, id_entreprise: entrepriseId }
+        );
 
         if (errUpd) throw errUpd;
-        savedUser =
-          (updRows && updRows[0]) || { ...basePayload, id: userEnEdition.id, module: modulePrincipal };
+        savedUser = {
+          ...(updRows && updRows[0] ? updRows[0] : {}),
+          ...basePayload,
+          id: userEnEdition.id,
+          module: modulePrincipal,
+        };
       } else {
-        const { data: insRows, error: errIns } = await supabase
-          .from('utilisateurs')
-          .insert([{ ...basePayload, module: modulePrincipal }])
-          .select();
+        const { data: insRows, error: errIns } = await sauvegarderAvecRepliColonnes(
+          'utilisateurs',
+          'insert',
+          { ...basePayload, module: modulePrincipal }
+        );
 
         if (errIns) {
           throw new Error(
             errIns.message || "Erreur lors de l'enregistrement de l'utilisateur dans Supabase."
           );
         }
-        savedUser = (insRows && insRows[0]) || { ...basePayload, module: modulePrincipal };
+        savedUser = {
+          ...(insRows && insRows[0] ? insRows[0] : {}),
+          ...basePayload,
+          module: modulePrincipal,
+        };
       }
 
       if (typeof window !== 'undefined') {
@@ -850,6 +1029,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       modulesSouscrits.includes(m)
     );
     const aDroitAppli = Boolean(user.acces_application);
+    const caissesAutoriseesDetectees = extraireCaissesAutoriseesUtilisateur(user);
+    const caisseDefautDetectee =
+      user.id_caisse_defaut || user.id_caisse || caissesAutoriseesDetectees[0] || '';
 
     setNouveauUser({
       nom_complet: user.nom_complet || '',
@@ -869,7 +1051,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       mot_de_passe: aDroitAppli ? user.mot_de_passe || '' : '',
       id_role: roleIdMatch,
       nom_role: user.nom_role || '',
-      id_caisse: user.id_caisse || '',
+      id_caisse: caisseDefautDetectee ? String(caisseDefautDetectee) : '',
+      id_caisse_defaut: caisseDefautDetectee ? String(caisseDefautDetectee) : '',
+      caisses_autorisees: caissesAutoriseesDetectees.map(String),
       id_emplacement: user.id_emplacement || '',
       photo: user.photo || '',
       statut: user.statut || 'ACTIF',
@@ -884,32 +1068,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     if (enTrainDeSauvegarder) return;
     setUserEnEdition(null);
     setOngletFicheActif('infos');
-    setNouveauUser({
-      nom_complet: '',
-      prenom: '',
-      date_naissance: '',
-      lieu_naissance: '',
-      statut_matrimonial: 'CELIBATAIRE',
-      nombre_enfants: 0,
-      lieu_residence: '',
-      numero_cni: '',
-      type_collaborateur: 'EMPLOYE',
-      categorie_permis: '',
-      numero_permis: '',
-      email: '',
-      pays: 'cmr',
-      telephone: '',
-      mot_de_passe: '',
-      id_role: '',
-      nom_role: '',
-      id_caisse: '',
-      id_emplacement: '',
-      photo: '',
-      statut: 'ACTIF',
-      acces_application: false,
-      modules_cibles: [moduleActuel],
-      permissions: initialiserPermissionsDefaut(),
-    });
+    setNouveauUser(creerEtatUtilisateurVide());
     setAfficherForm(false);
   };
 
@@ -1054,6 +1213,26 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     (r.nom_role || '').toLowerCase().includes(rechercheRoleModale.toLowerCase())
   );
 
+  const caissesAutoriseesIdsSet = new Set((nouveauUser.caisses_autorisees || []).map(String));
+  const caisseDefautIdStr = nouveauUser.id_caisse_defaut
+    ? String(nouveauUser.id_caisse_defaut)
+    : nouveauUser.id_caisse
+      ? String(nouveauUser.id_caisse)
+      : '';
+  const caisseDefautObj = caisses.find((c) => String(c.id) === caisseDefautIdStr);
+  const resumeCaissesAffectees =
+    caissesAutoriseesIdsSet.size === 0
+      ? 'Sélectionner les caisses (1 ou plusieurs)...'
+      : `${caisseDefautObj ? `Défaut : ${caisseDefautObj.nom_caisse || caisseDefautObj.code_caisse}` : 'Caisse par défaut'} (${caissesAutoriseesIdsSet.size} autorisée${caissesAutoriseesIdsSet.size > 1 ? 's' : ''})`;
+
+  const caissesFiltreesModale = caisses.filter((c) => {
+    const q = rechercheCaisseModale.trim().toLowerCase();
+    if (!q) return true;
+    const nom = (c.nom_caisse || c.nom || '').toLowerCase();
+    const code = (c.code_caisse || '').toLowerCase();
+    return nom.includes(q) || code.includes(q);
+  });
+
   return (
     <div className="space-y-2 font-sans text-[10px]">
       <div className={`flex justify-between items-center p-2 gap-2 flex-wrap ${cardStyle}`}>
@@ -1083,32 +1262,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
             if (afficherForm) {
               annulerForm();
             } else {
-              setNouveauUser({
-                nom_complet: '',
-                prenom: '',
-                date_naissance: '',
-                lieu_naissance: '',
-                statut_matrimonial: 'CELIBATAIRE',
-                nombre_enfants: 0,
-                lieu_residence: '',
-                numero_cni: '',
-                type_collaborateur: 'EMPLOYE',
-                categorie_permis: '',
-                numero_permis: '',
-                email: '',
-                pays: 'cmr',
-                telephone: '',
-                mot_de_passe: '',
-                id_role: '',
-                nom_role: '',
-                id_caisse: '',
-                id_emplacement: '',
-                photo: '',
-                statut: 'ACTIF',
-                acces_application: false,
-                modules_cibles: [moduleActuel],
-                permissions: initialiserPermissionsDefaut(),
-              });
+              setNouveauUser(creerEtatUtilisateurVide());
               setUserEnEdition(null);
               setOngletFicheActif('infos');
               setAfficherForm(true);
@@ -1291,22 +1445,45 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   </div>
                 </div>
 
-                <div>
-                  <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
-                    Rôle / Fonction ({moduleActuel}) *
-                  </label>
-                  <button
-                    type="button"
-                    disabled={enTrainDeSauvegarder}
-                    onClick={() => {
-                      setRechercheRoleModale('');
-                      setAfficherModaleRoles(true);
-                    }}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] text-left flex justify-between items-center uppercase cursor-pointer hover:bg-slate-100 transition"
-                  >
-                    <span className="truncate">{libelleRoleActuel}</span>
-                    <span className="text-slate-400">🔍</span>
-                  </button>
+                <div className={`grid gap-2 ${!estModeLivraison ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                  <div>
+                    <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
+                      Rôle / Fonction ({moduleActuel}) *
+                    </label>
+                    <button
+                      type="button"
+                      disabled={enTrainDeSauvegarder}
+                      onClick={() => {
+                        setRechercheRoleModale('');
+                        setAfficherModaleRoles(true);
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] text-left flex justify-between items-center uppercase cursor-pointer hover:bg-slate-100 transition"
+                    >
+                      <span className="truncate">{libelleRoleActuel}</span>
+                      <span className="text-slate-400">🔍</span>
+                    </button>
+                  </div>
+
+                  {!estModeLivraison && (
+                    <div>
+                      <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
+                        Caisses autorisées & Caisse par défaut
+                      </label>
+                      <button
+                        type="button"
+                        disabled={enTrainDeSauvegarder}
+                        onClick={async () => {
+                          setRechercheCaisseModale('');
+                          setAfficherModaleCaisses(true);
+                          await rafraichirCaissesDepuisBase();
+                        }}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] text-left flex justify-between items-center cursor-pointer hover:bg-slate-100 transition"
+                      >
+                        <span className="truncate">{resumeCaissesAffectees}</span>
+                        <span className="text-slate-400 shrink-0 ml-1">💵</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {nouveauUser.acces_application && (
@@ -1573,6 +1750,131 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {afficherModaleCaisses && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[82vh] p-4 flex flex-col space-y-3">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2 shrink-0">
+              <div>
+                <h4 className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
+                  <span>💵</span> Caisses autorisées & Caisse par défaut
+                </h4>
+                <p className="text-[8.5px] font-semibold text-slate-500">
+                  Cochez 1 ou plusieurs caisses, puis choisissez la caisse par défaut.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAfficherModaleCaisses(false)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="shrink-0">
+              <input
+                type="text"
+                value={rechercheCaisseModale}
+                onChange={(e) => setRechercheCaisseModale(e.target.value.toUpperCase())}
+                placeholder="Rechercher une caisse..."
+                autoFocus
+                className={inputStyle}
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-1.5">
+              {chargementCaissesModale && caissesFiltreesModale.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 font-bold">Chargement des caisses...</div>
+              ) : caissesFiltreesModale.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 font-bold">
+                  Aucune caisse trouvée pour {entrepriseId} ({moduleActuel}).
+                </div>
+              ) : (
+                caissesFiltreesModale.map((c) => {
+                  const idCaisseStr = String(c.id);
+                  const estAutorisee = caissesAutoriseesIdsSet.has(idCaisseStr);
+                  const estDefaut = caisseDefautIdStr === idCaisseStr;
+                  const libelleCaisse = (c.nom_caisse || c.nom || 'CAISSE').toUpperCase();
+
+                  return (
+                    <div
+                      key={c.id}
+                      onClick={() => basculerCaisseAutorisee(idCaisseStr)}
+                      className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
+                        estDefaut
+                          ? 'bg-emerald-50/80 border-emerald-400 text-slate-900 shadow-2xs'
+                          : estAutorisee
+                            ? 'bg-orange-50/70 border-orange-300 text-slate-900'
+                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={estAutorisee}
+                          onChange={() => {}}
+                          className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-black uppercase text-[10px] text-slate-900 truncate">
+                            {c.code_caisse ? `[${c.code_caisse}] ` : ''}
+                            {libelleCaisse}
+                          </p>
+                          {c.nature && (
+                            <span className="text-[8px] font-bold text-slate-500 uppercase">
+                              {c.nature}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          definirCaisseParDefaut(idCaisseStr);
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[8.5px] font-black shrink-0 transition cursor-pointer ${
+                          estDefaut
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'bg-slate-100 hover:bg-orange-100 text-slate-700 hover:text-orange-800 border border-slate-200'
+                        }`}
+                      >
+                        {estDefaut ? '★ Par défaut' : 'Définir défaut'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pt-2 flex justify-between items-center border-t border-slate-100 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  setNouveauUser((prev) => ({
+                    ...prev,
+                    caisses_autorisees: [],
+                    id_caisse_defaut: '',
+                    id_caisse: '',
+                  }))
+                }
+                className="text-[9px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+              >
+                Effacer la sélection
+              </button>
+              <button
+                type="button"
+                onClick={() => setAfficherModaleCaisses(false)}
+                className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[10px] shadow-2xs transition cursor-pointer"
+              >
+                Valider ({caissesAutoriseesIdsSet.size})
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -10,6 +10,7 @@ import PanneauSuperAdmin from '../components/PanneauSuperAdmin';
 import BoutonMiseAJour from '../components/BoutonMiseAJour';
 
 import GestionCaisses from './components/GestionCaisses';
+import GestionTarifsCaisses from './components/GestionTarifsCaisses';
 import GestionEmplacements from './components/GestionEmplacements';
 import GestionVentesHistoriques from './components/GestionVentesHistoriques';
 import GestionArticles from './components/GestionArticles';
@@ -636,6 +637,18 @@ function DashboardContent() {
           />
         );
 
+      case 'tarifs_caisses':
+        return (
+          <GestionTarifsCaisses
+            entrepriseId={entrepriseId}
+            isDarkMode={isDarkMode}
+            onRetourAccueil={() => {
+              setModuleActif(null);
+              setOngletNavigation('accueil');
+            }}
+          />
+        );
+
       case 'emplacements': 
         return (
           <GestionEmplacements 
@@ -1171,6 +1184,16 @@ function DashboardContent() {
                 <div onClick={() => tenterAccesModule('articles', 'Articles & Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">📦</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Stock Articles</span>
+                </div>
+              )}
+
+              {verifierPermission('tarifs_articles_caisses', estAdministrateurGlobal) && (
+                <div
+                  onClick={() => tenterAccesModule('tarifs_caisses', 'Tarifs par Caisse')}
+                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-emerald-500/50`}
+                >
+                  <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
+                  <span className="font-black text-[11px] sm:text-xs leading-tight text-emerald-500">Tarifs par Caisse</span>
                 </div>
               )}
 

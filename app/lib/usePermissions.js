@@ -65,6 +65,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
 
     const equivalents = {
       'articles': 'articles_stock', 'stock': 'articles_stock', 'articles_stock': 'articles_stock',
+      'tarifs_caisses': 'tarifs_articles_caisses', 'tarifs_articles_caisses': 'tarifs_articles_caisses',
       'depots': 'depots_stock', 'depots_stock': 'depots_stock',
       'emplacements': 'emplacements_stock', 'emplacements_stock': 'emplacements_stock',
       'familles': 'familles_articles', 'familles_articles': 'familles_articles',

@@ -3,6 +3,34 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 
+const formaterNomPersonne = (u) => {
+  if (!u) return '';
+  const nom = String(u.nom_complet || '').trim().toUpperCase();
+  const prenom = String(u.prenom || '').trim().toUpperCase();
+  return [nom, prenom].filter(Boolean).join(' ') || String(u.email || '').trim().toUpperCase();
+};
+
+const normaliserTableauTexte = (val) => {
+  if (!val) return [];
+  if (Array.isArray(val)) {
+    return val.map((x) => String(x).trim()).filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => String(x).trim()).filter(Boolean);
+        }
+      } catch (e) {}
+    }
+    return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+};
+
 export default function GestionTables({ 
   entrepriseId, 
   isDarkMode = false,
@@ -11,9 +39,11 @@ export default function GestionTables({
   autoriserSuppression = true
 }) {
   const [tables, setTables] = useState([]);
+  const [personnelList, setPersonnelList] = useState([]);
   const [numeroTable, setNumeroTable] = useState('');
   const [espace, setEspace] = useState('SALLE PRINCIPALE');
   const [nombrePlaces, setNombrePlaces] = useState(4);
+  const [serveusesSelectionneesIds, setServeusesSelectionneesIds] = useState([]);
   const [chargement, setChargement] = useState(false);
 
   // Vue active : 'menu', 'creer', 'liste'
@@ -32,12 +62,18 @@ export default function GestionTables({
   const [afficherModalAjoutEspace, setAfficherModalAjoutEspace] = useState(false);
   const [nouvelEspaceInput, setNouvelEspaceInput] = useState('');
 
+  // Modale de sélection des serveuses (contexte : 'creation' ou 'edition')
+  const [afficherModalServeuses, setAfficherModalServeuses] = useState(false);
+  const [contexteSelectionServeuses, setContexteSelectionServeuses] = useState('creation');
+  const [rechercheServeuseInput, setRechercheServeuseInput] = useState('');
+
   // États pour la table sélectionnée / modifiée
   const [tableSelectionnee, setTableSelectionnee] = useState(null);
   const [modeEdition, setModeEdition] = useState(false);
   const [editNumero, setEditNumero] = useState('');
   const [editEspace, setEditEspace] = useState('');
   const [editPlaces, setEditPlaces] = useState(4);
+  const [editServeusesIds, setEditServeusesIds] = useState([]);
 
   const [contexteSelectionEspace, setContexteSelectionEspace] = useState('creation');
 
@@ -48,9 +84,96 @@ export default function GestionTables({
     type: 'succes'
   });
 
+  const cleStockageLocalServeuses = `4ts_serveuses_tables_${entrepriseId || 'default'}`;
+
+  const lireAffectationsLocales = () => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = localStorage.getItem(cleStockageLocalServeuses);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) {
+      return {};
+    }
+  };
+
+  const enregistrerAffectationLocale = (tableId, idsList, nomsList) => {
+    if (typeof window === 'undefined' || !tableId) return;
+    try {
+      const current = lireAffectationsLocales();
+      current[String(tableId)] = {
+        serveuses_ids: idsList,
+        serveuses_noms: nomsList,
+      };
+      localStorage.setItem(cleStockageLocalServeuses, JSON.stringify(current));
+    } catch (e) {}
+  };
+
+  const resoudreServeusesTable = (tableObj, listePersonnel = personnelList) => {
+    const affectationsLocales = lireAffectationsLocales();
+    const localEntry = tableObj?.id ? affectationsLocales[String(tableObj.id)] : null;
+
+    let ids = normaliserTableauTexte(tableObj?.serveuses_ids);
+    let noms = normaliserTableauTexte(tableObj?.serveuses_noms);
+
+    if (ids.length === 0 && noms.length === 0 && localEntry) {
+      ids = normaliserTableauTexte(localEntry.serveuses_ids);
+      noms = normaliserTableauTexte(localEntry.serveuses_noms);
+    }
+
+    if (ids.length === 0 && tableObj?.serveuse_id) {
+      ids = [String(tableObj.serveuse_id)];
+    }
+    if (noms.length === 0 && tableObj?.serveuse_nom) {
+      noms = normaliserTableauTexte(tableObj.serveuse_nom);
+    }
+
+    if (ids.length > 0 && Array.isArray(listePersonnel) && listePersonnel.length > 0) {
+      const nomsDepuisIds = ids
+        .map((idVal) => {
+          const personne = listePersonnel.find((p) => String(p.id) === String(idVal));
+          return personne ? formaterNomPersonne(personne) : '';
+        })
+        .filter(Boolean);
+      if (nomsDepuisIds.length > 0) {
+        noms = nomsDepuisIds;
+      }
+    }
+
+    return {
+      ids: [...new Set(ids.map(String))],
+      noms: [...new Set(noms.map((n) => n.toUpperCase()))],
+    };
+  };
+
+  const chargerPersonnel = async () => {
+    if (!entrepriseId) return [];
+    try {
+      const { data, error } = await supabase
+        .from('utilisateurs')
+        .select('*')
+        .eq('id_entreprise', entrepriseId)
+        .order('nom_complet', { ascending: true });
+
+      if (error) throw error;
+
+      const actifs = (data || []).filter((u) => {
+        const statut = String(u.statut || 'ACTIF').trim().toUpperCase();
+        return statut !== 'INACTIF' && statut !== 'SUSPENDU' && statut !== 'ARCHIVE';
+      });
+
+      setPersonnelList(actifs);
+      return actifs;
+    } catch (err) {
+      console.error('Erreur chargement utilisateurs pour serveuses :', err.message);
+      return [];
+    }
+  };
+
   const chargerTables = async () => {
     if (!entrepriseId) return;
     try {
+      const listeUsers = await chargerPersonnel();
+
       const { data, error } = await supabase
         .from('tables_restaurant')
         .select('*')
@@ -59,14 +182,23 @@ export default function GestionTables({
         .order('numero_table', { ascending: true });
 
       if (error) throw error;
-      setTables(data || []);
 
-      if (data && data.length > 0) {
-        const espacesUniques = Array.from(new Set(data.map(t => (t.espace || '').toUpperCase())));
-        setListeEspaces(prev => {
-          const fusion = Array.from(new Set([...prev, ...espacesUniques]));
-          return fusion;
-        });
+      const tablesEnrichies = (data || []).map((t) => {
+        const { ids, noms } = resoudreServeusesTable(t, listeUsers);
+        return {
+          ...t,
+          serveuses_ids: ids,
+          serveuses_noms: noms,
+        };
+      });
+
+      setTables(tablesEnrichies);
+
+      if (tablesEnrichies.length > 0) {
+        const espacesUniques = Array.from(
+          new Set(tablesEnrichies.map((t) => (t.espace || '').toUpperCase()).filter(Boolean))
+        );
+        setListeEspaces((prev) => Array.from(new Set([...prev, ...espacesUniques])));
       }
     } catch (err) {
       console.error('Erreur chargement tables :', err.message);
@@ -76,6 +208,32 @@ export default function GestionTables({
   useEffect(() => {
     chargerTables();
   }, [entrepriseId]);
+
+  const obtenirIdsEtNomsServeuses = (idsCibles) => {
+    const idsPropres = [...new Set((idsCibles || []).map(String).filter(Boolean))];
+    const nomsPropres = idsPropres
+      .map((idVal) => {
+        const pers = personnelList.find((p) => String(p.id) === String(idVal));
+        return pers ? formaterNomPersonne(pers) : '';
+      })
+      .filter(Boolean);
+    return { idsPropres, nomsPropres };
+  };
+
+  const basculerServeuseDansListe = (idPersonne) => {
+    const idStr = String(idPersonne);
+    const setter = contexteSelectionServeuses === 'creation'
+      ? setServeusesSelectionneesIds
+      : setEditServeusesIds;
+
+    setter((prev) => {
+      const actuels = (prev || []).map(String);
+      if (actuels.includes(idStr)) {
+        return actuels.filter((item) => item !== idStr);
+      }
+      return [...actuels, idStr];
+    });
+  };
 
   const validerAjoutEspace = (e) => {
     e.preventDefault();
@@ -95,6 +253,43 @@ export default function GestionTables({
     setNouvelEspaceInput('');
     setAfficherModalAjoutEspace(false);
     setAfficherModalChoixEspace(false);
+  };
+
+  const sauvegarderTableAvecRepli = async (mode, payloadComplet, payloadSecours, filtres = {}) => {
+    const resComplet = mode === 'insert'
+      ? await supabase.from('tables_restaurant').insert([payloadComplet]).select()
+      : await supabase
+          .from('tables_restaurant')
+          .update(payloadComplet)
+          .eq('id', filtres.id)
+          .eq('id_entreprise', entrepriseId)
+          .select();
+
+    if (!resComplet.error) {
+      return { data: resComplet.data, colonnePersistee: true };
+    }
+
+    const msg = String(resComplet.error.message || '').toLowerCase();
+    if (
+      resComplet.error.code === 'PGRST204' ||
+      msg.includes('serveuses_ids') ||
+      msg.includes('serveuses_noms') ||
+      msg.includes('column')
+    ) {
+      const resSecours = mode === 'insert'
+        ? await supabase.from('tables_restaurant').insert([payloadSecours]).select()
+        : await supabase
+            .from('tables_restaurant')
+            .update(payloadSecours)
+            .eq('id', filtres.id)
+            .eq('id_entreprise', entrepriseId)
+            .select();
+
+      if (resSecours.error) throw resSecours.error;
+      return { data: resSecours.data, colonnePersistee: false };
+    }
+
+    throw resComplet.error;
   };
 
   const ajouterTable = async (e) => {
@@ -134,28 +329,46 @@ export default function GestionTables({
 
     setChargement(true);
     try {
-      const { error } = await supabase
-        .from('tables_restaurant')
-        .insert([{
-          id_entreprise: entrepriseId,
-          numero_table: numeroTable.trim().toUpperCase(),
-          espace: espaceFinal,
-          nombre_places: parseInt(nombrePlaces) || 4,
-          disponible: true
-        }]);
+      const { idsPropres, nomsPropres } = obtenirIdsEtNomsServeuses(serveusesSelectionneesIds);
 
-      if (error) throw error;
+      const payloadSecours = {
+        id_entreprise: entrepriseId,
+        numero_table: numeroTable.trim().toUpperCase(),
+        espace: espaceFinal,
+        nombre_places: parseInt(nombrePlaces) || 4,
+        disponible: true
+      };
+
+      const payloadComplet = {
+        ...payloadSecours,
+        serveuses_ids: idsPropres,
+        serveuses_noms: nomsPropres,
+      };
+
+      const { data: insRows } = await sauvegarderTableAvecRepli(
+        'insert',
+        payloadComplet,
+        payloadSecours
+      );
+
+      const ligneCreee = insRows && insRows[0] ? insRows[0] : null;
+      if (ligneCreee?.id) {
+        enregistrerAffectationLocale(ligneCreee.id, idsPropres, nomsPropres);
+      }
 
       setModalMessage({
         visible: true,
         titre: 'Succès 🎉',
-        texte: `La table "${numeroTable.trim().toUpperCase()}" a été créée avec succès.`,
+        texte: `La table "${numeroTable.trim().toUpperCase()}" a été créée avec succès${
+          nomsPropres.length > 0 ? ` (${nomsPropres.join(', ')})` : ''
+        }.`,
         type: 'succes'
       });
 
       setNumeroTable('');
       setNombrePlaces(4);
-      chargerTables();
+      setServeusesSelectionneesIds([]);
+      await chargerTables();
       setVueActive('liste');
     } catch (err) {
       setModalMessage({
@@ -186,27 +399,39 @@ export default function GestionTables({
     if (!tableSelectionnee) return;
 
     try {
-      const { error } = await supabase
-        .from('tables_restaurant')
-        .update({
-          numero_table: editNumero.trim().toUpperCase(),
-          espace: editEspace.trim().toUpperCase(),
-          nombre_places: parseInt(editPlaces) || 4
-        })
-        .eq('id', tableSelectionnee.id);
+      const { idsPropres, nomsPropres } = obtenirIdsEtNomsServeuses(editServeusesIds);
 
-      if (error) throw error;
+      const payloadSecours = {
+        numero_table: editNumero.trim().toUpperCase(),
+        espace: editEspace.trim().toUpperCase(),
+        nombre_places: parseInt(editPlaces) || 4
+      };
+
+      const payloadComplet = {
+        ...payloadSecours,
+        serveuses_ids: idsPropres,
+        serveuses_noms: nomsPropres,
+      };
+
+      await sauvegarderTableAvecRepli(
+        'update',
+        payloadComplet,
+        payloadSecours,
+        { id: tableSelectionnee.id }
+      );
+
+      enregistrerAffectationLocale(tableSelectionnee.id, idsPropres, nomsPropres);
 
       setModalMessage({
         visible: true,
         titre: 'Modifications enregistrées',
-        texte: 'La table a été mise à jour avec succès.',
+        texte: 'La table et les serveuses affectées ont été mises à jour avec succès.',
         type: 'succes'
       });
 
       setTableSelectionnee(null);
       setModeEdition(false);
-      chargerTables();
+      await chargerTables();
     } catch (err) {
       setModalMessage({
         visible: true,
@@ -235,11 +460,19 @@ export default function GestionTables({
       const { error } = await supabase
         .from('tables_restaurant')
         .delete()
-        .eq('id', id);
+        .eq('id', id)
+        .eq('id_entreprise', entrepriseId);
 
       if (error) throw error;
+
+      if (typeof window !== 'undefined') {
+        const current = lireAffectationsLocales();
+        delete current[String(id)];
+        localStorage.setItem(cleStockageLocalServeuses, JSON.stringify(current));
+      }
+
       setTableSelectionnee(null);
-      chargerTables();
+      await chargerTables();
     } catch (err) {
       setModalMessage({
         visible: true,
@@ -250,10 +483,24 @@ export default function GestionTables({
     }
   };
 
+  const construireUrlClientTable = (tableObj) => {
+    const { noms } = resoudreServeusesTable(tableObj);
+    const params = new URLSearchParams({
+      entrepriseId: String(entrepriseId || ''),
+      table: String(tableObj.numero_table || ''),
+    });
+    if (noms.length > 0) {
+      params.set('serveuse', noms.join(', '));
+    }
+    return `${window.location.origin}/client?${params.toString()}`;
+  };
+
   const imprimerChevaletTable = (tableObj) => {
     if (!tableObj) return;
-    const urlClient = `${window.location.origin}/client?entrepriseId=${entrepriseId}&table=${encodeURIComponent(tableObj.numero_table)}`;
+    const urlClient = construireUrlClientTable(tableObj);
     const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlClient)}`;
+    const { noms } = resoudreServeusesTable(tableObj);
+    const texteServeuses = noms.length > 0 ? noms.join(' • ') : '';
 
     const fenetreImpression = window.open('', '_blank', 'width=600,height=750');
     if (!fenetreImpression) {
@@ -285,6 +532,7 @@ export default function GestionTables({
           .cadre-qr { background: #ffffff; border: 2px solid #e2e8f0; border-radius: 20px; padding: 14px; display: inline-block; margin-bottom: 18px; }
           .cadre-qr img { width: 210px; height: 210px; display: block; }
           .nom-table { font-size: 28px; font-weight: 900; text-transform: uppercase; margin: 0 0 6px 0; color: #0f172a; letter-spacing: -0.5px; }
+          .serveuse-badge { font-size: 11px; font-weight: 800; text-transform: uppercase; color: #0f172a; background: #f1f5f9; border-radius: 10px; padding: 5px 10px; margin: 0 0 8px 0; }
           .instruction { font-size: 13px; font-weight: 800; text-transform: uppercase; color: #ea580c; margin: 0 0 6px 0; }
           .places { font-size: 11px; font-weight: 700; color: #64748b; margin: 0; }
         </style>
@@ -297,6 +545,7 @@ export default function GestionTables({
             <img id="qr-img" src="${qrApiUrl}" alt="QR Code" />
           </div>
           <h1 class="nom-table">${tableObj.numero_table}</h1>
+          ${texteServeuses ? `<p class="serveuse-badge">👩‍🍽️ ${texteServeuses}</p>` : ''}
           <p class="instruction">📱 Scannez pour commander</p>
           <p class="places">Capacité : ${tableObj.nombre_places} places</p>
         </div>
@@ -324,8 +573,10 @@ export default function GestionTables({
     }
 
     const cartesHtml = tables.map(t => {
-      const urlClient = `${window.location.origin}/client?entrepriseId=${entrepriseId}&table=${encodeURIComponent(t.numero_table)}`;
+      const urlClient = construireUrlClientTable(t);
       const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(urlClient)}`;
+      const { noms } = resoudreServeusesTable(t);
+      const texteServeuses = noms.length > 0 ? noms.join(' • ') : '';
       return `
         <div class="carte-table">
           <div class="marque">4TS Suite Manager</div>
@@ -334,6 +585,7 @@ export default function GestionTables({
             <img src="${qrApiUrl}" alt="QR Code ${t.numero_table}" />
           </div>
           <div class="nom-table">${t.numero_table}</div>
+          ${texteServeuses ? `<div class="serveuse-badge">👩‍🍽️ ${texteServeuses}</div>` : ''}
           <div class="instruction">📱 Scannez pour commander</div>
           <div class="places">Capacité : ${t.nombre_places} places</div>
         </div>
@@ -357,6 +609,7 @@ export default function GestionTables({
           .cadre-qr { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 8px; display: inline-block; margin-bottom: 10px; }
           .cadre-qr img { width: 130px; height: 130px; display: block; }
           .nom-table { font-size: 20px; font-weight: 900; text-transform: uppercase; margin: 0 0 4px 0; color: #0f172a; }
+          .serveuse-badge { font-size: 9px; font-weight: 800; text-transform: uppercase; color: #0f172a; background: #f1f5f9; border-radius: 8px; padding: 3px 6px; margin: 0 0 5px 0; }
           .instruction { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #ea580c; margin: 0 0 3px 0; }
           .places { font-size: 9px; font-weight: 700; color: #64748b; margin: 0; }
         </style>
@@ -380,6 +633,21 @@ export default function GestionTables({
     return acc;
   }, {});
 
+  const idsActifsModaleServeuses = contexteSelectionServeuses === 'creation'
+    ? serveusesSelectionneesIds
+    : editServeusesIds;
+
+  const { nomsPropres: nomsServeusesCreation } = obtenirIdsEtNomsServeuses(serveusesSelectionneesIds);
+  const { nomsPropres: nomsServeusesEdition } = obtenirIdsEtNomsServeuses(editServeusesIds);
+
+  const personnelFiltreModale = personnelList.filter((p) => {
+    const q = rechercheServeuseInput.trim().toLowerCase();
+    if (!q) return true;
+    const libelle = formaterNomPersonne(p).toLowerCase();
+    const role = String(p.nom_role || '').toLowerCase();
+    return libelle.includes(q) || role.includes(q);
+  });
+
   return (
     <div className="w-full px-2 sm:px-6 mx-auto p-3 sm:p-4 space-y-4 font-sans text-xs box-border overflow-hidden">
       
@@ -392,7 +660,7 @@ export default function GestionTables({
           <div className="space-y-1.5 max-w-lg mx-auto">
             <h2 className="font-black text-slate-900 uppercase text-sm sm:text-base">GESTION & ESPACES DES TABLES</h2>
             <p className="text-slate-500 text-xs sm:text-sm leading-relaxed px-2">
-              Organisez vos tables par espace, générez leurs QR codes et simplifiez la prise de commande sur place.
+              Organisez vos tables par espace, attribuez vos serveuses depuis la liste du personnel, générez leurs QR codes et simplifiez la prise de commande sur place.
             </p>
           </div>
 
@@ -436,7 +704,7 @@ export default function GestionTables({
           </div>
 
           <form onSubmit={ajouterTable} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="w-full">
                 <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Numéro / Nom de la table *</label>
                 <input
@@ -477,6 +745,26 @@ export default function GestionTables({
                   onFocus={(e) => e.target.select()}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 focus:ring-2 focus:ring-orange-500 focus:outline-none text-xs"
                 />
+              </div>
+
+              <div className="w-full">
+                <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Serveuse(s) attribuée(s)</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContexteSelectionServeuses('creation');
+                    setRechercheServeuseInput('');
+                    setAfficherModalServeuses(true);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black uppercase text-slate-900 hover:bg-slate-100 transition flex items-center justify-between cursor-pointer text-xs"
+                >
+                  <span className="truncate">
+                    {nomsServeusesCreation.length > 0
+                      ? `👩‍🍽️ ${nomsServeusesCreation.join(', ')}`
+                      : '👩‍🍽️ Choisir serveuse(s)'}
+                  </span>
+                  <span className="text-orange-600 font-bold ml-1">🔍</span>
+                </button>
               </div>
             </div>
 
@@ -544,26 +832,40 @@ export default function GestionTables({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
-                  {tablesDeEspace.map((t) => (
-                    <div
-                      key={t.id}
-                      onClick={() => {
-                        setTableSelectionnee(t);
-                        setEditNumero(t.numero_table);
-                        setEditEspace(t.espace);
-                        setEditPlaces(t.nombre_places);
-                        setModeEdition(false);
-                      }}
-                      className="bg-slate-50 hover:bg-orange-50/50 border border-slate-200 hover:border-orange-300 rounded-xl p-3 flex flex-col justify-between items-center text-center cursor-pointer transition shadow-2xs group"
-                    >
-                      <span className="font-black text-slate-900 uppercase text-xs group-hover:text-orange-600 transition">
-                        {t.numero_table}
-                      </span>
-                      <span className="bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded-full text-[9px] mt-1.5">
-                        👥 {t.nombre_places} pl.
-                      </span>
-                    </div>
-                  ))}
+                  {tablesDeEspace.map((t) => {
+                    const { ids, noms } = resoudreServeusesTable(t);
+                    return (
+                      <div
+                        key={t.id}
+                        onClick={() => {
+                          setTableSelectionnee(t);
+                          setEditNumero(t.numero_table);
+                          setEditEspace(t.espace);
+                          setEditPlaces(t.nombre_places);
+                          setEditServeusesIds(ids);
+                          setModeEdition(false);
+                        }}
+                        className="bg-slate-50 hover:bg-orange-50/50 border border-slate-200 hover:border-orange-300 rounded-xl p-3 flex flex-col justify-between items-center text-center cursor-pointer transition shadow-2xs group"
+                      >
+                        <span className="font-black text-slate-900 uppercase text-xs group-hover:text-orange-600 transition">
+                          {t.numero_table}
+                        </span>
+                        <span className="bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded-full text-[9px] mt-1.5">
+                          👥 {t.nombre_places} pl.
+                        </span>
+                        <span
+                          className={`mt-1.5 px-2 py-0.5 rounded-full text-[8.5px] font-extrabold uppercase max-w-full truncate ${
+                            noms.length > 0
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-400 border border-slate-200'
+                          }`}
+                          title={noms.length > 0 ? `Serveuse(s) : ${noms.join(', ')}` : 'Aucune serveuse attribuée'}
+                        >
+                          {noms.length > 0 ? `👩‍🍽️ ${noms.join(', ')}` : 'Sans serveuse'}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ))
@@ -596,20 +898,48 @@ export default function GestionTables({
                   
                   <div className="bg-white p-2.5 rounded-xl border shadow-xs inline-block">
                     <img 
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(`${window.location.origin}/client?entrepriseId=${entrepriseId}&table=${tableSelectionnee.numero_table}`)}`} 
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(construireUrlClientTable(tableSelectionnee))}`} 
                       alt="QR Code Table" 
                       className="w-32 h-32 object-contain mx-auto"
                     />
                   </div>
 
                   <p className="text-[10px] text-slate-500 font-bold">Capacité : {tableSelectionnee.nombre_places} places</p>
+
+                  <div className="w-full pt-2 border-t border-slate-200 text-left">
+                    <span className="block text-[8.5px] font-black uppercase text-slate-400 mb-1">
+                      Serveuse(s) attribuée(s) :
+                    </span>
+                    {(() => {
+                      const { noms } = resoudreServeusesTable(tableSelectionnee);
+                      if (noms.length === 0) {
+                        return <p className="text-[10px] font-bold text-slate-400 italic">Aucune serveuse attribuée</p>;
+                      }
+                      return (
+                        <div className="flex flex-wrap gap-1">
+                          {noms.map((nomServ, i) => (
+                            <span
+                              key={i}
+                              className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-lg text-[9.5px] font-black uppercase"
+                            >
+                              👩‍🍽️ {nomServ}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   {autoriserModification ? (
                     <button
                       type="button"
-                      onClick={() => setModeEdition(true)}
+                      onClick={() => {
+                        const { ids } = resoudreServeusesTable(tableSelectionnee);
+                        setEditServeusesIds(ids);
+                        setModeEdition(true);
+                      }}
                       className="bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl text-[10px] uppercase shadow-md transition cursor-pointer"
                     >
                       ✏️ Modifier
@@ -680,6 +1010,26 @@ export default function GestionTables({
                   />
                 </div>
 
+                <div>
+                  <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Serveuse(s) attribuée(s)</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContexteSelectionServeuses('edition');
+                      setRechercheServeuseInput('');
+                      setAfficherModalServeuses(true);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black uppercase text-slate-900 hover:bg-slate-100 transition flex items-center justify-between cursor-pointer text-xs"
+                  >
+                    <span className="truncate">
+                      {nomsServeusesEdition.length > 0
+                        ? `👩‍🍽️ ${nomsServeusesEdition.join(', ')}`
+                        : '👩‍🍽️ Choisir serveuse(s)'}
+                    </span>
+                    <span className="text-orange-600 font-bold ml-1">🔍</span>
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2 pt-2">
                   <button
                     type="button"
@@ -698,6 +1048,116 @@ export default function GestionTables({
               </form>
             )}
 
+          </div>
+        </div>
+      )}
+
+      {/* MODALE DE SÉLECTION MULTIPLE DES SERVEUSES (DEPUIS UTILISATEURS) */}
+      {afficherModalServeuses && (
+        <div
+          onClick={() => setAfficherModalServeuses(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-3 max-h-[85vh]"
+          >
+            <div className="flex justify-between items-center border-b pb-3 shrink-0">
+              <div>
+                <h3 className="font-black text-slate-900 uppercase text-xs">
+                  👩‍🍽️ ATTRIBUER DES SERVEUSES ({idsActifsModaleServeuses.length} sélectionnée{idsActifsModaleServeuses.length > 1 ? 's' : ''})
+                </h3>
+                <p className="text-[9px] text-slate-500 font-bold">
+                  Cochez 1 ou plusieurs personnes issues de la gestion des utilisateurs.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAfficherModalServeuses(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-base cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="shrink-0">
+              <input
+                type="text"
+                autoFocus
+                value={rechercheServeuseInput}
+                onChange={(e) => setRechercheServeuseInput(e.target.value)}
+                placeholder="Rechercher une personne ou un rôle..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs font-extrabold uppercase text-slate-900 focus:ring-2 focus:ring-orange-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5 overflow-y-auto flex-1 pr-1">
+              {personnelFiltreModale.length === 0 ? (
+                <p className="text-center text-slate-400 py-6 text-xs font-bold">
+                  Aucune personne trouvée dans la gestion des utilisateurs.
+                </p>
+              ) : (
+                personnelFiltreModale.map((personne) => {
+                  const idStr = String(personne.id);
+                  const estCoches = idsActifsModaleServeuses.map(String).includes(idStr);
+                  const nomCompletAffiche = formaterNomPersonne(personne);
+                  const roleAffiche = String(personne.nom_role || 'COLLABORATEUR').trim().toUpperCase();
+
+                  return (
+                    <div
+                      key={personne.id}
+                      onClick={() => basculerServeuseDansListe(personne.id)}
+                      className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition ${
+                        estCoches
+                          ? 'bg-orange-50 border-orange-500 text-slate-900 shadow-2xs'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={estCoches}
+                          onChange={() => {}}
+                          className="w-4 h-4 accent-orange-600 rounded cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-black uppercase text-xs text-slate-900 truncate">
+                            {nomCompletAffiche}
+                          </p>
+                          <span className="inline-block text-[8.5px] font-bold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded uppercase mt-0.5">
+                            {roleAffiche}
+                          </span>
+                        </div>
+                      </div>
+                      {estCoches && <span className="text-orange-600 font-black text-xs shrink-0">✓</span>}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex justify-between items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (contexteSelectionServeuses === 'creation') {
+                    setServeusesSelectionneesIds([]);
+                  } else {
+                    setEditServeusesIds([]);
+                  }
+                }}
+                className="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+              >
+                Tout retirer
+              </button>
+              <button
+                type="button"
+                onClick={() => setAfficherModalServeuses(false)}
+                className="bg-orange-600 hover:bg-orange-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+              >
+                Valider ({idsActifsModaleServeuses.length}) ✅
+              </button>
+            </div>
           </div>
         </div>
       )}
