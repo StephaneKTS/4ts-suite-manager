@@ -304,13 +304,14 @@ export default function ConnexionEntreprise() {
               E-mail, Téléphone ou ID Entreprise <span className="text-orange-500">*</span>
             </label>
             <input
+              suppressHydrationWarning
               type="text"
               required
               autoComplete="off"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck="false"
-              value={identifiant}
+              value={identifiant ?? ''}
               onChange={(e) => setIdentifiant(e.target.value)}
               className="w-full bg-[#0d1b2a] border border-blue-900 rounded-xl px-3.5 py-3 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
@@ -322,12 +323,13 @@ export default function ConnexionEntreprise() {
             </label>
             <div className="relative">
               <input
+                suppressHydrationWarning
                 type={showPin ? "text" : "password"}
                 required
                 autoComplete="new-password"
                 autoCapitalize="none"
                 autoCorrect="off"
-                value={pinCode}
+                value={pinCode ?? ''}
                 onChange={(e) => setPinCode(e.target.value)}
                 className="w-full bg-[#0d1b2a] border border-blue-900 rounded-xl pl-3.5 pr-24 py-3 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
