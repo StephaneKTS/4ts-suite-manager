@@ -1,9 +1,23 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import MenuExplorer from '../dashboard/components/MenuExplorer';
+
+const normaliserCodeTable = (val) =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+
+const cleComparaisonTable = (val) =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^TABLE\s*[-_#:]?\s*/i, '')
+    .replace(/^T\s*[-_#:]?\s*/i, '')
+    .replace(/[^A-Z0-9]/g, '');
 
 const normaliserListeServeuses = (val) => {
   if (!val) return [];
@@ -83,7 +97,7 @@ const formaterAffichageCommandeCourt = (numCmd, nomClient = '') => {
 export default function EspaceClientBoutique() {
   const searchParams = useSearchParams();
   const entrepriseId = searchParams.get('entrepriseId');
-  const tableUrl = searchParams.get('table'); // Récupération automatique de la table depuis l'URL du QR Code
+  const tableUrl = searchParams.get('table');
   const serveuseUrl = searchParams.get('serveuse');
 
   const [estMonte, setEstMonte] = useState(false);
@@ -111,21 +125,18 @@ export default function EspaceClientBoutique() {
   const [mesCommandesClient, setMesCommandesClient] = useState([]);
   const [commandeEnCoursModification, setCommandeEnCoursModification] = useState(null);
 
-  // État pour la liste des tables du restaurant et le personnel
   const [listeTablesResto, setListeTablesResto] = useState([]);
   const [personnelEntreprise, setPersonnelEntreprise] = useState([]);
 
-  // États pour les modales personnalisées (Table avec choix d'espace et Mode de Paiement)
   const [afficherModalTable, setAfficherModalTable] = useState(false);
   const [espaceSelectionneModal, setEspaceSelectionneModal] = useState(null);
   const [afficherModalPaiement, setAfficherModalPaiement] = useState(false);
 
-  // État pour la PWA (installation de l'application)
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [afficherModalInstallation, setAfficherModalInstallation] = useState(false);
 
-  // État pour la modale de confirmation
   const [afficherModalConfirmation, setAfficherModalConfirmation] = useState(false);
+  const [serveuseModaleConfirmation, setServeuseModaleConfirmation] = useState('');
 
   const [client, setClient] = useState({
     nom: '',
@@ -135,23 +146,32 @@ export default function EspaceClientBoutique() {
     modePaiement: 'ESPECES'
   });
 
-  const extraireServeusesDepuisTable = (
+  const trouverTableCorrespondante = useCallback((listeTables, codeTable) => {
+    if (!Array.isArray(listeTables) || listeTables.length === 0 || !codeTable) return null;
+    const normExact = normaliserCodeTable(codeTable);
+    const exacte = listeTables.find((t) => normaliserCodeTable(t.numero_table) === normExact);
+    if (exacte) return exacte;
+
+    const cleCible = cleComparaisonTable(codeTable);
+    if (!cleCible) return null;
+    return (
+      listeTables.find((t) => cleComparaisonTable(t.numero_table) === cleCible) || null
+    );
+  }, []);
+
+  const extraireServeusesDepuisTable = useCallback((
     tableObj,
     listeTables = listeTablesResto,
     listeUsers = personnelEntreprise,
     codeTableFallback = ''
   ) => {
-    const codeCible = String(tableObj?.numero_table || codeTableFallback || client.table || '')
-      .trim()
-      .toUpperCase();
+    const codeCible = normaliserCodeTable(
+      tableObj?.numero_table || codeTableFallback || client.table || ''
+    );
+    const cleCible = cleComparaisonTable(codeCible);
 
     const cible =
-      tableObj ||
-      (codeCible
-        ? listeTables.find(
-            (t) => String(t.numero_table || '').trim().toUpperCase() === codeCible
-          )
-        : null);
+      tableObj || trouverTableCorrespondante(listeTables, codeCible);
 
     let noms = [
       ...normaliserListeServeuses(cible?.serveuses_noms),
@@ -162,35 +182,54 @@ export default function EspaceClientBoutique() {
       ...normaliserListeServeuses(cible?.noms_serveuses)
     ];
 
-    if (noms.length === 0 && cible?.id && typeof window !== 'undefined' && entrepriseId) {
+    if (typeof window !== 'undefined' && entrepriseId) {
       try {
-        const rawLocal = localStorage.getItem(`4ts_serveuses_tables_${entrepriseId}`);
+        const rawLocal =
+          localStorage.getItem(`4ts_serveuses_tables_${entrepriseId}`) ||
+          localStorage.getItem('4ts_serveuses_tables_default');
         if (rawLocal) {
           const parsedLocal = JSON.parse(rawLocal);
-          const entry = parsedLocal?.[String(cible.id)];
+          const entry =
+            (cible?.id && parsedLocal?.[String(cible.id)]) ||
+            Object.values(parsedLocal || {}).find((item) => {
+              if (!item?.numero_table) return false;
+              return (
+                normaliserCodeTable(item.numero_table) === codeCible ||
+                (cleCible && cleComparaisonTable(item.numero_table) === cleCible)
+              );
+            });
+
           if (entry) {
-            noms = [
-              ...normaliserListeServeuses(entry.serveuses_noms),
-              ...normaliserListeServeuses(entry.serveuse_nom),
-              ...normaliserListeServeuses(entry.serveuses)
-            ];
-            if (noms.length === 0 && listeUsers.length > 0) {
+            if (noms.length === 0) {
+              noms = [
+                ...normaliserListeServeuses(entry.serveuses_noms),
+                ...normaliserListeServeuses(entry.serveuse_nom),
+                ...normaliserListeServeuses(entry.serveuses)
+              ];
+            }
+            if (noms.length === 0) {
               const idsLocaux = normaliserListeIds(entry.serveuses_ids || entry.serveuses || entry.ids);
-              noms = idsLocaux
-                .map((idVal) => {
-                  const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
-                  return formaterNomUtilisateur(u);
-                })
-                .filter(Boolean);
+              if (idsLocaux.length > 0 && Array.isArray(listeUsers) && listeUsers.length > 0) {
+                noms = idsLocaux
+                  .map((idVal) => {
+                    const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
+                    return formaterNomUtilisateur(u);
+                  })
+                  .filter(Boolean);
+              }
             }
           }
         }
       } catch (e) {}
     }
 
-    if (noms.length === 0 && listeUsers.length > 0) {
+    if (noms.length === 0 && Array.isArray(listeUsers) && listeUsers.length > 0) {
       const idsTable = normaliserListeIds(
-        cible?.serveuses_ids || cible?.serveuse_ids || cible?.personnel_ids || cible?.ids_serveuses
+        cible?.serveuses_ids ||
+          cible?.serveuse_ids ||
+          cible?.serveuse_id ||
+          cible?.personnel_ids ||
+          cible?.ids_serveuses
       );
       if (idsTable.length > 0) {
         noms = idsTable
@@ -207,7 +246,44 @@ export default function EspaceClientBoutique() {
     }
 
     return [...new Set(noms)].join(', ');
-  };
+  }, [listeTablesResto, personnelEntreprise, client.table, entrepriseId, serveuseUrl, trouverTableCorrespondante]);
+
+  const synchroniserTablesEtPersonnel = useCallback(async () => {
+    if (!entrepriseId) return { tables: listeTablesResto, users: personnelEntreprise };
+    try {
+      const [resTables, resUsers] = await Promise.all([
+        supabase
+          .from('tables_restaurant')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .order('espace', { ascending: true })
+          .order('numero_table', { ascending: true }),
+        supabase
+          .from('utilisateurs')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+      ]);
+
+      let usersCharges = Array.isArray(resUsers.data) ? resUsers.data : [];
+      if (usersCharges.length === 0 && typeof window !== 'undefined') {
+        try {
+          const rawUsersLocal = localStorage.getItem(`4ts_personnel_liste_${entrepriseId}`);
+          if (rawUsersLocal) {
+            const parsedUsers = JSON.parse(rawUsersLocal);
+            if (Array.isArray(parsedUsers)) usersCharges = parsedUsers;
+          }
+        } catch (e) {}
+      }
+
+      const tablesChargees = Array.isArray(resTables.data) ? resTables.data : [];
+      setPersonnelEntreprise(usersCharges);
+      setListeTablesResto(tablesChargees);
+
+      return { tables: tablesChargees, users: usersCharges };
+    } catch (e) {
+      return { tables: listeTablesResto, users: personnelEntreprise };
+    }
+  }, [entrepriseId, listeTablesResto, personnelEntreprise]);
 
   useEffect(() => {
     setEstMonte(true);
@@ -227,9 +303,9 @@ export default function EspaceClientBoutique() {
 
       const nomSauve = localStorage.getItem('4ts_client_nom') || '';
       const telSauve = localStorage.getItem('4ts_client_telephone') || '';
-
-      // Priorité à la table passée dans l'URL du QR Code, sinon stockée en local
-      const tableSauvee = tableUrl ? tableUrl.toUpperCase() : (localStorage.getItem('4ts_client_table') || '');
+      const tableSauvee = tableUrl
+        ? normaliserCodeTable(tableUrl)
+        : normaliserCodeTable(localStorage.getItem('4ts_client_table') || '');
       const serveuseInitiale = serveuseUrl ? serveuseUrl.trim().toUpperCase() : '';
 
       if (telSauve) {
@@ -252,7 +328,6 @@ export default function EspaceClientBoutique() {
     };
   }, [tableUrl, serveuseUrl]);
 
-  // Synchronisation automatique de la serveuse dès que la table ou les données chargées changent
   useEffect(() => {
     if (!client.table && !serveuseUrl) return;
     const serveuseTrouvee = extraireServeusesDepuisTable(
@@ -261,10 +336,44 @@ export default function EspaceClientBoutique() {
       personnelEntreprise,
       client.table
     );
-    if (serveuseTrouvee !== client.serveuse) {
+    if (serveuseTrouvee && serveuseTrouvee !== client.serveuse) {
       setClient(prev => ({ ...prev, serveuse: serveuseTrouvee }));
     }
-  }, [client.table, listeTablesResto, personnelEntreprise, serveuseUrl]);
+  }, [client.table, client.serveuse, listeTablesResto, personnelEntreprise, serveuseUrl, extraireServeusesDepuisTable]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !entrepriseId) return;
+    const onSync = () => {
+      synchroniserTablesEtPersonnel().then(({ tables, users }) => {
+        const serv = extraireServeusesDepuisTable(null, tables, users, client.table);
+        if (serv) {
+          setClient(prev => ({ ...prev, serveuse: serv }));
+          setServeuseModaleConfirmation(serv);
+        }
+      });
+    };
+
+    window.addEventListener('4ts_tables_updated', onSync);
+    window.addEventListener('4ts_personnel_updated', onSync);
+
+    let bcTables = null;
+    let bcPersonnel = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bcTables = new BroadcastChannel(`4ts_tables_channel_${entrepriseId}`);
+        bcTables.onmessage = onSync;
+        bcPersonnel = new BroadcastChannel(`4ts_personnel_channel_${entrepriseId}`);
+        bcPersonnel.onmessage = onSync;
+      }
+    } catch (e) {}
+
+    return () => {
+      window.removeEventListener('4ts_tables_updated', onSync);
+      window.removeEventListener('4ts_personnel_updated', onSync);
+      if (bcTables) try { bcTables.close(); } catch (e) {}
+      if (bcPersonnel) try { bcPersonnel.close(); } catch (e) {}
+    };
+  }, [entrepriseId, client.table, synchroniserTablesEtPersonnel, extraireServeusesDepuisTable]);
 
   const handleInstallerApp = () => {
     setAfficherModalInstallation(true);
@@ -289,21 +398,14 @@ export default function EspaceClientBoutique() {
       }
       setChargement(true);
       try {
-        const [resEnt, resArt, resTables, resUsers] = await Promise.all([
+        const [resEnt, resArt, { tables: tablesChargees, users: usersCharges }] = await Promise.all([
           supabase.from('entreprises').select('*').eq('id_entreprise', entrepriseId).maybeSingle(),
           supabase.from('articles_stock')
             .select('*')
             .eq('id_entreprise', entrepriseId)
             .eq('Disponible_Menu_QR', true)
             .eq('module', 'BOUTIQUE'),
-          supabase.from('tables_restaurant')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .order('espace', { ascending: true })
-            .order('numero_table', { ascending: true }),
-          supabase.from('utilisateurs')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
+          synchroniserTablesEtPersonnel()
         ]);
 
         if (resEnt.data) {
@@ -320,17 +422,11 @@ export default function EspaceClientBoutique() {
           });
         }
 
-        const usersCharges = Array.isArray(resUsers.data) ? resUsers.data : [];
-        setPersonnelEntreprise(usersCharges);
-
-        const tablesChargees = Array.isArray(resTables.data) ? resTables.data : [];
-        setListeTablesResto(tablesChargees);
-
-        const tableActiveCode = (tableUrl || localStorage.getItem('4ts_client_table') || '').trim().toUpperCase();
+        const tableActiveCode = normaliserCodeTable(
+          tableUrl || (typeof window !== 'undefined' ? localStorage.getItem('4ts_client_table') : '') || ''
+        );
         if (tableActiveCode && tablesChargees.length > 0) {
-          const tableCorrespondante = tablesChargees.find(
-            (t) => String(t.numero_table || '').trim().toUpperCase() === tableActiveCode
-          );
+          const tableCorrespondante = trouverTableCorrespondante(tablesChargees, tableActiveCode);
           if (tableCorrespondante) {
             const nomServResolu = extraireServeusesDepuisTable(
               tableCorrespondante,
@@ -341,7 +437,7 @@ export default function EspaceClientBoutique() {
             setClient(prev => ({
               ...prev,
               table: tableCorrespondante.numero_table,
-              serveuse: nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : '')
+              serveuse: nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : prev.serveuse)
             }));
           }
         }
@@ -372,7 +468,7 @@ export default function EspaceClientBoutique() {
     }
 
     chargerDonneesBoutiqueOptimise();
-  }, [entrepriseId, tableUrl, serveuseUrl]);
+  }, [entrepriseId, tableUrl, serveuseUrl, synchroniserTablesEtPersonnel, extraireServeusesDepuisTable, trouverTableCorrespondante]);
 
   useEffect(() => {
     if (ongletActif === 'SUIVI' && telephoneRecherche.trim()) {
@@ -473,7 +569,7 @@ export default function EspaceClientBoutique() {
   const totalPanier = panier.reduce((acc, item) => acc + (item.prix * item.quantite), 0);
   const nombreTotalArticlesPanier = panier.reduce((acc, item) => acc + item.quantite, 0);
 
-  const verifierEtOuvrirConfirmation = (e) => {
+  const verifierEtOuvrirConfirmation = async (e) => {
     e.preventDefault();
     if (enTrainDeSauvegarder) return;
 
@@ -490,12 +586,20 @@ export default function EspaceClientBoutique() {
       return;
     }
 
-    const serveuseResole =
+    let serveuseResole =
       extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
-    if (serveuseResole !== client.serveuse) {
-      setClient(prev => ({ ...prev, serveuse: serveuseResole }));
+
+    if (!serveuseResole && client.table) {
+      const { tables, users } = await synchroniserTablesEtPersonnel();
+      serveuseResole =
+        extraireServeusesDepuisTable(null, tables, users, client.table) || client.serveuse || '';
     }
 
+    const serveuseFinale = normaliserCodeTable(serveuseResole);
+    if (serveuseFinale && serveuseFinale !== client.serveuse) {
+      setClient(prev => ({ ...prev, serveuse: serveuseFinale }));
+    }
+    setServeuseModaleConfirmation(serveuseFinale);
     setAfficherModalConfirmation(true);
   };
 
@@ -588,7 +692,6 @@ export default function EspaceClientBoutique() {
       ]);
       setEnTrainDeSauvegarder(false);
     } catch (err) {
-      // Une tentative de secours rapide si la première a expiré ou échoué
       try {
         await executerRequete();
         setEnTrainDeSauvegarder(false);
@@ -605,12 +708,13 @@ export default function EspaceClientBoutique() {
 
     const nomClientFinal = client.nom.trim().toUpperCase();
     const telClientFinal = client.telephone.trim();
-    const tableFinale = (client.table || 'N/A').trim().toUpperCase();
-    const serveuseFinale = (
-      extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, tableFinale) ||
-      client.serveuse ||
-      ''
-    ).trim().toUpperCase();
+    const tableFinale = normaliserCodeTable(client.table || 'N/A');
+    const serveuseFinale = normaliserCodeTable(
+      serveuseModaleConfirmation ||
+        extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, tableFinale) ||
+        client.serveuse ||
+        ''
+    );
 
     try {
       localStorage.setItem('4ts_client_nom', nomClientFinal);
@@ -638,8 +742,8 @@ export default function EspaceClientBoutique() {
     const montantSnapshot = panierSnapshot.reduce((acc, item) => acc + (item.prix * item.quantite), 0);
     const modePaiementSnapshot = client.modePaiement;
 
-    // Affichage instantané côté client sans attendre la réponse réseau
     setAfficherModalConfirmation(false);
+    setServeuseModaleConfirmation('');
     setNumeroCommande(numCmd);
     setClientCommandeValidee(nomClientFinal);
     setTableCommandeValidee(tableFinale);
@@ -648,7 +752,6 @@ export default function EspaceClientBoutique() {
     setPanier([]);
     setValide(true);
 
-    // Envoi immédiat en arrière-plan vers Supabase
     envoyerVersSupabaseEnArrierePlan({
       estModification,
       commandeModifId,
@@ -700,10 +803,10 @@ export default function EspaceClientBoutique() {
     try {
       const articlesCmd = JSON.parse(cmd.details_articles || '[]');
       const tableCmd = cmd.numero_table || '';
-      const tableObjCmd = listeTablesResto.find(
-        (t) => String(t.numero_table || '').trim().toUpperCase() === String(tableCmd).trim().toUpperCase()
-      );
-      const serveuseCmd = cmd.serveuse_nom || extraireServeusesDepuisTable(tableObjCmd);
+      const tableObjCmd = trouverTableCorrespondante(listeTablesResto, tableCmd);
+      const serveuseCmd =
+        cmd.serveuse_nom ||
+        extraireServeusesDepuisTable(tableObjCmd, listeTablesResto, personnelEntreprise, tableCmd);
 
       setPanier(articlesCmd);
       setClient({
@@ -757,7 +860,9 @@ export default function EspaceClientBoutique() {
     : [];
 
   const serveuseActuelleAffichage =
-    extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
+    serveuseModaleConfirmation ||
+    extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) ||
+    client.serveuse;
 
   if (!estMonte) {
     return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-slate-400">Chargement de l'espace...</div>;
@@ -802,7 +907,6 @@ export default function EspaceClientBoutique() {
         <h2 className="text-base font-black uppercase text-slate-900">Commande validée avec succès !</h2>
 
         <div className="relative overflow-hidden bg-slate-50 border border-slate-200 rounded-2xl p-4 w-full max-w-md space-y-1.5 text-xs">
-          {/* Référence longue discrète en arrière-plan */}
           {numeroCommande && (
             <div
               aria-hidden="true"
@@ -868,10 +972,10 @@ export default function EspaceClientBoutique() {
               const nomMeme = localStorage.getItem('4ts_client_nom') || '';
               const telMeme = localStorage.getItem('4ts_client_telephone') || telephoneRecherche;
               const tableMeme = tableUrl || localStorage.getItem('4ts_client_table') || '';
-              const tableObjMeme = listeTablesResto.find(
-                (t) => String(t.numero_table || '').trim().toUpperCase() === String(tableMeme || '').trim().toUpperCase()
-              );
-              const serveuseMeme = extraireServeusesDepuisTable(tableObjMeme) || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : '');
+              const tableObjMeme = trouverTableCorrespondante(listeTablesResto, tableMeme || '');
+              const serveuseMeme =
+                extraireServeusesDepuisTable(tableObjMeme, listeTablesResto, personnelEntreprise, tableMeme) ||
+                (serveuseUrl ? serveuseUrl.trim().toUpperCase() : '');
               setClient({ nom: nomMeme, telephone: telMeme, table: tableMeme, serveuse: serveuseMeme, modePaiement: 'ESPECES' });
             }}
             className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black px-4 py-3 rounded-2xl text-xs shadow-md transition"
@@ -1006,7 +1110,8 @@ export default function EspaceClientBoutique() {
                         <button
                           type="button"
                           disabled={enTrainDeSauvegarder}
-                          onClick={() => {
+                          onClick={async () => {
+                            await synchroniserTablesEtPersonnel();
                             setEspaceSelectionneModal(null);
                             setAfficherModalTable(true);
                           }}
@@ -1058,7 +1163,6 @@ export default function EspaceClientBoutique() {
         {afficherModalTable && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
             <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4 max-h-[85vh]">
-
               <div className="flex justify-between items-center border-b pb-3">
                 <h3 className="font-black text-slate-900 uppercase text-xs">
                   {espaceSelectionneModal ? `📍 ${espaceSelectionneModal}` : '-- Choisir un espace --'}
@@ -1099,7 +1203,7 @@ export default function EspaceClientBoutique() {
                       <p className="text-center text-slate-400 py-4 text-xs font-bold">Aucune table dans cet espace.</p>
                     ) : (
                       tablesFiltreesParEspace.map((t) => {
-                        const estSelectionne = client.table === t.numero_table;
+                        const estSelectionne = normaliserCodeTable(client.table) === normaliserCodeTable(t.numero_table);
                         const serveuseTableItem = extraireServeusesDepuisTable(
                           t,
                           listeTablesResto,
@@ -1112,6 +1216,7 @@ export default function EspaceClientBoutique() {
                             type="button"
                             onClick={() => {
                               setClient({ ...client, table: t.numero_table, serveuse: serveuseTableItem });
+                              setServeuseModaleConfirmation(serveuseTableItem);
                               setAfficherModalTable(false);
                             }}
                             className={`w-full text-left p-3 rounded-xl font-black text-xs uppercase transition flex items-center justify-between gap-2 cursor-pointer ${
@@ -1134,7 +1239,6 @@ export default function EspaceClientBoutique() {
                   </div>
                 </div>
               )}
-
             </div>
           </div>
         )}
@@ -1210,7 +1314,7 @@ export default function EspaceClientBoutique() {
                     <strong>Client :</strong> {client.nom} | <strong>Tél :</strong> {client.telephone} | <strong>Table :</strong>{' '}
                     <span className="text-orange-600 font-black">{client.table || 'N/A'}</span> |{' '}
                     <strong>Serveuse :</strong>{' '}
-                    <span className={serveuseActuelleAffichage ? 'text-slate-900 font-black uppercase' : 'text-slate-400 italic'}>
+                    <span className={serveuseActuelleAffichage ? 'text-emerald-700 font-black uppercase' : 'text-slate-400 italic'}>
                       {serveuseActuelleAffichage || 'NON ATTRIBUÉE'}
                     </span>
                   </p>
@@ -1244,8 +1348,6 @@ export default function EspaceClientBoutique() {
 
   return (
     <div className="w-full max-w-6xl mx-auto p-2.5 sm:p-4 font-sans text-xs bg-slate-50 h-[100dvh] flex flex-col justify-between overflow-hidden">
-
-      {/* 1. EN-TÊTE FIXE */}
       <div className="bg-white p-2.5 rounded-2xl border shadow-2xs text-center z-30 space-y-1.5 shrink-0">
         <div className="flex justify-between items-center px-1">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -1330,7 +1432,6 @@ export default function EspaceClientBoutique() {
         </div>
       </div>
 
-      {/* 2. CONTENU CENTRAL DÉFILANT */}
       <div className="flex-1 overflow-y-auto p-1 space-y-3 my-1.5 min-h-0">
         {ongletActif === 'SOUSCRIPTION' ? (
           <div className="space-y-4">
@@ -1443,10 +1544,10 @@ export default function EspaceClientBoutique() {
                     detailsArticles = JSON.parse(cmd.details_articles || '[]');
                   } catch (e) {}
 
-                  const tableCmdObj = listeTablesResto.find(
-                    (t) => String(t.numero_table || '').trim().toUpperCase() === String(cmd.numero_table || '').trim().toUpperCase()
-                  );
-                  const serveuseAfficheeCmd = cmd.serveuse_nom || extraireServeusesDepuisTable(tableCmdObj);
+                  const tableCmdObj = trouverTableCorrespondante(listeTablesResto, cmd.numero_table);
+                  const serveuseAfficheeCmd =
+                    cmd.serveuse_nom ||
+                    extraireServeusesDepuisTable(tableCmdObj, listeTablesResto, personnelEntreprise, cmd.numero_table);
                   const refCourteCmd = formaterAffichageCommandeCourt(cmd.numero_commande, cmd.nom_client);
 
                   let badgeColor = 'bg-orange-100 text-orange-800 border-orange-300';
@@ -1544,7 +1645,11 @@ export default function EspaceClientBoutique() {
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
-                  onClick={() => { if (!enTrainDeSauvegarder) setVuePanier(true); }}
+                  onClick={async () => {
+                    if (enTrainDeSauvegarder) return;
+                    await synchroniserTablesEtPersonnel();
+                    setVuePanier(true);
+                  }}
                   className="bg-white text-orange-600 hover:bg-orange-50 disabled:opacity-50 font-black px-3 py-2 rounded-xl text-xs shadow-md transition flex items-center gap-1 cursor-pointer"
                 >
                   <span>Voir le panier 🛒</span>
@@ -1637,7 +1742,6 @@ export default function EspaceClientBoutique() {
         )}
       </div>
 
-      {/* 3. PIED DE PAGE FIXE EN BAS */}
       <footer className="bg-slate-900 text-white p-2.5 rounded-2xl text-center space-y-1 border border-slate-800 shadow-md shrink-0 z-30">
         <p className="text-[8px] font-black uppercase tracking-wider text-orange-400">
           📱 4TS Suite Manager — Application Officielle
@@ -1651,11 +1755,9 @@ export default function EspaceClientBoutique() {
         </button>
       </footer>
 
-      {/* MODALE D'INSTALLATION PERSONNALISÉE */}
       {afficherModalInstallation && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-6 space-y-5 text-center">
-
             <div className="flex flex-col items-center space-y-3 pt-2">
               <div className="w-16 h-16 bg-orange-50 border border-orange-100 rounded-2xl flex items-center justify-center shadow-md overflow-hidden p-2">
                 <span className="text-3xl font-black text-orange-600">4TS</span>
@@ -1683,14 +1785,12 @@ export default function EspaceClientBoutique() {
                 onClick={procederInstallationNative}
                 className="bg-orange-600 hover:bg-orange-500 text-white font-black py-3 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
               >
-                Installer ➔
+                Installer 📥
               </button>
             </div>
-
           </div>
         </div>
       )}
-
     </div>
   );
 }

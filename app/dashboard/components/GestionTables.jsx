@@ -31,8 +31,8 @@ const normaliserTableauTexte = (val) => {
   return [];
 };
 
-export default function GestionTables({ 
-  entrepriseId, 
+export default function GestionTables({
+  entrepriseId,
   isDarkMode = false,
   autoriserCreation = true,
   autoriserModification = true,
@@ -96,11 +96,28 @@ export default function GestionTables({
     }
   };
 
-  const enregistrerAffectationLocale = (tableId, idsList, nomsList) => {
+  const notifierMiseAJourTables = (actionType, payload) => {
+    if (typeof window === 'undefined' || !entrepriseId) return;
+    try {
+      window.dispatchEvent(
+        new CustomEvent('4ts_tables_updated', {
+          detail: { entrepriseId, action: actionType, table: payload }
+        })
+      );
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(`4ts_tables_channel_${entrepriseId}`);
+        bc.postMessage({ type: actionType, entrepriseId, table: payload });
+        bc.close();
+      }
+    } catch (e) {}
+  };
+
+  const enregistrerAffectationLocale = (tableId, numTable, idsList, nomsList) => {
     if (typeof window === 'undefined' || !tableId) return;
     try {
       const current = lireAffectationsLocales();
       current[String(tableId)] = {
+        numero_table: String(numTable || '').trim().toUpperCase(),
         serveuses_ids: idsList,
         serveuses_noms: nomsList,
       };
@@ -110,7 +127,12 @@ export default function GestionTables({
 
   const resoudreServeusesTable = (tableObj, listePersonnel = personnelList) => {
     const affectationsLocales = lireAffectationsLocales();
-    const localEntry = tableObj?.id ? affectationsLocales[String(tableObj.id)] : null;
+    const numNorm = String(tableObj?.numero_table || '').trim().toUpperCase();
+    const localEntry =
+      (tableObj?.id && affectationsLocales[String(tableObj.id)]) ||
+      Object.values(affectationsLocales).find(
+        (item) => item?.numero_table && String(item.numero_table).trim().toUpperCase() === numNorm
+      );
 
     let ids = normaliserTableauTexte(tableObj?.serveuses_ids);
     let noms = normaliserTableauTexte(tableObj?.serveuses_noms);
@@ -185,6 +207,9 @@ export default function GestionTables({
 
       const tablesEnrichies = (data || []).map((t) => {
         const { ids, noms } = resoudreServeusesTable(t, listeUsers);
+        if (t?.id && (ids.length > 0 || noms.length > 0)) {
+          enregistrerAffectationLocale(t.id, t.numero_table, ids, noms);
+        }
         return {
           ...t,
           serveuses_ids: ids,
@@ -207,6 +232,25 @@ export default function GestionTables({
 
   useEffect(() => {
     chargerTables();
+  }, [entrepriseId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !entrepriseId) return;
+    const onPersonnelMaj = () => {
+      chargerTables();
+    };
+    window.addEventListener('4ts_personnel_updated', onPersonnelMaj);
+    let bc = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(`4ts_personnel_channel_${entrepriseId}`);
+        bc.onmessage = onPersonnelMaj;
+      }
+    } catch (e) {}
+    return () => {
+      window.removeEventListener('4ts_personnel_updated', onPersonnelMaj);
+      if (bc) try { bc.close(); } catch (e) {}
+    };
   }, [entrepriseId]);
 
   const obtenirIdsEtNomsServeuses = (idsCibles) => {
@@ -294,8 +338,7 @@ export default function GestionTables({
 
   const ajouterTable = async (e) => {
     e.preventDefault();
-    
-    // 🔒 VÉRIFICATION DES DROITS DE CRÉATION
+
     if (!autoriserCreation) {
       setModalMessage({
         visible: true,
@@ -330,10 +373,11 @@ export default function GestionTables({
     setChargement(true);
     try {
       const { idsPropres, nomsPropres } = obtenirIdsEtNomsServeuses(serveusesSelectionneesIds);
+      const numeroNettoye = numeroTable.trim().toUpperCase();
 
       const payloadSecours = {
         id_entreprise: entrepriseId,
-        numero_table: numeroTable.trim().toUpperCase(),
+        numero_table: numeroNettoye,
         espace: espaceFinal,
         nombre_places: parseInt(nombrePlaces) || 4,
         disponible: true
@@ -353,13 +397,18 @@ export default function GestionTables({
 
       const ligneCreee = insRows && insRows[0] ? insRows[0] : null;
       if (ligneCreee?.id) {
-        enregistrerAffectationLocale(ligneCreee.id, idsPropres, nomsPropres);
+        enregistrerAffectationLocale(ligneCreee.id, numeroNettoye, idsPropres, nomsPropres);
       }
+      notifierMiseAJourTables('INSERT', {
+        ...(ligneCreee || payloadComplet),
+        serveuses_ids: idsPropres,
+        serveuses_noms: nomsPropres
+      });
 
       setModalMessage({
         visible: true,
         titre: 'Succès 🎉',
-        texte: `La table "${numeroTable.trim().toUpperCase()}" a été créée avec succès${
+        texte: `La table "${numeroNettoye}" a été créée avec succès${
           nomsPropres.length > 0 ? ` (${nomsPropres.join(', ')})` : ''
         }.`,
         type: 'succes'
@@ -384,8 +433,7 @@ export default function GestionTables({
 
   const modifierTable = async (e) => {
     e.preventDefault();
-    
-    // 🔒 VÉRIFICATION DES DROITS DE MODIFICATION
+
     if (!autoriserModification) {
       setModalMessage({
         visible: true,
@@ -400,9 +448,10 @@ export default function GestionTables({
 
     try {
       const { idsPropres, nomsPropres } = obtenirIdsEtNomsServeuses(editServeusesIds);
+      const numeroNettoye = editNumero.trim().toUpperCase();
 
       const payloadSecours = {
-        numero_table: editNumero.trim().toUpperCase(),
+        numero_table: numeroNettoye,
         espace: editEspace.trim().toUpperCase(),
         nombre_places: parseInt(editPlaces) || 4
       };
@@ -420,7 +469,13 @@ export default function GestionTables({
         { id: tableSelectionnee.id }
       );
 
-      enregistrerAffectationLocale(tableSelectionnee.id, idsPropres, nomsPropres);
+      enregistrerAffectationLocale(tableSelectionnee.id, numeroNettoye, idsPropres, nomsPropres);
+      notifierMiseAJourTables('UPDATE', {
+        ...tableSelectionnee,
+        ...payloadComplet,
+        serveuses_ids: idsPropres,
+        serveuses_noms: nomsPropres
+      });
 
       setModalMessage({
         visible: true,
@@ -443,7 +498,6 @@ export default function GestionTables({
   };
 
   const supprimerTable = async (id) => {
-    // 🔒 VÉRIFICATION DES DROITS DE SUPPRESSION
     if (!autoriserSuppression) {
       setModalMessage({
         visible: true,
@@ -470,6 +524,7 @@ export default function GestionTables({
         delete current[String(id)];
         localStorage.setItem(cleStockageLocalServeuses, JSON.stringify(current));
       }
+      notifierMiseAJourTables('DELETE', { id });
 
       setTableSelectionnee(null);
       await chargerTables();
@@ -650,7 +705,7 @@ export default function GestionTables({
 
   return (
     <div className="w-full px-2 sm:px-6 mx-auto p-3 sm:p-4 space-y-4 font-sans text-xs box-border overflow-hidden">
-      
+
       {/* 1. ÉCRAN D'ACCUEIL */}
       {vueActive === 'menu' && (
         <div className="bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm text-center space-y-6 w-full max-w-2xl mx-auto my-6">
@@ -877,7 +932,7 @@ export default function GestionTables({
       {tableSelectionnee && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4">
-            
+
             <div className="flex justify-between items-center border-b pb-3">
               <h3 className="font-black text-slate-900 uppercase text-xs">
                 {modeEdition ? '✏️ Modifier la table' : `Table : ${tableSelectionnee.numero_table}`}
@@ -895,11 +950,11 @@ export default function GestionTables({
               <div className="space-y-3 text-center">
                 <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl flex flex-col items-center space-y-2.5">
                   <p className="text-[10px] font-black uppercase text-orange-600">📍 {tableSelectionnee.espace}</p>
-                  
+
                   <div className="bg-white p-2.5 rounded-xl border shadow-xs inline-block">
-                    <img 
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(construireUrlClientTable(tableSelectionnee))}`} 
-                      alt="QR Code Table" 
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(construireUrlClientTable(tableSelectionnee))}`}
+                      alt="QR Code Table"
                       className="w-32 h-32 object-contain mx-auto"
                     />
                   </div>
