@@ -5,10 +5,58 @@ import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import MenuExplorer from '../dashboard/components/MenuExplorer';
 
+const normaliserListeServeuses = (val) => {
+  if (!val) return [];
+  if (Array.isArray(val)) {
+    return val.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+        }
+      } catch (e) {}
+    }
+    return trimmed.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+  }
+  return [];
+};
+
+const formaterNomUtilisateur = (u) => {
+  if (!u) return '';
+  return [u.nom_complet, u.prenom]
+    .map((x) => String(x || '').trim().toUpperCase())
+    .filter(Boolean)
+    .join(' ');
+};
+
+const formaterAffichageCommandeCourt = (numCmd, nomClient = '') => {
+  const propreCmd = String(numCmd || '').trim().toUpperCase();
+  const propreClient = String(nomClient || '').trim().toUpperCase();
+  if (!propreCmd) return '';
+
+  const segments = propreCmd.split('-').filter(Boolean);
+  if (segments.length >= 4) {
+    const dernierNumero = segments[segments.length - 1];
+    const clientExtrait = propreClient || segments.slice(2, -1).join('-');
+    return clientExtrait ? `${clientExtrait}-${dernierNumero}` : `${segments[segments.length - 2]}-${dernierNumero}`;
+  }
+  if (segments.length >= 2) {
+    const dernierNumero = segments[segments.length - 1];
+    return propreClient ? `${propreClient}-${dernierNumero}` : propreCmd;
+  }
+  return propreClient ? `${propreClient}-${propreCmd}` : propreCmd;
+};
+
 export default function EspaceClientBoutique() {
   const searchParams = useSearchParams();
   const entrepriseId = searchParams.get('entrepriseId');
   const tableUrl = searchParams.get('table'); // Récupération automatique de la table depuis l'URL du QR Code
+  const serveuseUrl = searchParams.get('serveuse');
 
   const [estMonte, setEstMonte] = useState(false);
   const [articles, setArticles] = useState([]);
@@ -19,6 +67,9 @@ export default function EspaceClientBoutique() {
   const [chargement, setChargement] = useState(true);
   const [valide, setValide] = useState(false);
   const [numeroCommande, setNumeroCommande] = useState('');
+  const [clientCommandeValidee, setClientCommandeValidee] = useState('');
+  const [tableCommandeValidee, setTableCommandeValidee] = useState('');
+  const [serveuseCommandeValidee, setServeuseCommandeValidee] = useState('');
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
 
   const [vuePanier, setVuePanier] = useState(false);
@@ -31,8 +82,9 @@ export default function EspaceClientBoutique() {
   const [mesCommandesClient, setMesCommandesClient] = useState([]);
   const [commandeEnCoursModification, setCommandeEnCoursModification] = useState(null);
 
-  // État pour la liste des tables du restaurant
+  // État pour la liste des tables du restaurant et le personnel
   const [listeTablesResto, setListeTablesResto] = useState([]);
+  const [personnelEntreprise, setPersonnelEntreprise] = useState([]);
 
   // États pour les modales personnalisées (Table avec choix d'espace et Mode de Paiement)
   const [afficherModalTable, setAfficherModalTable] = useState(false);
@@ -50,8 +102,70 @@ export default function EspaceClientBoutique() {
     nom: '',
     telephone: '',
     table: '',
+    serveuse: '',
     modePaiement: 'ESPECES'
   });
+
+  const extraireServeusesDepuisTable = (
+    tableObj,
+    listeTables = listeTablesResto,
+    listeUsers = personnelEntreprise,
+    codeTableFallback = ''
+  ) => {
+    const codeCible = String(tableObj?.numero_table || codeTableFallback || client.table || '')
+      .trim()
+      .toUpperCase();
+
+    const cible =
+      tableObj ||
+      (codeCible
+        ? listeTables.find(
+            (t) => String(t.numero_table || '').trim().toUpperCase() === codeCible
+          )
+        : null);
+
+    let noms = normaliserListeServeuses(cible?.serveuses_noms);
+
+    if (noms.length === 0 && cible?.serveuse_nom) {
+      noms = normaliserListeServeuses(cible.serveuse_nom);
+    }
+
+    if (noms.length === 0 && cible?.id && typeof window !== 'undefined' && entrepriseId) {
+      try {
+        const rawLocal = localStorage.getItem(`4ts_serveuses_tables_${entrepriseId}`);
+        if (rawLocal) {
+          const parsedLocal = JSON.parse(rawLocal);
+          const entry = parsedLocal?.[String(cible.id)];
+          if (entry) {
+            noms = normaliserListeServeuses(entry.serveuses_noms);
+            if (noms.length === 0 && Array.isArray(entry.serveuses_ids) && listeUsers.length > 0) {
+              noms = entry.serveuses_ids
+                .map((idVal) => {
+                  const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
+                  return formaterNomUtilisateur(u);
+                })
+                .filter(Boolean);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (noms.length === 0 && Array.isArray(cible?.serveuses_ids) && listeUsers.length > 0) {
+      noms = cible.serveuses_ids
+        .map((idVal) => {
+          const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
+          return formaterNomUtilisateur(u);
+        })
+        .filter(Boolean);
+    }
+
+    if (noms.length === 0 && serveuseUrl) {
+      noms = normaliserListeServeuses(serveuseUrl);
+    }
+
+    return [...new Set(noms)].join(', ');
+  };
 
   useEffect(() => {
     setEstMonte(true);
@@ -62,7 +176,7 @@ export default function EspaceClientBoutique() {
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    
+
     try {
       const stockFavoris = localStorage.getItem('4ts_restaurants_recents');
       if (stockFavoris) {
@@ -71,9 +185,10 @@ export default function EspaceClientBoutique() {
 
       const nomSauve = localStorage.getItem('4ts_client_nom') || '';
       const telSauve = localStorage.getItem('4ts_client_telephone') || '';
-      
+
       // Priorité à la table passée dans l'URL du QR Code, sinon stockée en local
       const tableSauvee = tableUrl ? tableUrl.toUpperCase() : (localStorage.getItem('4ts_client_table') || '');
+      const serveuseInitiale = serveuseUrl ? serveuseUrl.trim().toUpperCase() : '';
 
       if (telSauve) {
         setTelephoneRecherche(telSauve);
@@ -83,9 +198,9 @@ export default function EspaceClientBoutique() {
         ...prev,
         nom: nomSauve,
         telephone: telSauve,
-        table: tableSauvee
+        table: tableSauvee,
+        serveuse: serveuseInitiale || prev.serveuse
       }));
-
     } catch (e) {
       console.error("Erreur initialisation session :", e);
     }
@@ -93,7 +208,21 @@ export default function EspaceClientBoutique() {
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     };
-  }, [tableUrl]);
+  }, [tableUrl, serveuseUrl]);
+
+  // Synchronisation automatique de la serveuse dès que la table ou les données chargées changent
+  useEffect(() => {
+    if (!client.table && !serveuseUrl) return;
+    const serveuseTrouvee = extraireServeusesDepuisTable(
+      null,
+      listeTablesResto,
+      personnelEntreprise,
+      client.table
+    );
+    if (serveuseTrouvee && serveuseTrouvee !== client.serveuse) {
+      setClient(prev => ({ ...prev, serveuse: serveuseTrouvee }));
+    }
+  }, [client.table, listeTablesResto, personnelEntreprise, serveuseUrl]);
 
   const handleInstallerApp = () => {
     setAfficherModalInstallation(true);
@@ -118,7 +247,7 @@ export default function EspaceClientBoutique() {
       }
       setChargement(true);
       try {
-        const [resEnt, resArt, resTables] = await Promise.all([
+        const [resEnt, resArt, resTables, resUsers] = await Promise.all([
           supabase.from('entreprises').select('*').eq('id_entreprise', entrepriseId).maybeSingle(),
           supabase.from('articles_stock')
             .select('*')
@@ -129,7 +258,10 @@ export default function EspaceClientBoutique() {
             .select('*')
             .eq('id_entreprise', entrepriseId)
             .order('espace', { ascending: true })
-            .order('numero_table', { ascending: true })
+            .order('numero_table', { ascending: true }),
+          supabase.from('utilisateurs')
+            .select('id, nom_complet, prenom, nom_role, statut')
+            .eq('id_entreprise', entrepriseId)
         ]);
 
         if (resEnt.data) {
@@ -146,18 +278,40 @@ export default function EspaceClientBoutique() {
           });
         }
 
-        if (resTables.data) {
-          setListeTablesResto(resTables.data);
+        const usersCharges = Array.isArray(resUsers.data) ? resUsers.data : [];
+        setPersonnelEntreprise(usersCharges);
+
+        const tablesChargees = Array.isArray(resTables.data) ? resTables.data : [];
+        setListeTablesResto(tablesChargees);
+
+        const tableActiveCode = (tableUrl || localStorage.getItem('4ts_client_table') || '').trim().toUpperCase();
+        if (tableActiveCode && tablesChargees.length > 0) {
+          const tableCorrespondante = tablesChargees.find(
+            (t) => String(t.numero_table || '').trim().toUpperCase() === tableActiveCode
+          );
+          if (tableCorrespondante) {
+            const nomServResolu = extraireServeusesDepuisTable(
+              tableCorrespondante,
+              tablesChargees,
+              usersCharges,
+              tableCorrespondante.numero_table
+            );
+            setClient(prev => ({
+              ...prev,
+              table: tableCorrespondante.numero_table,
+              serveuse: nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : prev.serveuse || '')
+            }));
+          }
         }
 
         const articlesBruts = Array.isArray(resArt.data) ? resArt.data : [];
         const articlesBoutiqueSecurises = articlesBruts.filter(art => {
           const designation = (art.Designation || art.designation || '').toUpperCase();
           const moduleArt = (art.module || '').toUpperCase();
-          
+
           if (moduleArt && moduleArt !== 'BOUTIQUE') return false;
           if (designation.includes('LIVRAISON') || designation.includes('FRAIS DE LIVRAISON')) return false;
-          
+
           return true;
         });
 
@@ -168,7 +322,6 @@ export default function EspaceClientBoutique() {
 
         supabase.from('approvisionnements').select('*').eq('id_entreprise', entrepriseId)
           .then(({ data }) => setApprovisionnements(data || []));
-
       } catch (err) {
         console.error('Erreur chargement catalogue :', err.message);
       } finally {
@@ -177,7 +330,7 @@ export default function EspaceClientBoutique() {
     }
 
     chargerDonneesBoutiqueOptimise();
-  }, [entrepriseId]);
+  }, [entrepriseId, tableUrl, serveuseUrl]);
 
   useEffect(() => {
     if (ongletActif === 'SUIVI' && telephoneRecherche.trim()) {
@@ -262,7 +415,7 @@ export default function EspaceClientBoutique() {
     if (enTrainDeSauvegarder) return;
     const nouveauPanier = [...panier];
     const nouvelleQte = nouveauPanier[index].quantite + delta;
-    
+
     if (delta > 0 && nouvelleQte > stockReel) {
       alert('Stock maximal atteint.');
       return;
@@ -295,16 +448,25 @@ export default function EspaceClientBoutique() {
       return;
     }
 
+    const serveuseResole = client.serveuse || extraireServeusesDepuisTable();
+    if (serveuseResole && serveuseResole !== client.serveuse) {
+      setClient(prev => ({ ...prev, serveuse: serveuseResole }));
+    }
+
     setAfficherModalConfirmation(true);
   };
 
   const passerCommandeEffective = async () => {
     if (enTrainDeSauvegarder) return;
 
+    const nomClientFinal = client.nom.trim().toUpperCase();
+    const tableFinale = (client.table || 'N/A').trim().toUpperCase();
+    const serveuseFinale = (client.serveuse || extraireServeusesDepuisTable() || '').trim().toUpperCase();
+
     try {
-      localStorage.setItem('4ts_client_nom', client.nom.trim().toUpperCase());
+      localStorage.setItem('4ts_client_nom', nomClientFinal);
       localStorage.setItem('4ts_client_telephone', client.telephone.trim());
-      localStorage.setItem('4ts_client_table', (client.table || '').trim().toUpperCase());
+      localStorage.setItem('4ts_client_table', tableFinale);
       localStorage.setItem('4ts_client_mode_paiement', client.modePaiement || 'ESPECES');
       setTelephoneRecherche(client.telephone.trim());
     } catch (e) {}
@@ -322,17 +484,18 @@ export default function EspaceClientBoutique() {
       const seconde = String(maintenant.getSeconds()).padStart(2, '0');
       const codeUnique = Math.floor(100 + Math.random() * 900);
 
-      const nomClientClean = client.nom.trim().replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
+      const nomClientClean = nomClientFinal.replace(/[^a-zA-Z0-9]/g, '_');
       const numCmd = `${annee}${mois}${jour}-${heure}${minute}${seconde}-${nomClientClean}-${codeUnique}`;
 
       if (commandeEnCoursModification) {
         const montantTotalModif = panier.reduce((acc, item) => acc + (item.prix * item.quantite), 0);
-        
+
         const payloadModif = {
           numero_commande: numCmd,
-          nom_client: client.nom.toUpperCase(),
+          nom_client: nomClientFinal,
           telephone_client: client.telephone.trim(),
-          numero_table: client.table || 'N/A',
+          numero_table: tableFinale,
+          serveuse_nom: serveuseFinale || null,
           details_articles: JSON.stringify(panier),
           montant_total: montantTotalModif,
           mode_paiement: client.modePaiement
@@ -344,10 +507,27 @@ export default function EspaceClientBoutique() {
           .eq('id', commandeEnCoursModification.id)
           .eq('statut', 'EN_ATTENTE');
 
-        if (error) throw error;
+        if (error) {
+          const msgErr = String(error.message || '').toLowerCase();
+          if (msgErr.includes('serveuse_nom') || error.code === 'PGRST204') {
+            const payloadSansServeuse = { ...payloadModif };
+            delete payloadSansServeuse.serveuse_nom;
+            const { error: errRetry } = await supabase
+              .from('commandes_clients_qr')
+              .update(payloadSansServeuse)
+              .eq('id', commandeEnCoursModification.id)
+              .eq('statut', 'EN_ATTENTE');
+            if (errRetry) throw errRetry;
+          } else {
+            throw error;
+          }
+        }
 
         alert('Commande modifiée avec succès !');
         setNumeroCommande(numCmd);
+        setClientCommandeValidee(nomClientFinal);
+        setTableCommandeValidee(tableFinale);
+        setServeuseCommandeValidee(serveuseFinale);
         setCommandeEnCoursModification(null);
         setPanier([]);
         setValide(true);
@@ -355,9 +535,10 @@ export default function EspaceClientBoutique() {
         const payloadBase = {
           id_entreprise: entrepriseId,
           numero_commande: numCmd,
-          nom_client: client.nom.toUpperCase(),
+          nom_client: nomClientFinal,
           telephone_client: client.telephone.trim(),
-          numero_table: client.table || 'N/A',
+          numero_table: tableFinale,
+          serveuse_nom: serveuseFinale || null,
           details_articles: JSON.stringify(panier),
           montant_total: totalPanier,
           statut: 'EN_ATTENTE',
@@ -367,9 +548,22 @@ export default function EspaceClientBoutique() {
         };
 
         const { error } = await supabase.from('commandes_clients_qr').insert([payloadBase]);
-        if (error) throw error;
+        if (error) {
+          const msgErr = String(error.message || '').toLowerCase();
+          if (msgErr.includes('serveuse_nom') || error.code === 'PGRST204') {
+            const payloadSansServeuse = { ...payloadBase };
+            delete payloadSansServeuse.serveuse_nom;
+            const { error: errRetry } = await supabase.from('commandes_clients_qr').insert([payloadSansServeuse]);
+            if (errRetry) throw errRetry;
+          } else {
+            throw error;
+          }
+        }
 
         setNumeroCommande(numCmd);
+        setClientCommandeValidee(nomClientFinal);
+        setTableCommandeValidee(tableFinale);
+        setServeuseCommandeValidee(serveuseFinale);
         setValide(true);
         setPanier([]);
       }
@@ -416,11 +610,18 @@ export default function EspaceClientBoutique() {
     }
     try {
       const articlesCmd = JSON.parse(cmd.details_articles || '[]');
+      const tableCmd = cmd.numero_table || '';
+      const tableObjCmd = listeTablesResto.find(
+        (t) => String(t.numero_table || '').trim().toUpperCase() === String(tableCmd).trim().toUpperCase()
+      );
+      const serveuseCmd = cmd.serveuse_nom || extraireServeusesDepuisTable(tableObjCmd);
+
       setPanier(articlesCmd);
       setClient({
         nom: cmd.nom_client || cmd.nom || '',
         telephone: cmd.telephone_client || cmd.telephone || '',
-        table: cmd.numero_table || '',
+        table: tableCmd,
+        serveuse: serveuseCmd,
         modePaiement: cmd.mode_paiement || localStorage.getItem('4ts_client_mode_paiement') || 'ESPECES'
       });
       setCommandeEnCoursModification(cmd);
@@ -462,9 +663,11 @@ export default function EspaceClientBoutique() {
   });
 
   const espacesUniques = Array.from(new Set(listeTablesResto.map(t => (t.espace || 'SALLE PRINCIPALE').toUpperCase())));
-  const tablesFiltreesParEspace = espaceSelectionneModal 
+  const tablesFiltreesParEspace = espaceSelectionneModal
     ? listeTablesResto.filter(t => (t.espace || 'SALLE PRINCIPALE').toUpperCase() === espaceSelectionneModal)
     : [];
+
+  const serveuseActuelleAffichage = client.serveuse || extraireServeusesDepuisTable();
 
   if (!estMonte) {
     return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-slate-400">Chargement de l'espace...</div>;
@@ -476,7 +679,7 @@ export default function EspaceClientBoutique() {
         <div className="text-red-500 text-3xl">⚠️</div>
         <h2 className="text-sm font-black uppercase text-slate-900">Restaurant non identifié</h2>
         <p className="text-xs text-slate-500">Veuillez scanner un QR code valide sur votre table.</p>
-        
+
         {restaurantsRecents.length > 0 && (
           <div className="mt-6 space-y-2 text-left max-w-md mx-auto">
             <h3 className="font-black text-slate-700 text-[10px] uppercase">Mes restaurants récents :</h3>
@@ -498,19 +701,56 @@ export default function EspaceClientBoutique() {
   }
 
   if (valide) {
+    const refCourteAffichee = formaterAffichageCommandeCourt(
+      numeroCommande,
+      clientCommandeValidee || client.nom
+    );
+
     return (
       <div className="w-full h-[100dvh] bg-white p-6 text-center space-y-4 font-sans flex flex-col items-center justify-center overflow-y-auto">
         <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-3xl shadow-xs">✅</div>
         <h2 className="text-base font-black uppercase text-slate-900">Commande validée avec succès !</h2>
-        
-        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 w-full max-w-md space-y-1 text-xs">
-          <p className="text-slate-600 font-bold uppercase">Client : <strong className="text-slate-900">{client.nom}</strong></p>
-          <p className="text-slate-600 font-bold uppercase">Table : <strong className="text-orange-600">{client.table || 'N/A'}</strong></p>
-          <p className="text-slate-600 font-bold uppercase">N° de commande : <strong className="text-orange-600 font-mono text-sm block mt-0.5">{numeroCommande}</strong></p>
+
+        <div className="relative overflow-hidden bg-slate-50 border border-slate-200 rounded-2xl p-4 w-full max-w-md space-y-1.5 text-xs">
+          {/* Référence longue discrète en arrière-plan */}
+          {numeroCommande && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 flex flex-col items-center justify-center overflow-hidden opacity-[0.06] -rotate-6 z-0"
+            >
+              <span className="font-mono font-black text-base sm:text-lg text-slate-900 whitespace-nowrap">
+                {numeroCommande}
+              </span>
+              <span className="font-mono font-black text-xs text-slate-700 whitespace-nowrap mt-1">
+                {numeroCommande}
+              </span>
+            </div>
+          )}
+
+          <div className="relative z-10 space-y-1">
+            <p className="text-slate-600 font-bold uppercase">
+              Client : <strong className="text-slate-900">{clientCommandeValidee || client.nom}</strong>
+            </p>
+            <p className="text-slate-600 font-bold uppercase">
+              Table : <strong className="text-orange-600">{tableCommandeValidee || client.table || 'N/A'}</strong>
+            </p>
+            <p className="text-slate-600 font-bold uppercase">
+              Serveuse :{' '}
+              <strong className={serveuseCommandeValidee ? 'text-slate-900' : 'text-slate-400 italic'}>
+                {serveuseCommandeValidee || 'NON ATTRIBUÉE'}
+              </strong>
+            </p>
+            <p className="text-slate-600 font-bold uppercase pt-0.5">
+              N° de commande :{' '}
+              <strong className="text-orange-600 font-mono text-sm block mt-0.5">
+                {refCourteAffichee || numeroCommande}
+              </strong>
+            </p>
+          </div>
         </div>
 
         <p className="text-xs text-slate-500">Merci pour votre commande. Elle est transmise pour un service sur place.</p>
-        
+
         <div className="w-full max-w-md bg-amber-50 border-2 border-amber-300 rounded-2xl p-3 space-y-2 shadow-sm">
           <p className="text-[11px] font-black text-amber-900 uppercase leading-snug">
             🚀 En attendant que votre commande soit servie, venez découvrir nos nouveautés, notre académie et nos services exclusifs !
@@ -525,14 +765,18 @@ export default function EspaceClientBoutique() {
 
         <div className="flex gap-2 w-full max-w-md mt-2">
           <button
-            onClick={() => { 
-              setValide(false); 
-              setVuePanier(false); 
-              setCommandeEnCoursModification(null); 
+            onClick={() => {
+              setValide(false);
+              setVuePanier(false);
+              setCommandeEnCoursModification(null);
               const nomMeme = localStorage.getItem('4ts_client_nom') || '';
               const telMeme = localStorage.getItem('4ts_client_telephone') || telephoneRecherche;
               const tableMeme = tableUrl || localStorage.getItem('4ts_client_table') || '';
-              setClient({ nom: nomMeme, telephone: telMeme, table: tableMeme, modePaiement: 'ESPECES' }); 
+              const tableObjMeme = listeTablesResto.find(
+                (t) => String(t.numero_table || '').trim().toUpperCase() === String(tableMeme || '').trim().toUpperCase()
+              );
+              const serveuseMeme = extraireServeusesDepuisTable(tableObjMeme) || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : '');
+              setClient({ nom: nomMeme, telephone: telMeme, table: tableMeme, serveuse: serveuseMeme, modePaiement: 'ESPECES' });
             }}
             className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black px-4 py-3 rounded-2xl text-xs shadow-md transition"
           >
@@ -583,7 +827,7 @@ export default function EspaceClientBoutique() {
               <>
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
                   <h2 className="font-black text-slate-900 uppercase text-[11px] border-b pb-2">Articles sélectionnés</h2>
-                  
+
                   <div className="divide-y divide-slate-100 space-y-2.5">
                     {panier.map((item, idx) => {
                       const articleCorrespondant = articles.find(a => String(a.id_article || a.id) === String(item.id_article));
@@ -604,17 +848,17 @@ export default function EspaceClientBoutique() {
                           <div className="flex flex-col items-end gap-1.5 shrink-0">
                             <span className="font-black text-slate-900 text-xs">{item.prix * item.quantite} F</span>
                             <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-slate-50">
-                              <button 
-                                type="button" 
+                              <button
+                                type="button"
                                 disabled={enTrainDeSauvegarder}
-                                onClick={() => modifierQuantite(idx, -1, stockReelItem)} 
+                                onClick={() => modifierQuantite(idx, -1, stockReelItem)}
                                 className="px-2 py-0.5 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                               >-</button>
                               <span className="px-2 font-black text-slate-900">{item.quantite}</span>
-                              <button 
-                                type="button" 
+                              <button
+                                type="button"
                                 disabled={enTrainDeSauvegarder}
-                                onClick={() => modifierQuantite(idx, 1, stockReelItem)} 
+                                onClick={() => modifierQuantite(idx, 1, stockReelItem)}
                                 className="px-2 py-0.5 bg-white font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                               >+</button>
                             </div>
@@ -632,7 +876,7 @@ export default function EspaceClientBoutique() {
 
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
                   <h2 className="font-black text-slate-900 uppercase text-[11px] border-b pb-2">Informations de commande</h2>
-                  
+
                   <form onSubmit={verifierEtOuvrirConfirmation} className="space-y-3">
                     <div>
                       <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Votre Nom complet *</label>
@@ -678,6 +922,13 @@ export default function EspaceClientBoutique() {
                       </div>
                     </div>
 
+                    {serveuseActuelleAffichage && (
+                      <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between text-[10px]">
+                        <span className="font-bold text-slate-600 uppercase">Serveuse attribuée à la table :</span>
+                        <span className="font-black text-emerald-800 uppercase truncate ml-2">👩‍🍽️ {serveuseActuelleAffichage}</span>
+                      </div>
+                    )}
+
                     <div>
                       <label className="block font-bold text-[9px] text-slate-600 uppercase mb-1">Mode de paiement *</label>
                       <button
@@ -711,7 +962,7 @@ export default function EspaceClientBoutique() {
         {afficherModalTable && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
             <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4 max-h-[85vh]">
-              
+
               <div className="flex justify-between items-center border-b pb-3">
                 <h3 className="font-black text-slate-900 uppercase text-xs">
                   {espaceSelectionneModal ? `📍 ${espaceSelectionneModal}` : '-- Choisir un espace --'}
@@ -753,20 +1004,33 @@ export default function EspaceClientBoutique() {
                     ) : (
                       tablesFiltreesParEspace.map((t) => {
                         const estSelectionne = client.table === t.numero_table;
+                        const serveuseTableItem = extraireServeusesDepuisTable(
+                          t,
+                          listeTablesResto,
+                          personnelEntreprise,
+                          t.numero_table
+                        );
                         return (
                           <button
                             key={t.id}
                             type="button"
                             onClick={() => {
-                              setClient({ ...client, table: t.numero_table });
+                              setClient({ ...client, table: t.numero_table, serveuse: serveuseTableItem });
                               setAfficherModalTable(false);
                             }}
-                            className={`w-full text-left p-3 rounded-xl font-black text-xs uppercase transition flex items-center justify-between cursor-pointer ${
+                            className={`w-full text-left p-3 rounded-xl font-black text-xs uppercase transition flex items-center justify-between gap-2 cursor-pointer ${
                               estSelectionne ? 'bg-orange-600 text-white shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200'
                             }`}
                           >
-                            <span>{t.numero_table} {t.nombre_places ? `(${t.nombre_places} pl.)` : ''}</span>
-                            {estSelectionne && <span>✓</span>}
+                            <div className="min-w-0">
+                              <div>{t.numero_table} {t.nombre_places ? `(${t.nombre_places} pl.)` : ''}</div>
+                              {serveuseTableItem && (
+                                <div className={`text-[9px] font-bold truncate mt-0.5 ${estSelectionne ? 'text-orange-100' : 'text-emerald-700'}`}>
+                                  👩‍🍽️ {serveuseTableItem}
+                                </div>
+                              )}
+                            </div>
+                            {estSelectionne && <span className="shrink-0">✓</span>}
                           </button>
                         );
                       })
@@ -822,7 +1086,7 @@ export default function EspaceClientBoutique() {
               <div className="w-12 h-12 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center mx-auto text-xl font-bold shadow-xs">
                 ❓
               </div>
-              
+
               <div className="space-y-1">
                 <h3 className="font-black text-slate-900 uppercase text-sm">Confirmer votre commande ?</h3>
                 <p className="text-[11px] text-slate-500">
@@ -845,8 +1109,11 @@ export default function EspaceClientBoutique() {
                   ))}
                 </div>
 
-                <div className="border-t border-slate-200 pt-2 font-bold text-slate-600 text-[9px] truncate">
-                  <p><strong>Client :</strong> {client.nom} | <strong>Tél :</strong> {client.telephone} | <strong>Table :</strong> <span className="text-orange-600 font-black">{client.table || 'N/A'}</span></p>
+                <div className="border-t border-slate-200 pt-2 font-bold text-slate-600 text-[9px] space-y-0.5">
+                  <p className="truncate"><strong>Client :</strong> {client.nom} | <strong>Tél :</strong> {client.telephone} | <strong>Table :</strong> <span className="text-orange-600 font-black">{client.table || 'N/A'}</span></p>
+                  {serveuseActuelleAffichage && (
+                    <p className="truncate"><strong>Serveuse :</strong> <span className="text-slate-900 font-black uppercase">{serveuseActuelleAffichage}</span></p>
+                  )}
                 </div>
               </div>
 
@@ -877,28 +1144,28 @@ export default function EspaceClientBoutique() {
 
   return (
     <div className="w-full max-w-6xl mx-auto p-2.5 sm:p-4 font-sans text-xs bg-slate-50 h-[100dvh] flex flex-col justify-between overflow-hidden">
-      
+
       {/* 1. EN-TÊTE FIXE */}
       <div className="bg-white p-2.5 rounded-2xl border shadow-2xs text-center z-30 space-y-1.5 shrink-0">
         <div className="flex justify-between items-center px-1">
-          <div className="flex items-center gap-1.5">
-            <h1 className="font-black text-slate-900 uppercase text-xs">🍽️ {nomEntreprise || 'RESTAURANT'}</h1>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="font-black text-slate-900 uppercase text-xs truncate">🍽️ {nomEntreprise || 'RESTAURANT'}</h1>
             {client.table && (
-              <span className="bg-orange-100 text-orange-800 font-black px-2 py-0.5 rounded-md text-[9px] uppercase border border-orange-300">
+              <span className="bg-orange-100 text-orange-800 font-black px-2 py-0.5 rounded-md text-[9px] uppercase border border-orange-300 shrink-0">
                 📍 {client.table}
               </span>
             )}
           </div>
-          
+
           <button
             type="button"
             onClick={() => setOngletActif('BOUTIQUE')}
-            className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 rounded-xl text-[9px] uppercase transition shadow-md flex items-center gap-1 cursor-pointer"
+            className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 rounded-xl text-[9px] uppercase transition shadow-md flex items-center gap-1 cursor-pointer shrink-0"
           >
             <span>🧭 Explorer</span>
           </button>
         </div>
-        
+
         <div className="space-y-1 bg-slate-100 p-1 rounded-xl">
           <div className="grid grid-cols-3 gap-1">
             <button
@@ -914,7 +1181,7 @@ export default function EspaceClientBoutique() {
             <button
               type="button"
               disabled={enTrainDeSauvegarder}
-              onClick={() => { 
+              onClick={() => {
                 if (!enTrainDeSauvegarder) {
                   setOngletActif('SUIVI');
                   if (telephoneRecherche.trim() && mesCommandesClient.length === 0) rechercherMesCommandes();
@@ -975,7 +1242,7 @@ export default function EspaceClientBoutique() {
               <p className="text-xs text-slate-500 leading-relaxed">
                 Vous souhaitez digitaliser votre propre structure, restaurant ou service de logistique ? Choisissez ci-dessous de lancer votre souscription ou d'installer l'application pour explorer les menus.
               </p>
-              
+
               <div className="space-y-2.5 pt-1">
                 <a
                   href="/souscription"
@@ -1010,8 +1277,8 @@ export default function EspaceClientBoutique() {
                 restaurantsRecents.map((rest) => {
                   const estActif = rest.id === entrepriseId;
                   return (
-                    <div 
-                      key={rest.id} 
+                    <div
+                      key={rest.id}
                       className={`bg-white rounded-2xl border p-3.5 shadow-xs flex items-center justify-between transition ${
                         estActif ? 'border-orange-500 ring-2 ring-orange-200 bg-orange-50/20' : 'border-slate-200'
                       }`}
@@ -1076,6 +1343,12 @@ export default function EspaceClientBoutique() {
                     detailsArticles = JSON.parse(cmd.details_articles || '[]');
                   } catch (e) {}
 
+                  const tableCmdObj = listeTablesResto.find(
+                    (t) => String(t.numero_table || '').trim().toUpperCase() === String(cmd.numero_table || '').trim().toUpperCase()
+                  );
+                  const serveuseAfficheeCmd = cmd.serveuse_nom || extraireServeusesDepuisTable(tableCmdObj);
+                  const refCourteCmd = formaterAffichageCommandeCourt(cmd.numero_commande, cmd.nom_client);
+
                   let badgeColor = 'bg-orange-100 text-orange-800 border-orange-300';
                   if (cmd.statut === 'EN_COURS') badgeColor = 'bg-blue-100 text-blue-800 border-blue-300';
                   if (cmd.statut === 'SERVI') badgeColor = 'bg-emerald-100 text-emerald-800 border-emerald-300';
@@ -1087,7 +1360,9 @@ export default function EspaceClientBoutique() {
                     <div key={cmd.id} className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-3">
                       <div className="flex justify-between items-start border-b pb-2">
                         <div>
-                          <span className="font-mono font-black text-orange-600 text-[11px] block">{cmd.numero_commande || `CMD-${cmd.id}`}</span>
+                          <span className="font-mono font-black text-orange-600 text-[11px] block">
+                            {refCourteCmd || cmd.numero_commande || `CMD-${cmd.id}`}
+                          </span>
                           <span className="text-[9px] text-slate-400 font-bold">
                             {new Date(cmd.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {new Date(cmd.created_at).toLocaleDateString()}
                           </span>
@@ -1098,8 +1373,11 @@ export default function EspaceClientBoutique() {
                       </div>
 
                       <div className="bg-slate-50 p-2 rounded-xl border flex justify-between items-center text-[10px]">
-                        <div>
+                        <div className="space-y-0.5">
                           <p className="font-bold text-slate-700">📍 Table : <strong className="text-slate-900">{cmd.numero_table}</strong></p>
+                          {serveuseAfficheeCmd && (
+                            <p className="font-bold text-slate-700">👩‍🍽️ Serveuse : <strong className="text-slate-900 uppercase">{serveuseAfficheeCmd}</strong></p>
+                          )}
                           <p className="font-bold text-slate-500">💳 Paiement : {cmd.mode_paiement || 'ESPECES'}</p>
                         </div>
                         <div>
@@ -1122,7 +1400,7 @@ export default function EspaceClientBoutique() {
 
                       <div className="pt-2 border-t flex justify-between items-center">
                         <span className="font-black text-slate-900 text-xs">Total : <strong className="text-emerald-600">{Number(cmd.montant_total).toLocaleString()} FCFA</strong></span>
-                        
+
                         {cmd.statut === 'EN_ATTENTE' ? (
                           <div className="flex items-center gap-1.5">
                             <button
@@ -1201,14 +1479,14 @@ export default function EspaceClientBoutique() {
                     const stockReel = calculerStockReel(artId);
 
                     return (
-                      <div 
-                        key={artId} 
+                      <div
+                        key={artId}
                         className="bg-white rounded-2xl shadow-xs border border-slate-100 overflow-hidden flex flex-col justify-between transition hover:shadow-md"
                       >
                         <div className="relative w-full h-28 bg-slate-100 overflow-hidden">
-                          <img 
-                            src={photoUrl} 
-                            alt={designation} 
+                          <img
+                            src={photoUrl}
+                            alt={designation}
                             className="w-full h-full object-cover"
                             onError={(e) => {
                               e.target.src = 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=500';
@@ -1242,7 +1520,7 @@ export default function EspaceClientBoutique() {
                             onClick={() => ajouterAuPanier(art, stockReel)}
                             className={`w-full py-1.5 rounded-xl font-black text-[9px] transition shadow-xs flex items-center justify-center gap-1 cursor-pointer ${
                               stockReel > 0 && !enTrainDeSauvegarder
-                                ? 'bg-orange-600 hover:bg-orange-500 text-white active:scale-95' 
+                                ? 'bg-orange-600 hover:bg-orange-500 text-white active:scale-95'
                                 : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                             }`}
                           >
@@ -1277,7 +1555,7 @@ export default function EspaceClientBoutique() {
       {afficherModalInstallation && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-6 space-y-5 text-center">
-            
+
             <div className="flex flex-col items-center space-y-3 pt-2">
               <div className="w-16 h-16 bg-orange-50 border border-orange-100 rounded-2xl flex items-center justify-center shadow-md overflow-hidden p-2">
                 <span className="text-3xl font-black text-orange-600">4TS</span>
