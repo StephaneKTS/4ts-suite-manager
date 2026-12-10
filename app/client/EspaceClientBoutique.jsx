@@ -219,7 +219,7 @@ export default function EspaceClientBoutique() {
       personnelEntreprise,
       client.table
     );
-    if (serveuseTrouvee && serveuseTrouvee !== client.serveuse) {
+    if (serveuseTrouvee !== client.serveuse) {
       setClient(prev => ({ ...prev, serveuse: serveuseTrouvee }));
     }
   }, [client.table, listeTablesResto, personnelEntreprise, serveuseUrl]);
@@ -299,7 +299,7 @@ export default function EspaceClientBoutique() {
             setClient(prev => ({
               ...prev,
               table: tableCorrespondante.numero_table,
-              serveuse: nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : prev.serveuse || '')
+              serveuse: nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : '')
             }));
           }
         }
@@ -448,8 +448,8 @@ export default function EspaceClientBoutique() {
       return;
     }
 
-    const serveuseResole = client.serveuse || extraireServeusesDepuisTable();
-    if (serveuseResole && serveuseResole !== client.serveuse) {
+    const serveuseResole = extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
+    if (serveuseResole !== client.serveuse) {
       setClient(prev => ({ ...prev, serveuse: serveuseResole }));
     }
 
@@ -461,7 +461,11 @@ export default function EspaceClientBoutique() {
 
     const nomClientFinal = client.nom.trim().toUpperCase();
     const tableFinale = (client.table || 'N/A').trim().toUpperCase();
-    const serveuseFinale = (client.serveuse || extraireServeusesDepuisTable() || '').trim().toUpperCase();
+    const serveuseFinale = (
+      extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, tableFinale) ||
+      client.serveuse ||
+      ''
+    ).trim().toUpperCase();
 
     try {
       localStorage.setItem('4ts_client_nom', nomClientFinal);
@@ -667,7 +671,8 @@ export default function EspaceClientBoutique() {
     ? listeTablesResto.filter(t => (t.espace || 'SALLE PRINCIPALE').toUpperCase() === espaceSelectionneModal)
     : [];
 
-  const serveuseActuelleAffichage = client.serveuse || extraireServeusesDepuisTable();
+  const serveuseActuelleAffichage =
+    extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
 
   if (!estMonte) {
     return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-slate-400">Chargement de l'espace...</div>;
@@ -1110,10 +1115,14 @@ export default function EspaceClientBoutique() {
                 </div>
 
                 <div className="border-t border-slate-200 pt-2 font-bold text-slate-600 text-[9px] space-y-0.5">
-                  <p className="truncate"><strong>Client :</strong> {client.nom} | <strong>Tél :</strong> {client.telephone} | <strong>Table :</strong> <span className="text-orange-600 font-black">{client.table || 'N/A'}</span></p>
-                  {serveuseActuelleAffichage && (
-                    <p className="truncate"><strong>Serveuse :</strong> <span className="text-slate-900 font-black uppercase">{serveuseActuelleAffichage}</span></p>
-                  )}
+                  <p className="truncate">
+                    <strong>Client :</strong> {client.nom} | <strong>Tél :</strong> {client.telephone} | <strong>Table :</strong>{' '}
+                    <span className="text-orange-600 font-black">{client.table || 'N/A'}</span> |{' '}
+                    <strong>Serveuse :</strong>{' '}
+                    <span className={serveuseActuelleAffichage ? 'text-slate-900 font-black uppercase' : 'text-slate-400 italic'}>
+                      {serveuseActuelleAffichage || 'NON ATTRIBUÉE'}
+                    </span>
+                  </p>
                 </div>
               </div>
 
