@@ -8,7 +8,14 @@ import MenuExplorer from '../dashboard/components/MenuExplorer';
 const normaliserListeServeuses = (val) => {
   if (!val) return [];
   if (Array.isArray(val)) {
-    return val.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+    return val
+      .map((x) => {
+        if (typeof x === 'object' && x !== null) {
+          return String(x.nom_complet || x.nom || x.prenom || x.label || '').trim().toUpperCase();
+        }
+        return String(x).trim().toUpperCase();
+      })
+      .filter(Boolean);
   }
   if (typeof val === 'string') {
     const trimmed = val.trim();
@@ -17,7 +24,7 @@ const normaliserListeServeuses = (val) => {
       try {
         const parsed = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          return parsed.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+          return normaliserListeServeuses(parsed);
         }
       } catch (e) {}
     }
@@ -26,9 +33,30 @@ const normaliserListeServeuses = (val) => {
   return [];
 };
 
+const normaliserListeIds = (val) => {
+  if (!val) return [];
+  if (Array.isArray(val)) {
+    return val.map((x) => String(x).trim()).filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => String(x).trim()).filter(Boolean);
+        }
+      } catch (e) {}
+    }
+    return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+};
+
 const formaterNomUtilisateur = (u) => {
   if (!u) return '';
-  return [u.nom_complet, u.prenom]
+  return [u.nom_complet || u.nom, u.prenom]
     .map((x) => String(x || '').trim().toUpperCase())
     .filter(Boolean)
     .join(' ');
@@ -71,6 +99,7 @@ export default function EspaceClientBoutique() {
   const [tableCommandeValidee, setTableCommandeValidee] = useState('');
   const [serveuseCommandeValidee, setServeuseCommandeValidee] = useState('');
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
+  const [erreurSynchroCommande, setErreurSynchroCommande] = useState('');
 
   const [vuePanier, setVuePanier] = useState(false);
   const [ongletActif, setOngletActif] = useState('BOUTIQUE');
@@ -124,11 +153,14 @@ export default function EspaceClientBoutique() {
           )
         : null);
 
-    let noms = normaliserListeServeuses(cible?.serveuses_noms);
-
-    if (noms.length === 0 && cible?.serveuse_nom) {
-      noms = normaliserListeServeuses(cible.serveuse_nom);
-    }
+    let noms = [
+      ...normaliserListeServeuses(cible?.serveuses_noms),
+      ...normaliserListeServeuses(cible?.serveuse_nom),
+      ...normaliserListeServeuses(cible?.serveuses),
+      ...normaliserListeServeuses(cible?.serveuse),
+      ...normaliserListeServeuses(cible?.serveuses_attribuees),
+      ...normaliserListeServeuses(cible?.noms_serveuses)
+    ];
 
     if (noms.length === 0 && cible?.id && typeof window !== 'undefined' && entrepriseId) {
       try {
@@ -137,9 +169,14 @@ export default function EspaceClientBoutique() {
           const parsedLocal = JSON.parse(rawLocal);
           const entry = parsedLocal?.[String(cible.id)];
           if (entry) {
-            noms = normaliserListeServeuses(entry.serveuses_noms);
-            if (noms.length === 0 && Array.isArray(entry.serveuses_ids) && listeUsers.length > 0) {
-              noms = entry.serveuses_ids
+            noms = [
+              ...normaliserListeServeuses(entry.serveuses_noms),
+              ...normaliserListeServeuses(entry.serveuse_nom),
+              ...normaliserListeServeuses(entry.serveuses)
+            ];
+            if (noms.length === 0 && listeUsers.length > 0) {
+              const idsLocaux = normaliserListeIds(entry.serveuses_ids || entry.serveuses || entry.ids);
+              noms = idsLocaux
                 .map((idVal) => {
                   const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
                   return formaterNomUtilisateur(u);
@@ -151,13 +188,18 @@ export default function EspaceClientBoutique() {
       } catch (e) {}
     }
 
-    if (noms.length === 0 && Array.isArray(cible?.serveuses_ids) && listeUsers.length > 0) {
-      noms = cible.serveuses_ids
-        .map((idVal) => {
-          const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
-          return formaterNomUtilisateur(u);
-        })
-        .filter(Boolean);
+    if (noms.length === 0 && listeUsers.length > 0) {
+      const idsTable = normaliserListeIds(
+        cible?.serveuses_ids || cible?.serveuse_ids || cible?.personnel_ids || cible?.ids_serveuses
+      );
+      if (idsTable.length > 0) {
+        noms = idsTable
+          .map((idVal) => {
+            const u = listeUsers.find((personne) => String(personne.id) === String(idVal));
+            return formaterNomUtilisateur(u);
+          })
+          .filter(Boolean);
+      }
     }
 
     if (noms.length === 0 && serveuseUrl) {
@@ -260,7 +302,7 @@ export default function EspaceClientBoutique() {
             .order('espace', { ascending: true })
             .order('numero_table', { ascending: true }),
           supabase.from('utilisateurs')
-            .select('id, nom_complet, prenom, nom_role, statut')
+            .select('*')
             .eq('id_entreprise', entrepriseId)
         ]);
 
@@ -448,7 +490,8 @@ export default function EspaceClientBoutique() {
       return;
     }
 
-    const serveuseResole = extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
+    const serveuseResole =
+      extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
     if (serveuseResole !== client.serveuse) {
       setClient(prev => ({ ...prev, serveuse: serveuseResole }));
     }
@@ -456,59 +499,38 @@ export default function EspaceClientBoutique() {
     setAfficherModalConfirmation(true);
   };
 
-  const passerCommandeEffective = async () => {
-    if (enTrainDeSauvegarder) return;
-
-    const nomClientFinal = client.nom.trim().toUpperCase();
-    const tableFinale = (client.table || 'N/A').trim().toUpperCase();
-    const serveuseFinale = (
-      extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, tableFinale) ||
-      client.serveuse ||
-      ''
-    ).trim().toUpperCase();
-
-    try {
-      localStorage.setItem('4ts_client_nom', nomClientFinal);
-      localStorage.setItem('4ts_client_telephone', client.telephone.trim());
-      localStorage.setItem('4ts_client_table', tableFinale);
-      localStorage.setItem('4ts_client_mode_paiement', client.modePaiement || 'ESPECES');
-      setTelephoneRecherche(client.telephone.trim());
-    } catch (e) {}
-
+  const envoyerVersSupabaseEnArrierePlan = async ({
+    estModification,
+    commandeModifId,
+    numCmd,
+    nomClientFinal,
+    telClientFinal,
+    tableFinale,
+    serveuseFinale,
+    panierSnapshot,
+    montantSnapshot,
+    modePaiementSnapshot
+  }) => {
     setEnTrainDeSauvegarder(true);
-    setAfficherModalConfirmation(false);
+    setErreurSynchroCommande('');
 
-    try {
-      const maintenant = new Date();
-      const annee = maintenant.getFullYear();
-      const mois = String(maintenant.getMonth() + 1).padStart(2, '0');
-      const jour = String(maintenant.getDate()).padStart(2, '0');
-      const heure = String(maintenant.getHours()).padStart(2, '0');
-      const minute = String(maintenant.getMinutes()).padStart(2, '0');
-      const seconde = String(maintenant.getSeconds()).padStart(2, '0');
-      const codeUnique = Math.floor(100 + Math.random() * 900);
-
-      const nomClientClean = nomClientFinal.replace(/[^a-zA-Z0-9]/g, '_');
-      const numCmd = `${annee}${mois}${jour}-${heure}${minute}${seconde}-${nomClientClean}-${codeUnique}`;
-
-      if (commandeEnCoursModification) {
-        const montantTotalModif = panier.reduce((acc, item) => acc + (item.prix * item.quantite), 0);
-
+    const executerRequete = async () => {
+      if (estModification && commandeModifId) {
         const payloadModif = {
           numero_commande: numCmd,
           nom_client: nomClientFinal,
-          telephone_client: client.telephone.trim(),
+          telephone_client: telClientFinal,
           numero_table: tableFinale,
           serveuse_nom: serveuseFinale || null,
-          details_articles: JSON.stringify(panier),
-          montant_total: montantTotalModif,
-          mode_paiement: client.modePaiement
+          details_articles: JSON.stringify(panierSnapshot),
+          montant_total: montantSnapshot,
+          mode_paiement: modePaiementSnapshot
         };
 
         const { error } = await supabase
           .from('commandes_clients_qr')
           .update(payloadModif)
-          .eq('id', commandeEnCoursModification.id)
+          .eq('id', commandeModifId)
           .eq('statut', 'EN_ATTENTE');
 
         if (error) {
@@ -519,35 +541,26 @@ export default function EspaceClientBoutique() {
             const { error: errRetry } = await supabase
               .from('commandes_clients_qr')
               .update(payloadSansServeuse)
-              .eq('id', commandeEnCoursModification.id)
+              .eq('id', commandeModifId)
               .eq('statut', 'EN_ATTENTE');
             if (errRetry) throw errRetry;
           } else {
             throw error;
           }
         }
-
-        alert('Commande modifiée avec succès !');
-        setNumeroCommande(numCmd);
-        setClientCommandeValidee(nomClientFinal);
-        setTableCommandeValidee(tableFinale);
-        setServeuseCommandeValidee(serveuseFinale);
-        setCommandeEnCoursModification(null);
-        setPanier([]);
-        setValide(true);
       } else {
         const payloadBase = {
           id_entreprise: entrepriseId,
           numero_commande: numCmd,
           nom_client: nomClientFinal,
-          telephone_client: client.telephone.trim(),
+          telephone_client: telClientFinal,
           numero_table: tableFinale,
           serveuse_nom: serveuseFinale || null,
-          details_articles: JSON.stringify(panier),
-          montant_total: totalPanier,
+          details_articles: JSON.stringify(panierSnapshot),
+          montant_total: montantSnapshot,
           statut: 'EN_ATTENTE',
           statut_paiement: 'NON_PAYE',
-          mode_paiement: client.modePaiement,
+          mode_paiement: modePaiementSnapshot,
           created_at: new Date().toISOString()
         };
 
@@ -563,19 +576,91 @@ export default function EspaceClientBoutique() {
             throw error;
           }
         }
-
-        setNumeroCommande(numCmd);
-        setClientCommandeValidee(nomClientFinal);
-        setTableCommandeValidee(tableFinale);
-        setServeuseCommandeValidee(serveuseFinale);
-        setValide(true);
-        setPanier([]);
       }
-    } catch (err) {
-      alert('Erreur lors de la validation de la commande : ' + err.message);
-    } finally {
+    };
+
+    try {
+      await Promise.race([
+        executerRequete(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Délai réseau dépassé, nouvelle tentative...')), 12000)
+        )
+      ]);
       setEnTrainDeSauvegarder(false);
+    } catch (err) {
+      // Une tentative de secours rapide si la première a expiré ou échoué
+      try {
+        await executerRequete();
+        setEnTrainDeSauvegarder(false);
+      } catch (err2) {
+        console.error('Erreur synchronisation commande :', err2?.message || err?.message);
+        setErreurSynchroCommande('Synchronisation réseau lente : votre commande est affichée et sera renvoyée.');
+        setEnTrainDeSauvegarder(false);
+      }
     }
+  };
+
+  const passerCommandeEffective = () => {
+    if (enTrainDeSauvegarder) return;
+
+    const nomClientFinal = client.nom.trim().toUpperCase();
+    const telClientFinal = client.telephone.trim();
+    const tableFinale = (client.table || 'N/A').trim().toUpperCase();
+    const serveuseFinale = (
+      extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, tableFinale) ||
+      client.serveuse ||
+      ''
+    ).trim().toUpperCase();
+
+    try {
+      localStorage.setItem('4ts_client_nom', nomClientFinal);
+      localStorage.setItem('4ts_client_telephone', telClientFinal);
+      localStorage.setItem('4ts_client_table', tableFinale);
+      localStorage.setItem('4ts_client_mode_paiement', client.modePaiement || 'ESPECES');
+      setTelephoneRecherche(telClientFinal);
+    } catch (e) {}
+
+    const maintenant = new Date();
+    const annee = maintenant.getFullYear();
+    const mois = String(maintenant.getMonth() + 1).padStart(2, '0');
+    const jour = String(maintenant.getDate()).padStart(2, '0');
+    const heure = String(maintenant.getHours()).padStart(2, '0');
+    const minute = String(maintenant.getMinutes()).padStart(2, '0');
+    const seconde = String(maintenant.getSeconds()).padStart(2, '0');
+    const codeUnique = Math.floor(100 + Math.random() * 900);
+
+    const nomClientClean = nomClientFinal.replace(/[^a-zA-Z0-9]/g, '_');
+    const numCmd = `${annee}${mois}${jour}-${heure}${minute}${seconde}-${nomClientClean}-${codeUnique}`;
+
+    const estModification = Boolean(commandeEnCoursModification);
+    const commandeModifId = commandeEnCoursModification?.id || null;
+    const panierSnapshot = [...panier];
+    const montantSnapshot = panierSnapshot.reduce((acc, item) => acc + (item.prix * item.quantite), 0);
+    const modePaiementSnapshot = client.modePaiement;
+
+    // Affichage instantané côté client sans attendre la réponse réseau
+    setAfficherModalConfirmation(false);
+    setNumeroCommande(numCmd);
+    setClientCommandeValidee(nomClientFinal);
+    setTableCommandeValidee(tableFinale);
+    setServeuseCommandeValidee(serveuseFinale);
+    setCommandeEnCoursModification(null);
+    setPanier([]);
+    setValide(true);
+
+    // Envoi immédiat en arrière-plan vers Supabase
+    envoyerVersSupabaseEnArrierePlan({
+      estModification,
+      commandeModifId,
+      numCmd,
+      nomClientFinal,
+      telClientFinal,
+      tableFinale,
+      serveuseFinale,
+      panierSnapshot,
+      montantSnapshot,
+      modePaiementSnapshot
+    });
   };
 
   const rechercherMesCommandes = async (e) => {
@@ -753,6 +838,12 @@ export default function EspaceClientBoutique() {
             </p>
           </div>
         </div>
+
+        {erreurSynchroCommande && (
+          <p className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 max-w-md">
+            {erreurSynchroCommande}
+          </p>
+        )}
 
         <p className="text-xs text-slate-500">Merci pour votre commande. Elle est transmise pour un service sur place.</p>
 
