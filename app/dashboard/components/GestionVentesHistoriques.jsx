@@ -29,6 +29,50 @@ const extraireCaissesAutoriseesDepuisUser = (userObj) => {
   return [...new Set(ids)];
 };
 
+const extraireDepotsAutorisesDepuisUser = (userObj) => {
+  if (!userObj || typeof userObj !== 'object') return [];
+  const ids = [];
+  let raw =
+    userObj.depots_autorises ??
+    userObj.dépôts_autorisés ??
+    userObj.ids_depots_autorises ??
+    null;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch (e) {
+      raw = raw ? raw.split(',') : [];
+    }
+  }
+  if (Array.isArray(raw)) {
+    raw.forEach((val) => {
+      if (val !== null && val !== undefined && String(val).trim() !== '') {
+        ids.push(String(val).trim());
+      }
+    });
+  }
+  const defautId =
+    userObj.id_depot_defaut ??
+    userObj.id_dépôt_défaut ??
+    userObj.id_depot ??
+    userObj.id_dépôt;
+  if (defautId !== null && defautId !== undefined && String(defautId).trim() !== '') {
+    ids.push(String(defautId).trim());
+  }
+  return [...new Set(ids)];
+};
+
+const getDepotDefautIdDepuisUser = (userObj) => {
+  if (!userObj || typeof userObj !== 'object') return '';
+  const val =
+    userObj.id_depot_defaut ??
+    userObj.id_dépôt_défaut ??
+    userObj.id_depot ??
+    userObj.id_dépôt ??
+    '';
+  return val !== null && val !== undefined ? String(val).trim() : '';
+};
+
 export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }) {
   const [ventes, setVentes] = useState([]);
   const [articlesStock, setArticlesStock] = useState([]);
@@ -53,6 +97,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [caissierNomActuel, setCaissierNomActuel] = useState('UTILISATEUR');
   const [caissesAutoriseesIds, setCaissesAutoriseesIds] = useState([]);
   const [caisseDefautUserId, setCaisseDefautUserId] = useState('');
+  const [depotsAutorisesIds, setDepotsAutorisesIds] = useState([]);
+  const [depotDefautUserId, setDepotDefautUserId] = useState('');
   const [permissions, setPermissions] = useState({
     lecture: true,
     creation: true,
@@ -105,6 +151,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const [recherche, setRecherche] = useState('');
   const [filtreModePaiement, setFiltreModePaiement] = useState('TOUS');
+  const [filtreTicketCaissier, setFiltreTicketCaissier] = useState('TOUS');
+  const [filtreTicketCaisse, setFiltreTicketCaisse] = useState('TOUTES');
   const [ticketSelectionne, setTicketSelectionne] = useState(null);
 
   const [ongletActif, setOngletActif] = useState('vente');
@@ -226,6 +274,78 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const peutChangerDeCaisse =
     !enTrainDeSauvegarder && !aUneSeuleCaisseAutorisee && caissesAutoriseesUtilisateur.length > 0;
+
+  const getDepotIdVal = (d) => (d ? String(d.id ?? d.ID ?? '').trim() : '');
+  const getDepotNomVal = (d) =>
+    d ? String(d.nom_depot ?? d.nom ?? d.designation ?? d.libelle ?? 'DÉPÔT').trim() : 'DÉPÔT';
+
+  const depotsAutorisesUtilisateur = (() => {
+    if (!Array.isArray(depotsList) || depotsList.length === 0) return [];
+    if (depotsAutorisesIds.length > 0) {
+      const setAutorises = new Set(depotsAutorisesIds.map(String));
+      const filtres = depotsList.filter((d) => setAutorises.has(getDepotIdVal(d)));
+      if (filtres.length > 0) return filtres;
+      return estSuperOuAdmin ? depotsList : [];
+    }
+    if (estSuperOuAdmin) {
+      return depotsList;
+    }
+    if (depotDefautUserId) {
+      return depotsList.filter((d) => getDepotIdVal(d) === String(depotDefautUserId));
+    }
+    return depotsList;
+  })();
+
+  const aUnSeulDepotAutorise =
+    !estSuperOuAdmin && depotsAutorisesUtilisateur.length === 1;
+
+  const peutChangerDeDepot =
+    !enTrainDeSauvegarder && !aUnSeulDepotAutorise && depotsAutorisesUtilisateur.length > 0;
+
+  const appliquerConfigurationDepotsUtilisateur = (dataDepots, userFusionne, estAdminEffectif) => {
+    const depotsPermisBruts = extraireDepotsAutorisesDepuisUser(userFusionne);
+    const defautDepotBrut = getDepotDefautIdDepuisUser(userFusionne);
+
+    setDepotsAutorisesIds(depotsPermisBruts);
+    setDepotDefautUserId(defautDepotBrut);
+
+    let listePermise = [];
+    if (depotsPermisBruts.length > 0) {
+      const setPermis = new Set(depotsPermisBruts.map(String));
+      const matchDepots = dataDepots.filter((d) => setPermis.has(getDepotIdVal(d)));
+      listePermise = matchDepots.length > 0 ? matchDepots : (estAdminEffectif ? dataDepots : []);
+    } else if (estAdminEffectif) {
+      listePermise = dataDepots;
+    } else if (defautDepotBrut) {
+      listePermise = dataDepots.filter((d) => getDepotIdVal(d) === String(defautDepotBrut));
+    } else {
+      listePermise = dataDepots;
+    }
+
+    const depotDefautUserObj = defautDepotBrut
+      ? listePermise.find((d) => getDepotIdVal(d) === String(defautDepotBrut))
+      : null;
+
+    const depotParDefautGlobal =
+      dataDepots.find((d) => d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true) ||
+      listePermise[0] ||
+      null;
+
+    const depotChoisi =
+      !estAdminEffectif && listePermise.length === 1
+        ? listePermise[0]
+        : depotDefautUserObj ||
+          (depotId ? listePermise.find((d) => getDepotIdVal(d) === String(depotId)) : null) ||
+          depotParDefautGlobal;
+
+    if (depotChoisi) {
+      setDepotId(getDepotIdVal(depotChoisi));
+      setDepotNomSelectionne(getDepotNomVal(depotChoisi));
+    } else if (!estAdminEffectif && listePermise.length === 0) {
+      setDepotId('');
+      setDepotNomSelectionne('-- Aucun dépôt autorisé --');
+    }
+  };
 
   const convertirTarifsMapEnListe = (tarifsObj) => {
     if (!tarifsObj || typeof tarifsObj !== 'object') return [];
@@ -601,13 +721,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       setDateJour(dateDuJourStr);
 
-      const depotParDefaut = dataDepots.find(d => d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true) || dataDepots[0];
-      if (depotParDefaut) {
-        const idDepot = depotParDefaut.id || depotParDefaut.ID;
-        const nomDepot = depotParDefaut.nom_depot || depotParDefaut.designation || 'DÉPÔT';
-        setDepotId(idDepot);
-        setDepotNomSelectionne(nomDepot);
-      }
+      appliquerConfigurationDepotsUtilisateur(dataDepots, userFusionne, estAdminEffectif);
 
       const clientDivers = dataClients.find(c => c.est_par_defaut || (c.nom_client || c.nom || '').toLowerCase().includes('divers'));
       if (clientDivers && !clientId) {
@@ -719,7 +833,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   useEffect(() => {
     setLimiteVentes(20);
-  }, [recherche, filtreModePaiement, filtreDateDebut, filtreDateFin]);
+  }, [recherche, filtreModePaiement, filtreTicketCaissier, filtreTicketCaisse, filtreDateDebut, filtreDateFin]);
 
   useEffect(() => {
     setLimiteJournal(20);
@@ -865,13 +979,33 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
     const nomCaissierSel = (caissierObj.nom_complet || caissierObj.email || 'UTILISATEUR').toUpperCase();
     setCaissierNomActuel(nomCaissierSel);
+
+    const roleCible = (caissierObj.nom_role || caissierObj.role || '').trim().toUpperCase();
+    const estAdminCible =
+      roleCible === 'ADMINISTRATEUR' ||
+      roleCible === 'SUPER ADMINISTRATEUR' ||
+      roleCible === 'SUPER_ADMIN';
+    appliquerConfigurationDepotsUtilisateur(depotsList, caissierObj, estAdminCible);
+
     setAfficherModalCaissier(false);
   };
 
   const selectionnerDepotModale = (depotObj) => {
     if (enTrainDeSauvegarder) return;
-    const idDepotSel = depotObj.id || depotObj.ID;
-    const nomDepotSel = depotObj.nom_depot || depotObj.designation || 'DÉPÔT';
+    if (aUnSeulDepotAutorise) {
+      setModalAlerteMessage('Accès refusé : ce caissier n’a droit qu’à un seul dépôt.');
+      setAfficherModalDepot(false);
+      return;
+    }
+    if (
+      depotsAutorisesUtilisateur.length > 0 &&
+      !depotsAutorisesUtilisateur.some((d) => getDepotIdVal(d) === getDepotIdVal(depotObj))
+    ) {
+      setModalAlerteMessage('Accès refusé : vous n’êtes pas autorisé à utiliser ce dépôt.');
+      return;
+    }
+    const idDepotSel = getDepotIdVal(depotObj);
+    const nomDepotSel = getDepotNomVal(depotObj);
     setDepotId(idDepotSel);
     setDepotNomSelectionne(nomDepotSel);
     setAfficherModalDepot(false);
@@ -980,11 +1114,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
+    const depotActuelObj = depotsList.find(d => getDepotIdVal(d) === String(depotId));
     const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
 
     if (!estDepotVenteValide) {
-      setModalAlerteMessage('Opération bloquée ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple. Veuillez sélectionner un dépôt de facturation et de vente.');
+      setModalAlerteMessage('Opération bloquée ! Le dépôt sélectionné ("' + (depotActuelObj ? getDepotNomVal(depotActuelObj) : 'MAGASIN') + '") est un dépôt de stockage simple. Veuillez sélectionner un dépôt de facturation et de vente.');
       return;
     }
 
@@ -1037,6 +1171,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
+    if (
+      ticketAttente.depotId &&
+      !estSuperOuAdmin &&
+      depotsAutorisesUtilisateur.length > 0 &&
+      !depotsAutorisesUtilisateur.some((d) => getDepotIdVal(d) === String(ticketAttente.depotId))
+    ) {
+      setModalAlerteMessage('Impossible de rappeler ce ticket : son dépôt ne fait pas partie de vos dépôts autorisés.');
+      return;
+    }
+
     setPanier(ticketAttente.panier);
     setNumeroTicket(ticketAttente.numeroTicket);
     setClientNomSelectionne(ticketAttente.client);
@@ -1059,7 +1203,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setCodeCaisseActif(caisseRappel.code_caisse || 'C01');
       }
     }
-    setDepotId(ticketAttente.depotId);
+    if (ticketAttente.depotId) {
+      setDepotId(String(ticketAttente.depotId));
+      const depotRappel = depotsList.find(d => getDepotIdVal(d) === String(ticketAttente.depotId));
+      if (depotRappel) {
+        setDepotNomSelectionne(getDepotNomVal(depotRappel));
+      }
+    }
 
     setTicketsEnAttente(ticketsEnAttente.filter(t => t.idAttente !== ticketAttente.idAttente));
     setAfficherModalAttente(false);
@@ -1099,11 +1249,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
+    const depotActuelObj = depotsList.find(d => getDepotIdVal(d) === String(depotId));
     const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
 
     if (!estDepotVenteValide) {
-      setModalAlerteMessage('Opération bloquée ! Le dépôt actuel ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage simple (magasin). Veuillez sélectionner un dépôt de facturation et de vente.');
+      setModalAlerteMessage('Opération bloquée ! Le dépôt actuel ("' + (depotActuelObj ? getDepotNomVal(depotActuelObj) : 'MAGASIN') + '") est un dépôt de stockage simple (magasin). Veuillez sélectionner un dépôt de facturation et de vente.');
       return;
     }
 
@@ -1250,11 +1400,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return;
     }
 
-    const depotActuelObj = depotsList.find(d => String(d.id || d.ID) === String(depotId));
+    const depotActuelObj = depotsList.find(d => getDepotIdVal(d) === String(depotId));
     const estDepotVenteValide = depotActuelObj ? (depotActuelObj.est_depot_par_defaut === true || depotActuelObj.Est_Depot_Par_Defaut === true) : false;
 
     if (!estDepotVenteValide) {
-      setModalAlerteMessage('Échec de la facturation ! Le dépôt sélectionné ("' + (depotActuelObj?.nom_depot || depotActuelObj?.designation || 'MAGASIN') + '") est un dépôt de stockage (magasin) et ne peut pas émettre de factures.');
+      setModalAlerteMessage('Échec de la facturation ! Le dépôt sélectionné ("' + (depotActuelObj ? getDepotNomVal(depotActuelObj) : 'MAGASIN') + '") est un dépôt de stockage (magasin) et ne peut pas émettre de factures.');
       return;
     }
 
@@ -1576,11 +1726,24 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     return <span className="text-orange-600 ml-0.5 font-bold">{triTicketOrdre === 'asc' ? '↑' : '↓'}</span>;
   };
 
+  const optionsCaissiersTickets = (() => {
+    const mapNoms = new Map();
+    utilisateursList.forEach((u) => {
+      const nom = (u.nom_complet || u.email || '').trim().toUpperCase();
+      if (nom) mapNoms.set(nom, nom);
+    });
+    ventes.forEach((v) => {
+      const nom = (v.caissier || caissierNomActuel || '').trim().toUpperCase();
+      if (nom) mapNoms.set(nom, nom);
+    });
+    return Array.from(mapNoms.values()).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
+  })();
+
   const ventesFiltrees = ventes.filter((v) => {
     const numTicketBrut = (v.numero_ticket || '').toLowerCase();
     const numTicketFormate = formaterNumeroTicket(v.numero_ticket).toLowerCase();
     const nomClientVente = (v.nom_client || '').toLowerCase();
-    const nomCaissierVente = (v.caissier || '').toLowerCase();
+    const nomCaissierVente = (v.caissier || caissierNomActuel || '').toLowerCase();
     const query = recherche.toLowerCase();
     const matchQuery =
       numTicketBrut.includes(query) ||
@@ -1588,6 +1751,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       nomClientVente.includes(query) ||
       nomCaissierVente.includes(query);
     const matchPaiement = filtreModePaiement === 'TOUS' || (v.mode_paiement || '').toUpperCase() === filtreModePaiement.toUpperCase();
+    const matchCaissier =
+      filtreTicketCaissier === 'TOUS' ||
+      (v.caissier || caissierNomActuel || '').trim().toUpperCase() === String(filtreTicketCaissier).toUpperCase();
+    const matchCaisse =
+      filtreTicketCaisse === 'TOUTES' ||
+      String(v.id_caisse || '') === String(filtreTicketCaisse);
 
     let matchDate = true;
     if (v.created_at) {
@@ -1601,7 +1770,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       }
     }
 
-    return matchQuery && matchPaiement && matchDate;
+    return matchQuery && matchPaiement && matchCaissier && matchCaisse && matchDate;
   }).sort((a, b) => {
     let valA = '';
     let valB = '';
@@ -1989,7 +2158,25 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const clientsFiltres = clientsList.filter(c => (c.nom_client || c.nom || c.libelle || '').toLowerCase().includes(rechercheClientInput.toLowerCase()));
   const caissesFiltrees = caissesAutoriseesUtilisateur.filter(c => (c.nom_caisse || '').toLowerCase().includes(rechercheCaisseInput.toLowerCase()));
   const caissiersFiltres = utilisateursList.filter(u => (u.nom_complet || u.email || '').toLowerCase().includes(rechercheCaissierInput.toLowerCase()));
-  const depotsFiltres = depotsList.filter(d => (d.nom_depot || d.designation || '').toLowerCase().includes(rechercheDepotInput.toLowerCase()));
+
+  const depotsFiltres = depotsAutorisesUtilisateur
+    .filter((d) => getDepotNomVal(d).toLowerCase().includes(rechercheDepotInput.toLowerCase()))
+    .sort((a, b) => {
+      const idA = getDepotIdVal(a);
+      const idB = getDepotIdVal(b);
+      const estDefA =
+        (depotDefautUserId && idA === String(depotDefautUserId)) ||
+        a.est_depot_par_defaut === true ||
+        a.Est_Depot_Par_Defaut === true;
+      const estDefB =
+        (depotDefautUserId && idB === String(depotDefautUserId)) ||
+        b.est_depot_par_defaut === true ||
+        b.Est_Depot_Par_Defaut === true;
+
+      if (estDefA && !estDefB) return -1;
+      if (!estDefA && estDefB) return 1;
+      return getDepotNomVal(a).localeCompare(getDepotNomVal(b), 'fr', { sensitivity: 'base' });
+    });
 
   const articlesFiltres = articlesStock
     .filter(a => (a.Designation || a.nom || '').toLowerCase().includes(rechercheArticleInput.toLowerCase()))
@@ -2496,13 +2683,33 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
             <div className="grid grid-cols-3 gap-1 pt-0.5 border-t border-slate-100">
               <div>
-                <label className="block text-[7.5px] font-extrabold text-slate-400 uppercase tracking-tighter">DÉPÔT</label>
+                <label className="block text-[7.5px] font-extrabold text-slate-400 uppercase tracking-tighter">
+                  DÉPÔT{aUnSeulDepotAutorise ? ' (FIXE)' : ''}
+                </label>
                 <div
-                  onClick={() => !enTrainDeSauvegarder && setAfficherModalDepot(true)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-1 py-0.5 font-bold text-[8.5px] text-slate-900 cursor-pointer flex justify-between items-center h-[22px]"
+                  onClick={() => {
+                    if (enTrainDeSauvegarder) return;
+                    if (!peutChangerDeDepot) return;
+                    setRechercheDepotInput('');
+                    setAfficherModalDepot(true);
+                  }}
+                  title={
+                    aUnSeulDepotAutorise
+                      ? 'Dépôt unique affecté à ce caissier (verrouillé)'
+                      : depotsAutorisesUtilisateur.length === 0
+                        ? 'Aucun dépôt autorisé pour ce compte'
+                        : 'Cliquer pour sélectionner parmi les dépôts autorisés (dépôt par défaut en priorité)'
+                  }
+                  className={`w-full border rounded-lg px-1 py-0.5 font-bold text-[8.5px] flex justify-between items-center h-[22px] ${
+                    !peutChangerDeDepot
+                      ? 'bg-slate-200/80 border-slate-300 text-slate-500 cursor-not-allowed opacity-80'
+                      : 'bg-slate-50 border-slate-200 text-slate-900 cursor-pointer hover:bg-orange-50/40'
+                  }`}
                 >
                   <span className="truncate">{depotNomSelectionne}</span>
-                  <span className="text-[7.5px] text-slate-400">🔍</span>
+                  <span className="text-[7.5px] text-slate-400">
+                    {aUnSeulDepotAutorise ? '🔒' : '🔍'}
+                  </span>
                 </div>
               </div>
 
@@ -2898,7 +3105,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-2 shadow-2xs">
             <div className="flex justify-between items-center border-b border-slate-100 pb-1">
               <span className="font-extrabold text-slate-700 uppercase text-[9px]">🔍 FILTRER LES TICKETS</span>
-              {(filtreDateDebut !== premierJourMoisStr || filtreDateFin !== dernierJourMoisStr || filtreModePaiement !== 'TOUS' || recherche) && (
+              {(filtreDateDebut !== premierJourMoisStr ||
+                filtreDateFin !== dernierJourMoisStr ||
+                filtreModePaiement !== 'TOUS' ||
+                filtreTicketCaissier !== 'TOUS' ||
+                filtreTicketCaisse !== 'TOUTES' ||
+                recherche) && (
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
@@ -2906,6 +3118,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     setFiltreDateDebut(premierJourMoisStr);
                     setFiltreDateFin(dernierJourMoisStr);
                     setFiltreModePaiement('TOUS');
+                    setFiltreTicketCaissier('TOUS');
+                    setFiltreTicketCaisse('TOUTES');
                     setRecherche('');
                   }}
                   className="text-orange-600 hover:text-orange-700 font-bold text-[9px] underline"
@@ -2935,6 +3149,41 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   onChange={(e) => setFiltreDateFin(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caissier</label>
+                <select
+                  disabled={enTrainDeSauvegarder}
+                  value={filtreTicketCaissier}
+                  onChange={(e) => setFiltreTicketCaissier(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900"
+                >
+                  <option value="TOUS">Tous les caissiers</option>
+                  {optionsCaissiersTickets.map((nomCaissier) => (
+                    <option key={nomCaissier} value={nomCaissier}>
+                      {nomCaissier}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caisse</label>
+                <select
+                  disabled={enTrainDeSauvegarder || aUneSeuleCaisseAutorisee}
+                  value={filtreTicketCaisse}
+                  onChange={(e) => setFiltreTicketCaisse(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900 disabled:bg-slate-200 disabled:text-slate-500"
+                >
+                  {!aUneSeuleCaisseAutorisee && <option value="TOUTES">Toutes les caisses</option>}
+                  {(caissesAutoriseesUtilisateur.length > 0 ? caissesAutoriseesUtilisateur : caissesList).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nom_caisse || c.code_caisse || 'CAISSE'}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -3652,38 +3901,53 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
           <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
             <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>SÉLECTIONNER UN DÉPÔT</span>
+              <span>SÉLECTIONNER UN DÉPÔT ({depotsFiltres.length})</span>
               <button onClick={() => setAfficherModalDepot(false)} className="text-slate-400 hover:text-white">✕</button>
             </div>
             <div className="p-3 space-y-2 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
-                disabled={enTrainDeSauvegarder}
+                disabled={enTrainDeSauvegarder || aUnSeulDepotAutorise}
                 value={rechercheDepotInput}
                 onChange={(e) => setRechercheDepotInput(e.target.value.toUpperCase())}
                 placeholder="RECHERCHER UN DÉPÔT..."
                 className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
               />
               <div className="space-y-1 pt-1">
-                {depotsFiltres.length === 0 ? (
+                {aUnSeulDepotAutorise ? (
+                  <p className="text-center text-rose-600 font-bold py-6 text-[10px]">
+                    Accès refusé : ce caissier n’a droit qu’à un seul dépôt.
+                  </p>
+                ) : depotsFiltres.length === 0 ? (
                   <p className="text-center text-slate-400 py-6 text-[10px]">Aucun dépôt trouvé.</p>
                 ) : (
                   depotsFiltres.map((d) => {
-                    const idD = d.id || d.ID;
-                    const nomD = d.nom_depot || d.designation || 'DÉPÔT';
-                    const estDefaut = d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true;
+                    const idD = getDepotIdVal(d);
+                    const nomD = getDepotNomVal(d);
+                    const estDefautUser = depotDefautUserId && idD === String(depotDefautUserId);
+                    const estDefautVente = d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true;
+                    const estActive = String(depotId) === idD;
 
                     return (
                       <div
                         key={idD}
                         onClick={() => !enTrainDeSauvegarder && selectionnerDepotModale(d)}
-                        className="p-2.5 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                        className={`p-2.5 border rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs ${
+                          estActive
+                            ? 'bg-orange-50 border-orange-400'
+                            : estDefautUser
+                              ? 'bg-emerald-50/60 hover:bg-orange-50 border-emerald-300'
+                              : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
+                        }`}
                       >
                         <div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <p className="font-extrabold uppercase text-slate-900 text-[11px]">{nomD}</p>
-                            {estDefaut && (
+                            {estDefautUser && (
+                              <span className="text-[8px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-black">★ Défaut</span>
+                            )}
+                            {estDefautVente && (
                               <span className="bg-amber-100 text-amber-900 text-[8px] font-black px-1.5 py-0.5 rounded-full">Facturation / Vente</span>
                             )}
                           </div>

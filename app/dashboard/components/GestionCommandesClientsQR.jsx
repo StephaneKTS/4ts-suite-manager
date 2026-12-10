@@ -1,14 +1,68 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
+
+const normaliserCodeTable = (val) =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+
+const cleComparaisonTable = (val) =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^TABLE\s*[-_#:]?\s*/i, '')
+    .replace(/^T\s*[-_#:]?\s*/i, '')
+    .replace(/[^A-Z0-9]/g, '');
+
+const normaliserListeTexte = (val) => {
+  if (!val) return [];
+  if (Array.isArray(val)) {
+    return val
+      .map((x) => {
+        if (typeof x === 'object' && x !== null) {
+          return String(x.nom_complet || x.nom || x.prenom || x.label || '').trim().toUpperCase();
+        }
+        return String(x).trim().toUpperCase();
+      })
+      .filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return normaliserListeTexte(parsed);
+        }
+      } catch (e) {}
+    }
+    return trimmed.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+  }
+  return [];
+};
+
+const formaterNomPersonne = (u) => {
+  if (!u) return '';
+  return [u.nom_complet || u.nom, u.prenom]
+    .map((x) => String(x || '').trim().toUpperCase())
+    .filter(Boolean)
+    .join(' ');
+};
 
 export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' }) {
   const [commandes, setCommandes] = useState([]);
+  const [tablesResto, setTablesResto] = useState([]);
+  const [personnelList, setPersonnelList] = useState([]);
   const [chargement, setChargement] = useState(true);
   const [filtreStatut, setFiltreStatut] = useState('EN_ATTENTE');
   const [filtreDate, setFiltreDate] = useState('AUJOURDHUI');
-  
+  const [filtreServeuse, setFiltreServeuse] = useState('TOUTES');
+  const [modalServeuseVisible, setModalServeuseVisible] = useState(false);
+
   const [idsEnCoursDeTraitement, setIdsEnCoursDeTraitement] = useState(new Set());
   const [audioActive, setAudioActive] = useState(true);
   const [aAccesBoutique, setAAcesBoutique] = useState(true);
@@ -40,6 +94,157 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     return str.toUpperCase();
   };
 
+  const resoudreServeuseCommande = (cmd) => {
+    if (!cmd) return '';
+
+    const directe = normaliserListeTexte(cmd.serveuse_nom || cmd.serveuse);
+    if (directe.length > 0) {
+      return [...new Set(directe)].join(', ');
+    }
+
+    const codeTableCmd = normaliserCodeTable(cmd.numero_table);
+    const cleTableCmd = cleComparaisonTable(cmd.numero_table);
+
+    const tableCorrespondante = tablesResto.find((t) => {
+      const normT = normaliserCodeTable(t.numero_table);
+      const cleT = cleComparaisonTable(t.numero_table);
+      return (codeTableCmd && normT === codeTableCmd) || (cleTableCmd && cleT === cleTableCmd);
+    });
+
+    let noms = [
+      ...normaliserListeTexte(tableCorrespondante?.serveuses_noms),
+      ...normaliserListeTexte(tableCorrespondante?.serveuse_nom),
+      ...normaliserListeTexte(tableCorrespondante?.serveuses),
+      ...normaliserListeTexte(tableCorrespondante?.serveuse)
+    ];
+
+    if (noms.length === 0 && typeof window !== 'undefined' && entrepriseId) {
+      try {
+        const rawLocal =
+          localStorage.getItem(`4ts_serveuses_tables_${entrepriseId}`) ||
+          localStorage.getItem('4ts_serveuses_tables_default');
+        if (rawLocal) {
+          const parsedLocal = JSON.parse(rawLocal);
+          const entry =
+            (tableCorrespondante?.id && parsedLocal?.[String(tableCorrespondante.id)]) ||
+            Object.values(parsedLocal || {}).find((item) => {
+              if (!item?.numero_table) return false;
+              const normItem = normaliserCodeTable(item.numero_table);
+              const cleItem = cleComparaisonTable(item.numero_table);
+              return (
+                (codeTableCmd && normItem === codeTableCmd) ||
+                (cleTableCmd && cleItem === cleTableCmd)
+              );
+            });
+
+          if (entry) {
+            noms = [
+              ...normaliserListeTexte(entry.serveuses_noms),
+              ...normaliserListeTexte(entry.serveuse_nom),
+              ...normaliserListeTexte(entry.serveuses)
+            ];
+
+            if (noms.length === 0 && Array.isArray(entry.serveuses_ids) && personnelList.length > 0) {
+              noms = entry.serveuses_ids
+                .map((idVal) => {
+                  const p = personnelList.find((personne) => String(personne.id) === String(idVal));
+                  return formaterNomPersonne(p);
+                })
+                .filter(Boolean);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (noms.length === 0 && Array.isArray(tableCorrespondante?.serveuses_ids) && personnelList.length > 0) {
+      noms = tableCorrespondante.serveuses_ids
+        .map((idVal) => {
+          const p = personnelList.find((personne) => String(personne.id) === String(idVal));
+          return formaterNomPersonne(p);
+        })
+        .filter(Boolean);
+    }
+
+    return [...new Set(noms)].join(', ');
+  };
+
+  const optionsServeuses = useMemo(() => {
+    const setNoms = new Set();
+
+    commandes.forEach((cmd) => {
+      const resolu = resoudreServeuseCommande(cmd);
+      if (resolu) {
+        resolu.split(',').forEach((nom) => {
+          const propre = nom.trim().toUpperCase();
+          if (propre) setNoms.add(propre);
+        });
+      }
+    });
+
+    tablesResto.forEach((t) => {
+      [
+        ...normaliserListeTexte(t?.serveuses_noms),
+        ...normaliserListeTexte(t?.serveuse_nom),
+        ...normaliserListeTexte(t?.serveuses),
+        ...normaliserListeTexte(t?.serveuse)
+      ].forEach((nom) => {
+        if (nom) setNoms.add(nom);
+      });
+    });
+
+    return Array.from(setNoms).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [commandes, tablesResto, personnelList, entrepriseId]);
+
+  const commandesBaseStatutEtDate = useMemo(() => {
+    return Array.from(
+      new Map(
+        commandes
+          .filter(cmd => {
+            if (filtreStatut !== 'TOUT' && cmd.statut !== filtreStatut) return false;
+
+            if (filtreDate === 'NON_PAYE' && cmd.statut_paiement === 'PAYE') return false;
+
+            if (filtreDate !== 'TOUTES' && filtreDate !== 'NON_PAYE' && cmd.created_at) {
+              const dateCmd = new Date(cmd.created_at).toDateString();
+              const aujourdhui = new Date().toDateString();
+              const hierDate = new Date();
+              hierDate.setDate(hierDate.getDate() - 1);
+              const hier = hierDate.toDateString();
+
+              if (filtreDate === 'AUJOURDHUI' && dateCmd !== aujourdhui) return false;
+              if (filtreDate === 'HIER' && dateCmd !== hier) return false;
+            }
+            return true;
+          })
+          .map(cmd => [cmd.id, cmd])
+      ).values()
+    );
+  }, [commandes, filtreStatut, filtreDate]);
+
+  const compteursServeuses = useMemo(() => {
+    const mapCompteurs = {};
+    let nonAttribuees = 0;
+
+    commandesBaseStatutEtDate.forEach((cmd) => {
+      const resolu = resoudreServeuseCommande(cmd);
+      if (!resolu) {
+        nonAttribuees += 1;
+      } else {
+        const noms = [...new Set(resolu.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean))];
+        noms.forEach((nom) => {
+          mapCompteurs[nom] = (mapCompteurs[nom] || 0) + 1;
+        });
+      }
+    });
+
+    return {
+      total: commandesBaseStatutEtDate.length,
+      parServeuse: mapCompteurs,
+      nonAttribuees
+    };
+  }, [commandesBaseStatutEtDate, tablesResto, personnelList, entrepriseId]);
+
   useEffect(() => {
     const verifierDroitsUtilisateur = async () => {
       try {
@@ -47,7 +252,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         if (utilisateurConnecteStr) {
           const userObj = JSON.parse(utilisateurConnecteStr);
           const estAdmin = (userObj.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR' || userObj.permissions?._plein_acces === true;
-          
+
           if (estAdmin) {
             setAAcesBoutique(true);
             return;
@@ -57,11 +262,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           if (typeof modulesCibles === 'string') {
             try { modulesCibles = JSON.parse(modulesCibles); } catch (e) { modulesCibles = [modulesCibles]; }
           }
-          
-          const accesLocal = Array.isArray(modulesCibles) 
+
+          const accesLocal = Array.isArray(modulesCibles)
             ? modulesCibles.map(m => String(m).toUpperCase()).includes('BOUTIQUE')
             : String(modulesCibles).toUpperCase().includes('BOUTIQUE');
-          
+
           setAAcesBoutique(accesLocal);
           return;
         }
@@ -77,6 +282,29 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     if (preferenceAudio !== null) setAudioActive(preferenceAudio === 'true');
   }, [entrepriseId]);
 
+  const chargerTablesEtPersonnel = async () => {
+    if (!entrepriseId) return;
+    try {
+      const [resTables, resUsers] = await Promise.all([
+        supabase
+          .from('tables_restaurant')
+          .select('*')
+          .eq('id_entreprise', entrepriseId),
+        supabase
+          .from('utilisateurs')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+      ]);
+
+      if (Array.isArray(resTables.data)) {
+        setTablesResto(resTables.data);
+      }
+      if (Array.isArray(resUsers.data)) {
+        setPersonnelList(resUsers.data);
+      }
+    } catch (e) {}
+  };
+
   const chargerCommandesQR = async () => {
     try {
       const { data, error } = await supabase
@@ -88,7 +316,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
       if (error) throw error;
       const liste = data || [];
-      
+
       if (idsCommandesConnues.current.size === 0) {
         liste.forEach(c => idsCommandesConnues.current.add(c.id));
       }
@@ -103,6 +331,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   useEffect(() => {
     if (!entrepriseId) return;
+    chargerTablesEtPersonnel();
     chargerCommandesQR();
 
     const nomCanal = `commandes-realtime-modale-${entrepriseId}`;
@@ -130,8 +359,17 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       )
       .subscribe();
 
+    const onSyncTablesPersonnel = () => {
+      chargerTablesEtPersonnel();
+    };
+
+    window.addEventListener('4ts_tables_updated', onSyncTablesPersonnel);
+    window.addEventListener('4ts_personnel_updated', onSyncTablesPersonnel);
+
     return () => {
       supabase.removeChannel(canalRealtime);
+      window.removeEventListener('4ts_tables_updated', onSyncTablesPersonnel);
+      window.removeEventListener('4ts_personnel_updated', onSyncTablesPersonnel);
     };
   }, [entrepriseId]);
 
@@ -290,10 +528,10 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     const nouveauStatutPaiement = cmd.statut_paiement === 'PAYE' ? 'NON_PAYE' : 'PAYE';
     const idCommandeCible = cmd.id;
 
-    setCommandes(prevCommandes => 
-      prevCommandes.map(c => 
-        String(c.id) === String(idCommandeCible) 
-          ? { ...c, statut_paiement: nouveauStatutPaiement } 
+    setCommandes(prevCommandes =>
+      prevCommandes.map(c =>
+        String(c.id) === String(idCommandeCible)
+          ? { ...c, statut_paiement: nouveauStatutPaiement }
           : c
       )
     );
@@ -386,42 +624,70 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     }
   };
 
-  const commandesFiltrees = Array.from(
-    new Map(
-      commandes
-        .filter(cmd => {
-          if (filtreStatut !== 'TOUT' && cmd.statut !== filtreStatut) return false;
-          
-          // Filtre spécifique pour les commandes non payées
-          if (filtreDate === 'NON_PAYE' && cmd.statut_paiement === 'PAYE') return false;
+  const commandesFiltrees = useMemo(() => {
+    if (filtreServeuse === 'TOUTES') return commandesBaseStatutEtDate;
 
-          if (filtreDate !== 'TOUTES' && filtreDate !== 'NON_PAYE' && cmd.created_at) {
-            const dateCmd = new Date(cmd.created_at).toDateString();
-            const aujourdhui = new Date().toDateString();
-            const hierDate = new Date();
-            hierDate.setDate(hierDate.getDate() - 1);
-            const hier = hierDate.toDateString();
+    return commandesBaseStatutEtDate.filter((cmd) => {
+      const serveuseCmd = resoudreServeuseCommande(cmd);
+      if (filtreServeuse === 'NON_ATTRIBUEE') {
+        return !serveuseCmd;
+      }
+      const listeServeusesCmd = serveuseCmd
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      return listeServeusesCmd.includes(filtreServeuse);
+    });
+  }, [commandesBaseStatutEtDate, filtreServeuse, tablesResto, personnelList, entrepriseId]);
 
-            if (filtreDate === 'AUJOURDHUI' && dateCmd !== aujourdhui) return false;
-            if (filtreDate === 'HIER' && dateCmd !== hier) return false;
-          }
-          return true;
-        })
-        .map(cmd => [cmd.id, cmd])
-    ).values()
-  );
+  const choisirServeuseModale = (valeurServeuse) => {
+    setFiltreServeuse(valeurServeuse);
+    setModalServeuseVisible(false);
+  };
 
   return (
     <div className="space-y-2 font-sans text-xs w-full px-2 md:px-4 pb-16 relative">
-      
+
       <div className="bg-white p-2 rounded-xl border border-orange-200 shadow-2xs flex flex-col gap-2">
-        <div className="flex justify-between items-center gap-1">
+        <div className="flex justify-between items-center gap-2 flex-wrap">
           <div>
             <h2 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${audioActive && aAccesBoutique ? 'bg-emerald-600 animate-pulse' : 'bg-red-500'} inline-block`}></span>
               Commandes Clients
             </h2>
             <p className="text-[9px] text-slate-500 font-bold">Gestion des tables et statuts en temps réel</p>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setModalServeuseVisible(true)}
+              className={`px-2.5 py-1.5 rounded-lg border text-[8.5px] font-black uppercase cursor-pointer transition flex items-center gap-1.5 shadow-2xs ${
+                filtreServeuse !== 'TOUTES'
+                  ? 'bg-orange-600 text-white border-orange-700 hover:bg-orange-500'
+                  : 'bg-slate-900 text-white border-slate-800 hover:bg-slate-800'
+              }`}
+            >
+              <span>👩‍🍳 Serveuse :</span>
+              <span className="underline decoration-orange-300/70">
+                {filtreServeuse === 'TOUTES'
+                  ? 'TOUTES'
+                  : filtreServeuse === 'NON_ATTRIBUEE'
+                    ? 'NON ATTRIBUÉE'
+                    : filtreServeuse}
+              </span>
+            </button>
+
+            {filtreServeuse !== 'TOUTES' && (
+              <button
+                type="button"
+                onClick={() => setFiltreServeuse('TOUTES')}
+                className="px-2 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-[8px] uppercase cursor-pointer transition"
+                title="Réinitialiser le filtre serveuse"
+              >
+                ✕
+              </button>
+            )}
           </div>
         </div>
 
@@ -440,7 +706,6 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           ))}
         </div>
 
-        {/* LIGNE DES FILTRES DE DATE & NON PAYÉ (4 BOUTONS RÉDUITS POUR TENIR SUR UNE LIGNE) */}
         <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
           {[
             { id: 'AUJOURDHUI', label: 'Aujourd\'hui' },
@@ -465,7 +730,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       {chargement ? (
         <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border">Chargement...</div>
       ) : commandesFiltrees.length === 0 ? (
-        <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border italic text-[11px]">Aucune commande trouvée pour cette période.</div>
+        <div className="bg-white p-6 text-center text-slate-400 font-bold rounded-xl border italic text-[11px]">Aucune commande trouvée pour cette sélection.</div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
           {commandesFiltrees.map((cmd) => {
@@ -484,49 +749,64 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
             const estServiImpaye = cmd.statut === 'SERVI' && !estPaye;
             const estEnCoursTraitement = idsEnCoursDeTraitement.has(cmd.id);
             const numeroAffichage = formaterNumeroElegant(cmd.numero_commande);
+            const serveuseAffichage = resoudreServeuseCommande(cmd);
 
             return (
-              <div 
-                key={cmd.id} 
+              <div
+                key={cmd.id}
                 className={`bg-white rounded-xl border p-2.5 shadow-2xs space-y-2 flex flex-col justify-between transition ${
                   estAnnule ? 'border-red-300 bg-red-50/10 opacity-75' : estServiImpaye ? 'border-red-500 ring-2 ring-red-400/50 bg-red-50/20' : 'border-slate-200'
                 }`}
               >
                 <div className="space-y-1.5">
-                  <div className="flex justify-between items-start border-b border-slate-100 pb-1">
-                    <div>
-                      <span className="font-mono font-black text-orange-600 text-xs block tracking-wide bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 inline-block">
-                        🏷️ {numeroAffichage}
-                      </span>
+                  <div className="flex justify-between items-start gap-1.5 border-b border-slate-100 pb-1">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono font-black text-orange-600 text-xs tracking-wide bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 inline-block">
+                          {numeroAffichage}
+                        </span>
+                        <span className="bg-slate-900 text-white font-black px-1.5 py-0.5 rounded text-[9px] uppercase inline-block">
+                          {cmd.numero_table || 'N/A'}
+                        </span>
+                      </div>
                       <span className="text-[8px] text-slate-400 font-bold block mt-0.5">
                         {new Date(cmd.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {new Date(cmd.created_at).toLocaleDateString()}
                       </span>
                     </div>
-                    <span className={`px-2.5 py-0.5 rounded-full font-black text-[8px] border uppercase ${badgeColor}`}>
+                    <span className={`px-2.5 py-0.5 rounded-full font-black text-[8px] border uppercase shrink-0 ${badgeColor}`}>
                       {cmd.statut === 'ANNULE' ? 'ANNULÉ ❌' : cmd.statut?.replace('_', ' ')}
                     </span>
                   </div>
 
                   {!estAnnule && (
-                    <div 
-                      onClick={() => ouvrirModalReglement(cmd)}
-                      className={`p-1.5 rounded-lg text-center font-black text-[9px] uppercase tracking-wider cursor-pointer transition shadow-2xs flex items-center justify-center gap-1.5 ${
-                        estPaye 
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200' 
-                          : cmd.statut === 'SERVI'
-                            ? 'bg-red-500 text-white hover:bg-red-600 animate-pulse'
-                            : 'bg-amber-200 text-amber-900 border border-amber-400 animate-pulse hover:bg-amber-300'
-                      }`}
-                      title="Cliquer ici pour régler ou modifier le statut de paiement"
-                    >
-                      <span>
-                        {estPaye 
-                          ? '🟢 COMMANDE PAYÉE (Cliquer pour modifier)' 
-                          : cmd.statut === 'SERVI'
-                            ? '🚨 COMMANDE EN ATTENTE DE RÈGLEMENT - APPUYER POUR RÉGLER'
-                            : '⏳ COMMANDE EN ATTENTE - APPUYER POUR RÉGLER'
-                        }
-                      </span>
+                    <div className="space-y-1">
+                      <div
+                        onClick={() => ouvrirModalReglement(cmd)}
+                        className={`p-1.5 rounded-lg text-center font-black text-[9px] uppercase tracking-wider cursor-pointer transition shadow-2xs flex items-center justify-center gap-1.5 ${
+                          estPaye
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
+                            : cmd.statut === 'SERVI'
+                              ? 'bg-red-500 text-white hover:bg-red-600 animate-pulse'
+                              : 'bg-amber-200 text-amber-900 border border-amber-400 animate-pulse hover:bg-amber-300'
+                        }`}
+                        title="Cliquer ici pour régler ou modifier le statut de paiement"
+                      >
+                        <span>
+                          {estPaye
+                            ? '🟢 COMMANDE PAYÉE (Cliquer pour modifier)'
+                            : cmd.statut === 'SERVI'
+                              ? '🚨 COMMANDE EN ATTENTE DE RÈGLEMENT - APPUYER POUR RÉGLER'
+                              : '⏳ COMMANDE EN ATTENTE - APPUYER POUR RÉGLER'
+                          }
+                        </span>
+                      </div>
+
+                      <div className="px-2 py-1 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-between text-[9px]">
+                        <span className="font-bold text-slate-500 uppercase">Serveuse :</span>
+                        <span className={`font-black uppercase truncate ml-2 ${serveuseAffichage ? 'text-slate-900' : 'text-slate-400 italic'}`}>
+                          {serveuseAffichage || 'NON ATTRIBUÉE'}
+                        </span>
+                      </div>
                     </div>
                   )}
 
@@ -614,6 +894,127 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         </div>
       )}
 
+      {modalServeuseVisible && (
+        <div
+          onClick={() => setModalServeuseVisible(false)}
+          className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full overflow-hidden"
+          >
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-orange-950 text-white px-4 py-3 flex justify-between items-center">
+              <div>
+                <h3 className="font-black uppercase text-xs tracking-wide flex items-center gap-1.5">
+                  <span>👩‍🍳 Filtrer par Serveuse</span>
+                </h3>
+                <p className="text-[9px] text-orange-200 font-bold mt-0.5">
+                  Sélectionnez une serveuse pour filtrer la vue actuelle
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalServeuseVisible(false)}
+                className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black text-xs flex items-center justify-center cursor-pointer transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 space-y-1.5 max-h-80 overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => choisirServeuseModale('TOUTES')}
+                className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between transition cursor-pointer ${
+                  filtreServeuse === 'TOUTES'
+                    ? 'bg-orange-50 border-orange-400 text-orange-900 font-black shadow-2xs'
+                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-orange-50/50 font-bold'
+                }`}
+              >
+                <span className="text-[10px] uppercase flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-orange-500"></span>
+                  Toutes les serveuses
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white font-mono text-[9px] font-black">
+                  {compteursServeuses.total}
+                </span>
+              </button>
+
+              {optionsServeuses.map((nomServeuse) => {
+                const nbCmd = compteursServeuses.parServeuse[nomServeuse] || 0;
+                const estSelectionnee = filtreServeuse === nomServeuse;
+
+                return (
+                  <button
+                    key={nomServeuse}
+                    type="button"
+                    onClick={() => choisirServeuseModale(nomServeuse)}
+                    className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between transition cursor-pointer ${
+                      estSelectionnee
+                        ? 'bg-orange-600 border-orange-700 text-white font-black shadow-xs'
+                        : 'bg-white border-slate-200 text-slate-800 hover:border-orange-300 hover:bg-orange-50/40 font-bold'
+                    }`}
+                  >
+                    <span className="text-[10px] uppercase truncate pr-2">
+                      👩‍🍳 {nomServeuse}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-black shrink-0 ${
+                        estSelectionnee
+                          ? 'bg-white text-orange-700'
+                          : 'bg-orange-100 text-orange-800'
+                      }`}
+                    >
+                      {nbCmd} cmd
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => choisirServeuseModale('NON_ATTRIBUEE')}
+                className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between transition cursor-pointer ${
+                  filtreServeuse === 'NON_ATTRIBUEE'
+                    ? 'bg-slate-800 border-slate-900 text-white font-black shadow-xs'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 font-bold'
+                }`}
+              >
+                <span className="text-[10px] uppercase italic">
+                  Non attribuée
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-black ${
+                    filtreServeuse === 'NON_ATTRIBUEE'
+                      ? 'bg-white text-slate-900'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {compteursServeuses.nonAttribuees}
+                </span>
+              </button>
+            </div>
+
+            <div className="px-3 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => choisirServeuseModale('TOUTES')}
+                className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-[9px] font-black uppercase cursor-pointer transition"
+              >
+                Réinitialiser
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalServeuseVisible(false)}
+                className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[9px] font-black uppercase cursor-pointer transition"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {modalReglementUnique.visible && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 animate-in fade-in">
           <div className="bg-white rounded-2xl shadow-2xl border border-orange-200 max-w-sm w-full p-4 space-y-3">
@@ -630,16 +1031,16 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
               En confirmant « PAYÉ », le montant sera immédiatement basculé et comptabilisé dans la colonne <strong>Avancé</strong> des tickets de caisse.
             </p>
             <div className="flex items-center gap-2 pt-2 border-t">
-              <button 
-                type="button" 
-                onClick={fermerModalReglement} 
+              <button
+                type="button"
+                onClick={fermerModalReglement}
                 className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer"
               >
                 Annuler
               </button>
-              <button 
-                type="button" 
-                onClick={confirmerReglementCommandeUnique} 
+              <button
+                type="button"
+                onClick={confirmerReglementCommandeUnique}
                 className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2 rounded-xl text-[10px] font-black uppercase cursor-pointer shadow-sm"
               >
                 Confirmer le Règlement

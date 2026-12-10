@@ -278,19 +278,13 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
 
     setEnTrainDeSauvegarder(true);
     try {
-      if (nouveauDepot.est_depot_par_defaut && navigator.onLine) {
-        await supabase
-          .from('depots_stock')
-          .update({ est_depot_par_defaut: false })
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel);
-      }
-
+      // Plusieurs dépôts peuvent être définis comme dépôt de vente / facturation simultanément
+      // (ex: Terrasse, Comptoir/Salle principale) sans désactiver les autres dépôts de vente.
       const payload = {
         nom_depot: nomDepotClean,
         adresse_localisation: nouveauDepot.adresse_localisation.trim().toUpperCase(),
         responsable_depot: nouveauDepot.responsable_depot,
-        est_depot_par_defaut: nouveauDepot.est_depot_par_defaut,
+        est_depot_par_defaut: Boolean(nouveauDepot.est_depot_par_defaut),
         id_entreprise: entrepriseId,
         module: moduleActuel,
       };
@@ -655,7 +649,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                   className="w-4 h-4 text-orange-600 rounded border-slate-500 focus:ring-orange-500 cursor-pointer"
                 />
                 <label htmlFor="est_depot_par_defaut_chk" className="text-xs font-black text-slate-900 cursor-pointer select-none leading-tight">
-                  ⭐ Définir comme dépôt de vente ou de facturation
+                  ⭐ Définir comme dépôt de vente ou de facturation (plusieurs dépôts autorisés)
                 </label>
               </div>
 

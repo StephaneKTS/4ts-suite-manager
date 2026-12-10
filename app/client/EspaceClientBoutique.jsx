@@ -96,9 +96,9 @@ const formaterAffichageCommandeCourt = (numCmd, nomClient = '') => {
 
 export default function EspaceClientBoutique() {
   const searchParams = useSearchParams();
-  const entrepriseId = searchParams.get('entrepriseId');
-  const tableUrl = searchParams.get('table');
-  const serveuseUrl = searchParams.get('serveuse');
+  const entrepriseId = searchParams.get('entrepriseId') || '';
+  const tableUrl = searchParams.get('table') || '';
+  const serveuseUrl = searchParams.get('serveuse') || '';
 
   const [estMonte, setEstMonte] = useState(false);
   const [articles, setArticles] = useState([]);
@@ -131,6 +131,8 @@ export default function EspaceClientBoutique() {
   const tablesRef = useRef([]);
   const usersRef = useRef([]);
   const clientTableRef = useRef('');
+  const entrepriseChargeeRef = useRef('');
+  const chargementEnCoursRef = useRef(false);
 
   const [afficherModalTable, setAfficherModalTable] = useState(false);
   const [espaceSelectionneModal, setEspaceSelectionneModal] = useState(null);
@@ -264,8 +266,8 @@ export default function EspaceClientBoutique() {
     return [...new Set(noms)].join(', ');
   }, [entrepriseId, serveuseUrl, trouverTableCorrespondante]);
 
-  const synchroniserTablesEtPersonnel = useCallback(async () => {
-    if (!entrepriseId) {
+  const synchroniserTablesEtPersonnel = useCallback(async (idCible = entrepriseId) => {
+    if (!idCible) {
       return { tables: tablesRef.current, users: usersRef.current };
     }
     try {
@@ -273,19 +275,19 @@ export default function EspaceClientBoutique() {
         supabase
           .from('tables_restaurant')
           .select('*')
-          .eq('id_entreprise', entrepriseId)
+          .eq('id_entreprise', idCible)
           .order('espace', { ascending: true })
           .order('numero_table', { ascending: true }),
         supabase
           .from('utilisateurs')
           .select('*')
-          .eq('id_entreprise', entrepriseId)
+          .eq('id_entreprise', idCible)
       ]);
 
       let usersCharges = Array.isArray(resUsers.data) ? resUsers.data : [];
       if (usersCharges.length === 0 && typeof window !== 'undefined') {
         try {
-          const rawUsersLocal = localStorage.getItem(`4ts_personnel_liste_${entrepriseId}`);
+          const rawUsersLocal = localStorage.getItem(`4ts_personnel_liste_${idCible}`);
           if (rawUsersLocal) {
             const parsedUsers = JSON.parse(rawUsersLocal);
             if (Array.isArray(parsedUsers)) usersCharges = parsedUsers;
@@ -329,19 +331,17 @@ export default function EspaceClientBoutique() {
       const serveuseInitiale = serveuseUrl ? serveuseUrl.trim().toUpperCase() : '';
 
       if (telSauve) {
-        setTelephoneRecherche(telSauve);
+        setTelephoneRecherche(prev => prev || telSauve);
       }
 
       setClient(prev => ({
-        ...prev,
-        nom: nomSauve,
-        telephone: telSauve,
-        table: tableSauvee,
-        serveuse: serveuseInitiale || prev.serveuse
+        nom: prev.nom || nomSauve,
+        telephone: prev.telephone || telSauve,
+        table: tableSauvee || prev.table,
+        serveuse: serveuseInitiale || prev.serveuse,
+        modePaiement: prev.modePaiement || 'ESPECES'
       }));
-    } catch (e) {
-      console.error("Erreur initialisation session :", e);
-    }
+    } catch (e) {}
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -349,28 +349,9 @@ export default function EspaceClientBoutique() {
   }, [tableUrl, serveuseUrl]);
 
   useEffect(() => {
-    if (!client.table && !serveuseUrl) return;
-    if (listeTablesResto.length === 0 && personnelEntreprise.length === 0 && !serveuseUrl) return;
-
-    const serveuseTrouvee = extraireServeusesDepuisTable(
-      null,
-      listeTablesResto,
-      personnelEntreprise,
-      client.table
-    );
-
-    setClient(prev => {
-      if (serveuseTrouvee && prev.serveuse !== serveuseTrouvee) {
-        return { ...prev, serveuse: serveuseTrouvee };
-      }
-      return prev;
-    });
-  }, [client.table, listeTablesResto, personnelEntreprise, serveuseUrl, extraireServeusesDepuisTable]);
-
-  useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
     const onSync = () => {
-      synchroniserTablesEtPersonnel().then(({ tables, users }) => {
+      synchroniserTablesEtPersonnel(entrepriseId).then(({ tables, users }) => {
         const serv = extraireServeusesDepuisTable(null, tables, users, clientTableRef.current);
         if (serv) {
           setClient(prev => (prev.serveuse === serv ? prev : { ...prev, serveuse: serv }));
@@ -417,32 +398,45 @@ export default function EspaceClientBoutique() {
   };
 
   useEffect(() => {
-    let actif = true;
+    if (!entrepriseId) {
+      entrepriseChargeeRef.current = '';
+      setChargement(false);
+      return;
+    }
 
-    async function chargerDonneesBoutiqueOptimise() {
-      if (!entrepriseId) {
-        if (actif) setChargement(false);
-        return;
-      }
-      if (actif) setChargement(true);
+    if (entrepriseChargeeRef.current === entrepriseId || chargementEnCoursRef.current) {
+      return;
+    }
+
+    let actif = true;
+    chargementEnCoursRef.current = true;
+    setChargement(true);
+
+    (async () => {
       try {
         const [resEnt, resArt, { tables: tablesChargees, users: usersCharges }] = await Promise.all([
           supabase.from('entreprises').select('*').eq('id_entreprise', entrepriseId).maybeSingle(),
-          supabase.from('articles_stock')
+          supabase
+            .from('articles_stock')
             .select('*')
             .eq('id_entreprise', entrepriseId)
             .eq('Disponible_Menu_QR', true)
             .eq('module', 'BOUTIQUE'),
-          synchroniserTablesEtPersonnel()
+          synchroniserTablesEtPersonnel(entrepriseId)
         ]);
 
         if (!actif) return;
+
+        entrepriseChargeeRef.current = entrepriseId;
 
         if (resEnt.data) {
           const nomEnt = resEnt.data.nom_entreprise || resEnt.data.nom || 'RESTAURANT';
           setNomEntreprise(nomEnt);
 
           setRestaurantsRecents(prev => {
+            if (prev.length > 0 && prev[0].id === entrepriseId && prev[0].nom === nomEnt) {
+              return prev;
+            }
             const listeFiltree = prev.filter(r => r.id !== entrepriseId);
             const nouvelleListe = [{ id: entrepriseId, nom: nomEnt, date: new Date().toISOString() }, ...listeFiltree];
             try {
@@ -453,7 +447,7 @@ export default function EspaceClientBoutique() {
         }
 
         const tableActiveCode = normaliserCodeTable(
-          tableUrl || (typeof window !== 'undefined' ? localStorage.getItem('4ts_client_table') : '') || ''
+          tableUrl || (typeof window !== 'undefined' ? localStorage.getItem('4ts_client_table') : '') || clientTableRef.current || ''
         );
         if (tableActiveCode && tablesChargees.length > 0) {
           const tableCorrespondante = trouverTableCorrespondante(tablesChargees, tableActiveCode);
@@ -464,11 +458,16 @@ export default function EspaceClientBoutique() {
               usersCharges,
               tableCorrespondante.numero_table
             );
-            setClient(prev => ({
-              ...prev,
-              table: tableCorrespondante.numero_table,
-              serveuse: nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : prev.serveuse)
-            }));
+            setClient(prev => {
+              const tableVal = tableCorrespondante.numero_table || prev.table;
+              const servVal = nomServResolu || (serveuseUrl ? serveuseUrl.trim().toUpperCase() : prev.serveuse);
+              if (prev.table === tableVal && prev.serveuse === servVal) return prev;
+              return {
+                ...prev,
+                table: tableVal,
+                serveuse: servVal
+              };
+            });
           }
         }
 
@@ -485,25 +484,32 @@ export default function EspaceClientBoutique() {
 
         setArticles(articlesBoutiqueSecurises);
 
-        supabase.from('mouvements_stock').select('*').eq('id_entreprise', entrepriseId)
+        supabase
+          .from('mouvements_stock')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
           .then(({ data }) => {
             if (actif) setMouvements(data || []);
           });
 
-        supabase.from('approvisionnements').select('*').eq('id_entreprise', entrepriseId)
+        supabase
+          .from('approvisionnements')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
           .then(({ data }) => {
             if (actif) setApprovisionnements(data || []);
           });
       } catch (err) {
         console.error('Erreur chargement catalogue :', err.message);
       } finally {
+        chargementEnCoursRef.current = false;
         if (actif) setChargement(false);
       }
-    }
+    })();
 
-    chargerDonneesBoutiqueOptimise();
     return () => {
       actif = false;
+      chargementEnCoursRef.current = false;
     };
   }, [entrepriseId, tableUrl, serveuseUrl, synchroniserTablesEtPersonnel, extraireServeusesDepuisTable, trouverTableCorrespondante]);
 
@@ -519,7 +525,12 @@ export default function EspaceClientBoutique() {
             .eq('telephone_client', telephoneRecherche.trim())
             .order('created_at', { ascending: false });
 
-          if (actif && Array.isArray(data)) setMesCommandesClient(data);
+          if (actif && Array.isArray(data)) {
+            setMesCommandesClient(prev => {
+              if (JSON.stringify(prev) === JSON.stringify(data)) return prev;
+              return data;
+            });
+          }
         } catch (e) {}
       };
 
@@ -631,7 +642,7 @@ export default function EspaceClientBoutique() {
       extraireServeusesDepuisTable(null, tablesRef.current, usersRef.current, client.table) || client.serveuse;
 
     if (!serveuseResole && client.table) {
-      const { tables, users } = await synchroniserTablesEtPersonnel();
+      const { tables, users } = await synchroniserTablesEtPersonnel(entrepriseId);
       serveuseResole =
         extraireServeusesDepuisTable(null, tables, users, client.table) || client.serveuse || '';
     }
@@ -1152,7 +1163,7 @@ export default function EspaceClientBoutique() {
                           type="button"
                           disabled={enTrainDeSauvegarder}
                           onClick={async () => {
-                            await synchroniserTablesEtPersonnel();
+                            await synchroniserTablesEtPersonnel(entrepriseId);
                             setEspaceSelectionneModal(null);
                             setAfficherModalTable(true);
                           }}
@@ -1688,7 +1699,7 @@ export default function EspaceClientBoutique() {
                   disabled={enTrainDeSauvegarder}
                   onClick={async () => {
                     if (enTrainDeSauvegarder) return;
-                    await synchroniserTablesEtPersonnel();
+                    await synchroniserTablesEtPersonnel(entrepriseId);
                     setVuePanier(true);
                   }}
                   className="bg-white text-orange-600 hover:bg-orange-50 disabled:opacity-50 font-black px-3 py-2 rounded-xl text-xs shadow-md transition flex items-center gap-1 cursor-pointer"
