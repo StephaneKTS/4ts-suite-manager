@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import MenuExplorer from '../dashboard/components/MenuExplorer';
@@ -128,6 +128,10 @@ export default function EspaceClientBoutique() {
   const [listeTablesResto, setListeTablesResto] = useState([]);
   const [personnelEntreprise, setPersonnelEntreprise] = useState([]);
 
+  const tablesRef = useRef([]);
+  const usersRef = useRef([]);
+  const clientTableRef = useRef('');
+
   const [afficherModalTable, setAfficherModalTable] = useState(false);
   const [espaceSelectionneModal, setEspaceSelectionneModal] = useState(null);
   const [afficherModalPaiement, setAfficherModalPaiement] = useState(false);
@@ -146,6 +150,18 @@ export default function EspaceClientBoutique() {
     modePaiement: 'ESPECES'
   });
 
+  useEffect(() => {
+    tablesRef.current = listeTablesResto;
+  }, [listeTablesResto]);
+
+  useEffect(() => {
+    usersRef.current = personnelEntreprise;
+  }, [personnelEntreprise]);
+
+  useEffect(() => {
+    clientTableRef.current = client.table;
+  }, [client.table]);
+
   const trouverTableCorrespondante = useCallback((listeTables, codeTable) => {
     if (!Array.isArray(listeTables) || listeTables.length === 0 || !codeTable) return null;
     const normExact = normaliserCodeTable(codeTable);
@@ -161,12 +177,12 @@ export default function EspaceClientBoutique() {
 
   const extraireServeusesDepuisTable = useCallback((
     tableObj,
-    listeTables = listeTablesResto,
-    listeUsers = personnelEntreprise,
+    listeTables = tablesRef.current,
+    listeUsers = usersRef.current,
     codeTableFallback = ''
   ) => {
     const codeCible = normaliserCodeTable(
-      tableObj?.numero_table || codeTableFallback || client.table || ''
+      tableObj?.numero_table || codeTableFallback || clientTableRef.current || ''
     );
     const cleCible = cleComparaisonTable(codeCible);
 
@@ -246,10 +262,12 @@ export default function EspaceClientBoutique() {
     }
 
     return [...new Set(noms)].join(', ');
-  }, [listeTablesResto, personnelEntreprise, client.table, entrepriseId, serveuseUrl, trouverTableCorrespondante]);
+  }, [entrepriseId, serveuseUrl, trouverTableCorrespondante]);
 
   const synchroniserTablesEtPersonnel = useCallback(async () => {
-    if (!entrepriseId) return { tables: listeTablesResto, users: personnelEntreprise };
+    if (!entrepriseId) {
+      return { tables: tablesRef.current, users: usersRef.current };
+    }
     try {
       const [resTables, resUsers] = await Promise.all([
         supabase
@@ -276,14 +294,16 @@ export default function EspaceClientBoutique() {
       }
 
       const tablesChargees = Array.isArray(resTables.data) ? resTables.data : [];
+      tablesRef.current = tablesChargees;
+      usersRef.current = usersCharges;
       setPersonnelEntreprise(usersCharges);
       setListeTablesResto(tablesChargees);
 
       return { tables: tablesChargees, users: usersCharges };
     } catch (e) {
-      return { tables: listeTablesResto, users: personnelEntreprise };
+      return { tables: tablesRef.current, users: usersRef.current };
     }
-  }, [entrepriseId, listeTablesResto, personnelEntreprise]);
+  }, [entrepriseId]);
 
   useEffect(() => {
     setEstMonte(true);
@@ -330,24 +350,30 @@ export default function EspaceClientBoutique() {
 
   useEffect(() => {
     if (!client.table && !serveuseUrl) return;
+    if (listeTablesResto.length === 0 && personnelEntreprise.length === 0 && !serveuseUrl) return;
+
     const serveuseTrouvee = extraireServeusesDepuisTable(
       null,
       listeTablesResto,
       personnelEntreprise,
       client.table
     );
-    if (serveuseTrouvee && serveuseTrouvee !== client.serveuse) {
-      setClient(prev => ({ ...prev, serveuse: serveuseTrouvee }));
-    }
-  }, [client.table, client.serveuse, listeTablesResto, personnelEntreprise, serveuseUrl, extraireServeusesDepuisTable]);
+
+    setClient(prev => {
+      if (serveuseTrouvee && prev.serveuse !== serveuseTrouvee) {
+        return { ...prev, serveuse: serveuseTrouvee };
+      }
+      return prev;
+    });
+  }, [client.table, listeTablesResto, personnelEntreprise, serveuseUrl, extraireServeusesDepuisTable]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
     const onSync = () => {
       synchroniserTablesEtPersonnel().then(({ tables, users }) => {
-        const serv = extraireServeusesDepuisTable(null, tables, users, client.table);
+        const serv = extraireServeusesDepuisTable(null, tables, users, clientTableRef.current);
         if (serv) {
-          setClient(prev => ({ ...prev, serveuse: serv }));
+          setClient(prev => (prev.serveuse === serv ? prev : { ...prev, serveuse: serv }));
           setServeuseModaleConfirmation(serv);
         }
       });
@@ -373,7 +399,7 @@ export default function EspaceClientBoutique() {
       if (bcTables) try { bcTables.close(); } catch (e) {}
       if (bcPersonnel) try { bcPersonnel.close(); } catch (e) {}
     };
-  }, [entrepriseId, client.table, synchroniserTablesEtPersonnel, extraireServeusesDepuisTable]);
+  }, [entrepriseId, synchroniserTablesEtPersonnel, extraireServeusesDepuisTable]);
 
   const handleInstallerApp = () => {
     setAfficherModalInstallation(true);
@@ -391,12 +417,14 @@ export default function EspaceClientBoutique() {
   };
 
   useEffect(() => {
+    let actif = true;
+
     async function chargerDonneesBoutiqueOptimise() {
       if (!entrepriseId) {
-        setChargement(false);
+        if (actif) setChargement(false);
         return;
       }
-      setChargement(true);
+      if (actif) setChargement(true);
       try {
         const [resEnt, resArt, { tables: tablesChargees, users: usersCharges }] = await Promise.all([
           supabase.from('entreprises').select('*').eq('id_entreprise', entrepriseId).maybeSingle(),
@@ -407,6 +435,8 @@ export default function EspaceClientBoutique() {
             .eq('module', 'BOUTIQUE'),
           synchroniserTablesEtPersonnel()
         ]);
+
+        if (!actif) return;
 
         if (resEnt.data) {
           const nomEnt = resEnt.data.nom_entreprise || resEnt.data.nom || 'RESTAURANT';
@@ -456,22 +486,30 @@ export default function EspaceClientBoutique() {
         setArticles(articlesBoutiqueSecurises);
 
         supabase.from('mouvements_stock').select('*').eq('id_entreprise', entrepriseId)
-          .then(({ data }) => setMouvements(data || []));
+          .then(({ data }) => {
+            if (actif) setMouvements(data || []);
+          });
 
         supabase.from('approvisionnements').select('*').eq('id_entreprise', entrepriseId)
-          .then(({ data }) => setApprovisionnements(data || []));
+          .then(({ data }) => {
+            if (actif) setApprovisionnements(data || []);
+          });
       } catch (err) {
         console.error('Erreur chargement catalogue :', err.message);
       } finally {
-        setChargement(false);
+        if (actif) setChargement(false);
       }
     }
 
     chargerDonneesBoutiqueOptimise();
+    return () => {
+      actif = false;
+    };
   }, [entrepriseId, tableUrl, serveuseUrl, synchroniserTablesEtPersonnel, extraireServeusesDepuisTable, trouverTableCorrespondante]);
 
   useEffect(() => {
-    if (ongletActif === 'SUIVI' && telephoneRecherche.trim()) {
+    if (ongletActif === 'SUIVI' && telephoneRecherche.trim() && entrepriseId) {
+      let actif = true;
       const chargerCommandesAutomatique = async () => {
         try {
           const { data } = await supabase
@@ -481,13 +519,16 @@ export default function EspaceClientBoutique() {
             .eq('telephone_client', telephoneRecherche.trim())
             .order('created_at', { ascending: false });
 
-          if (data) setMesCommandesClient(data);
+          if (actif && Array.isArray(data)) setMesCommandesClient(data);
         } catch (e) {}
       };
 
       chargerCommandesAutomatique();
-      const interval = setInterval(chargerCommandesAutomatique, 5000);
-      return () => clearInterval(interval);
+      const interval = setInterval(chargerCommandesAutomatique, 8000);
+      return () => {
+        actif = false;
+        clearInterval(interval);
+      };
     }
   }, [ongletActif, telephoneRecherche, entrepriseId]);
 
@@ -587,7 +628,7 @@ export default function EspaceClientBoutique() {
     }
 
     let serveuseResole =
-      extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, client.table) || client.serveuse;
+      extraireServeusesDepuisTable(null, tablesRef.current, usersRef.current, client.table) || client.serveuse;
 
     if (!serveuseResole && client.table) {
       const { tables, users } = await synchroniserTablesEtPersonnel();
@@ -711,7 +752,7 @@ export default function EspaceClientBoutique() {
     const tableFinale = normaliserCodeTable(client.table || 'N/A');
     const serveuseFinale = normaliserCodeTable(
       serveuseModaleConfirmation ||
-        extraireServeusesDepuisTable(null, listeTablesResto, personnelEntreprise, tableFinale) ||
+        extraireServeusesDepuisTable(null, tablesRef.current, usersRef.current, tableFinale) ||
         client.serveuse ||
         ''
     );
@@ -803,10 +844,10 @@ export default function EspaceClientBoutique() {
     try {
       const articlesCmd = JSON.parse(cmd.details_articles || '[]');
       const tableCmd = cmd.numero_table || '';
-      const tableObjCmd = trouverTableCorrespondante(listeTablesResto, tableCmd);
+      const tableObjCmd = trouverTableCorrespondante(tablesRef.current, tableCmd);
       const serveuseCmd =
         cmd.serveuse_nom ||
-        extraireServeusesDepuisTable(tableObjCmd, listeTablesResto, personnelEntreprise, tableCmd);
+        extraireServeusesDepuisTable(tableObjCmd, tablesRef.current, usersRef.current, tableCmd);
 
       setPanier(articlesCmd);
       setClient({
@@ -957,7 +998,7 @@ export default function EspaceClientBoutique() {
           </p>
           <button
             onClick={() => { setValide(false); setVuePanier(false); setOngletActif('EXPLORER'); }}
-            className="w-full bg-amber-400 hover:bg-amber-500 text-slate-950 font-black py-3 rounded-xl text-xs uppercase shadow-md transition animate-pulse flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full bg-amber-400 hover:bg-amber-500 text-slate-950 font-black py-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <span>🧭 Explorer l'application (Menu & Découverte)</span>
           </button>
@@ -972,9 +1013,9 @@ export default function EspaceClientBoutique() {
               const nomMeme = localStorage.getItem('4ts_client_nom') || '';
               const telMeme = localStorage.getItem('4ts_client_telephone') || telephoneRecherche;
               const tableMeme = tableUrl || localStorage.getItem('4ts_client_table') || '';
-              const tableObjMeme = trouverTableCorrespondante(listeTablesResto, tableMeme || '');
+              const tableObjMeme = trouverTableCorrespondante(tablesRef.current, tableMeme || '');
               const serveuseMeme =
-                extraireServeusesDepuisTable(tableObjMeme, listeTablesResto, personnelEntreprise, tableMeme) ||
+                extraireServeusesDepuisTable(tableObjMeme, tablesRef.current, usersRef.current, tableMeme) ||
                 (serveuseUrl ? serveuseUrl.trim().toUpperCase() : '');
               setClient({ nom: nomMeme, telephone: telMeme, table: tableMeme, serveuse: serveuseMeme, modePaiement: 'ESPECES' });
             }}
@@ -1161,7 +1202,7 @@ export default function EspaceClientBoutique() {
         </div>
 
         {afficherModalTable && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
             <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4 max-h-[85vh]">
               <div className="flex justify-between items-center border-b pb-3">
                 <h3 className="font-black text-slate-900 uppercase text-xs">
@@ -1244,7 +1285,7 @@ export default function EspaceClientBoutique() {
         )}
 
         {afficherModalPaiement && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
             <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-5 space-y-4">
               <div className="flex justify-between items-center border-b pb-3">
                 <h3 className="font-black text-slate-900 uppercase text-xs">Mode de paiement</h3>
@@ -1281,7 +1322,7 @@ export default function EspaceClientBoutique() {
         )}
 
         {afficherModalConfirmation && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
             <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-6 space-y-4 text-center max-h-[90vh]">
               <div className="w-12 h-12 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center mx-auto text-xl font-bold shadow-xs">
                 ❓
@@ -1756,7 +1797,7 @@ export default function EspaceClientBoutique() {
       </footer>
 
       {afficherModalInstallation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-100 p-6 space-y-5 text-center">
             <div className="flex flex-col items-center space-y-3 pt-2">
               <div className="w-16 h-16 bg-orange-50 border border-orange-100 rounded-2xl flex items-center justify-center shadow-md overflow-hidden p-2">
