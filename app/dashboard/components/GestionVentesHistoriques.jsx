@@ -129,6 +129,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [adminPasswordAuth, setAdminPasswordAuth] = useState('');
   const [ticketEnCoursDeSuppression, setTicketEnCoursDeSuppression] = useState(null);
 
+  // États pour la modification du contenu d'un ticket
+  const [ticketEnEdition, setTicketEnEdition] = useState(null);
+  const [articlesEditionTicket, setArticlesEditionTicket] = useState([]);
+  const [afficherModalAjoutArticleEdition, setAfficherModalAjoutArticleEdition] = useState(false);
+  const [rechercheArticleEditionInput, setRechercheArticleEditionInput] = useState('');
+
   const [afficherModalVersementCloture, setAfficherModalVersementCloture] = useState(false);
   const [caisseDestinationVersementId, setCaisseDestinationVersementId] = useState('');
   const [caisseDestinationNomSelectionnee, setCaisseDestinationNomSelectionnee] = useState('-- Choisir caisse principale --');
@@ -667,7 +673,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setReglesPromotions(dataPromos);
       setComptesList(dataComptes);
 
-      // Synchronise également le format map utilisé par GestionTarifsCaisses
       const mapTarifsPartage = {};
       dataTarifsCaisses.forEach((t) => {
         if (t.prix_vente !== null && t.prix_vente !== undefined) {
@@ -1513,6 +1518,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         }
       }
 
+      const nouveauxMouvementsCrees = [];
       for (const item of panier) {
         const artRef = articlesStock.find(a => (a.id_article || a.id) === item.id);
         const estSuivi = artRef ? articleEstSuiviEnStock(artRef) : true;
@@ -1529,15 +1535,372 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             motif_remarque: `VENTE TICKET ${numeroTicketSecurise} (${nomClientFacture}) - ${typeReglementVente}`
           };
 
-          const { error: errMvt } = await supabase.from('mouvements_stock').insert([payloadMouvement]);
+          const { data: mvtIns, error: errMvt } = await supabase
+            .from('mouvements_stock')
+            .insert([payloadMouvement])
+            .select()
+            .single();
+
           if (errMvt) {
             localSync.ajouterFileAttente('INSERT', 'mouvements_stock', payloadMouvement);
+            nouveauxMouvementsCrees.push({
+              ...payloadMouvement,
+              id: `local_mvt_${Date.now()}_${item.id}`,
+              created_at: new Date().toISOString()
+            });
+          } else if (mvtIns) {
+            nouveauxMouvementsCrees.push(mvtIns);
           }
         }
       }
 
+      if (nouveauxMouvementsCrees.length > 0) {
+        setMouvements(prev => [...nouveauxMouvementsCrees, ...prev]);
+      }
+
     } catch (err) {
       setModalAlerteMessage('Erreur enregistrement : ' + err.message);
+    } finally {
+      setEnTrainDeSauvegarder(false);
+    }
+  };
+
+  // Fonctions de modification du contenu d'un ticket
+  const ouvrirModificationTicket = (ticket) => {
+    if (!ticket || enTrainDeSauvegarder) return;
+    if (estTicketDejaCloture(ticket)) {
+      setModalAlerteMessage('Ce ticket appartient à une caisse déjà clôturée et ne peut plus être modifié.');
+      return;
+    }
+
+    let itemsInitiaux = [];
+    if (ticket.details_articles) {
+      if (typeof ticket.details_articles === 'string') {
+        try {
+          itemsInitiaux = JSON.parse(ticket.details_articles);
+        } catch (e) {
+          itemsInitiaux = [];
+        }
+      } else if (Array.isArray(ticket.details_articles)) {
+        itemsInitiaux = ticket.details_articles;
+      }
+    }
+
+    const copiesArticles = itemsInitiaux.map((item, idx) => ({
+      id: item.id ?? item.id_article ?? `ligne_${idx}`,
+      designation: (item.designation || item.Designation || item.nom || 'ARTICLE').toUpperCase(),
+      quantite: Math.max(1, Number(item.quantite || 1)),
+      prix_unitaire: Math.max(0, Number(item.prix_unitaire ?? item.prix_vente ?? item.prix ?? 0)),
+      prix_achat: Number(item.prix_achat || item.prix_revient || 0),
+    }));
+
+    setTicketEnEdition(ticket);
+    setArticlesEditionTicket(copiesArticles);
+    setRechercheArticleEditionInput('');
+    setAfficherModalAjoutArticleEdition(false);
+    setTicketSelectionne(null);
+  };
+
+  const modifierLigneEditionTicket = (index, champ, valeur) => {
+    setArticlesEditionTicket((prev) =>
+      prev.map((ligne, idx) => {
+        if (idx !== index) return ligne;
+        if (champ === 'quantite') {
+          const qteNum = Math.max(1, Number(valeur) || 1);
+          const artAssocie = articlesStock.find(
+            (a) => String(a.id_article ?? a.id) === String(ligne.id)
+          );
+          if (artAssocie) {
+            const estSuivi = articleEstSuiviEnStock(artAssocie);
+            const stockDispo = estSuivi ? getStockReelArticle(artAssocie) : 999999;
+            const qteInitialeLigne = Number(ligne.quantite || 0);
+            const ajoutSupplementaire = Math.max(0, qteNum - qteInitialeLigne);
+            if (estSuivi && ajoutSupplementaire > stockDispo) {
+              setModalAlerteMessage(
+                `Quantité demandée supérieure au stock disponible pour "${ligne.designation}" (${stockDispo}).`
+              );
+              return ligne;
+            }
+          }
+          return { ...ligne, quantite: qteNum };
+        }
+        if (champ === 'prix_unitaire') {
+          const prixNum = Math.max(0, Number(valeur) || 0);
+          return { ...ligne, prix_unitaire: prixNum };
+        }
+        return ligne;
+      })
+    );
+  };
+
+  const supprimerLigneEditionTicket = (index) => {
+    setArticlesEditionTicket((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const ajouterArticleDepuisModaleEdition = (artTrouve) => {
+    if (!artTrouve || enTrainDeSauvegarder) return;
+
+    const artId = artTrouve.id_article ?? artTrouve.id;
+    const designation = (artTrouve.Designation || artTrouve.nom || 'ARTICLE').toUpperCase();
+    const prixU = getPrixArticlePourCaisse(artTrouve, ticketEnEdition?.id_caisse || caisseId);
+    const prixAchat = Number(artTrouve.Prix_Achat || artTrouve.prix_achat || artTrouve.prix_revient || 0);
+
+    const estSuivi = articleEstSuiviEnStock(artTrouve);
+    const stockDispo = estSuivi ? getStockReelArticle(artTrouve) : 999999;
+    const existant = articlesEditionTicket.find((item) => String(item.id) === String(artId));
+    const quantiteActuelle = existant ? Number(existant.quantite || 0) : 0;
+
+    if (estSuivi && stockDispo <= 0) {
+      setModalAlerteMessage(
+        `Impossible de sélectionner "${designation}" : le stock disponible est de 0.`
+      );
+      return;
+    }
+
+    if (estSuivi && quantiteActuelle + 1 > stockDispo) {
+      setModalAlerteMessage(
+        `Stock insuffisant pour "${designation}" ! Stock disponible : ${stockDispo}.`
+      );
+      return;
+    }
+
+    setArticlesEditionTicket((prev) => {
+      const idxExistant = prev.findIndex((item) => String(item.id) === String(artId));
+      if (idxExistant >= 0) {
+        return prev.map((item, idx) =>
+          idx === idxExistant ? { ...item, quantite: Number(item.quantite || 1) + 1 } : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: artId,
+          designation,
+          quantite: 1,
+          prix_unitaire: prixU,
+          prix_achat: prixAchat,
+        },
+      ];
+    });
+    setRechercheArticleEditionInput('');
+    setAfficherModalAjoutArticleEdition(false);
+  };
+
+  const sauvegarderModificationTicket = async (e) => {
+    e.preventDefault();
+    if (!ticketEnEdition || enTrainDeSauvegarder) return;
+
+    if (!articlesEditionTicket || articlesEditionTicket.length === 0) {
+      setModalAlerteMessage('Le ticket doit contenir au moins un article.');
+      return;
+    }
+
+    setEnTrainDeSauvegarder(true);
+    try {
+      // 1. Récupérer les lignes d'articles avant modification
+      let anciennesLignes = [];
+      if (ticketEnEdition.details_articles) {
+        if (typeof ticketEnEdition.details_articles === 'string') {
+          try {
+            anciennesLignes = JSON.parse(ticketEnEdition.details_articles);
+          } catch (errParse) {
+            anciennesLignes = [];
+          }
+        } else if (Array.isArray(ticketEnEdition.details_articles)) {
+          anciennesLignes = ticketEnEdition.details_articles;
+        }
+      }
+
+      // 2. Calculer les quantités avant et après modification par article
+      const mapAvant = new Map();
+      anciennesLignes.forEach((item) => {
+        const idArt = String(item.id ?? item.id_article ?? '').trim();
+        if (!idArt) return;
+        const qte = Number(item.quantite || 0);
+        mapAvant.set(idArt, (mapAvant.get(idArt) || 0) + qte);
+      });
+
+      const mapApres = new Map();
+      articlesEditionTicket.forEach((item) => {
+        const idArt = String(item.id ?? item.id_article ?? '').trim();
+        if (!idArt) return;
+        const qte = Number(item.quantite || 0);
+        mapApres.set(idArt, (mapApres.get(idArt) || 0) + qte);
+      });
+
+      const tousIdsArticles = new Set([...mapAvant.keys(), ...mapApres.keys()]);
+      const depotCibleTicket = ticketEnEdition.id_depot || depotId || null;
+      const numTicketRef = formaterNumeroTicket(ticketEnEdition.numero_ticket);
+      const nouveauxMouvementsStock = [];
+
+      // 3. Restituer le stock (ENTREE) si un article est retiré ou diminué, ou sortir (SORTIE) si augmenté
+      for (const idArtStr of tousIdsArticles) {
+        const qteAvant = mapAvant.get(idArtStr) || 0;
+        const qteApres = mapApres.get(idArtStr) || 0;
+        const delta = qteApres - qteAvant;
+
+        if (delta === 0) continue;
+
+        const artRef = articlesStock.find(
+          (a) => String(a.id_article ?? a.id) === idArtStr
+        );
+        const estSuivi = artRef ? articleEstSuiviEnStock(artRef) : true;
+        if (!estSuivi) continue;
+
+        const idArticleNum = parseInt(idArtStr, 10);
+        const idArticleVal = Number.isNaN(idArticleNum) ? idArtStr : idArticleNum;
+
+        if (delta < 0) {
+          const qteRestituee = Math.abs(delta);
+          const payloadEntree = {
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            type_mouvement: 'ENTREE',
+            id_depot_source: null,
+            id_depot_destination: depotCibleTicket,
+            id_article: idArticleVal,
+            quantite: qteRestituee,
+            motif_remarque: `RESTITUTION MODIF TICKET ${numTicketRef} (${ticketEnEdition.nom_client || 'CLIENTS DIVERS'})`,
+          };
+
+          const { data: mvtIns, error: errMvt } = await supabase
+            .from('mouvements_stock')
+            .insert([payloadEntree])
+            .select()
+            .single();
+
+          if (errMvt) {
+            localSync.ajouterFileAttente('INSERT', 'mouvements_stock', payloadEntree);
+            nouveauxMouvementsStock.push({
+              ...payloadEntree,
+              id: `local_mvt_${Date.now()}_${idArtStr}`,
+              created_at: new Date().toISOString(),
+            });
+          } else if (mvtIns) {
+            nouveauxMouvementsStock.push(mvtIns);
+          }
+        } else {
+          const payloadSortie = {
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            type_mouvement: 'SORTIE',
+            id_depot_source: depotCibleTicket,
+            id_depot_destination: null,
+            id_article: idArticleVal,
+            quantite: delta,
+            motif_remarque: `AJOUT MODIF TICKET ${numTicketRef} (${ticketEnEdition.nom_client || 'CLIENTS DIVERS'})`,
+          };
+
+          const { data: mvtIns, error: errMvt } = await supabase
+            .from('mouvements_stock')
+            .insert([payloadSortie])
+            .select()
+            .single();
+
+          if (errMvt) {
+            localSync.ajouterFileAttente('INSERT', 'mouvements_stock', payloadSortie);
+            nouveauxMouvementsStock.push({
+              ...payloadSortie,
+              id: `local_mvt_${Date.now()}_${idArtStr}`,
+              created_at: new Date().toISOString(),
+            });
+          } else if (mvtIns) {
+            nouveauxMouvementsStock.push(mvtIns);
+          }
+        }
+      }
+
+      const nouveauTotal = articlesEditionTicket.reduce(
+        (acc, item) => acc + Number(item.quantite || 0) * Number(item.prix_unitaire || 0),
+        0
+      );
+
+      const ancienRegle = Number(ticketEnEdition.montant_regle ?? ticketEnEdition.total_montant ?? 0);
+      let nouveauMontantRegle = ancienRegle;
+      let nouveauMontantCredit = 0;
+
+      if (ticketEnEdition.type_reglement === 'CREDIT') {
+        nouveauMontantRegle = 0;
+        nouveauMontantCredit = nouveauTotal;
+      } else if (ticketEnEdition.type_reglement === 'AVANCE') {
+        nouveauMontantRegle = Math.min(nouveauTotal, Math.max(0, ancienRegle));
+        nouveauMontantCredit = Math.max(0, nouveauTotal - nouveauMontantRegle);
+      } else {
+        nouveauMontantRegle = nouveauTotal;
+        nouveauMontantCredit = 0;
+      }
+
+      const payloadUpdate = {
+        details_articles: articlesEditionTicket,
+        total_montant: nouveauTotal,
+        montant_regle: nouveauMontantRegle,
+        montant_credit: nouveauMontantCredit,
+      };
+
+      const ticketMisAJour = {
+        ...ticketEnEdition,
+        ...payloadUpdate,
+      };
+
+      const mouvementsMaj =
+        nouveauxMouvementsStock.length > 0
+          ? [...nouveauxMouvementsStock, ...mouvements]
+          : mouvements;
+
+      if (nouveauxMouvementsStock.length > 0) {
+        setMouvements(mouvementsMaj);
+      }
+
+      setVentes((prev) => {
+        const listeMaj = prev.map((v) => (v.id === ticketEnEdition.id ? ticketMisAJour : v));
+        sauvegarderCacheLocal({
+          ventes: listeMaj,
+          articlesStock,
+          tarifsCaissesList,
+          famillesArticles,
+          clientsList,
+          categoriesList,
+          caissesList,
+          depotsList,
+          mouvements: mouvementsMaj,
+          approvisionnements,
+          utilisateursList,
+          cloturesList,
+          reglesPromotions,
+          comptesList,
+        });
+        return listeMaj;
+      });
+      setVentesHistoriques((prev) =>
+        prev.map((v) => (v.id === ticketEnEdition.id ? ticketMisAJour : v))
+      );
+
+      if (!String(ticketEnEdition.id).startsWith('local_')) {
+        const { error } = await supabase
+          .from('ventes_historiques')
+          .update(payloadUpdate)
+          .eq('id', ticketEnEdition.id);
+        if (error) {
+          localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', {
+            id: ticketEnEdition.id,
+            ...payloadUpdate,
+          });
+        }
+      } else {
+        localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', {
+          id: ticketEnEdition.id,
+          ...payloadUpdate,
+        });
+      }
+
+      setTicketEnEdition(null);
+      setArticlesEditionTicket([]);
+      setAfficherModalAjoutArticleEdition(false);
+      setModalAlerteMessage(
+        `Ticket #${numTicketRef} mis à jour (${nouveauTotal.toLocaleString('fr-FR')} CFA) et stock restitué / ajusté.`
+      );
+    } catch (err) {
+      setModalAlerteMessage('Erreur lors de la modification du ticket : ' + err.message);
     } finally {
       setEnTrainDeSauvegarder(false);
     }
@@ -2197,6 +2560,25 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       return desA.localeCompare(desB, 'fr', { sensitivity: 'base' });
     });
 
+  const articlesFiltresEdition = articlesStock
+    .filter((a) => (a.Designation || a.nom || '').toUpperCase().includes(rechercheArticleEditionInput.trim().toUpperCase()))
+    .sort((a, b) => {
+      const estSuiviA = articleEstSuiviEnStock(a);
+      const stockA = estSuiviA ? getStockReelArticle(a) : 999999;
+      const disponibleA = !estSuiviA || stockA > 0;
+
+      const estSuiviB = articleEstSuiviEnStock(b);
+      const stockB = estSuiviB ? getStockReelArticle(b) : 999999;
+      const disponibleB = !estSuiviB || stockB > 0;
+
+      if (disponibleA && !disponibleB) return -1;
+      if (!disponibleA && disponibleB) return 1;
+
+      const desA = (a.Designation || a.nom || '').toUpperCase();
+      const desB = (b.Designation || b.nom || '').toUpperCase();
+      return desA.localeCompare(desB, 'fr', { sensitivity: 'base' });
+    });
+
   const articlesFiltresModalAffiches = articlesFiltres.slice(0, limiteArticlesModal);
 
   const ticketImpressionActif = ticketSelectionne || ticketDernierValide || ventes[0];
@@ -2208,6 +2590,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
     window.print();
   };
+
+  const totalEditionCalcule = articlesEditionTicket.reduce(
+    (acc, item) => acc + Number(item.quantite || 0) * Number(item.prix_unitaire || 0),
+    0
+  );
 
   return (
     <div className="h-full max-h-[82vh] flex flex-col space-y-1 text-[10px] font-sans overflow-hidden">
@@ -2245,7 +2632,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {modalAlerteMessage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>🔔 INFORMATION</span>
@@ -4389,81 +4776,239 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     </table>
                   </div>
                 ) : (
-                  <p className="text-slate-400 italic text-[10px]">Aucun détail d'article.</p>
+                  <p className="text-slate-400 italic">Détails non disponibles</p>
                 )}
               </div>
 
-              {ticketSelectionne.appliquer_tva === 'OUI' && (
-                <div className="pt-1.5 border-t border-slate-200 space-y-0.5 text-[9.5px] text-slate-700">
-                  <div className="flex justify-between">
-                    <span>Montant HT :</span>
-                    <span>{Math.round(Number(ticketSelectionne.montant_ht || 0)).toLocaleString('fr-FR')} CFA</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>TVA ({ticketSelectionne.taux_tva || 19.25}%) :</span>
-                    <span>{Math.round(Number(ticketSelectionne.montant_tva || 0)).toLocaleString('fr-FR')} CFA</span>
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-dashed border-slate-300 flex justify-between font-black text-[11px] text-slate-900">
-                <span>{ticketSelectionne.appliquer_tva === 'OUI' ? 'TOTAL TTC :' : 'TOTAL :'}</span>
+              <div className="pt-2 border-t border-slate-200 flex justify-between items-center font-black text-xs text-slate-900 bg-white p-2 rounded-xl border">
+                <span>TOTAL :</span>
                 <span className="text-emerald-700 font-mono">
                   {Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} CFA
                 </span>
               </div>
-
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between font-sans">
-                <span className="text-[9px] font-bold text-slate-600 uppercase">Format imprimante :</span>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    onClick={() => changerFormatImpression('TICKET_80')}
-                    className={`px-2 py-1 rounded-lg text-[9px] font-bold border transition ${
-                      formatImpression === 'TICKET_80' ? 'bg-orange-600 text-white border-orange-600' : 'bg-white text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    🧾 80mm
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => changerFormatImpression('A4')}
-                    className={`px-2 py-1 rounded-lg text-[9px] font-bold border transition ${
-                      formatImpression === 'A4' ? 'bg-orange-600 text-white border-orange-600' : 'bg-white text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    📄 A4
-                  </button>
-                </div>
-              </div>
             </div>
 
-            <div className="p-2.5 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2">
-              <div className="w-full sm:w-auto text-center sm:text-left">
+            <div className="p-2 bg-slate-100 flex justify-between gap-2 border-t text-[9.5px] font-sans font-bold">
+              <div className="flex gap-1.5">
+                <button
+                  disabled={enTrainDeSauvegarder || estTicketDejaCloture(ticketSelectionne)}
+                  onClick={() => ouvrirModificationTicket(ticketSelectionne)}
+                  className="bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 text-white px-2.5 py-1.5 rounded-xl font-bold shadow-2xs transition cursor-pointer"
+                >
+                  ✏️ Modifier
+                </button>
                 <button
                   disabled={enTrainDeSauvegarder}
                   onClick={() => declencherSuppressionTicket(ticketSelectionne)}
-                  className="w-full sm:w-auto bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 font-bold px-3 py-1.5 rounded-xl text-[10px] transition shadow-2xs flex items-center justify-center gap-1"
+                  className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-xl font-bold shadow-2xs transition cursor-pointer"
                 >
-                  🗑️ Supprimer (Admin requis)
+                  🗑️ Supprimer
+                </button>
+              </div>
+              <button
+                disabled={enTrainDeSauvegarder}
+                onClick={() => {
+                  setTicketDernierValide(ticketSelectionne);
+                  setTimeout(() => {
+                    declencherImpressionSecurisee();
+                  }, 100);
+                }}
+                className="bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white px-3 py-1.5 rounded-xl font-black shadow-2xs transition cursor-pointer"
+              >
+                🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {ticketEnEdition && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>✏️ MODIFIER LE CONTENU — TICKET #{formaterNumeroTicket(ticketEnEdition.numero_ticket)}</span>
+              <button
+                type="button"
+                disabled={enTrainDeSauvegarder}
+                onClick={() => {
+                  setTicketEnEdition(null);
+                  setArticlesEditionTicket([]);
+                  setAfficherModalAjoutArticleEdition(false);
+                }}
+                className="text-slate-300 hover:text-white font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={sauvegarderModificationTicket} className="p-3.5 space-y-3 overflow-y-auto flex-1">
+              <div className="flex justify-between items-center bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 text-[10px] font-bold text-slate-700">
+                <span className="truncate">Client : <strong className="text-slate-900 uppercase">{ticketEnEdition.nom_client || 'CLIENTS DIVERS'}</strong></span>
+                <button
+                  type="button"
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => {
+                    setRechercheArticleEditionInput('');
+                    setAfficherModalAjoutArticleEdition(true);
+                  }}
+                  className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 rounded-lg text-[9.5px] shadow-2xs cursor-pointer shrink-0"
+                >
+                  + Ajouter article
                 </button>
               </div>
 
-              <div className="flex gap-1.5 w-full sm:w-auto justify-end">
+              <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead className="bg-slate-100 text-slate-700 uppercase text-[8px] font-black border-b border-slate-200">
+                    <tr>
+                      <th className="p-2">Article</th>
+                      <th className="p-2 text-center w-16">Qté</th>
+                      <th className="p-2 text-right w-24">Prix U.</th>
+                      <th className="p-2 text-right w-24">Total</th>
+                      <th className="p-2 text-center w-10">✕</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {articlesEditionTicket.map((ligne, idx) => {
+                      const sousTotalLigne = Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0);
+                      return (
+                        <tr key={`${ligne.id}_${idx}`} className="hover:bg-slate-50">
+                          <td className="p-2 font-extrabold uppercase text-slate-900 max-w-[130px] truncate" title={ligne.designation}>
+                            {ligne.designation}
+                          </td>
+                          <td className="p-1.5 text-center">
+                            <input
+                              type="number"
+                              min="1"
+                              disabled={enTrainDeSauvegarder}
+                              value={ligne.quantite}
+                              onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
+                              className="w-14 bg-slate-50 border border-slate-300 rounded-lg px-1 py-1 text-center font-mono font-bold text-slate-900"
+                            />
+                          </td>
+                          <td className="p-1.5 text-right">
+                            <input
+                              type="number"
+                              min="0"
+                              disabled={enTrainDeSauvegarder}
+                              value={ligne.prix_unitaire}
+                              onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
+                              className="w-20 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-1 text-right font-mono font-bold text-slate-900"
+                            />
+                          </td>
+                          <td className="p-2 text-right font-mono font-black text-emerald-700 whitespace-nowrap">
+                            {sousTotalLigne.toLocaleString('fr-FR')} F
+                          </td>
+                          <td className="p-1.5 text-center">
+                            <button
+                              type="button"
+                              disabled={enTrainDeSauvegarder}
+                              onClick={() => supprimerLigneEditionTicket(idx)}
+                              className="text-rose-600 hover:bg-rose-50 font-black px-1.5 py-0.5 rounded cursor-pointer"
+                              title="Retirer cet article du ticket"
+                            >
+                              🗑️
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="bg-slate-900 text-white p-3 rounded-xl flex justify-between items-center font-black text-xs">
+                <span>NOUVEAU TOTAL DU TICKET :</span>
+                <span className="text-emerald-400 font-mono">
+                  {totalEditionCalcule.toLocaleString('fr-FR')} CFA
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
+                  type="button"
                   disabled={enTrainDeSauvegarder}
-                  onClick={declencherImpressionSecurisee}
-                  className="flex-1 sm:flex-none bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-1.5 rounded-xl text-[10px] transition text-center disabled:opacity-50"
+                  onClick={() => {
+                    setTicketEnEdition(null);
+                    setArticlesEditionTicket([]);
+                    setAfficherModalAjoutArticleEdition(false);
+                  }}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-3.5 py-2 rounded-xl text-[10px] cursor-pointer"
                 >
-                  🖨️ Imprimer ({formatImpression === 'TICKET_80' ? '80mm' : 'A4'})
+                  Annuler
                 </button>
                 <button
+                  type="submit"
                   disabled={enTrainDeSauvegarder}
-                  onClick={() => setTicketSelectionne(null)}
-                  className="flex-1 sm:flex-none bg-slate-900 hover:bg-slate-800 text-white font-bold px-3 py-1.5 rounded-xl text-[10px] transition text-center disabled:opacity-50"
+                  className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black px-4 py-2 rounded-xl text-[10px] shadow-xs cursor-pointer"
                 >
-                  Fermer
+                  {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {afficherModalAjoutArticleEdition && (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/70 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔍 AJOUTER UN ARTICLE AU TICKET</span>
+              <button
+                type="button"
+                onClick={() => setAfficherModalAjoutArticleEdition(false)}
+                className="text-slate-300 hover:text-white font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-3.5 space-y-2.5 overflow-y-auto flex-1">
+              <input
+                type="text"
+                autoFocus
+                value={rechercheArticleEditionInput}
+                onChange={(e) => setRechercheArticleEditionInput(e.target.value.toUpperCase())}
+                placeholder="RECHERCHER UN ARTICLE..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-extrabold uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+              <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
+                {articlesFiltresEdition.length === 0 ? (
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun article trouvé.</p>
+                ) : (
+                  articlesFiltresEdition.map((art) => {
+                    const artId = art.id_article ?? art.id;
+                    const desArt = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
+                    const prixArt = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
+                    const estSuivi = articleEstSuiviEnStock(art);
+                    const stockDispo = estSuivi ? getStockReelArticle(art) : 999999;
+                    const estEpuise = estSuivi && stockDispo <= 0;
+
+                    return (
+                      <div
+                        key={artId}
+                        onClick={() => !estEpuise && ajouterArticleDepuisModaleEdition(art)}
+                        className={`p-2.5 border rounded-xl flex justify-between items-center transition ${
+                          estEpuise
+                            ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
+                            : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
+                        }`}
+                      >
+                        <div>
+                          <p className={`font-extrabold uppercase text-xs ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                            {desArt}
+                          </p>
+                          <p className={`text-[9.5px] font-mono font-bold ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
+                            {estSuivi ? `Stock : ${stockDispo}` : 'Non suivi'}
+                          </p>
+                        </div>
+                        <span className={`font-black font-mono text-xs ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
+                          {prixArt.toLocaleString('fr-FR')} F
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>
@@ -4471,33 +5016,32 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalAuthSuppression && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-red-600 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🔐 AUTORISATION ADMINISTRATEUR REQUISE</span>
-              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-white hover:text-slate-200">✕</button>
+            <div className="p-3 bg-rose-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔒 AUTORISATION SUPERVISEUR / ADMIN</span>
+              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-rose-200 hover:text-white font-bold">✕</button>
             </div>
-
             <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3">
               <p className="text-[10px] text-slate-600 font-bold">
-                La suppression du ticket <strong>#{formaterNumeroTicket(ticketEnCoursDeSuppression?.numero_ticket)}</strong> nécessite les identifiants d'un superviseur ou administrateur ayant le droit de suppression.
+                La suppression du ticket <strong className="text-rose-600 font-mono">#{formaterNumeroTicket(ticketEnCoursDeSuppression?.numero_ticket)}</strong> nécessite les identifiants d'un administrateur ou superviseur.
               </p>
 
               <div>
-                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Email Administrateur / Superviseur</label>
+                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Email Admin / Superviseur *</label>
                 <input
                   type="email"
                   required
                   disabled={enTrainDeSauvegarder}
                   value={adminEmailAuth}
                   onChange={(e) => setAdminEmailAuth(e.target.value)}
-                  placeholder="admin@entreprise.cm"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-slate-900 text-[11px] shadow-2xs"
+                  placeholder="admin@exemple.com"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-[11px] text-slate-900 font-bold"
                 />
               </div>
 
               <div>
-                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Mot de passe</label>
+                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Mot de passe *</label>
                 <input
                   type="password"
                   required
@@ -4505,7 +5049,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   value={adminPasswordAuth}
                   onChange={(e) => setAdminPasswordAuth(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-mono font-bold text-slate-900 text-[11px] shadow-2xs"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-[11px] text-slate-900 font-bold"
                 />
               </div>
 
@@ -4521,15 +5065,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <button
                   type="submit"
                   disabled={enTrainDeSauvegarder}
-                  className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-black px-4 py-1.5 rounded-xl text-[10px] shadow-xs"
+                  className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black px-4 py-1.5 rounded-xl text-[10px] shadow-xs"
                 >
-                  {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer la suppression'}
+                  {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer et supprimer'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
     </div>
   );
 }
