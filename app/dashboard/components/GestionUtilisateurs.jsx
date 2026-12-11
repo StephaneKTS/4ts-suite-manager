@@ -38,20 +38,20 @@ const normaliserCodeModule = (val) =>
     .toUpperCase()
     .replace('ESPACE_', '');
 
+const normaliserTelephoneCanonique = (valeur) => {
+  const digits = String(valeur || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00237') && digits.length >= 14) {
+    return digits.slice(2);
+  }
+  if (digits.length === 9 && digits.startsWith('6')) {
+    return `237${digits}`;
+  }
+  return digits;
+};
+
 const cleRegistreDepotsUser = (entrepriseId, moduleActuel) =>
   `4ts_depots_users_${String(entrepriseId || '').trim()}_${normaliserCodeModule(moduleActuel)}`;
-
-const cleUtilisateurRegistry = (u) => {
-  if (!u) return '';
-  if (u.id !== null && u.id !== undefined && String(u.id).trim() !== '') {
-    return `ID:${String(u.id).trim()}`;
-  }
-  const email = String(u.email || '').trim().toLowerCase();
-  if (email) return `EMAIL:${email}`;
-  const nom = String(u.nom_complet || '').trim().toUpperCase();
-  const prenom = String(u.prenom || '').trim().toUpperCase();
-  return `NOM:${nom}_${prenom}`;
-};
 
 const lireRegistreDepotsLocal = (entrepriseId, moduleActuel) => {
   if (typeof window === 'undefined') return {};
@@ -64,12 +64,18 @@ const lireRegistreDepotsLocal = (entrepriseId, moduleActuel) => {
   }
 };
 
-const enregistrerDansRegistreDepotsLocal = (entrepriseId, moduleActuel, userObj, depotsAutorises, idDepotDefaut) => {
+const enregistrerDansRegistreDepotsLocal = (
+  entrepriseId,
+  moduleActuel,
+  userObj,
+  depotsAutorises,
+  idDepotDefaut
+) => {
   if (typeof window === 'undefined' || !userObj) return;
   try {
     const registre = lireRegistreDepotsLocal(entrepriseId, moduleActuel);
     const listeIds = [...new Set((depotsAutorises || []).map(String).filter(Boolean))];
-    const defautId = idDepotDefaut ? String(idDepotDefaut).trim() : (listeIds[0] || '');
+    const defautId = idDepotDefaut ? String(idDepotDefaut).trim() : listeIds[0] || '';
     const entree = {
       depots_autorises: listeIds,
       id_depot_defaut: defautId || null,
@@ -169,7 +175,6 @@ const extraireDepotsAutorisesUtilisateur = (u, entrepriseId = '', moduleActuel =
     return [...new Set(ids)];
   }
 
-  // Repli local si les colonnes SQL ne sont pas encore présentes en base
   const registre = lireRegistreDepotsLocal(entrepriseId, moduleActuel);
   const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
   const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
@@ -182,8 +187,17 @@ const extraireDepotsAutorisesUtilisateur = (u, entrepriseId = '', moduleActuel =
   return [];
 };
 
-const extraireDepotDefautUtilisateur = (u, depotsAutorises = [], entrepriseId = '', moduleActuel = 'BOUTIQUE') => {
-  if (u?.id_depot_defaut !== null && u?.id_depot_defaut !== undefined && String(u.id_depot_defaut).trim() !== '') {
+const extraireDepotDefautUtilisateur = (
+  u,
+  depotsAutorises = [],
+  entrepriseId = '',
+  moduleActuel = 'BOUTIQUE'
+) => {
+  if (
+    u?.id_depot_defaut !== null &&
+    u?.id_depot_defaut !== undefined &&
+    String(u.id_depot_defaut).trim() !== ''
+  ) {
     return String(u.id_depot_defaut).trim();
   }
   if (u?.id_depot !== null && u?.id_depot !== undefined && String(u.id_depot).trim() !== '') {
@@ -204,10 +218,10 @@ const extraireDepotDefautUtilisateur = (u, depotsAutorises = [], entrepriseId = 
 const estDepotFacturationVente = (d) =>
   Boolean(
     d?.est_depot_vente ??
-    d?.peut_facturer ??
-    d?.est_depot_par_defaut ??
-    d?.Est_Depot_Par_Defaut ??
-    false
+      d?.peut_facturer ??
+      d?.est_depot_par_defaut ??
+      d?.Est_Depot_Par_Defaut ??
+      false
   );
 
 const appartientStrictementEntrepriseEtModule = (u, entrepriseId, moduleActuel) => {
@@ -465,8 +479,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         base[m.id] = {
           lecture: Boolean(permsPerso?.[m.id]?.lecture ?? rolePerms?.[m.id]?.lecture ?? false),
           creation: Boolean(permsPerso?.[m.id]?.creation ?? rolePerms?.[m.id]?.creation ?? false),
-          modification: Boolean(permsPerso?.[m.id]?.modification ?? rolePerms?.[m.id]?.modification ?? false),
-          suppression: Boolean(permsPerso?.[m.id]?.suppression ?? rolePerms?.[m.id]?.suppression ?? false),
+          modification: Boolean(
+            permsPerso?.[m.id]?.modification ?? rolePerms?.[m.id]?.modification ?? false
+          ),
+          suppression: Boolean(
+            permsPerso?.[m.id]?.suppression ?? rolePerms?.[m.id]?.suppression ?? false
+          ),
         };
       }
     });
@@ -717,7 +735,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         const caisseDefautFinal =
           u.id_caisse_defaut || u.id_caisse || caissesAutoriseesFinal[0] || '';
         const depotsAutorisesFinal = extraireDepotsAutorisesUtilisateur(u, entrepriseId, moduleActuel);
-        const depotDefautFinal = extraireDepotDefautUtilisateur(u, depotsAutorisesFinal, entrepriseId, moduleActuel);
+        const depotDefautFinal = extraireDepotDefautUtilisateur(
+          u,
+          depotsAutorisesFinal,
+          entrepriseId,
+          moduleActuel
+        );
 
         const cleUnique = u.id
           ? String(u.id)
@@ -887,7 +910,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       };
       const nouvelleValeur = !permsModule[action];
       const majModule = { ...permsModule, [action]: nouvelleValeur };
-      if ((action === 'creation' || action === 'modification' || action === 'suppression') && nouvelleValeur) {
+      if (
+        (action === 'creation' || action === 'modification' || action === 'suppression') &&
+        nouvelleValeur
+      ) {
         majModule.lecture = true;
       }
       return {
@@ -926,7 +952,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           suppression: false,
         };
         const majModule = { ...current, [action]: nouvelleValeur };
-        if ((action === 'creation' || action === 'modification' || action === 'suppression') && nouvelleValeur) {
+        if (
+          (action === 'creation' || action === 'modification' || action === 'suppression') &&
+          nouvelleValeur
+        ) {
           majModule.lecture = true;
         }
         nouvellesPermissions[m.id] = majModule;
@@ -974,13 +1003,27 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const emailNettoye = (nouveauUser.email || '').trim().toLowerCase();
     const paysObj = LISTE_PAYS.find((p) => p.code === nouveauUser.pays) || LISTE_PAYS[0];
     const chiffresPur = (nouveauUser.telephone || '').replace(/[^0-9]/g, '');
+    const mdpNettoye = String(nouveauUser.mot_de_passe || '').trim();
 
     if (nouveauUser.acces_application) {
       if (!emailNettoye && chiffresPur.length === 0) {
         setEtatModale({
           ouverte: true,
           titre: 'Information de connexion requise',
-          message: 'Veuillez renseigner soit un email, soit un numéro de téléphone pour permettre la connexion.',
+          message:
+            'Veuillez renseigner soit un email, soit un numéro de téléphone pour permettre la connexion.',
+          type: 'erreur',
+          onConfirmer: null,
+        });
+        return;
+      }
+
+      if (!mdpNettoye) {
+        setEtatModale({
+          ouverte: true,
+          titre: 'Mot de passe requis',
+          message:
+            "Veuillez renseigner un mot de passe ou code PIN pour l'accès à l'application.",
           type: 'erreur',
           onConfirmer: null,
         });
@@ -992,6 +1035,28 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           ouverte: true,
           titre: 'Numéro invalide',
           message: `Numéro invalide pour ${paysObj.code}. Le numéro doit comporter exactement ${paysObj.longueur} chiffres.`,
+          type: 'erreur',
+          onConfirmer: null,
+        });
+        return;
+      }
+    }
+
+    if (chiffresPur.length > 0) {
+      const numeroCompletCandidat = `${paysObj.indicatif}${chiffresPur}`;
+      const canonCandidat = normaliserTelephoneCanonique(numeroCompletCandidat);
+      const doublonTel = utilisateursBruts.find((u) => {
+        if (userEnEdition && userEnEdition.id && String(u.id) === String(userEnEdition.id)) {
+          return false;
+        }
+        return normaliserTelephoneCanonique(u.telephone) === canonCandidat;
+      });
+
+      if (doublonTel) {
+        setEtatModale({
+          ouverte: true,
+          titre: 'Numéro déjà utilisé',
+          message: `Le numéro ${numeroCompletCandidat} est déjà attribué à "${doublonTel.nom_complet} ${doublonTel.prenom || ''}".`,
           type: 'erreur',
           onConfirmer: null,
         });
@@ -1091,7 +1156,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       ? null
       : nouveauUser.id_caisse_defaut
         ? String(nouveauUser.id_caisse_defaut)
-        : caissesAutoriseesNettoyees[0] || (nouveauUser.id_caisse ? String(nouveauUser.id_caisse) : null);
+        : caissesAutoriseesNettoyees[0] ||
+          (nouveauUser.id_caisse ? String(nouveauUser.id_caisse) : null);
     const listeCaissesFinale = estModeLivraison
       ? []
       : caisseDefautNettoyee && !caissesAutoriseesNettoyees.includes(String(caisseDefautNettoyee))
@@ -1157,7 +1223,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         email: emailFinal,
         pays: nouveauUser.pays,
         telephone: numeroComplet,
-        mot_de_passe: aDroitAppli ? nouveauUser.mot_de_passe : null,
+        mot_de_passe: aDroitAppli ? String(nouveauUser.mot_de_passe || '').trim() : null,
         id_role: nouveauUser.id_role || null,
         nom_role: nomRoleFinal,
         id_caisse: caisseDefautNettoyee,
@@ -1209,7 +1275,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         };
       }
 
-      // Enregistre les dépôts sélectionnés dans le registre local pour garantir la persistance même sans migration SQL
       enregistrerDansRegistreDepotsLocal(
         entrepriseId,
         moduleActuel,
@@ -1243,15 +1308,27 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                 'utilisateur_connecte',
                 JSON.stringify({
                   ...parsedConnecte,
+                  nom_complet: savedUser.nom_complet,
+                  prenom: savedUser.prenom,
+                  email: savedUser.email || '',
+                  telephone: savedUser.telephone || '',
+                  photo: savedUser.photo || '',
                   id_caisse: caisseDefautNettoyee,
                   id_caisse_defaut: caisseDefautNettoyee,
                   caisses_autorisees: listeCaissesFinale,
                   id_depot_defaut: depotDefautNettoye,
                   depots_autorises: listeDepotsFinale,
                   nom_role: nomRoleFinal,
+                  role: nomRoleFinal,
                   permissions: permissionsEffectives,
                 })
               );
+              if (savedUser.email) {
+                localStorage.setItem('emailConnecte', savedUser.email);
+              }
+              if (savedUser.telephone) {
+                localStorage.setItem('telephoneConnecte', savedUser.telephone);
+              }
             }
           }
         } catch (e) {}
@@ -1315,7 +1392,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const caisseDefautDetectee =
       user.id_caisse_defaut || user.id_caisse || caissesAutoriseesDetectees[0] || '';
     const depotsAutorisesDetectes = extraireDepotsAutorisesUtilisateur(user, entrepriseId, moduleActuel);
-    const depotDefautDetecte = extraireDepotDefautUtilisateur(user, depotsAutorisesDetectes, entrepriseId, moduleActuel);
+    const depotDefautDetecte = extraireDepotDefautUtilisateur(
+      user,
+      depotsAutorisesDetectes,
+      entrepriseId,
+      moduleActuel
+    );
 
     setNouveauUser({
       nom_complet: user.nom_complet || '',
@@ -1453,8 +1535,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       const nomComplet = `${u.nom_complet || ''} ${u.prenom || ''}`.toLowerCase();
       const email = (u.email || '').toLowerCase();
       const roleStr = (u.nom_role || '').toLowerCase();
+      const telStr = String(u.telephone || '').replace(/[^0-9]/g, '');
       const query = recherche.toLowerCase();
-      return nomComplet.includes(query) || email.includes(query) || roleStr.includes(query);
+      const queryDigits = recherche.replace(/[^0-9]/g, '');
+      const matchTel = queryDigits.length >= 3 && telStr.includes(queryDigits);
+
+      return nomComplet.includes(query) || email.includes(query) || roleStr.includes(query) || matchTel;
     })
     .sort((a, b) => {
       let valA = '';
@@ -1522,7 +1608,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const depotsAutorisesIdsSet = new Set((nouveauUser.depots_autorises || []).map(String));
   const depotDefautIdStr = nouveauUser.id_depot_defaut ? String(nouveauUser.id_depot_defaut) : '';
   const depotDefautObj = depots.find((d) => String(d.id || d.ID) === depotDefautIdStr);
-  const resumeDepotsAffectes =
+  const resumeDepotsAffectees =
     depotsAutorisesIdsSet.size === 0
       ? 'Sélectionner les dépôts (1 ou plusieurs)...'
       : `${depotDefautObj ? `Défaut : ${depotDefautObj.nom_depot || depotDefautObj.Nom_Depot}` : 'Dépôt par défaut'} (${depotsAutorisesIdsSet.size} autorisé${depotsAutorisesIdsSet.size > 1 ? 's' : ''})`;
@@ -1747,7 +1833,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   </div>
                 </div>
 
-                <div className={`grid gap-2 ${!estModeLivraison ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}>
+                <div
+                  className={`grid gap-2 ${!estModeLivraison ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}
+                >
                   <div>
                     <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
                       Rôle / Fonction ({moduleActuel}) *
@@ -1801,7 +1889,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                           }}
                           className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] text-left flex justify-between items-center cursor-pointer hover:bg-slate-100 transition"
                         >
-                          <span className="truncate">{resumeDepotsAffectes}</span>
+                          <span className="truncate">{resumeDepotsAffectees}</span>
                           <span className="text-slate-400 shrink-0 ml-1">🏢</span>
                         </button>
                       </div>
@@ -2110,7 +2198,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
             <div className="flex-1 overflow-y-auto space-y-1.5">
               {chargementCaissesModale && caissesFiltreesModale.length === 0 ? (
-                <div className="p-4 text-center text-slate-400 font-bold">Chargement des caisses...</div>
+                <div className="p-4 text-center text-slate-400 font-bold">
+                  Chargement des caisses...
+                </div>
               ) : caissesFiltreesModale.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 font-bold">
                   Aucune caisse trouvée pour {entrepriseId} ({moduleActuel}).
@@ -2235,7 +2325,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
             <div className="flex-1 overflow-y-auto space-y-1.5">
               {chargementDepotsModale && depotsFiltresModale.length === 0 ? (
-                <div className="p-4 text-center text-slate-400 font-bold">Chargement des dépôts...</div>
+                <div className="p-4 text-center text-slate-400 font-bold">
+                  Chargement des dépôts...
+                </div>
               ) : depotsFiltresModale.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 font-bold">
                   Aucun dépôt trouvé pour {entrepriseId} ({moduleActuel}).
@@ -2591,7 +2683,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               disabled={enTrainDeSauvegarder}
               value={recherche}
               onChange={(e) => setRecherche(e.target.value.toUpperCase())}
-              placeholder="RECHERCHER PAR NOM, RÔLE OU EMAIL..."
+              placeholder="RECHERCHER PAR NOM, RÔLE, EMAIL OU TÉLÉPHONE..."
               className={inputStyle}
             />
           </div>
