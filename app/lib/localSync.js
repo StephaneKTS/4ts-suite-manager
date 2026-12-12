@@ -1,4 +1,4 @@
-// utilitaire pour la gestion du cache local et du mode hors-ligne (4TS Suite Manager)
+// Utilitaire pour la gestion du cache local, des timeouts réseau et du mode hors-ligne (4TS Suite Manager)
 
 const PREFIXE_CACHE = '4ts_local_cache_';
 const CLE_QUEUE = '4ts_offline_queue';
@@ -9,7 +9,23 @@ let syncEnCours = false;
 let derniereSyncAt = 0;
 
 export const localSync = {
-  // 1. Lire les données locales (avec option d'ignorer l'expiration en mode hors-ligne)
+  // Exécute une promesse réseau avec une limite de temps pour éviter les blocages sur connexion faible
+  avecTimeout: async (promesse, delaiMs = 4000, messageErreur = 'Délai réseau dépassé') => {
+    let timerId;
+    const timeoutPromise = new Promise((_, reject) => {
+      timerId = setTimeout(() => {
+        reject(new Error(messageErreur));
+      }, delaiMs);
+    });
+
+    try {
+      return await Promise.race([promesse, timeoutPromise]);
+    } finally {
+      clearTimeout(timerId);
+    }
+  },
+
+  // 1. Lire les données locales (avec option d'ignorer l'expiration en mode hors-ligne ou réseau lent)
   recupererDonneesLocales: (nomTable, { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false } = {}) => {
     if (typeof window === 'undefined') return [];
     try {
@@ -76,6 +92,47 @@ export const localSync = {
     }
   },
 
+  // Sauvegarder un objet (ex: profil utilisateur, entreprise) pour la connexion rapide / hors-ligne
+  sauvegarderObjetLocal: (cle, objet) => {
+    if (typeof window === 'undefined' || !objet) return;
+    try {
+      localStorage.setItem(
+        PREFIXE_CACHE + cle,
+        JSON.stringify({
+          updatedAt: Date.now(),
+          data: objet,
+        })
+      );
+    } catch (e) {
+      console.error('Erreur écriture objet local pour ' + cle, e);
+    }
+  },
+
+  // Récupérer un objet local (avec repli automatique même si ancien sur réseau lent)
+  recupererObjetLocal: (cle, { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false } = {}) => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(PREFIXE_CACHE + cle);
+      if (!raw) return null;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+
+      if ('data' in parsed && 'updatedAt' in parsed) {
+        const estExpire = Date.now() - (parsed.updatedAt || 0) > dureeMaxMs;
+        if (estExpire && !ignorerExpiration && navigator.onLine) {
+          return null;
+        }
+        return parsed.data;
+      }
+
+      return parsed;
+    } catch (e) {
+      console.error('Erreur lecture objet local pour ' + cle, e);
+      return null;
+    }
+  },
+
   // 3. Ajouter une opération à la file d'attente hors-ligne
   ajouterFileAttente: (action, table, payload) => {
     if (typeof window === 'undefined') return;
@@ -89,7 +146,7 @@ export const localSync = {
   },
 
   // 4. Synchroniser la file d'attente uniquement si nécessaire et avec anti-spam (cooldown)
-  synchroniserVersCloud: async (supabaseClient, { cooldownMs = 15000 } = {}) => {
+  synchroniserVersCloud: async (supabaseClient, { cooldownMs = 15000, timeoutMs = 5000 } = {}) => {
     if (typeof window === 'undefined' || !navigator.onLine || !supabaseClient) return;
     if (syncEnCours) return;
 
@@ -131,20 +188,30 @@ export const localSync = {
         const currentRetries = (item.retries || 0) + 1;
         let error = null;
 
-        if (action === 'DELETE') {
-          if (payload?.id && (String(payload.id).startsWith('local_') || String(payload.id).startsWith('temp_'))) {
-            continue;
-          }
-          const payloadPropre = nettoyerPayload(table, payload);
-          const res = await supabaseClient.from(table).delete().match(payloadPropre);
-          error = res.error;
-        } else {
-          const payloadFinal = Array.isArray(payload)
-            ? payload.map((itemTab) => nettoyerPayload(table, itemTab))
-            : nettoyerPayload(table, payload);
+        try {
+          if (action === 'DELETE') {
+            if (payload?.id && (String(payload.id).startsWith('local_') || String(payload.id).startsWith('temp_'))) {
+              continue;
+            }
+            const payloadPropre = nettoyerPayload(table, payload);
+            const res = await localSync.avecTimeout(
+              supabaseClient.from(table).delete().match(payloadPropre),
+              timeoutMs
+            );
+            error = res.error;
+          } else {
+            const payloadFinal = Array.isArray(payload)
+              ? payload.map((itemTab) => nettoyerPayload(table, itemTab))
+              : nettoyerPayload(table, payload);
 
-          const res = await supabaseClient.from(table).upsert(payloadFinal);
-          error = res.error;
+            const res = await localSync.avecTimeout(
+              supabaseClient.from(table).upsert(payloadFinal),
+              timeoutMs
+            );
+            error = res.error;
+          }
+        } catch (errTimeout) {
+          error = { message: errTimeout?.message || 'Timeout réseau', code: '57014' };
         }
 
         if (error) {
@@ -158,6 +225,7 @@ export const localSync = {
 
           const estErreurTimeout =
             errMessage.includes('timeout') ||
+            errMessage.includes('Timeout') ||
             errMessage.includes('canceling statement') ||
             error.code === '57014' ||
             error.code === '500';

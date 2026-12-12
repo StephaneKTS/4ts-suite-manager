@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
+
+const TIMEOUT_VENTES_MS = 4000;
 
 const extraireCaissesAutoriseesDepuisUser = (userObj) => {
   if (!userObj || typeof userObj !== 'object') return [];
@@ -88,28 +90,123 @@ const selectionnerToutLeContenu = (e) => {
   }
 };
 
-export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }) {
-  const [ventes, setVentes] = useState([]);
-  const [articlesStock, setArticlesStock] = useState([]);
-  const [tarifsCaissesList, setTarifsCaissesList] = useState([]);
-  const [famillesArticles, setFamillesArticles] = useState([]);
-  const [clientsList, setClientsList] = useState([]);
-  const [categoriesList, setCategoriesList] = useState([]);
-  const [caissesList, setCaissesList] = useState([]);
-  const [depotsList, setDepotsList] = useState([]);
-  const [mouvements, setMouvements] = useState([]);
-  const [approvisionnements, setApprovisionnements] = useState([]);
-  const [ventesHistoriques, setVentesHistoriques] = useState([]);
-  const [utilisateursList, setUtilisateursList] = useState([]);
-  const [cloturesList, setCloturesList] = useState([]);
-  const [comptesList, setComptesList] = useState([]);
+const obtenirModuleActuelClient = () => {
+  if (typeof window !== 'undefined') {
+    return (
+      localStorage.getItem('module_actif') ||
+      localStorage.getItem('moduleActif') ||
+      'BOUTIQUE'
+    ).toUpperCase();
+  }
+  return 'BOUTIQUE';
+};
 
-  const [reglesPromotions, setReglesPromotions] = useState([]);
+const convertirTarifsMapEnListe = (tarifsObj) => {
+  if (!tarifsObj || typeof tarifsObj !== 'object') return [];
+  const liste = [];
+  Object.entries(tarifsObj).forEach(([cle, val]) => {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      const [idArtStr, idCaiStr] = cle.split('__');
+      const numPrix = Number(val);
+      if (idArtStr && idCaiStr && !isNaN(numPrix) && numPrix >= 0) {
+        liste.push({
+          id_article: Number(idArtStr),
+          id_caisse: String(idCaiStr),
+          prix_vente: numPrix,
+          actif: true,
+        });
+      }
+    }
+  });
+  return liste;
+};
+
+const lireSnapshotInitial = (entrepriseId) => {
+  if (typeof window === 'undefined') {
+    return {
+      moduleActuel: 'BOUTIQUE',
+      cacheKey: `4ts_cache_ventes_historiques_${entrepriseId}_BOUTIQUE`,
+      cleCacheTarifsPartagee: `tarifs_articles_caisses_${entrepriseId}_BOUTIQUE`,
+      cacheBrut: null,
+      cacheTarifsPartage: null,
+      caissierNom: 'UTILISATEUR',
+      roleNom: '',
+    };
+  }
+
+  const moduleActuel = obtenirModuleActuelClient();
+  const cacheKey = `4ts_cache_ventes_historiques_${entrepriseId}_${moduleActuel}`;
+  const cleCacheTarifsPartagee = `tarifs_articles_caisses_${entrepriseId}_${moduleActuel}`;
+  const cacheTarifsPartage = localSync.recupererDonneesLocales(cleCacheTarifsPartagee, {
+    ignorerExpiration: true,
+  });
+  const cacheBrut = localSync.recupererDonneesLocales(cacheKey, {
+    ignorerExpiration: true,
+  });
+
+  let caissierNom = (localStorage.getItem('utilisateurConnecte') || 'UTILISATEUR').toUpperCase();
+  let roleNom = '';
+
+  const utilisateurConnecteStr = localStorage.getItem('utilisateur_connecte');
+  if (utilisateurConnecteStr) {
+    try {
+      const parsedUser = JSON.parse(utilisateurConnecteStr);
+      caissierNom = (
+        parsedUser.nom_complet ||
+        parsedUser.nom_complet_utilisateur ||
+        parsedUser.nom ||
+        localStorage.getItem('utilisateurConnecte') ||
+        parsedUser.email ||
+        'UTILISATEUR'
+      ).toUpperCase();
+      roleNom = (parsedUser.nom_role || parsedUser.role || '').trim().toUpperCase();
+    } catch (e) {}
+  }
+
+  return {
+    moduleActuel,
+    cacheKey,
+    cleCacheTarifsPartagee,
+    cacheBrut,
+    cacheTarifsPartage,
+    caissierNom,
+    roleNom,
+  };
+};
+
+export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }) {
+  const snapshotInitial = lireSnapshotInitial(entrepriseId);
+  const initialCache =
+    snapshotInitial.cacheBrut && Array.isArray(snapshotInitial.cacheBrut.ventes)
+      ? snapshotInitial.cacheBrut
+      : null;
+
+  const [ventes, setVentes] = useState(() => initialCache?.ventes || []);
+  const [articlesStock, setArticlesStock] = useState(() => initialCache?.articlesStock || []);
+  const [tarifsCaissesList, setTarifsCaissesList] = useState(() => {
+    if (snapshotInitial.cacheTarifsPartage && typeof snapshotInitial.cacheTarifsPartage === 'object') {
+      return convertirTarifsMapEnListe(snapshotInitial.cacheTarifsPartage);
+    }
+    return Array.isArray(initialCache?.tarifsCaissesList) ? initialCache.tarifsCaissesList : [];
+  });
+  const [famillesArticles, setFamillesArticles] = useState(() => initialCache?.famillesArticles || []);
+  const [clientsList, setClientsList] = useState(() => initialCache?.clientsList || []);
+  const [categoriesList, setCategoriesList] = useState(() => initialCache?.categoriesList || []);
+  const [caissesList, setCaissesList] = useState(() => initialCache?.caissesList || []);
+  const [depotsList, setDepotsList] = useState(() => initialCache?.depotsList || []);
+  const [mouvements, setMouvements] = useState(() => initialCache?.mouvements || []);
+  const [approvisionnements, setApprovisionnements] = useState(() => initialCache?.approvisionnements || []);
+  const [ventesHistoriques, setVentesHistoriques] = useState(() => initialCache?.ventes || []);
+  const [utilisateursList, setUtilisateursList] = useState(() => initialCache?.utilisateursList || []);
+  const [cloturesList, setCloturesList] = useState(() => initialCache?.cloturesList || []);
+  const [comptesList, setComptesList] = useState(() => initialCache?.comptesList || []);
+  const [reglesPromotions, setReglesPromotions] = useState(() => initialCache?.reglesPromotions || []);
 
   const [chargement, setChargement] = useState(false);
+  const chargementEnCoursRef = useRef(false);
 
-  const [roleNom, setRoleNom] = useState('');
-  const [caissierNomActuel, setCaissierNomActuel] = useState('UTILISATEUR');
+  const [roleNom, setRoleNom] = useState(snapshotInitial.roleNom);
+  const [caissierNomActuel, setCaissierNomActuel] = useState(snapshotInitial.caissierNom);
   const [caissesAutoriseesIds, setCaissesAutoriseesIds] = useState([]);
   const [caisseDefautUserId, setCaisseDefautUserId] = useState('');
   const [depotsAutorisesIds, setDepotsAutorisesIds] = useState([]);
@@ -144,7 +241,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [adminPasswordAuth, setAdminPasswordAuth] = useState('');
   const [ticketEnCoursDeSuppression, setTicketEnCoursDeSuppression] = useState(null);
 
-  // États pour la modification du contenu d'un ticket
   const [ticketEnEdition, setTicketEnEdition] = useState(null);
   const [articlesEditionTicket, setArticlesEditionTicket] = useState([]);
   const [afficherModalAjoutArticleEdition, setAfficherModalAjoutArticleEdition] = useState(false);
@@ -257,14 +353,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [valeurRemise, setValeurRemise] = useState(0);
   const [appliquerTva, setAppliquerTva] = useState('NON');
 
-  const obtenirModuleActuel = () => {
-    if (typeof window !== 'undefined') {
-      return (localStorage.getItem('module_actif') || 'BOUTIQUE').toUpperCase();
-    }
-    return 'BOUTIQUE';
-  };
-
-  const moduleActuel = obtenirModuleActuel();
+  const moduleActuel = obtenirModuleActuelClient();
   const cacheKey = `4ts_cache_ventes_historiques_${entrepriseId}_${moduleActuel}`;
   const cleCacheTarifsPartagee = `tarifs_articles_caisses_${entrepriseId}_${moduleActuel}`;
 
@@ -367,26 +456,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setDepotId('');
       setDepotNomSelectionne('-- Aucun dépôt autorisé --');
     }
-  };
-
-  const convertirTarifsMapEnListe = (tarifsObj) => {
-    if (!tarifsObj || typeof tarifsObj !== 'object') return [];
-    const liste = [];
-    Object.entries(tarifsObj).forEach(([cle, val]) => {
-      if (val !== undefined && val !== null && String(val).trim() !== '') {
-        const [idArtStr, idCaiStr] = cle.split('__');
-        const numPrix = Number(val);
-        if (idArtStr && idCaiStr && !isNaN(numPrix) && numPrix >= 0) {
-          liste.push({
-            id_article: Number(idArtStr),
-            id_caisse: String(idCaiStr),
-            prix_vente: numPrix,
-            actif: true,
-          });
-        }
-      }
-    });
-    return liste;
   };
 
   const getPrixArticlePourCaisse = (article, idCaisseCible = caisseId) => {
@@ -493,12 +562,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const chargerCacheLocal = () => {
     if (typeof window === 'undefined') return false;
     try {
-      const cacheTarifsPartage = localSync.recupererDonneesLocales(cleCacheTarifsPartagee);
+      const cacheTarifsPartage = localSync.recupererDonneesLocales(cleCacheTarifsPartagee, {
+        ignorerExpiration: true,
+      });
       if (cacheTarifsPartage && typeof cacheTarifsPartage === 'object') {
         setTarifsCaissesList(convertirTarifsMapEnListe(cacheTarifsPartage));
       }
 
-      const cacheBrut = localSync.recupererDonneesLocales(cacheKey);
+      const cacheBrut = localSync.recupererDonneesLocales(cacheKey, {
+        ignorerExpiration: true,
+      });
       if (cacheBrut && Array.isArray(cacheBrut.ventes)) {
         setVentes(cacheBrut.ventes || []);
         setVentesHistoriques(cacheBrut.ventes || []);
@@ -539,9 +612,27 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  const chargerDonneesEtPermissions = async () => {
+  const executerRequeteSecurisee = async (requete, valeurDefaut = []) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { data: valeurDefaut, error: null };
+    }
+    try {
+      const res = await localSync.avecTimeout(requete, TIMEOUT_VENTES_MS);
+      if (res?.error) {
+        return { data: valeurDefaut, error: res.error };
+      }
+      return { data: res?.data ?? valeurDefaut, error: null };
+    } catch (e) {
+      return { data: valeurDefaut, error: e };
+    }
+  };
+
+  const chargerDonneesEtPermissions = async ({ afficherIndicateur = false } = {}) => {
+    if (chargementEnCoursRef.current) return;
+    chargementEnCoursRef.current = true;
+
     const cacheExiste = chargerCacheLocal();
-    if (!cacheExiste) {
+    if (afficherIndicateur && !cacheExiste) {
       setChargement(true);
     }
 
@@ -569,7 +660,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           setCaissierNomActuel(nomReelCaissier);
 
           if (userObjSession.permissions) {
-            const pHist = userObjSession.permissions['ventes_historiques'] || userObjSession.permissions['caisse'] || userObjSession.permissions['ventes'];
+            const pHist =
+              userObjSession.permissions['ventes_historiques'] ||
+              userObjSession.permissions['caisse'] ||
+              userObjSession.permissions['ventes'];
             if (pHist) {
               setPermissions({
                 lecture: pHist.lecture ?? true,
@@ -586,20 +680,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setCaissierNomActuel(nomReelCaissier);
       }
 
-      const resVentes = await supabase
-        .from('ventes_historiques')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
-        .order('created_at', { ascending: false });
-
-      const ventesCloud = resVentes.data || [];
-
-      const cacheActuel = localSync.recupererDonneesLocales(cacheKey);
-      const ventesLocales = cacheActuel?.ventes || [];
-      const ventesData = fusionnerParId(ventesCloud, ventesLocales);
+      const cacheActuel = localSync.recupererDonneesLocales(cacheKey, {
+        ignorerExpiration: true,
+      });
 
       const [
+        resVentes,
         resArticles,
         resTarifsCaisses,
         resFamilles,
@@ -612,22 +698,79 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         resUsers,
         resClotures,
         resPromos,
-        resComptes
+        resComptes,
       ] = await Promise.all([
-        supabase.from('articles_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('tarifs_articles_caisses').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('familles_articles').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('clients').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('categories_clients').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('caisses').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('depots_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('mouvements_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('approvisionnements').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('utilisateurs').select('*').eq('id_entreprise', entrepriseId),
-        supabase.from('clotures_caisses').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel).order('created_at', { ascending: false }),
-        supabase.from('types_taxes_ristournes').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
-        supabase.from('comptes_comptables').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel)
+        executerRequeteSecurisee(
+          supabase
+            .from('ventes_historiques')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false }),
+          cacheActuel?.ventes || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('articles_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.articlesStock || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('tarifs_articles_caisses').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.tarifsCaissesList || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('familles_articles').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.famillesArticles || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('clients').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.clientsList || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('categories_clients').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.categoriesList || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('caisses').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.caissesList || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('depots_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.depotsList || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('mouvements_stock').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.mouvements || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('approvisionnements').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.approvisionnements || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('utilisateurs').select('*').eq('id_entreprise', entrepriseId),
+          cacheActuel?.utilisateursList || []
+        ),
+        executerRequeteSecurisee(
+          supabase
+            .from('clotures_caisses')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false }),
+          cacheActuel?.cloturesList || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('types_taxes_ristournes').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.reglesPromotions || []
+        ),
+        executerRequeteSecurisee(
+          supabase.from('comptes_comptables').select('*').eq('id_entreprise', entrepriseId).eq('module', moduleActuel),
+          cacheActuel?.comptesList || []
+        ),
       ]);
+
+      const ventesCloud = resVentes.data || [];
+      const ventesLocales = cacheActuel?.ventes || [];
+      const ventesData = fusionnerParId(ventesCloud, ventesLocales);
 
       const dataArticles = resArticles.data || [];
       const dataTarifsCaisses = (resTarifsCaisses.data || []).filter((t) => t.actif !== false);
@@ -771,28 +914,43 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         reglesPromotions: dataPromos,
         comptesList: dataComptes
       });
-
     } catch (err) {
-      console.error('Erreur chargement :', err.message);
+      console.warn('Chargement différé / hors ligne :', err?.message || err);
     } finally {
+      chargementEnCoursRef.current = false;
       setChargement(false);
     }
   };
 
   useEffect(() => {
-    chargerDonneesEtPermissions();
-    localSync.synchroniserVersCloud(supabase);
+    chargerDonneesEtPermissions({ afficherIndicateur: false });
 
-    const gererRafraichissementExterne = () => {
-      localStorage.removeItem(cacheKey);
-      chargerDonneesEtPermissions();
+    const gererRetourEnLigne = () => {
+      localSync.synchroniserVersCloud(supabase).catch(() => {});
+      chargerDonneesEtPermissions({ afficherIndicateur: false });
     };
 
+    const gererRafraichissementExterne = () => {
+      chargerDonneesEtPermissions({ afficherIndicateur: false });
+    };
+
+    window.addEventListener('online', gererRetourEnLigne);
     window.addEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
     window.addEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
     window.addEventListener('4ts_personnel_updated', gererRafraichissementExterne);
 
-    if (!entrepriseId) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      localSync.synchroniserVersCloud(supabase).catch(() => {});
+    }
+
+    if (!entrepriseId) {
+      return () => {
+        window.removeEventListener('online', gererRetourEnLigne);
+        window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
+        window.removeEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
+        window.removeEventListener('4ts_personnel_updated', gererRafraichissementExterne);
+      };
+    }
 
     const nomCanal = `ventes-historiques-realtime-${entrepriseId}-${moduleActuel}`;
     supabase.getChannels().forEach((c) => {
@@ -812,8 +970,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           filter: `id_entreprise=eq.${entrepriseId}`
         },
         () => {
-          localStorage.removeItem(cacheKey);
-          chargerDonneesEtPermissions();
+          chargerDonneesEtPermissions({ afficherIndicateur: false });
         }
       )
       .on(
@@ -825,8 +982,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           filter: `id_entreprise=eq.${entrepriseId}`
         },
         () => {
-          localStorage.removeItem(cacheKey);
-          chargerDonneesEtPermissions();
+          chargerDonneesEtPermissions({ afficherIndicateur: false });
         }
       )
       .on(
@@ -838,13 +994,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           filter: `id_entreprise=eq.${entrepriseId}`
         },
         () => {
-          localStorage.removeItem(cacheKey);
-          chargerDonneesEtPermissions();
+          chargerDonneesEtPermissions({ afficherIndicateur: false });
         }
       )
       .subscribe();
 
     return () => {
+      window.removeEventListener('online', gererRetourEnLigne);
       window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
       window.removeEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
       window.removeEventListener('4ts_personnel_updated', gererRafraichissementExterne);
@@ -1503,8 +1659,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setTicketDernierValide(ticketValideFinal);
       setAfficherModalSuccesTicket(true);
 
-      const { error: errVente, data: dataVenteInsert } = await supabase.from('ventes_historiques').insert([payloadVente]).select().single();
-      if (errVente) {
+      const { error: errVente, data: dataVenteInsert } = await executerRequeteSecurisee(
+        supabase.from('ventes_historiques').insert([payloadVente]).select().single(),
+        null
+      );
+
+      if (errVente || !dataVenteInsert) {
         localSync.ajouterFileAttente('INSERT', 'ventes_historiques', payloadVente);
       } else if (dataVenteInsert) {
         const mergedTicket = {
@@ -1527,7 +1687,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         if (clientRef) {
           const creditActuel = Number(clientRef.solde_credit || clientRef.credit || 0);
           const nouveauCredit = creditActuel + montantCreditRestant;
-          const { error: errCli } = await supabase.from('clients').update({ solde_credit: nouveauCredit }).eq('id', clientIdFinal);
+          const { error: errCli } = await executerRequeteSecurisee(
+            supabase.from('clients').update({ solde_credit: nouveauCredit }).eq('id', clientIdFinal),
+            null
+          );
           if (errCli) {
             localSync.ajouterFileAttente('UPDATE', 'clients', { id: clientIdFinal, solde_credit: nouveauCredit });
           }
@@ -1551,13 +1714,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             motif_remarque: `VENTE TICKET ${numeroTicketSecurise} (${nomClientFacture}) - ${typeReglementVente}`
           };
 
-          const { data: mvtIns, error: errMvt } = await supabase
-            .from('mouvements_stock')
-            .insert([payloadMouvement])
-            .select()
-            .single();
+          const { data: mvtIns, error: errMvt } = await executerRequeteSecurisee(
+            supabase.from('mouvements_stock').insert([payloadMouvement]).select().single(),
+            null
+          );
 
-          if (errMvt) {
+          if (errMvt || !mvtIns) {
             localSync.ajouterFileAttente('INSERT', 'mouvements_stock', payloadMouvement);
             nouveauxMouvementsCrees.push({
               ...payloadMouvement,
@@ -1581,7 +1743,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  // Fonctions de modification du contenu d'un ticket
   const ouvrirModificationTicket = (ticket) => {
     if (!ticket || enTrainDeSauvegarder) return;
     if (estTicketDejaCloture(ticket)) {
@@ -1713,7 +1874,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
     setEnTrainDeSauvegarder(true);
     try {
-      // 1. Récupérer les lignes d'articles avant modification
       let anciennesLignes = [];
       if (ticketEnEdition.details_articles) {
         if (typeof ticketEnEdition.details_articles === 'string') {
@@ -1727,7 +1887,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         }
       }
 
-      // 2. Calculer les quantités avant et après modification par article
       const mapAvant = new Map();
       anciennesLignes.forEach((item) => {
         const idArt = String(item.id ?? item.id_article ?? '').trim();
@@ -1752,7 +1911,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       const nouveauxMouvementsStock = [];
       const idsMouvementsSupprimes = new Set();
 
-      // 3. Synchroniser directement la ligne SORTIE existante du ticket (sans créer de ligne RESTITUTION orpheline)
       for (const idArtStr of tousIdsArticles) {
         const qteAvant = mapAvant.get(idArtStr) || 0;
         const qteApres = mapApres.get(idArtStr) || 0;
@@ -1769,30 +1927,39 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         const idArticleNum = parseInt(idArtStr, 10);
         const idArticleVal = Number.isNaN(idArticleNum) ? idArtStr : idArticleNum;
 
-        const { data: sortiesExistantes } = await supabase
-          .from('mouvements_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .eq('id_article', idArticleVal)
-          .eq('type_mouvement', 'SORTIE')
-          .ilike('motif_remarque', `%VENTE TICKET ${numBrutTicket}%`);
+        const { data: sortiesExistantes } = await executerRequeteSecurisee(
+          supabase
+            .from('mouvements_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .eq('id_article', idArticleVal)
+            .eq('type_mouvement', 'SORTIE')
+            .ilike('motif_remarque', `%VENTE TICKET ${numBrutTicket}%`),
+          []
+        );
 
         if (sortiesExistantes && sortiesExistantes.length > 0) {
           const premiereSortie = sortiesExistantes[0];
 
           if (qteApres <= 0) {
-            await supabase.from('mouvements_stock').delete().eq('id', premiereSortie.id);
+            await executerRequeteSecurisee(
+              supabase.from('mouvements_stock').delete().eq('id', premiereSortie.id),
+              null
+            );
             idsMouvementsSupprimes.add(String(premiereSortie.id));
           } else {
-            await supabase
-              .from('mouvements_stock')
-              .update({ quantite: qteApres })
-              .eq('id', premiereSortie.id);
+            await executerRequeteSecurisee(
+              supabase.from('mouvements_stock').update({ quantite: qteApres }).eq('id', premiereSortie.id),
+              null
+            );
           }
 
           for (let i = 1; i < sortiesExistantes.length; i++) {
-            await supabase.from('mouvements_stock').delete().eq('id', sortiesExistantes[i].id);
+            await executerRequeteSecurisee(
+              supabase.from('mouvements_stock').delete().eq('id', sortiesExistantes[i].id),
+              null
+            );
             idsMouvementsSupprimes.add(String(sortiesExistantes[i].id));
           }
         } else if (qteApres > 0) {
@@ -1807,13 +1974,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             motif_remarque: motifStandard,
           };
 
-          const { data: mvtIns, error: errMvt } = await supabase
-            .from('mouvements_stock')
-            .insert([payloadSortie])
-            .select()
-            .single();
+          const { data: mvtIns, error: errMvt } = await executerRequeteSecurisee(
+            supabase.from('mouvements_stock').insert([payloadSortie]).select().single(),
+            null
+          );
 
-          if (errMvt) {
+          if (errMvt || !mvtIns) {
             localSync.ajouterFileAttente('INSERT', 'mouvements_stock', payloadSortie);
             nouveauxMouvementsStock.push({
               ...payloadSortie,
@@ -1910,10 +2076,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       );
 
       if (!String(ticketEnEdition.id).startsWith('local_')) {
-        const { error } = await supabase
-          .from('ventes_historiques')
-          .update(payloadUpdate)
-          .eq('id', ticketEnEdition.id);
+        const { error } = await executerRequeteSecurisee(
+          supabase.from('ventes_historiques').update(payloadUpdate).eq('id', ticketEnEdition.id),
+          null
+        );
         if (error) {
           localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', {
             id: ticketEnEdition.id,
@@ -1981,10 +2147,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           setOngletActif('tickets');
 
-          const { error } = await supabase
-            .from('ventes_historiques')
-            .update(payloadUpdate)
-            .eq('id', ticket.id);
+          const { error } = await executerRequeteSecurisee(
+            supabase.from('ventes_historiques').update(payloadUpdate).eq('id', ticket.id),
+            null
+          );
 
           if (error) {
             localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', { id: ticket.id, ...payloadUpdate });
@@ -1995,12 +2161,18 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             if (cliRef) {
               const creditActuel = Number(cliRef.solde_credit || cliRef.credit || 0);
               const nouveauCredit = Math.max(0, creditActuel - resteDu);
-              await supabase.from('clients').update({ solde_credit: nouveauCredit }).eq('id', ticket.id_client);
+              const { error: errCli } = await executerRequeteSecurisee(
+                supabase.from('clients').update({ solde_credit: nouveauCredit }).eq('id', ticket.id_client),
+                null
+              );
+              if (errCli) {
+                localSync.ajouterFileAttente('UPDATE', 'clients', { id: ticket.id_client, solde_credit: nouveauCredit });
+              }
             }
           }
 
           setModalAlerteMessage(`Facture #${formaterNumeroTicket(ticket.numero_ticket)} réglée avec succès !`);
-          await chargerDonneesEtPermissions();
+          await chargerDonneesEtPermissions({ afficherIndicateur: false });
         } catch (err) {
           setModalAlerteMessage("Erreur lors du règlement : " + err.message);
         } finally {
@@ -2065,22 +2237,25 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       const estIdLocal = String(ticketCible.id || '').startsWith('local_');
 
       if (!estIdLocal) {
-        const { data: deletedRows, error } = await supabase
-          .from('ventes_historiques')
-          .delete()
-          .eq('id', ticketCible.id)
-          .select('id');
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          localSync.ajouterFileAttente('DELETE', 'ventes_historiques', { id: ticketCible.id });
+        } else {
+          const { data: deletedRows, error } = await executerRequeteSecurisee(
+            supabase.from('ventes_historiques').delete().eq('id', ticketCible.id).select('id'),
+            null
+          );
 
-        if (error) {
-          setModalAlerteMessage(`Suppression impossible en base : ${error.message}`);
-          setEnTrainDeSauvegarder(false);
-          return;
-        }
+          if (error) {
+            setModalAlerteMessage(`Suppression impossible en base : ${error.message}`);
+            setEnTrainDeSauvegarder(false);
+            return;
+          }
 
-        if (!deletedRows || deletedRows.length === 0) {
-          setModalAlerteMessage('Aucune ligne supprimée dans Supabase (vérifiez les droits ou politiques RLS).');
-          setEnTrainDeSauvegarder(false);
-          return;
+          if (!deletedRows || deletedRows.length === 0) {
+            setModalAlerteMessage('Aucune ligne supprimée dans Supabase (vérifiez les droits ou politiques RLS).');
+            setEnTrainDeSauvegarder(false);
+            return;
+          }
         }
       }
 
@@ -2090,18 +2265,26 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       if (numeroTicketConcerne) {
         const motifRecherche = `TICKET ${numeroTicketConcerne}`;
 
-        const { data: mouvementslies, error: errRechercheMvt } = await supabase
-          .from('mouvements_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .ilike('motif_remarque', `%${motifRecherche}%`);
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          const { data: mouvementslies, error: errRechercheMvt } = await executerRequeteSecurisee(
+            supabase
+              .from('mouvements_stock')
+              .select('*')
+              .eq('id_entreprise', entrepriseId)
+              .eq('module', moduleActuel)
+              .ilike('motif_remarque', `%${motifRecherche}%`),
+            []
+          );
 
-        if (!errRechercheMvt && mouvementslies && mouvementslies.length > 0) {
-          for (const mvt of mouvementslies) {
-            const { error: errSuppMvt } = await supabase.from('mouvements_stock').delete().eq('id', mvt.id);
-            if (errSuppMvt) {
-              localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { id: mvt.id });
+          if (!errRechercheMvt && mouvementslies && mouvementslies.length > 0) {
+            for (const mvt of mouvementslies) {
+              const { error: errSuppMvt } = await executerRequeteSecurisee(
+                supabase.from('mouvements_stock').delete().eq('id', mvt.id),
+                null
+              );
+              if (errSuppMvt) {
+                localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { id: mvt.id });
+              }
             }
           }
         }
@@ -2110,10 +2293,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           (m) => !String(m.motif_remarque || '').toUpperCase().includes(motifRecherche.toUpperCase())
         );
         setMouvements(mouvementsMaj);
-      }
-
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem(cacheKey);
       }
 
       setVentes(prev => {
@@ -2127,7 +2306,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setAfficherModalAuthSuppression(false);
       setTicketSelectionne(null);
       setTicketEnCoursDeSuppression(null);
-      await chargerDonneesEtPermissions();
+      await chargerDonneesEtPermissions({ afficherIndicateur: false });
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
@@ -2449,13 +2628,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         created_at: dateIsoCloture
       };
 
-      const { data: dataClotureIns, error: errClotureTable } = await supabase
-        .from('clotures_caisses')
-        .insert([payloadCloture])
-        .select()
-        .single();
+      const { data: dataClotureIns, error: errClotureTable } = await executerRequeteSecurisee(
+        supabase.from('clotures_caisses').insert([payloadCloture]).select().single(),
+        null
+      );
 
-      if (errClotureTable) {
+      if (errClotureTable || !dataClotureIns) {
         localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
       }
 
@@ -2479,12 +2657,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         created_at: dateIsoCloture
       };
 
-      const { error: errMvtCaisse } = await supabase
-        .from('mouvements_caisse')
-        .insert([payloadMouvementCaisse]);
+      const { error: errMvtCaisse } = await executerRequeteSecurisee(
+        supabase.from('mouvements_caisse').insert([payloadMouvementCaisse]),
+        null
+      );
 
       if (errMvtCaisse) {
-        console.error('Erreur insertion mouvements_caisse :', errMvtCaisse.message);
         localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMouvementCaisse);
       }
 
@@ -2504,9 +2682,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         created_at: dateIsoCloture
       };
 
-      const { error: errEtatCaisse } = await supabase
-        .from('etats_caisse')
-        .insert([payloadEtatCaisse]);
+      const { error: errEtatCaisse } = await executerRequeteSecurisee(
+        supabase.from('etats_caisse').insert([payloadEtatCaisse]),
+        null
+      );
 
       if (errEtatCaisse) {
         localSync.ajouterFileAttente('INSERT', 'etats_caisse', payloadEtatCaisse);
@@ -2532,10 +2711,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setClotureCaissierId('');
       setClotureCaissierNomSelectionne('-- Choisir un caissier --');
 
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem(cacheKey);
-      }
-      await chargerDonneesEtPermissions();
+      await chargerDonneesEtPermissions({ afficherIndicateur: false });
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
     } finally {
@@ -3702,7 +3878,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             </div>
           </div>
 
-          {chargement ? (
+          {chargement && ventesFiltrees.length === 0 ? (
             <div className="p-4 text-center text-slate-400 text-[10px]">Chargement...</div>
           ) : ventesFiltrees.length === 0 ? (
             <div className="p-4 text-center text-slate-400 bg-white border border-slate-200 rounded-xl text-[10px]">
@@ -4674,287 +4850,150 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     }`}
                   >
                     <span className="text-sm">📄</span>
-                    <span>Format A4 (HP / Matricielle)</span>
+                    <span>Facture / Reçu (A4)</span>
                   </button>
                 </div>
               </div>
 
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex justify-between items-center text-xs">
+                <span className="font-bold text-slate-600">Net à payer :</span>
+                <span className="font-black text-emerald-700 font-mono text-sm">
+                  {Number(ticketDernierValide?.total_montant || 0).toLocaleString('fr-FR')} CFA
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    declencherImpressionSecurisee();
+                  }}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <span>🖨️ Imprimer ({formatImpression === 'TICKET_80' ? '80mm' : 'A4'})</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
                     setAfficherModalSuccesTicket(false);
                     setTicketDernierValide(null);
                   }}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2.5 rounded-xl text-xs transition shadow-2xs"
+                  className="w-full bg-orange-600 hover:bg-orange-500 text-white font-black py-2.5 rounded-xl text-xs transition shadow-sm"
                 >
-                  Continuer sans imprimer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTicketDernierValide(ticketDernierValide);
-                    setTimeout(() => {
-                      window.print();
-                      setAfficherModalSuccesTicket(false);
-                      setTicketDernierValide(null);
-                    }, 100);
-                  }}
-                  className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black py-2.5 rounded-xl text-xs transition shadow-2xs flex items-center justify-center gap-1.5"
-                >
-                  <span>🖨️</span> Imprimer
+                  ➕ Nouvelle vente
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {afficherModalArticle && (
-        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🔍</span> SÉLECTIONNER UN ARTICLE ({articlesFiltresModalAffiches.length} / {articlesFiltres.length})
-              </h4>
-              <button type="button" onClick={() => setAfficherModalArticle(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
-            </div>
-            <div>
-              <input
-                type="text"
-                value={rechercheArticleInput}
-                onChange={(e) => setSearchArticleInput(e.target.value.toUpperCase())}
-                onFocus={selectionnerToutLeContenu}
-                onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UN ARTICLE..."
-                autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
-              />
-            </div>
-            <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {articlesFiltresModalAffiches.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">Aucun article trouvé.</div>
-              ) : (
-                articlesFiltresModalAffiches.map((art) => {
-                  const artId = art.id_article || art.id;
-                  const artDes = (art.Designation || art.nom || '').toUpperCase();
-                  const artPrix = getPrixArticlePourCaisse(art, caisseId);
-
-                  const estSuivi = articleEstSuiviEnStock(art);
-                  const artStock = estSuivi ? getStockReelArticle(art) : 999999;
-                  const estEpuise = estSuivi && artStock <= 0;
-
-                  return (
-                    <div
-                      key={artId}
-                      onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterAuPanier(art)}
-                      className={`p-3 rounded-xl border transition flex flex-col justify-between shadow-2xs ${
-                        estEpuise ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200' : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex justify-between items-start gap-1">
-                        <span className={`font-black text-xs uppercase truncate ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>{artDes}</span>
-                        <span className={`font-black text-[10px] shrink-0 ${estEpuise ? 'text-slate-400' : 'text-orange-600'}`}>{artPrix.toLocaleString('fr-FR')} F</span>
-                      </div>
-                      <div className="flex items-center justify-between mt-2">
-                        <span className={`text-[9px] font-mono font-bold ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
-                          {estSuivi ? `Stock : ${artStock} ${estEpuise ? '(Épuisé)' : ''}` : <span className="text-slate-400 italic">Non suivi</span>}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {limiteArticlesModal < articlesFiltres.length && (
-              <div className="text-center pt-1 pb-1">
-                <button
-                  type="button"
-                  onClick={() => setLimiteArticlesModal(prev => prev + 20)}
-                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold px-3 py-2 rounded-xl text-[10px] transition shadow-xs border border-slate-300 w-full"
-                >
-                  📥 Charger 20 articles de plus ({articlesFiltres.length - limiteArticlesModal} restants)
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {afficherModalAttente && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3">
-          <div className="bg-white w-full max-w-sm rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[80vh]">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>⏳ TICKETS EN ATTENTE ({ticketsEnAttente.length})</span>
-              <button onClick={() => setAfficherModalAttente(false)} className="text-slate-400 hover:text-white">✕</button>
-            </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
-              {ticketsEnAttente.length === 0 ? (
-                <p className="text-center text-slate-400 py-6 text-[10px]">Aucun ticket en attente.</p>
-              ) : (
-                ticketsEnAttente.map((t) => (
-                  <div
-                    key={t.idAttente}
-                    className="p-2.5 bg-slate-50 hover:bg-amber-50 border border-slate-200 rounded-xl flex justify-between items-center transition"
-                  >
-                    <div>
-                      <p className="font-extrabold uppercase text-slate-900 text-[10px]">{t.numeroTicket} - {t.client}</p>
-                      <p className="text-[8.5px] text-slate-600">{t.panier.length} article(s) • À {t.date}</p>
-                    </div>
-                    <button
-                      onClick={() => rappelerTicket(t)}
-                      className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-2.5 py-1 rounded-lg text-[9.5px] shadow-2xs"
-                    >
-                      Rappeler
-                    </button>
-                  </div>
-                ))
-              )}
             </div>
           </div>
         </div>
       )}
 
       {ticketSelectionne && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3">
+          <div className="bg-white w-full max-w-md rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[85vh]">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px]">
               <span className="font-bold">Ticket #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
               <button onClick={() => setTicketSelectionne(null)} className="text-slate-400 hover:text-white font-bold">✕</button>
             </div>
+            <div className="p-3 overflow-y-auto space-y-2 text-[10px]">
+              <p className="font-bold text-slate-800">Client : <span className="text-slate-900 font-black uppercase">{ticketSelectionne.nom_client || 'CLIENTS DIVERS'}</span></p>
+              <p className="font-bold text-slate-800">Caissier : <span className="text-slate-900 font-black uppercase">{ticketSelectionne.caissier || caissierNomActuel}</span></p>
+              <p className="font-bold text-slate-800">Date : <span className="text-slate-600 font-mono">{ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleString('fr-FR') : '-'}</span></p>
+              <p className="font-bold text-slate-800">Paiement : <span className="text-orange-600 font-bold">{ticketSelectionne.mode_paiement} ({ticketSelectionne.type_reglement || 'COMPTANT'})</span></p>
 
-            <div className="p-3 overflow-y-auto space-y-2.5 text-[10px]">
-              <div className="flex justify-between border-b border-slate-100 pb-1.5 text-slate-600">
-                <div>
-                  <p><strong>Date :</strong> {ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleDateString('fr-FR') : '-'}</p>
-                  <p><strong>Client :</strong> {ticketSelectionne.nom_client || 'CLIENTS DIVERS'}</p>
-                  <p><strong>Caissier :</strong> {ticketSelectionne.caissier || caissierNomActuel}</p>
-                </div>
-                <div className="text-right">
-                  <p><strong>Règlement :</strong> {ticketSelectionne.type_reglement || 'COMPTANT'}</p>
-                  <p><strong>Paiement :</strong> {ticketSelectionne.mode_paiement || 'ESPECES'}</p>
-                </div>
+              <div className="border-t pt-2">
+                <span className="font-extrabold uppercase text-slate-500 block mb-1">Articles achetés :</span>
+                {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => (
+                  <div key={idx} className="flex justify-between py-1 border-b border-slate-100">
+                    <span className="font-bold text-slate-900 uppercase">{item.designation} (x{item.quantite})</span>
+                    <span className="font-mono text-slate-900 font-bold">{Number(item.quantite * (item.prix_unitaire || item.prix_vente || item.prix || 0)).toLocaleString('fr-FR')} F</span>
+                  </div>
+                ))}
               </div>
 
-              <span className="font-extrabold uppercase text-slate-500 block">Articles vendus</span>
-              <div className="border rounded-xl overflow-hidden bg-white">
-                <table className="w-full text-left">
-                  <thead className="bg-slate-100 text-[8px] font-black uppercase text-slate-700">
-                    <tr>
-                      <th className="p-1.5">Article</th>
-                      <th className="p-1.5 text-center">Qté</th>
-                      <th className="p-1.5 text-right">P.U</th>
-                      <th className="p-1.5 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-900 font-bold">
-                    {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => {
-                      const qte = Number(item.quantite || 1);
-                      const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
-                      const pt = qte * pv;
-                      return (
-                        <tr key={idx} className="hover:bg-slate-50">
-                          <td className="p-1.5 uppercase text-slate-900">{item.designation}</td>
-                          <td className="p-1.5 text-center text-slate-900">{qte}</td>
-                          <td className="p-1.5 text-right font-mono text-slate-900">{pv.toLocaleString('fr-FR')}</td>
-                          <td className="p-1.5 text-right font-mono font-bold text-slate-900">{pt.toLocaleString('fr-FR')}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 space-y-1">
+              <div className="border-t pt-2 space-y-1">
                 <div className="flex justify-between font-black text-xs text-slate-900">
-                  <span>TOTAL FACTURE :</span>
+                  <span>Total Facturé :</span>
                   <span className="text-emerald-700 font-mono">{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
                 </div>
-                <div className="flex justify-between text-[9.5px] font-bold text-slate-700">
-                  <span>MONTANT AVANCÉ / RÉGLÉ :</span>
+                <div className="flex justify-between font-bold text-[10px] text-slate-700">
+                  <span>Montant Avancé :</span>
                   <span className="font-mono">{Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0).toLocaleString('fr-FR')} CFA</span>
                 </div>
-                {Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0)) > 0 && (
-                  <div className="flex justify-between text-[9.5px] font-black text-rose-600 pt-1 border-t border-slate-200">
-                    <span>RESTE DÛ (À PAYER) :</span>
+                {Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0) > 0 && (
+                  <div className="flex justify-between font-black text-[10.5px] text-rose-600">
+                    <span>Reste dû :</span>
                     <span className="font-mono">{Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0)).toLocaleString('fr-FR')} CFA</span>
                   </div>
                 )}
               </div>
 
-              <div className="pt-1 flex flex-col gap-2">
-                <div className="flex items-center justify-between bg-slate-50 p-2 rounded-xl border border-slate-200">
-                  <span className="text-[9px] font-black text-slate-600 uppercase">Format :</span>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => changerFormatImpression('TICKET_80')}
-                      className={`px-2.5 py-1 rounded-lg text-[9px] font-bold transition ${
-                        formatImpression === 'TICKET_80' ? 'bg-orange-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200'
-                      }`}
-                    >
-                      Ticket 80mm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => changerFormatImpression('A4')}
-                      className={`px-2.5 py-1 rounded-lg text-[9px] font-bold transition ${
-                        formatImpression === 'A4' ? 'bg-orange-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200'
-                      }`}
-                    >
-                      Format A4
-                    </button>
-                  </div>
-                </div>
-
-                {Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0)) > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                <span className="block text-[8.5px] font-black text-slate-500 uppercase mb-1">Format d'impression :</span>
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
+                    onClick={() => changerFormatImpression('TICKET_80')}
+                    className={`py-1.5 px-2 rounded-lg border text-[9.5px] font-black flex items-center justify-center gap-1 transition ${
+                      formatImpression === 'TICKET_80' ? 'bg-orange-50 border-orange-500 text-orange-700' : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span>🧾 Ticket 80mm</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => changerFormatImpression('A4')}
+                    className={`py-1.5 px-2 rounded-lg border text-[9.5px] font-black flex items-center justify-center gap-1 transition ${
+                      formatImpression === 'A4' ? 'bg-orange-50 border-orange-500 text-orange-700' : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span>📄 Reçu A4</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-2 bg-slate-100 flex flex-wrap justify-between items-center gap-1.5">
+              <div className="flex gap-1.5 flex-wrap">
+                {Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0) > 0 && (
+                  <button
                     disabled={enTrainDeSauvegarder}
                     onClick={() => declencherReglementFacture(ticketSelectionne)}
-                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs flex items-center justify-center gap-1.5"
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-xl font-black text-[10px] shadow-2xs flex items-center gap-1 transition"
                   >
-                    <span>💰</span> Régler et encaisser le reste dû
+                    <span>💰 Régler</span>
                   </button>
                 )}
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={enTrainDeSauvegarder}
-                    onClick={() => ouvrirModificationTicket(ticketSelectionne)}
-                    className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs flex items-center justify-center gap-1"
-                  >
-                    <span>✏️</span> Modifier
-                  </button>
+                <button
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => ouvrirModificationTicket(ticketSelectionne)}
+                  className="bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-xl font-black text-[10px] shadow-2xs flex items-center gap-1 transition"
+                >
+                  <span>✏️ Modifier</span>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={declencherImpressionSecurisee}
-                    className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs flex items-center justify-center gap-1.5"
-                  >
-                    <span>🖨️</span> Imprimer
-                  </button>
+                <button
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => declencherSuppressionTicket(ticketSelectionne)}
+                  className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-xl font-bold text-[10px] shadow-2xs flex items-center gap-1 transition"
+                >
+                  <span>🗑️ Supprimer</span>
+                </button>
+              </div>
 
-                  <button
-                    type="button"
-                    disabled={enTrainDeSauvegarder}
-                    onClick={() => declencherSuppressionTicket(ticketSelectionne)}
-                    className="bg-rose-600 hover:bg-rose-500 text-white font-black px-3 py-2 rounded-xl text-[10px] transition shadow-xs flex items-center justify-center gap-1"
-                    title="Supprimer ce ticket (Authentification Superviseur)"
-                  >
-                    <span>🗑️</span> Supprimer
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTicketSelectionne(null)}
-                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3 py-2 rounded-xl text-[10px] transition"
-                  >
-                    Fermer
-                  </button>
-                </div>
+              <div className="flex gap-1.5">
+                <button
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => {
+                    declencherImpressionSecurisee();
+                  }}
+                  className="bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-xl font-bold text-[10px]"
+                >
+                  🖨️ Imprimer ({formatImpression === 'TICKET_80' ? '80mm' : 'A4'})
+                </button>
+                <button onClick={() => setTicketSelectionne(null)} className="bg-slate-900 text-white px-2.5 py-1.5 rounded-xl font-bold text-[10px]">Fermer</button>
               </div>
             </div>
           </div>
@@ -4962,8 +5001,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {ticketEnEdition && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>✏️ MODIFIER LE TICKET #{formaterNumeroTicket(ticketEnEdition.numero_ticket)}</span>
               <button
@@ -4980,16 +5019,26 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </button>
             </div>
 
-            <form onSubmit={sauvegarderModificationTicket} className="p-4 space-y-3 overflow-y-auto text-[10px]">
-              <div className="flex justify-between items-center bg-slate-50 p-2 rounded-xl border border-slate-200">
+            <form onSubmit={sauvegarderModificationTicket} className="p-3.5 space-y-3 overflow-y-auto text-[10px]">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 flex justify-between items-center">
                 <div>
-                  <p className="font-extrabold uppercase text-slate-900">
-                    Client : {ticketEnEdition.nom_client || 'CLIENTS DIVERS'}
-                  </p>
-                  <p className="text-[9px] text-slate-500">
-                    Caissier : {ticketEnEdition.caissier || caissierNomActuel}
-                  </p>
+                  <span className="font-bold text-slate-500 block text-[8.5px] uppercase">Client</span>
+                  <span className="font-extrabold text-slate-900 uppercase">
+                    {ticketEnEdition.nom_client || 'CLIENTS DIVERS'}
+                  </span>
                 </div>
+                <div className="text-right">
+                  <span className="font-bold text-slate-500 block text-[8.5px] uppercase">Total recalculé</span>
+                  <span className="font-black font-mono text-emerald-700 text-xs">
+                    {totalEditionCalcule.toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-between items-center">
+                <span className="font-black uppercase text-slate-700 text-[9px]">
+                  Articles du ticket ({articlesEditionTicket.length})
+                </span>
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
@@ -4997,84 +5046,78 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     setRechercheArticleEditionInput('');
                     setAfficherModalAjoutArticleEdition(true);
                   }}
-                  className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1.5 rounded-xl text-[9.5px] shadow-2xs"
+                  className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 rounded-lg text-[9.5px]"
                 >
-                  + Ajouter un article
+                  ➕ Ajouter un article
                 </button>
               </div>
 
-              <div className="border rounded-xl overflow-hidden bg-white">
-                <table className="w-full text-left">
-                  <thead className="bg-slate-100 text-[8px] font-black uppercase text-slate-700">
-                    <tr>
-                      <th className="p-1.5">Article</th>
-                      <th className="p-1.5 text-center w-16">Qté</th>
-                      <th className="p-1.5 text-right w-24">P.U</th>
-                      <th className="p-1.5 text-right">Total</th>
-                      <th className="p-1.5 text-center w-8">✕</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-900 font-bold">
-                    {articlesEditionTicket.map((ligne, idx) => {
-                      const sousTotalLigne = Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0);
-                      return (
-                        <tr key={`${ligne.id}_${idx}`} className="hover:bg-slate-50">
-                          <td className="p-1.5 uppercase text-slate-900 max-w-[130px] truncate" title={ligne.designation}>
-                            {ligne.designation}
-                          </td>
-                          <td className="p-1.5 text-center">
-                            <input
-                              type="number"
-                              min="1"
-                              disabled={enTrainDeSauvegarder}
-                              value={ligne.quantite}
-                              onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
-                              onFocus={selectionnerToutLeContenu}
-                              onClick={selectionnerToutLeContenu}
-                              className="w-14 bg-slate-50 border border-slate-300 rounded px-1 py-0.5 text-center font-mono font-bold text-slate-900"
-                            />
-                          </td>
-                          <td className="p-1.5 text-right">
-                            <input
-                              type="number"
-                              min="0"
-                              disabled={enTrainDeSauvegarder}
-                              value={ligne.prix_unitaire}
-                              onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
-                              onFocus={selectionnerToutLeContenu}
-                              onClick={selectionnerToutLeContenu}
-                              className="w-20 bg-slate-50 border border-slate-300 rounded px-1 py-0.5 text-right font-mono font-bold text-slate-900"
-                            />
-                          </td>
-                          <td className="p-1.5 text-right font-mono font-black text-emerald-700">
-                            {sousTotalLigne.toLocaleString('fr-FR')}
-                          </td>
-                          <td className="p-1.5 text-center">
-                            <button
-                              type="button"
-                              disabled={enTrainDeSauvegarder || articlesEditionTicket.length <= 1}
-                              onClick={() => supprimerLigneEditionTicket(idx)}
-                              className="text-rose-600 hover:text-rose-800 disabled:opacity-30 font-black px-1"
-                              title="Retirer la ligne"
-                            >
-                              ✕
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                {articlesEditionTicket.length === 0 ? (
+                  <p className="text-center text-slate-400 py-4">Aucun article dans ce ticket.</p>
+                ) : (
+                  articlesEditionTicket.map((ligne, idx) => (
+                    <div
+                      key={`${ligne.id}_${idx}`}
+                      className="p-2 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5"
+                    >
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="font-extrabold uppercase text-slate-900 truncate">
+                          {ligne.designation}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={enTrainDeSauvegarder}
+                          onClick={() => supprimerLigneEditionTicket(idx)}
+                          className="text-rose-600 hover:text-rose-800 font-black text-[10px] px-1.5 py-0.5 rounded bg-rose-50"
+                          title="Retirer cet article"
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 items-center">
+                        <div>
+                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Qté</label>
+                          <input
+                            type="number"
+                            min="1"
+                            disabled={enTrainDeSauvegarder}
+                            value={ligne.quantite}
+                            onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
+                            onFocus={selectionnerToutLeContenu}
+                            onClick={selectionnerToutLeContenu}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Prix U. (F)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            disabled={enTrainDeSauvegarder}
+                            value={ligne.prix_unitaire}
+                            onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
+                            onFocus={selectionnerToutLeContenu}
+                            onClick={selectionnerToutLeContenu}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-900"
+                          />
+                        </div>
+
+                        <div className="text-right">
+                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Sous-total</label>
+                          <span className="font-mono font-black text-emerald-700 block py-1">
+                            {(Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0)).toLocaleString('fr-FR')} F
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex justify-between items-center">
-                <span className="font-black text-xs text-slate-900">NOUVEAU TOTAL :</span>
-                <span className="font-mono font-black text-sm text-emerald-700">
-                  {totalEditionCalcule.toLocaleString('fr-FR')} CFA
-                </span>
-              </div>
-
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
@@ -5083,14 +5126,14 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     setArticlesEditionTicket([]);
                     setAfficherModalAjoutArticleEdition(false);
                   }}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px]"
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-3 py-1.5 rounded-xl text-[10px]"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  disabled={enTrainDeSauvegarder || articlesEditionTicket.length === 0}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] shadow-xs"
+                  disabled={enTrainDeSauvegarder}
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black px-4 py-1.5 rounded-xl text-[10px]"
                 >
                   {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
@@ -5100,11 +5143,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {afficherModalAjoutArticleEdition && ticketEnEdition && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] border border-slate-200">
+      {afficherModalAjoutArticleEdition && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🔍 AJOUTER UN ARTICLE AU TICKET</span>
+              <span>🔍 AJOUTER UN ARTICLE AU TICKET ({articlesFiltresEdition.length})</span>
               <button
                 type="button"
                 onClick={() => setAfficherModalAjoutArticleEdition(false)}
@@ -5113,47 +5156,48 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 ✕
               </button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto text-[10px]">
+            <div className="p-3 space-y-2.5 overflow-y-auto text-[10px]">
               <input
                 type="text"
                 autoFocus
+                disabled={enTrainDeSauvegarder}
                 value={rechercheArticleEditionInput}
                 onChange={(e) => setRechercheArticleEditionInput(e.target.value.toUpperCase())}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
                 placeholder="RECHERCHER UN ARTICLE..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 font-extrabold uppercase text-slate-900"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-extrabold uppercase text-slate-900"
               />
-              <div className="space-y-1 max-h-[260px] overflow-y-auto">
+              <div className="space-y-1.5">
                 {articlesFiltresEdition.length === 0 ? (
                   <p className="text-center text-slate-400 py-6">Aucun article trouvé.</p>
                 ) : (
                   articlesFiltresEdition.map((art) => {
-                    const artId = art.id_article ?? art.id;
-                    const des = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
-                    const prixU = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
+                    const idArt = art.id_article ?? art.id;
+                    const desArt = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
+                    const prixArt = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
                     const estSuivi = articleEstSuiviEnStock(art);
-                    const stockDispo = estSuivi ? getStockReelArticle(art) : 999999;
-                    const estEpuise = estSuivi && stockDispo <= 0;
+                    const stockArt = estSuivi ? getStockReelArticle(art) : 999999;
+                    const estEpuise = estSuivi && stockArt <= 0;
 
                     return (
                       <div
-                        key={artId}
+                        key={idArt}
                         onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterArticleDepuisModaleEdition(art)}
-                        className={`p-2 rounded-xl border flex justify-between items-center transition ${
-                          estEpuise ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
+                        className={`p-2.5 border rounded-xl flex justify-between items-center transition ${
+                          estEpuise
+                            ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
+                            : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
                         }`}
                       >
                         <div>
-                          <p className={`font-extrabold uppercase ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                            {des}
-                          </p>
-                          <p className={`text-[9px] font-mono ${estEpuise ? 'text-rose-500 font-bold' : 'text-slate-500'}`}>
-                            {estSuivi ? `Stock : ${stockDispo} ${estEpuise ? '(Épuisé)' : ''}` : 'Non suivi'}
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{desArt}</p>
+                          <p className={`text-[9.5px] font-mono ${estEpuise ? 'text-rose-600 font-bold' : 'text-slate-500'}`}>
+                            {estSuivi ? `Stock dispo : ${stockArt}` : 'Stock libre'}
                           </p>
                         </div>
-                        <span className={`font-mono font-black ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
-                          {prixU.toLocaleString('fr-FR')} F
+                        <span className="font-black font-mono text-emerald-700 text-xs">
+                          {prixArt.toLocaleString('fr-FR')} F
                         </span>
                       </div>
                     );
@@ -5166,30 +5210,29 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalAuthSuppression && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-rose-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🔐 AUTHENTIFICATION SUPERVISEUR / ADMIN</span>
-              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-rose-200 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔐 AUTORISATION SUPPRESSION</span>
+              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-
             <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3">
               <p className="text-[10px] text-slate-600 font-bold">
-                La suppression du ticket <strong className="text-slate-900 font-mono">#{formaterNumeroTicket(ticketEnCoursDeSuppression?.numero_ticket)}</strong> requiert les identifiants d’un superviseur ou administrateur.
+                La suppression du ticket <strong className="text-rose-600 font-mono">#{formaterNumeroTicket(ticketEnCoursDeSuppression?.numero_ticket)}</strong> nécessite les identifiants d'un administrateur ou superviseur.
               </p>
 
               <div>
-                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Email Superviseur / Admin *</label>
+                <label className="block font-black mb-1 text-[9px] text-slate-700 uppercase">Email Administrateur / Superviseur *</label>
                 <input
                   type="email"
                   required
-                  autoFocus
+                  disabled={enTrainDeSauvegarder}
                   value={adminEmailAuth}
                   onChange={(e) => setAdminEmailAuth(e.target.value)}
                   onFocus={selectionnerToutLeContenu}
                   onClick={selectionnerToutLeContenu}
                   placeholder="admin@exemple.com"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-xs text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-medium"
                 />
               </div>
 
@@ -5198,27 +5241,29 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <input
                   type="password"
                   required
+                  disabled={enTrainDeSauvegarder}
                   value={adminPasswordAuth}
                   onChange={(e) => setAdminPasswordAuth(e.target.value)}
                   onFocus={selectionnerToutLeContenu}
                   onClick={selectionnerToutLeContenu}
                   placeholder="••••••••"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-xs text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-medium"
                 />
               </div>
 
-              <div className="pt-2 flex gap-2 border-t border-slate-100">
+              <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
+                  disabled={enTrainDeSauvegarder}
                   onClick={() => setAfficherModalAuthSuppression(false)}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px]"
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-3 py-1.5 rounded-xl text-[10px]"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
                   disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-black py-2 rounded-xl text-[10px] shadow-xs"
+                  className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black px-4 py-1.5 rounded-xl text-[10px] shadow-xs"
                 >
                   {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer la suppression'}
                 </button>
@@ -5227,6 +5272,107 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           </div>
         </div>
       )}
+
+      {afficherModalArticle && (
+        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
+          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
+              <span>SÉLECTIONNER UN ARTICLE ({articlesFiltresModalAffiches.length} / {articlesFiltres.length})</span>
+              <button onClick={() => setAfficherModalArticle(false)} className="text-slate-400 hover:text-white">✕</button>
+            </div>
+            <div className="p-3 space-y-2 overflow-y-auto">
+              <input
+                type="text"
+                autoFocus
+                disabled={enTrainDeSauvegarder}
+                value={rechercheArticleInput}
+                onChange={(e) => setSearchArticleInput(e.target.value.toUpperCase())}
+                onFocus={selectionnerToutLeContenu}
+                onClick={selectionnerToutLeContenu}
+                placeholder="RECHERCHER UN ARTICLE..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
+              />
+              <div className="space-y-1 pt-1">
+                {articlesFiltresModalAffiches.length === 0 ? (
+                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucun article trouvé.</p>
+                ) : (
+                  articlesFiltresModalAffiches.map((art) => {
+                    const artId = art.id_article || art.id;
+                    const artDes = (art.Designation || art.nom || '').toUpperCase();
+                    const artPrix = getPrixArticlePourCaisse(art, caisseId);
+
+                    const estSuivi = articleEstSuiviEnStock(art);
+                    const artStock = estSuivi ? getStockReelArticle(art) : 999999;
+                    const estEpuise = estSuivi && artStock <= 0;
+
+                    return (
+                      <div
+                        key={artId}
+                        onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterAuPanier(art)}
+                        className={`p-2.5 border rounded-xl flex justify-between items-center transition shadow-2xs ${
+                          estEpuise ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
+                        }`}
+                      >
+                        <div>
+                          <p className={`font-extrabold uppercase text-[11px] ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                            {artDes}
+                          </p>
+                          <p className={`text-[9.5px] font-mono ${estEpuise ? 'text-rose-500 font-bold' : 'text-slate-500'}`}>
+                            {estSuivi ? `Stock : ${artStock} ${estEpuise ? '(Épuisé)' : ''}` : 'Stock libre'}
+                          </p>
+                        </div>
+                        <span className={`font-black font-mono text-[11px] ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
+                          {artPrix.toLocaleString('fr-FR')} F
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {afficherModalAttente && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>📂 TICKETS EN ATTENTE ({ticketsEnAttente.length})</span>
+              <button onClick={() => setAfficherModalAttente(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-2 overflow-y-auto">
+              {ticketsEnAttente.length === 0 ? (
+                <p className="text-center text-slate-400 py-8 text-xs">Aucun ticket en attente actuellement.</p>
+              ) : (
+                ticketsEnAttente.map((t) => {
+                  const totalAttente = t.panier.reduce((acc, item) => acc + item.quantite * Number(item.prix_unitaire || 0), 0);
+                  return (
+                    <div
+                      key={t.idAttente}
+                      className="p-3 bg-slate-50 hover:bg-sky-50 border border-slate-200 rounded-xl flex justify-between items-center transition shadow-2xs"
+                    >
+                      <div>
+                        <p className="font-black text-xs text-slate-900">{t.numeroTicket} <span className="text-[9px] text-slate-400 font-mono">({t.date})</span></p>
+                        <p className="font-extrabold uppercase text-[10.5px] text-slate-700">{t.client}</p>
+                        <p className="text-[9.5px] font-mono text-emerald-700 font-bold">{t.panier.length} article(s) — {totalAttente.toLocaleString('fr-FR')} F</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => rappelerTicket(t)}
+                        className="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] transition shadow-xs"
+                      >
+                        Rappeler
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

@@ -4,8 +4,11 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { supabase } from '@/lib/supabase';
+import { localSync } from '@/lib/localSync';
 
 const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
+const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
+const TIMEOUT_AUTH_MS = 4000;
 
 export default function ConnexionEntreprise() {
   const router = useRouter();
@@ -50,8 +53,9 @@ export default function ConnexionEntreprise() {
     } catch (e) {}
 
     async function purgerSessionSupabase() {
+      if (typeof window !== 'undefined' && !navigator.onLine) return;
       try {
-        await supabase.auth.signOut();
+        await localSync.avecTimeout(supabase.auth.signOut(), 2500);
       } catch (e) {}
     }
     purgerSessionSupabase();
@@ -84,11 +88,14 @@ export default function ConnexionEntreprise() {
       variantes.add(`237${local9}`);
     } else if (canonique.length === 9) {
       variantes.add(`+237${canonique}`);
-      variantes.add(`237${canonique}`);
+      variantes.add(`237${local9Safe(canonique)}`);
     }
 
     return Array.from(variantes);
   };
+
+  const local9Safe = (canonique) =>
+    canonique.startsWith('237') && canonique.length > 9 ? canonique.slice(3) : canonique;
 
   const telephoneCorrespond = (telBase, inputDigitsOrRaw) => {
     const baseCanon = normaliserTelephoneCanonique(telBase);
@@ -111,6 +118,105 @@ export default function ConnexionEntreprise() {
     const attendu = String(mdpStocke || '').trim();
     if (!attendu) return false;
     return attendu === pin;
+  };
+
+  const enregistrerSessionLocaleAuth = ({
+    cleanIdentifiant,
+    cleanPin,
+    mdpStocke,
+    entrepriseIdCible,
+    nomUtilisateurConnecte,
+    matrixPermissions,
+    moduleActifEntreprise,
+    sessionUtilisateurObj,
+    nomEntreprise,
+  }) => {
+    try {
+      const cacheExistant =
+        localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
+      const listeSessions = Array.isArray(cacheExistant) ? cacheExistant : [];
+
+      const nouvelleEntree = {
+        identifiantSaisi: cleanIdentifiant.toLowerCase(),
+        email: String(sessionUtilisateurObj?.email || '').trim().toLowerCase(),
+        telephone: String(sessionUtilisateurObj?.telephone || '').trim(),
+        nomComplet: String(nomUtilisateurConnecte || '').trim().toUpperCase(),
+        entrepriseId: entrepriseIdCible,
+        nomEntreprise: nomEntreprise || entrepriseIdCible,
+        mdpStocke: String(mdpStocke || '').trim(),
+        pinUtilise: String(cleanPin || '').trim(),
+        matrixPermissions,
+        moduleActifEntreprise,
+        sessionUtilisateurObj,
+        misAJourLe: Date.now(),
+      };
+
+      const filtree = listeSessions.filter((item) => {
+        const memeEnt = String(item.entrepriseId || '') === String(entrepriseIdCible);
+        const memeEmail =
+          nouvelleEntree.email && item.email && item.email === nouvelleEntree.email;
+        const memeId =
+          nouvelleEntree.identifiantSaisi &&
+          item.identifiantSaisi === nouvelleEntree.identifiantSaisi;
+        return !(memeEnt && (memeEmail || memeId));
+      });
+
+      filtree.unshift(nouvelleEntree);
+      localSync.sauvegarderObjetLocal(CLE_CACHE_SESSIONS_AUTH, filtree.slice(0, 15));
+
+      const cleDashboard = `4ts_dashboard_cache_${entrepriseIdCible}`;
+      const dashboardPrecedent = JSON.parse(localStorage.getItem(cleDashboard) || '{}');
+      localStorage.setItem(
+        cleDashboard,
+        JSON.stringify({
+          ...dashboardPrecedent,
+          id_entreprise: entrepriseIdCible,
+          nom_entreprise:
+            nomEntreprise || dashboardPrecedent.nom_entreprise || entrepriseIdCible,
+          module_actif: moduleActifEntreprise,
+          email:
+            sessionUtilisateurObj?.email || dashboardPrecedent.email || '',
+        })
+      );
+    } catch (e) {}
+  };
+
+  const tenterConnexionDepuisCacheLocal = (cleanIdentifiant, cleanPin) => {
+    const cacheExistant =
+      localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
+    if (!Array.isArray(cacheExistant) || cacheExistant.length === 0) return null;
+
+    const lowerId = cleanIdentifiant.toLowerCase();
+    const upperId = cleanIdentifiant.toUpperCase();
+    const estEmail = cleanIdentifiant.includes('@');
+    const telCanon = normaliserTelephoneCanonique(cleanIdentifiant);
+
+    const candidats = cacheExistant.filter((item) => {
+      if (estEmail) {
+        return item.email === lowerId || item.identifiantSaisi === lowerId;
+      }
+      if (telCanon.length >= 7) {
+        return (
+          telephoneCorrespond(item.telephone, cleanIdentifiant) ||
+          telephoneCorrespond(item.identifiantSaisi, cleanIdentifiant)
+        );
+      }
+      return (
+        String(item.entrepriseId || '').toUpperCase() === upperId ||
+        String(item.nomComplet || '').toUpperCase().includes(upperId) ||
+        item.identifiantSaisi === lowerId
+      );
+    });
+
+    if (candidats.length === 0) return null;
+
+    const match = candidats.find(
+      (item) =>
+        verifierMotDePasse(item.mdpStocke, cleanPin) ||
+        String(item.pinUtilise || '') === String(cleanPin || '')
+    );
+
+    return match || null;
   };
 
   const resoudrePermissionsEtModule = async (utilisateurRow, toutesLignesActives = []) => {
@@ -140,40 +246,45 @@ export default function ConnexionEntreprise() {
     let matrixPermissions = { _aucun_acces: true };
     let roleResolu = String(utilisateurRow.nom_role || '').trim();
 
-    if (utilisateurRow.id_role) {
-      const { data: roleData } = await supabase
-        .from('roles')
-        .select('permissions, nom_role')
-        .eq('id', utilisateurRow.id_role)
-        .maybeSingle();
+    if (utilisateurRow.id_role && typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        const { data: roleData } = await localSync.avecTimeout(
+          supabase
+            .from('roles')
+            .select('permissions, nom_role')
+            .eq('id', utilisateurRow.id_role)
+            .maybeSingle(),
+          TIMEOUT_AUTH_MS
+        );
 
-      if (roleData?.nom_role && !roleResolu) {
-        roleResolu = String(roleData.nom_role).trim();
-      }
+        if (roleData?.nom_role && !roleResolu) {
+          roleResolu = String(roleData.nom_role).trim();
+        }
 
-      const roleUpper = String(roleResolu || roleData?.nom_role || '')
-        .trim()
-        .toUpperCase();
+        const roleUpper = String(roleResolu || roleData?.nom_role || '')
+          .trim()
+          .toUpperCase();
 
-      if (
-        roleUpper === 'ADMINISTRATEUR' ||
-        roleUpper === 'ADMIN' ||
-        roleUpper === 'SUPER ADMINISTRATEUR'
-      ) {
-        matrixPermissions = { _plein_acces: true };
-      } else if (
-        utilisateurRow.permissions &&
-        typeof utilisateurRow.permissions === 'object' &&
-        Object.keys(utilisateurRow.permissions).length > 0
-      ) {
-        matrixPermissions = utilisateurRow.permissions;
-      } else if (
-        roleData?.permissions &&
-        typeof roleData.permissions === 'object' &&
-        Object.keys(roleData.permissions).length > 0
-      ) {
-        matrixPermissions = roleData.permissions;
-      }
+        if (
+          roleUpper === 'ADMINISTRATEUR' ||
+          roleUpper === 'ADMIN' ||
+          roleUpper === 'SUPER ADMINISTRATEUR'
+        ) {
+          matrixPermissions = { _plein_acces: true };
+        } else if (
+          utilisateurRow.permissions &&
+          typeof utilisateurRow.permissions === 'object' &&
+          Object.keys(utilisateurRow.permissions).length > 0
+        ) {
+          matrixPermissions = utilisateurRow.permissions;
+        } else if (
+          roleData?.permissions &&
+          typeof roleData.permissions === 'object' &&
+          Object.keys(roleData.permissions).length > 0
+        ) {
+          matrixPermissions = roleData.permissions;
+        }
+      } catch (e) {}
     } else {
       const roleUpper = roleResolu.toUpperCase();
       if (
@@ -194,19 +305,24 @@ export default function ConnexionEntreprise() {
     let moduleActif = 'BOUTIQUE';
     if (modulesAutorises.length > 0) {
       moduleActif = modulesAutorises[0];
-    } else if (utilisateurRow.id_entreprise) {
-      const { data: entData } = await supabase
-        .from('entreprises')
-        .select('module_actif, module_courant, module')
-        .eq('id_entreprise', utilisateurRow.id_entreprise)
-        .maybeSingle();
-      if (entData) {
-        moduleActif = String(
-          entData.module_actif || entData.module_courant || entData.module || 'BOUTIQUE'
-        )
-          .trim()
-          .toUpperCase();
-      }
+    } else if (utilisateurRow.id_entreprise && typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        const { data: entData } = await localSync.avecTimeout(
+          supabase
+            .from('entreprises')
+            .select('module_actif, module_courant, module')
+            .eq('id_entreprise', utilisateurRow.id_entreprise)
+            .maybeSingle(),
+          TIMEOUT_AUTH_MS
+        );
+        if (entData) {
+          moduleActif = String(
+            entData.module_actif || entData.module_courant || entData.module || 'BOUTIQUE'
+          )
+            .trim()
+            .toUpperCase();
+        }
+      } catch (e) {}
     }
 
     return {
@@ -215,6 +331,69 @@ export default function ConnexionEntreprise() {
       modulesAutorises,
       roleResolu: roleResolu || 'Employé',
     };
+  };
+
+  const finaliserConnexionEtRediriger = ({
+    cleanIdentifiant,
+    cleanPin,
+    mdpStocke,
+    entrepriseIdCible,
+    nomUtilisateurConnecte,
+    nomEntreprise,
+    matrixPermissions,
+    moduleActifEntreprise,
+    sessionUtilisateurObj,
+    estEmail,
+    lowerEmail,
+    estRechercheTelephone,
+  }) => {
+    localStorage.setItem('utilisateurConnecte', nomUtilisateurConnecte);
+    if (sessionUtilisateurObj) {
+      localStorage.setItem('utilisateur_connecte', JSON.stringify(sessionUtilisateurObj));
+      if (sessionUtilisateurObj.id) {
+        localStorage.setItem('utilisateurId', String(sessionUtilisateurObj.id));
+      }
+      if (sessionUtilisateurObj.nom_role) {
+        localStorage.setItem('roleUtilisateur', String(sessionUtilisateurObj.nom_role));
+      }
+      if (sessionUtilisateurObj.email) {
+        localStorage.setItem('emailConnecte', sessionUtilisateurObj.email);
+      } else if (!estEmail) {
+        localStorage.removeItem('emailConnecte');
+      }
+      if (sessionUtilisateurObj.telephone) {
+        localStorage.setItem('telephoneConnecte', sessionUtilisateurObj.telephone);
+      } else if (estRechercheTelephone) {
+        localStorage.setItem('telephoneConnecte', cleanIdentifiant);
+      } else {
+        localStorage.removeItem('telephoneConnecte');
+      }
+    } else {
+      if (estEmail) {
+        localStorage.setItem('emailConnecte', lowerEmail);
+      } else if (estRechercheTelephone) {
+        localStorage.setItem('telephoneConnecte', cleanIdentifiant);
+      }
+    }
+
+    localStorage.setItem('entrepriseId', entrepriseIdCible);
+    localStorage.setItem('permissions_utilisateur', JSON.stringify(matrixPermissions));
+    localStorage.setItem('moduleActif', moduleActifEntreprise);
+    localStorage.setItem('module_actif', moduleActifEntreprise);
+
+    enregistrerSessionLocaleAuth({
+      cleanIdentifiant,
+      cleanPin,
+      mdpStocke,
+      entrepriseIdCible,
+      nomUtilisateurConnecte,
+      nomEntreprise,
+      matrixPermissions,
+      moduleActifEntreprise,
+      sessionUtilisateurObj,
+    });
+
+    router.replace(`/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}`);
   };
 
   const handleConnexion = async (e) => {
@@ -231,203 +410,235 @@ export default function ConnexionEntreprise() {
       return;
     }
 
+    const upperId = cleanIdentifiant.toUpperCase();
+    const lowerEmail = cleanIdentifiant.toLowerCase();
+    const estEmail = cleanIdentifiant.includes('@');
+    const telVariantes = !estEmail ? construireVariantesTelephone(cleanIdentifiant) : [];
+    const estRechercheTelephone = !estEmail && telVariantes.length > 0;
+    const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
+
+    const reseauDisponible = typeof window !== 'undefined' && navigator.onLine;
+
     try {
       let entrepriseIdCible = null;
       let nomUtilisateurConnecte = '';
+      let nomEntrepriseResolu = '';
+      let mdpStockeResolu = '';
       let matrixPermissions = { _aucun_acces: true };
       let moduleActifEntreprise = 'BOUTIQUE';
       let sessionUtilisateurObj = null;
       let authenticated = false;
 
-      const upperId = cleanIdentifiant.toUpperCase();
-      const lowerEmail = cleanIdentifiant.toLowerCase();
-      const estEmail = cleanIdentifiant.includes('@');
-      const telVariantes = !estEmail ? construireVariantesTelephone(cleanIdentifiant) : [];
-      const estRechercheTelephone = !estEmail && telVariantes.length > 0;
-      const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
+      if (reseauDisponible) {
+        // 1. RECHERCHE PRIORITAIRE DANS `utilisateurs` (Email, Téléphone ou Nom)
+        if (!isStrictEntrepriseId) {
+          const conditionsUser = [];
 
-      // 1. RECHERCHE PRIORITAIRE DANS `utilisateurs` (Email, Téléphone ou Nom)
-      if (!isStrictEntrepriseId) {
-        const conditionsUser = [];
-
-        if (estEmail) {
-          conditionsUser.push(`email.ilike.${lowerEmail}`);
-        } else if (estRechercheTelephone) {
-          telVariantes.forEach((tel) => {
-            conditionsUser.push(`telephone.eq.${tel}`);
-          });
-          const canon = normaliserTelephoneCanonique(cleanIdentifiant);
-          const local9 = canon.startsWith('237') && canon.length > 9 ? canon.slice(3) : canon;
-          if (local9.length >= 7) {
-            conditionsUser.push(`telephone.ilike.%${local9}%`);
-          }
-        } else if (upperId) {
-          conditionsUser.push(`nom_complet.ilike.%${upperId}%`);
-        }
-
-        if (conditionsUser.length > 0) {
-          const { data: utilisateurRows, error: errUser } = await supabase
-            .from('utilisateurs')
-            .select('*')
-            .or(conditionsUser.join(','));
-
-          if (errUser) {
-            console.warn('Avertissement requête utilisateurs :', errUser.message);
+          if (estEmail) {
+            conditionsUser.push(`email.ilike.${lowerEmail}`);
+          } else if (estRechercheTelephone) {
+            telVariantes.forEach((tel) => {
+              conditionsUser.push(`telephone.eq.${tel}`);
+            });
+            const canon = normaliserTelephoneCanonique(cleanIdentifiant);
+            const local9 = local9Safe(canon);
+            if (local9.length >= 7) {
+              conditionsUser.push(`telephone.ilike.%${local9}%`);
+            }
+          } else if (upperId) {
+            conditionsUser.push(`nom_complet.ilike.%${upperId}%`);
           }
 
-          if (!errUser && Array.isArray(utilisateurRows) && utilisateurRows.length > 0) {
-            const correspondancesExactes = utilisateurRows.filter((u) => {
-              if (estEmail) {
-                return (
-                  String(u.email || '')
-                    .trim()
-                    .toLowerCase() === lowerEmail
+          if (conditionsUser.length > 0) {
+            const { data: utilisateurRows, error: errUser } = await localSync.avecTimeout(
+              supabase.from('utilisateurs').select('*').or(conditionsUser.join(',')),
+              TIMEOUT_AUTH_MS
+            );
+
+            if (errUser) {
+              console.warn('Avertissement requête utilisateurs :', errUser.message);
+            }
+
+            if (!errUser && Array.isArray(utilisateurRows) && utilisateurRows.length > 0) {
+              const correspondancesExactes = utilisateurRows.filter((u) => {
+                if (estEmail) {
+                  return (
+                    String(u.email || '')
+                      .trim()
+                      .toLowerCase() === lowerEmail
+                  );
+                }
+                if (estRechercheTelephone) {
+                  return telephoneCorrespond(u.telephone, cleanIdentifiant);
+                }
+                return String(u.nom_complet || '')
+                  .trim()
+                  .toUpperCase()
+                  .includes(upperId);
+              });
+
+              const candidats =
+                correspondancesExactes.length > 0 ? correspondancesExactes : utilisateurRows;
+              const fichesActives = candidats.filter((u) => u.acces_application !== false);
+
+              if (fichesActives.length === 0) {
+                setErrorMsg(
+                  "Ce compte utilisateur n'a pas l'accès à l'application activé. Contactez votre administrateur."
                 );
+                setLoading(false);
+                return;
               }
-              if (estRechercheTelephone) {
-                return telephoneCorrespond(u.telephone, cleanIdentifiant);
-              }
-              return String(u.nom_complet || '')
-                .trim()
-                .toUpperCase()
-                .includes(upperId);
-            });
 
-            const candidats =
-              correspondancesExactes.length > 0 ? correspondancesExactes : utilisateurRows;
-            const fichesActives = candidats.filter((u) => u.acces_application !== false);
-
-            if (fichesActives.length === 0) {
-              setErrorMsg(
-                "Ce compte utilisateur n'a pas l'accès à l'application activé. Contactez votre administrateur."
+              const utilisateurTrouve = fichesActives.find((u) =>
+                verifierMotDePasse(u.mot_de_passe, cleanPin)
               );
-              setLoading(false);
-              return;
+
+              if (!utilisateurTrouve) {
+                setErrorMsg('Mot de passe ou code PIN incorrect pour cet utilisateur.');
+                setLoading(false);
+                return;
+              }
+
+              if (!utilisateurTrouve.id_entreprise) {
+                setErrorMsg('Aucune entreprise associée à ce compte utilisateur.');
+                setLoading(false);
+                return;
+              }
+
+              const lignesMemeEntreprise = fichesActives.filter(
+                (u) =>
+                  String(u.id_entreprise).trim() ===
+                    String(utilisateurTrouve.id_entreprise).trim() &&
+                  ((estEmail &&
+                    String(u.email || '')
+                      .trim()
+                      .toLowerCase() === lowerEmail) ||
+                    (estRechercheTelephone &&
+                      telephoneCorrespond(u.telephone, cleanIdentifiant)) ||
+                    String(u.id) === String(utilisateurTrouve.id))
+              );
+
+              const {
+                matrixPermissions: permsRes,
+                moduleActif: modRes,
+                modulesAutorises,
+                roleResolu,
+              } = await resoudrePermissionsEtModule(utilisateurTrouve, lignesMemeEntreprise);
+
+              entrepriseIdCible = String(utilisateurTrouve.id_entreprise).trim();
+              nomEntrepriseResolu = entrepriseIdCible;
+              mdpStockeResolu = String(utilisateurTrouve.mot_de_passe || '').trim();
+              nomUtilisateurConnecte =
+                `${utilisateurTrouve.nom_complet || ''} ${utilisateurTrouve.prenom || ''}`.trim() ||
+                cleanIdentifiant;
+              matrixPermissions = permsRes;
+              moduleActifEntreprise = modRes;
+              sessionUtilisateurObj = {
+                id: utilisateurTrouve.id,
+                nom_complet: utilisateurTrouve.nom_complet || '',
+                prenom: utilisateurTrouve.prenom || '',
+                email: String(utilisateurTrouve.email || '').trim().toLowerCase(),
+                telephone: String(utilisateurTrouve.telephone || '').trim(),
+                nom_role: roleResolu,
+                role: roleResolu,
+                photo: utilisateurTrouve.photo || '',
+                modules_cibles: modulesAutorises.length > 0 ? modulesAutorises : [modRes],
+                id_entreprise: entrepriseIdCible,
+              };
+              authenticated = true;
             }
-
-            const utilisateurTrouve = fichesActives.find((u) =>
-              verifierMotDePasse(u.mot_de_passe, cleanPin)
-            );
-
-            if (!utilisateurTrouve) {
-              setErrorMsg('Mot de passe ou code PIN incorrect pour cet utilisateur.');
-              setLoading(false);
-              return;
-            }
-
-            if (!utilisateurTrouve.id_entreprise) {
-              setErrorMsg('Aucune entreprise associée à ce compte utilisateur.');
-              setLoading(false);
-              return;
-            }
-
-            const lignesMemeEntreprise = fichesActives.filter(
-              (u) =>
-                String(u.id_entreprise).trim() === String(utilisateurTrouve.id_entreprise).trim() &&
-                ((estEmail &&
-                  String(u.email || '')
-                    .trim()
-                    .toLowerCase() === lowerEmail) ||
-                  (estRechercheTelephone && telephoneCorrespond(u.telephone, cleanIdentifiant)) ||
-                  String(u.id) === String(utilisateurTrouve.id))
-            );
-
-            const {
-              matrixPermissions: permsRes,
-              moduleActif: modRes,
-              modulesAutorises,
-              roleResolu,
-            } = await resoudrePermissionsEtModule(utilisateurTrouve, lignesMemeEntreprise);
-
-            entrepriseIdCible = String(utilisateurTrouve.id_entreprise).trim();
-            nomUtilisateurConnecte =
-              `${utilisateurTrouve.nom_complet || ''} ${utilisateurTrouve.prenom || ''}`.trim() ||
-              cleanIdentifiant;
-            matrixPermissions = permsRes;
-            moduleActifEntreprise = modRes;
-            sessionUtilisateurObj = {
-              id: utilisateurTrouve.id,
-              nom_complet: utilisateurTrouve.nom_complet || '',
-              prenom: utilisateurTrouve.prenom || '',
-              email: String(utilisateurTrouve.email || '').trim().toLowerCase(),
-              telephone: String(utilisateurTrouve.telephone || '').trim(),
-              nom_role: roleResolu,
-              role: roleResolu,
-              photo: utilisateurTrouve.photo || '',
-              modules_cibles: modulesAutorises.length > 0 ? modulesAutorises : [modRes],
-              id_entreprise: entrepriseIdCible,
-            };
-            authenticated = true;
           }
         }
-      }
 
-      // 2. RECHERCHE DANS `entreprises` UNIQUEMENT SI AUCUN UTILISATEUR N'A MATCHÉ
-      if (!authenticated) {
-        const conditionsEnt = [];
-        if (isStrictEntrepriseId) {
-          conditionsEnt.push(`id_entreprise.ilike.${upperId}`, `code_entreprise.ilike.${upperId}`);
-        } else if (estEmail) {
-          conditionsEnt.push(`email.ilike.${lowerEmail}`);
-        } else if (estRechercheTelephone) {
-          telVariantes.forEach((tel) => {
-            conditionsEnt.push(`telephone.eq.${tel}`);
-          });
-        }
-
-        if (conditionsEnt.length > 0) {
-          const { data: entRows, error: errEnt } = await supabase
-            .from('entreprises')
-            .select('*')
-            .or(conditionsEnt.join(','));
-
-          if (errEnt) {
-            console.warn('Avertissement requête entreprises :', errEnt.message);
-          }
-
-          if (!errEnt && Array.isArray(entRows) && entRows.length > 0) {
-            const entrepriseTrouvee = entRows.find((ent) => {
-              const mdpBase = ent.mot_de_passe || ent.code_pin_activation || '';
-              return verifierMotDePasse(mdpBase, cleanPin);
+        // 2. RECHERCHE DANS `entreprises` UNIQUEMENT SI AUCUN UTILISATEUR N'A MATCHÉ
+        if (!authenticated) {
+          const conditionsEnt = [];
+          if (isStrictEntrepriseId) {
+            conditionsEnt.push(
+              `id_entreprise.ilike.${upperId}`,
+              `code_entreprise.ilike.${upperId}`
+            );
+          } else if (estEmail) {
+            conditionsEnt.push(`email.ilike.${lowerEmail}`);
+          } else if (estRechercheTelephone) {
+            telVariantes.forEach((tel) => {
+              conditionsEnt.push(`telephone.eq.${tel}`);
             });
+          }
 
-            if (!entrepriseTrouvee) {
-              setErrorMsg('Identifiant ou mot de passe administrateur incorrect.');
-              setLoading(false);
-              return;
+          if (conditionsEnt.length > 0) {
+            const { data: entRows, error: errEnt } = await localSync.avecTimeout(
+              supabase.from('entreprises').select('*').or(conditionsEnt.join(',')),
+              TIMEOUT_AUTH_MS
+            );
+
+            if (errEnt) {
+              console.warn('Avertissement requête entreprises :', errEnt.message);
             }
 
-            entrepriseIdCible = String(
-              entrepriseTrouvee.id_entreprise || entrepriseTrouvee.code_entreprise
-            ).trim();
-            nomUtilisateurConnecte = entrepriseTrouvee.nom_entreprise || 'Administrateur';
-            moduleActifEntreprise = String(
-              entrepriseTrouvee.module_actif ||
-                entrepriseTrouvee.module_courant ||
-                entrepriseTrouvee.module ||
-                'BOUTIQUE'
-            )
-              .trim()
-              .toUpperCase();
-            matrixPermissions = { _plein_acces: true };
-            sessionUtilisateurObj = {
-              id: null,
-              nom_complet: nomUtilisateurConnecte,
-              prenom: '',
-              email: String(entrepriseTrouvee.email || '').trim().toLowerCase(),
-              telephone: String(entrepriseTrouvee.telephone || '').trim(),
-              nom_role: 'ADMINISTRATEUR',
-              role: 'ADMINISTRATEUR',
-              photo: entrepriseTrouvee.logo_url || entrepriseTrouvee.photo || '',
-              modules_cibles: [moduleActifEntreprise],
-              id_entreprise: entrepriseIdCible,
-            };
-            authenticated = true;
+            if (!errEnt && Array.isArray(entRows) && entRows.length > 0) {
+              const entrepriseTrouvee = entRows.find((ent) => {
+                const mdpBase = ent.mot_de_passe || ent.code_pin_activation || '';
+                return verifierMotDePasse(mdpBase, cleanPin);
+              });
+
+              if (!entrepriseTrouvee) {
+                setErrorMsg('Identifiant ou mot de passe administrateur incorrect.');
+                setLoading(false);
+                return;
+              }
+
+              entrepriseIdCible = String(
+                entrepriseTrouvee.id_entreprise || entrepriseTrouvee.code_entreprise
+              ).trim();
+              nomEntrepriseResolu = entrepriseTrouvee.nom_entreprise || entrepriseIdCible;
+              mdpStockeResolu = String(
+                entrepriseTrouvee.mot_de_passe || entrepriseTrouvee.code_pin_activation || ''
+              ).trim();
+              nomUtilisateurConnecte = entrepriseTrouvee.nom_entreprise || 'Administrateur';
+              moduleActifEntreprise = String(
+                entrepriseTrouvee.module_actif ||
+                  entrepriseTrouvee.module_courant ||
+                  entrepriseTrouvee.module ||
+                  'BOUTIQUE'
+              )
+                .trim()
+                .toUpperCase();
+              matrixPermissions = { _plein_acces: true };
+              sessionUtilisateurObj = {
+                id: null,
+                nom_complet: nomUtilisateurConnecte,
+                prenom: '',
+                email: String(entrepriseTrouvee.email || '').trim().toLowerCase(),
+                telephone: String(entrepriseTrouvee.telephone || '').trim(),
+                nom_role: 'ADMINISTRATEUR',
+                role: 'ADMINISTRATEUR',
+                photo: entrepriseTrouvee.logo_url || entrepriseTrouvee.photo || '',
+                modules_cibles: [moduleActifEntreprise],
+                id_entreprise: entrepriseIdCible,
+              };
+              authenticated = true;
+            }
           }
         }
       }
 
-      // 3. SECOURS ADMINISTRATEUR UNIVERSEL
+      // 3. REPLI CACHE LOCAL (HORS LIGNE OU CONNEXION LENTE / EXPIRÉE)
+      if (!authenticated) {
+        const sessionCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+        if (sessionCache) {
+          entrepriseIdCible = sessionCache.entrepriseId;
+          nomUtilisateurConnecte = sessionCache.nomComplet;
+          nomEntrepriseResolu = sessionCache.nomEntreprise || sessionCache.entrepriseId;
+          mdpStockeResolu = sessionCache.mdpStocke || '';
+          matrixPermissions = sessionCache.matrixPermissions || { _plein_acces: true };
+          moduleActifEntreprise = sessionCache.moduleActifEntreprise || 'BOUTIQUE';
+          sessionUtilisateurObj = sessionCache.sessionUtilisateurObj || null;
+          authenticated = true;
+        }
+      }
+
+      // 4. SECOURS ADMINISTRATEUR UNIVERSEL
       if (
         !authenticated &&
         lowerEmail === 'stephs7352@gmail.com' &&
@@ -435,6 +646,8 @@ export default function ConnexionEntreprise() {
       ) {
         entrepriseIdCible = '4TS-290136';
         nomUtilisateurConnecte = 'Stéphane KTS';
+        nomEntrepriseResolu = '4TS SUITE MANAGER';
+        mdpStockeResolu = MOT_DE_PASSE_MAITRE;
         moduleActifEntreprise = 'BOUTIQUE';
         matrixPermissions = { _plein_acces: true };
         sessionUtilisateurObj = {
@@ -453,49 +666,52 @@ export default function ConnexionEntreprise() {
       }
 
       if (!authenticated || !entrepriseIdCible) {
-        setErrorMsg('Identifiant ou mot de passe incorrect. Accès non autorisé.');
+        setErrorMsg(
+          !reseauDisponible
+            ? 'Mode hors ligne : identifiant ou mot de passe introuvable dans le cache local de cet appareil.'
+            : 'Identifiant ou mot de passe incorrect. Accès non autorisé.'
+        );
         setLoading(false);
         return;
       }
 
-      localStorage.setItem('utilisateurConnecte', nomUtilisateurConnecte);
-      if (sessionUtilisateurObj) {
-        localStorage.setItem('utilisateur_connecte', JSON.stringify(sessionUtilisateurObj));
-        if (sessionUtilisateurObj.id) {
-          localStorage.setItem('utilisateurId', String(sessionUtilisateurObj.id));
-        }
-        if (sessionUtilisateurObj.nom_role) {
-          localStorage.setItem('roleUtilisateur', String(sessionUtilisateurObj.nom_role));
-        }
-        if (sessionUtilisateurObj.email) {
-          localStorage.setItem('emailConnecte', sessionUtilisateurObj.email);
-        } else if (!estEmail) {
-          localStorage.removeItem('emailConnecte');
-        }
-        if (sessionUtilisateurObj.telephone) {
-          localStorage.setItem('telephoneConnecte', sessionUtilisateurObj.telephone);
-        } else if (estRechercheTelephone) {
-          localStorage.setItem('telephoneConnecte', cleanIdentifiant);
-        } else {
-          localStorage.removeItem('telephoneConnecte');
-        }
-      } else {
-        if (estEmail) {
-          localStorage.setItem('emailConnecte', lowerEmail);
-        } else if (estRechercheTelephone) {
-          localStorage.setItem('telephoneConnecte', cleanIdentifiant);
-        }
+      finaliserConnexionEtRediriger({
+        cleanIdentifiant,
+        cleanPin,
+        mdpStocke: mdpStockeResolu,
+        entrepriseIdCible,
+        nomUtilisateurConnecte,
+        nomEntreprise: nomEntrepriseResolu,
+        matrixPermissions,
+        moduleActifEntreprise,
+        sessionUtilisateurObj,
+        estEmail,
+        lowerEmail,
+        estRechercheTelephone,
+      });
+    } catch (err) {
+      // Dernier recours sur timeout / erreur réseau : tenter la connexion locale en cache
+      const sessionCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+      if (sessionCache) {
+        finaliserConnexionEtRediriger({
+          cleanIdentifiant,
+          cleanPin,
+          mdpStocke: sessionCache.mdpStocke || '',
+          entrepriseIdCible: sessionCache.entrepriseId,
+          nomUtilisateurConnecte: sessionCache.nomComplet,
+          nomEntreprise: sessionCache.nomEntreprise || sessionCache.entrepriseId,
+          matrixPermissions: sessionCache.matrixPermissions || { _plein_acces: true },
+          moduleActifEntreprise: sessionCache.moduleActifEntreprise || 'BOUTIQUE',
+          sessionUtilisateurObj: sessionCache.sessionUtilisateurObj || null,
+          estEmail,
+          lowerEmail,
+          estRechercheTelephone,
+        });
+        return;
       }
 
-      localStorage.setItem('entrepriseId', entrepriseIdCible);
-      localStorage.setItem('permissions_utilisateur', JSON.stringify(matrixPermissions));
-      localStorage.setItem('moduleActif', moduleActifEntreprise);
-      localStorage.setItem('module_actif', moduleActifEntreprise);
-
-      router.replace(`/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}`);
-    } catch (err) {
       console.error('Erreur technique de connexion :', err);
-      setErrorMsg(err?.message || 'Erreur lors de la connexion.');
+      setErrorMsg('Connexion lente ou indisponible. Vérifiez votre réseau ou vos identifiants.');
     } finally {
       setLoading(false);
     }

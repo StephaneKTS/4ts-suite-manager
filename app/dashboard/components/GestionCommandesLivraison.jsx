@@ -1228,7 +1228,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const dateSaisieEstAnterieureEtAutorisee = true;
 
-  const livreurEstRenseigne = Boolean(livreurAssigne && livreurAssigne.trim() !== '');
+  const livreurNorm = (livreurAssigne || '').trim().toUpperCase();
+  const livreurEstRenseigne = Boolean(livreurNorm && livreurNorm !== 'TOUS' && livreurNorm !== 'NON ASSIGNÉ');
 
   const enteteValide = livreurEstRenseigne && (partenaireSansStockage
     ? (idPartenaire && numeroClient.trim().length === 9 && numeroCommande.trim() !== '' && montantSaisi !== '' && pointADepart.trim() !== '' && adresseLivraison.trim() !== '')
@@ -1277,7 +1278,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
 
     if (!livreurEstRenseigne) {
-      setModalDoublonMessage('La zone livreur est obligatoire avant de continuer.');
+      setModalDoublonMessage('La sélection du livreur est obligatoire avant de continuer.');
       return;
     }
 
@@ -1342,7 +1343,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const ajouterArticleAuPanier = async (artObj) => {
     if (documentEnLectureSeule) return;
     if (!livreurEstRenseigne) {
-      setModalDoublonMessage('La zone livreur est obligatoire.');
+      setModalDoublonMessage('La sélection du livreur est obligatoire.');
       return;
     }
     if (!numeroClient.trim() || numeroClient.trim().length !== 9) {
@@ -1582,7 +1583,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
 
     if (!livreurEstRenseigne) {
-      setModalDoublonMessage('La zone livreur est obligatoire pour valider la commande.');
+      setModalDoublonMessage('La sélection du livreur est obligatoire pour valider la commande.');
       return;
     }
 
@@ -3753,16 +3754,18 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               </div>
 
               <div>
-                <label className="block font-black mb-0.5 text-[8px] text-blue-900 uppercase truncate">Livreur *</label>
+                <label className="block font-black mb-0.5 text-[8px] text-blue-900 uppercase truncate">
+                  Livreur * <span className={`text-[7px] font-bold ${livreurEstRenseigne ? 'text-emerald-600' : 'text-rose-600'}`}>({livreurEstRenseigne ? 'OK' : 'Obligatoire'})</span>
+                </label>
                 <button
                   type="button"
                   disabled={documentEnLectureSeule}
                   onClick={() => { if (documentEnLectureSeule) return; setRechercheLivreurInput(''); setModalLivreurOuverte(true); }}
-                  className={`w-full bg-white border rounded p-1 font-extrabold text-blue-900 text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70 ${
-                    livreurEstRenseigne ? 'border-blue-300' : 'border-rose-400'
+                  className={`w-full bg-white border rounded p-1 font-extrabold text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70 ${
+                    livreurEstRenseigne ? 'border-emerald-500 text-blue-900' : 'border-rose-400 text-rose-500'
                   }`}
                 >
-                  <span className="truncate">{livreurAssigne || ''}</span>
+                  <span className="truncate">{livreurEstRenseigne ? livreurAssigne : 'Choisir...'}</span>
                   <span className="text-slate-400 shrink-0 text-[7px]">🔍</span>
                 </button>
               </div>
@@ -4180,7 +4183,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-2">
                   <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                    <span>🔍</span> LIVREUR *
+                    <span>🔍</span> LIVREUR (OBLIGATOIRE) *
                   </h4>
                   <button type="button" onClick={() => setModalLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
                 </div>
@@ -4771,66 +4774,222 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         </div>
       )}
 
-      {modalStatutCreationOuverte && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-2 p-4">
+      {modalCaisseClotureOuverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-10 z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>📋</span> CHOISIR LE STATUT
+                <span>🏦</span> SÉLECTIONNER LA CAISSE DE DESTINATION
               </h4>
-              <button type="button" onClick={() => setModalStatutCreationOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCaisseEnAttenteConfirmation(null);
+                  setModalCaisseClotureOuverte(false);
+                }}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
             </div>
 
-            <div className="space-y-1.5 pt-1">
-              {['LIVRÉ', 'EN ATTENTE', 'REPORTÉ', 'ANNULÉ'].map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => {
-                    setStatutCommandeSaisi(st);
-                    setModalStatutCreationOuverte(false);
-                  }}
-                  className={`w-full py-2 px-3 rounded-xl font-black text-xs uppercase border transition flex justify-between items-center ${
-                    statutCommandeSaisi === st
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
-                  }`}
-                >
-                  <span>{st}</span>
-                  {statutCommandeSaisi === st && <span>✓</span>}
-                </button>
-              ))}
-            </div>
+            {!caisseEnAttenteConfirmation ? (
+              <>
+                <p className="text-[9px] text-slate-500 font-bold">
+                  Choisissez la caisse dans laquelle les fonds seront reversés :
+                </p>
+
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  {caisses.length === 0 ? (
+                    <div className="p-4 text-center text-slate-400 font-bold italic text-xs">
+                      Aucune caisse configurée dans le module Trésorerie.
+                    </div>
+                  ) : (
+                    caisses.map((c) => {
+                      const nomC = c.nom_caisse || c.libelle || `Caisse #${c.id}`;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={sauvegardeEnCours}
+                          onClick={() => setCaisseEnAttenteConfirmation(c)}
+                          className="w-full p-2.5 rounded-xl border border-slate-200 hover:border-emerald-600 hover:bg-emerald-50 text-left flex justify-between items-center transition shadow-2xs disabled:opacity-50"
+                        >
+                          <div>
+                            <span className="block font-black text-xs text-slate-900 uppercase">{nomC}</span>
+                            <span className="text-[8px] font-bold text-slate-500 uppercase">{c.type_caisse || 'Caisse'}</span>
+                          </div>
+                          <span className="text-emerald-700 font-black text-xs">Sélectionner ➔</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2 text-[10px]">
+                  <p className="font-black text-amber-900 uppercase text-[10.5px] flex items-center gap-1">
+                    <span>⚠️</span> CONFIRMER LE VERSEMENT EN CAISSE
+                  </p>
+
+                  <div className="flex justify-between items-center border-b border-amber-200 pb-1">
+                    <span className="font-bold text-slate-600 uppercase text-[9px]">Caisse choisie :</span>
+                    <span className="font-black text-slate-900 uppercase">
+                      {caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.libelle || `Caisse #${caisseEnAttenteConfirmation.id}`}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center border-b border-amber-200 pb-1">
+                    <span className="font-bold text-slate-600 uppercase text-[9px]">Date déversement :</span>
+                    <span className="font-mono font-black text-orange-700">
+                      {formaterDateJJMMAAAA(dateDeversementCloture)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center border-b border-amber-200 pb-1">
+                    <span className="font-bold text-slate-600 uppercase text-[9px]">Frais de livraison versés :</span>
+                    <span className="font-mono font-black text-emerald-700">
+                      {(parseFloat(totalVerseFraisLivraison) || 0).toLocaleString('fr-FR')} F
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-slate-600 uppercase text-[9px]">Recette partenaire versée :</span>
+                    <span className="font-mono font-black text-slate-900">
+                      {(parseFloat(totalVerseRecetteGlobal) || 0).toLocaleString('fr-FR')} F
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={() => setCaisseEnAttenteConfirmation(null)}
+                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition disabled:opacity-50"
+                  >
+                    ← Changer de caisse
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={() =>
+                      validerEtVerserCloture(
+                        caisseEnAttenteConfirmation.id,
+                        caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.libelle
+                      )
+                    }
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase shadow-md transition disabled:opacity-50"
+                  >
+                    {sauvegardeEnCours ? 'Validation...' : 'Confirmer le versement ✓'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {commandeSelectionneeStatut && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-2 p-4">
+        <div
+          onClick={() => setCommandeSelectionneeStatut(null)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden p-4 space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
+          >
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🔄</span> STATUT : <span className="text-orange-600">{commandeSelectionneeStatut.numero_commande}</span>
-              </h4>
-              <button type="button" onClick={() => setCommandeSelectionneeStatut(null)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+              <div>
+                <h4 className="font-black text-slate-900 uppercase text-[10px]">CHANGER LE STATUT</h4>
+                <p className="text-[9px] text-orange-600 font-mono font-black">{commandeSelectionneeStatut.numero_commande}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCommandeSelectionneeStatut(null)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
             </div>
 
-            <div className="space-y-1.5 pt-1">
-              {['LIVRÉ', 'EN ATTENTE', 'REPORTÉ', 'ANNULÉ'].map((st) => {
-                const isActuel = (commandeSelectionneeStatut.statut || commandeSelectionneeStatut.statut_commande || 'LIVRÉ').trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") === st.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            <div className="space-y-1.5 pt-0.5">
+              {[
+                { label: 'EN ATTENTE', couleur: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
+                { label: 'LIVRÉ', couleur: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
+                { label: 'REPORTÉ', couleur: 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
+                { label: 'ANNULÉ', couleur: 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' }
+              ].map((st) => {
+                const statutActuel = (commandeSelectionneeStatut.statut || commandeSelectionneeStatut.statut_commande || 'EN ATTENTE').toUpperCase();
+                const estSelectionne = statutActuel === st.label || (statutActuel === 'LIVRE' && st.label === 'LIVRÉ');
                 return (
                   <button
-                    key={st}
+                    key={st.label}
                     type="button"
-                    onClick={() => changerStatutRapide(commandeSelectionneeStatut, st)}
-                    className={`w-full py-2 px-3 rounded-xl font-black text-xs uppercase border transition flex justify-between items-center ${
-                      isActuel
-                        ? 'bg-orange-600 text-white border-orange-600 shadow-sm'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
-                    }`}
+                    disabled={sauvegardeEnCours}
+                    onClick={() => changerStatutRapide(commandeSelectionneeStatut, st.label)}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl text-[10px] font-black uppercase border flex items-center justify-between transition shadow-2xs ${st.couleur} ${estSelectionne ? 'ring-2 ring-slate-900' : ''}`}
                   >
-                    <span>{st}</span>
-                    {isActuel && <span>✓</span>}
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${st.dot}`} />
+                      <span>{st.label}</span>
+                    </div>
+                    {estSelectionne && <span className="text-slate-900 font-black text-xs">✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalStatutCreationOuverte && (
+        <div
+          onClick={() => setModalStatutCreationOuverte(false)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden p-4 space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <div>
+                <h4 className="font-black text-slate-900 uppercase text-[10px]">CHOISIR LE STATUT</h4>
+                <p className="text-[9px] text-blue-700 font-bold">Statut initial de la commande</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalStatutCreationOuverte(false)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-1.5 pt-0.5">
+              {[
+                { label: 'EN ATTENTE', couleur: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
+                { label: 'LIVRÉ', couleur: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
+                { label: 'REPORTÉ', couleur: 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
+                { label: 'ANNULÉ', couleur: 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' }
+              ].map((st) => {
+                const estSelectionne = statutCommandeSaisi.toUpperCase() === st.label;
+                return (
+                  <button
+                    key={st.label}
+                    type="button"
+                    onClick={() => {
+                      setStatutCommandeSaisi(st.label);
+                      setModalStatutCreationOuverte(false);
+                    }}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl text-[10px] font-black uppercase border flex items-center justify-between transition shadow-2xs ${st.couleur} ${estSelectionne ? 'ring-2 ring-slate-900' : ''}`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${st.dot}`} />
+                      <span>{st.label}</span>
+                    </div>
+                    {estSelectionne && <span className="text-slate-900 font-black text-xs">✓</span>}
                   </button>
                 );
               })}
@@ -4846,106 +5005,16 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               ℹ️
             </div>
             <div>
-              <h4 className="font-black text-slate-900 uppercase text-xs">INFORMATION</h4>
-              <p className="text-[10px] text-slate-700 font-bold mt-1.5 leading-relaxed whitespace-pre-line">
-                {modalDoublonMessage}
-              </p>
+              <h4 className="font-black text-slate-900 uppercase text-xs">INFORMATION SYSTÈME</h4>
+              <p className="text-[10px] text-slate-700 font-bold mt-1.5 leading-relaxed whitespace-pre-line">{modalDoublonMessage}</p>
             </div>
             <button
               type="button"
               onClick={() => setModalDoublonMessage(null)}
               className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
             >
-              Compris ✓
+              Compris
             </button>
-          </div>
-        </div>
-      )}
-
-      {modalCaisseClotureOuverte && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-3 p-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🏦</span> SÉLECTIONNER LA CAISSE
-              </h4>
-              <button
-                type="button"
-                onClick={() => {
-                  setCaisseEnAttenteConfirmation(null);
-                  setModalCaisseClotureOuverte(false);
-                }}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            {!caisseEnAttenteConfirmation ? (
-              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                {caisses.length === 0 ? (
-                  <p className="text-center text-slate-400 italic text-xs py-4">Aucune caisse disponible.</p>
-                ) : (
-                  caisses.map((c) => {
-                    const isSelected = String(c.id) === String(caisseSelectionneeCloture);
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setCaisseEnAttenteConfirmation(c)}
-                        className={`w-full p-2.5 rounded-xl border text-left flex justify-between items-center transition ${
-                          isSelected
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900 font-black'
-                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 font-bold'
-                        }`}
-                      >
-                        <div className="flex flex-col">
-                          <span className="text-[10px] uppercase font-black">{c.nom_caisse || c.nom || c.libelle}</span>
-                          {c.solde !== undefined && (
-                            <span className="text-[8px] font-mono text-slate-500">Solde : {Number(c.solde).toLocaleString('fr-FR')} F</span>
-                          )}
-                        </div>
-                        <span className="text-emerald-700 font-black text-xs">➔</span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            ) : (
-              <div className="space-y-3 pt-1">
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center space-y-1">
-                  <p className="text-[9px] font-bold uppercase text-emerald-700">Confirmer le déversement vers :</p>
-                  <p className="text-xs font-black uppercase text-slate-900">
-                    {caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom || caisseEnAttenteConfirmation.libelle}
-                  </p>
-                  <p className="text-[9px] font-mono font-bold text-slate-700">
-                    Date comptable : {formaterDateJJMMAAAA(dateDeversementCloture)}
-                  </p>
-                  <p className="text-[10px] font-mono font-black text-emerald-800 pt-0.5">
-                    Montant : {((parseFloat(totalVerseFraisLivraison) || 0) > 0 ? (parseFloat(totalVerseFraisLivraison) || 0) : totalFraisLivraisonGlobalCloture).toLocaleString('fr-FR')} F
-                  </p>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={sauvegardeEnCours}
-                    onClick={() => setCaisseEnAttenteConfirmation(null)}
-                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition"
-                  >
-                    Changer
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sauvegardeEnCours}
-                    onClick={() => validerEtVerserCloture(caisseEnAttenteConfirmation.id, caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom)}
-                    className="flex-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
-                  >
-                    {sauvegardeEnCours ? 'Validation...' : 'Confirmer et Clôturer ✓'}
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -4954,132 +5023,106 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 }
 
 function ArticleItemStockCard({ art, onSelect, chargerStock }) {
-  const [stock, setStock] = useState(null);
-  const [chargement, setChargement] = useState(true);
-
-  const idArt = art.id_article;
-  const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
-  const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
+  const [stockDispo, setStockDispo] = useState(null);
   const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
+  const estSuiviBool = estSuivi !== false && estSuivi !== 0;
 
   useEffect(() => {
-    let active = true;
-    setChargement(true);
-    if (estSuivi === false || estSuivi === 0) {
-      if (active) {
-        setStock(999999);
-        setChargement(false);
-      }
+    let actif = true;
+    if (!estSuiviBool) {
+      setStockDispo(999999);
       return;
     }
-    chargerStock().then(val => {
-      if (active) {
-        setStock(val);
-        setChargement(false);
-      }
-    }).catch(() => {
-      if (active) {
-        setStock(0);
-        setChargement(false);
-      }
+    chargerStock().then((val) => {
+      if (actif) setStockDispo(val);
     });
-    return () => { active = false; };
-  }, [idArt, chargerStock, estSuivi]);
+    return () => { actif = false; };
+  }, [art.id_article, estSuiviBool]);
 
-  const stockEpuise = (estSuivi !== false && estSuivi !== 0) && (!chargement && stock !== null && stock <= 0);
+  const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
+  const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
+  const epuise = estSuiviBool && stockDispo !== null && stockDispo <= 0;
 
   return (
-    <div
-      onClick={() => { if (!stockEpuise) onSelect(); }}
-      className={`p-2 rounded-xl border transition flex justify-between items-center text-[9px] shadow-2xs ${
-        stockEpuise
-          ? 'bg-red-50/70 border-red-200 cursor-not-allowed opacity-75'
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={epuise || (estSuiviBool && stockDispo === null)}
+      className={`w-full text-left p-2 rounded-xl border text-[9px] flex justify-between items-center transition shadow-2xs ${
+        epuise
+          ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed'
           : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40 cursor-pointer'
       }`}
     >
-      <div className="min-w-0 pr-1">
-        <p className="font-black uppercase text-slate-900 truncate">{designation}</p>
-        <span className="font-mono font-bold text-slate-600 text-[8.5px]">{prixVente.toLocaleString('fr-FR')} F</span>
+      <div className="truncate pr-1">
+        <p className="font-black text-slate-900 uppercase truncate">{designation}</p>
+        <span className="font-mono text-slate-500 font-bold">{prixVente.toLocaleString('fr-FR')} F</span>
       </div>
-
-      <div className="text-right shrink-0">
-        {estSuivi === false || estSuivi === 0 ? (
-          <span className="text-blue-600 font-bold text-[8px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">Illimité</span>
-        ) : chargement ? (
-          <span className="text-slate-400 font-bold text-[8px]">...</span>
-        ) : stockEpuise ? (
-          <span className="text-red-600 font-black text-[8px] bg-red-100 px-1.5 py-0.5 rounded">Épuisé</span>
-        ) : (
-          <span className="text-emerald-700 font-black font-mono text-[8.5px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-            Stock: {stock}
-          </span>
-        )}
-      </div>
-    </div>
+      <span
+        className={`shrink-0 px-1.5 py-0.5 rounded font-mono font-black text-[8px] ${
+          !estSuiviBool
+            ? 'bg-blue-50 text-blue-700'
+            : stockDispo === null
+            ? 'bg-slate-100 text-slate-400'
+            : epuise
+            ? 'bg-rose-100 text-rose-700'
+            : 'bg-emerald-100 text-emerald-800'
+        }`}
+      >
+        {!estSuiviBool ? 'Illimité' : stockDispo === null ? '...' : `${stockDispo}`}
+      </span>
+    </button>
   );
 }
 
 function ArticleModalItemCard({ art, onSelect, chargerStock }) {
-  const [stock, setStock] = useState(null);
-  const [chargement, setChargement] = useState(true);
-
-  const idArt = art.id_article;
-  const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
-  const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
+  const [stockDispo, setStockDispo] = useState(null);
   const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
+  const estSuiviBool = estSuivi !== false && estSuivi !== 0;
 
   useEffect(() => {
-    let active = true;
-    setChargement(true);
-    if (estSuivi === false || estSuivi === 0) {
-      if (active) {
-        setStock(999999);
-        setChargement(false);
-      }
+    let actif = true;
+    if (!estSuiviBool) {
+      setStockDispo(999999);
       return;
     }
-    chargerStock().then(val => {
-      if (active) {
-        setStock(val);
-        setChargement(false);
-      }
-    }).catch(() => {
-      if (active) {
-        setStock(0);
-        setChargement(false);
-      }
+    chargerStock().then((val) => {
+      if (actif) setStockDispo(val);
     });
-    return () => { active = false; };
-  }, [idArt, chargerStock, estSuivi]);
+    return () => { actif = false; };
+  }, [art.id_article, estSuiviBool]);
 
-  const stockEpuise = (estSuivi !== false && estSuivi !== 0) && (!chargement && stock !== null && stock <= 0);
+  const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
+  const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
+  const epuise = estSuiviBool && stockDispo !== null && stockDispo <= 0;
 
   return (
     <div
-      onClick={() => { if (!stockEpuise) onSelect(); }}
-      className={`p-2.5 rounded-xl border transition flex flex-col justify-between text-[9.5px] shadow-2xs ${
-        stockEpuise
-          ? 'bg-red-50/70 border-red-200 cursor-not-allowed opacity-75'
-          : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40 cursor-pointer'
+      onClick={() => {
+        if (!epuise && (!estSuiviBool || stockDispo !== null)) onSelect();
+      }}
+      className={`p-3 rounded-xl border flex flex-col justify-between gap-1 shadow-2xs transition ${
+        epuise
+          ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed'
+          : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
       }`}
     >
-      <div>
-        <p className="font-black uppercase text-slate-900 text-[10px] truncate">{designation}</p>
-        <span className="font-mono font-bold text-slate-600 text-[9px]">{prixVente.toLocaleString('fr-FR')} F</span>
-      </div>
-
-      <div className="mt-2 flex justify-end">
-        {estSuivi === false || estSuivi === 0 ? (
-          <span className="text-blue-600 font-bold text-[8px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">Illimité</span>
-        ) : chargement ? (
-          <span className="text-slate-400 font-bold text-[8px]">...</span>
-        ) : stockEpuise ? (
-          <span className="text-red-600 font-black text-[8px] bg-red-100 px-1.5 py-0.5 rounded">Épuisé</span>
-        ) : (
-          <span className="text-emerald-700 font-black font-mono text-[8.5px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-            Stock: {stock}
-          </span>
-        )}
+      <span className="font-black text-xs text-slate-900 uppercase truncate">{designation}</span>
+      <div className="flex justify-between items-center text-[10px]">
+        <span className="font-mono font-bold text-slate-600">{prixVente.toLocaleString('fr-FR')} F</span>
+        <span
+          className={`px-1.5 py-0.5 rounded font-mono font-black text-[9px] ${
+            !estSuiviBool
+              ? 'bg-blue-50 text-blue-700'
+              : stockDispo === null
+              ? 'bg-slate-100 text-slate-400'
+              : epuise
+              ? 'bg-rose-100 text-rose-700'
+              : 'bg-emerald-100 text-emerald-800'
+          }`}
+        >
+          {!estSuiviBool ? 'Illimité' : stockDispo === null ? '...' : `Stock: ${stockDispo}`}
+        </span>
       </div>
     </div>
   );
