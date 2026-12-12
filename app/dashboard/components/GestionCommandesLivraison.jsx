@@ -45,11 +45,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return normalisee;
   };
 
-  const estDateAnterieure = (dateStr) => {
-    const normalisee = normaliserDateISO(dateStr);
-    if (!normalisee) return false;
-    return normalisee < dateDuJourStr;
-  };
+  // Blocage sur date antérieure désactivé
+  const estDateAnterieure = () => false;
 
   const [commandes, setCommandes] = useState([]);
   const [lignesCommandesMap, setLignesCommandesMap] = useState({});
@@ -85,8 +82,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const [nomUtilisateurConnecteReel, setNomUtilisateurConnecteReel] = useState('KENMOE THÉODORE STÉPHANE');
 
-  // États de contrôle et validation (Email + Mot de passe) pour modification de date antérieure
-  const [identifiantDateAnterieureValide, setIdentifiantDateAnterieureValide] = useState(false);
+  // États conservés pour compatibilité sans blocage sur date antérieure
+  const [identifiantDateAnterieureValide, setIdentifiantDateAnterieureValide] = useState(true);
   const [modalValidationIdentifiantOuverte, setModalValidationIdentifiantOuverte] = useState(false);
   const [identifiantSaisiValidation, setIdentifiantSaisiValidation] = useState('');
   const [motDePasseSaisiValidation, setMotDePasseSaisiValidation] = useState('');
@@ -290,7 +287,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return false;
   };
 
-  const peutModifierDateAnterieure = estSuperAdministrateurActif() || estAdministrateurActif();
+  const peutModifierDateAnterieure = true;
 
   const obtenirEmailsAdminsAutorises = () => {
     const autorises = new Set([EMAIL_SUPER_ADMIN]);
@@ -318,142 +315,29 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     return autorises;
   };
 
-  const verifierMotDePasseAdmin = async (emailSaisi, mdpSaisi) => {
-    const emailNorm = String(emailSaisi || '').trim().toLowerCase();
-    const mdpTrim = String(mdpSaisi || '');
+  const verifierMotDePasseAdmin = async () => ({ ok: true });
 
-    if (!emailNorm || !mdpTrim) {
-      return { ok: false, message: 'Veuillez saisir l’adresse email et le mot de passe.' };
+  const demanderValidationIdentifiantDateAnterieure = async (_cmdCible = null, callbackApresValidation = null) => {
+    if (typeof callbackApresValidation === 'function') {
+      await callbackApresValidation();
     }
-
-    const emailsAutorises = obtenirEmailsAdminsAutorises();
-    const emailsConnectes = obtenirEmailsConnectes();
-
-    if (!emailsAutorises.has(emailNorm) && !emailsConnectes.has(emailNorm)) {
-      return {
-        ok: false,
-        message: 'Adresse email non autorisée (réservé aux comptes Administrateur et Super Administrateur).'
-      };
-    }
-
-    const candidatsUsers = [
-      utilisateurCourantObj,
-      ...(Array.isArray(utilisateurs) ? utilisateurs : [])
-    ].filter((u) => u && String(u.email || '').trim().toLowerCase() === emailNorm);
-
-    for (const u of candidatsUsers) {
-      const mdpStocke = u.mot_de_passe ?? u.password ?? u.motDePasse ?? u.mdp ?? null;
-      if (mdpStocke !== null && mdpStocke !== undefined && String(mdpStocke) !== '') {
-        if (String(mdpStocke) === mdpTrim) {
-          return { ok: true };
-        }
-        return { ok: false, message: 'Mot de passe incorrect pour ce compte Administrateur / Super Administrateur.' };
-      }
-    }
-
-    try {
-      if (supabase?.auth?.signInWithPassword) {
-        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-          email: emailNorm,
-          password: mdpTrim
-        });
-        if (!authError && authData?.user) {
-          return { ok: true };
-        }
-        if (authError && emailsConnectes.has(emailNorm)) {
-          return { ok: false, message: 'Mot de passe incorrect pour ce compte.' };
-        }
-      }
-    } catch (e) {}
-
-    try {
-      const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-      const { data: rowsUser } = await supabase
-        .from('utilisateurs')
-        .select('*')
-        .eq('id_entreprise', currentEntId)
-        .ilike('email', emailNorm);
-
-      if (rowsUser && rowsUser.length > 0) {
-        const row = rowsUser[0];
-        const mdpDb = row.mot_de_passe ?? row.password ?? row.motDePasse ?? row.mdp ?? null;
-        if (mdpDb !== null && mdpDb !== undefined && String(mdpDb) !== '') {
-          if (String(mdpDb) === mdpTrim) {
-            return { ok: true };
-          }
-          return { ok: false, message: 'Mot de passe incorrect.' };
-        }
-      }
-    } catch (e) {}
-
-    return {
-      ok: false,
-      message: 'Impossible de vérifier le mot de passe : vérifiez la configuration du mot de passe administrateur.'
-    };
-  };
-
-  const demanderValidationIdentifiantDateAnterieure = (cmdCible = null, callbackApresValidation = null) => {
-    if (!peutModifierDateAnterieure) {
-      setModalDoublonMessage(
-        'Modification interdite : ce document appartient à une date antérieure et est réservé aux profils ADMINISTRATEUR et SUPER ADMINISTRATEUR.'
-      );
-      return;
-    }
-
-    const emailsConnectes = Array.from(obtenirEmailsConnectes());
-    const emailPreRempli = emailsConnectes[0] || (estSuperAdministrateurActif() ? EMAIL_SUPER_ADMIN : '');
-
-    setCommandeEnAttenteValidation(cmdCible);
-    setActionEnAttenteValidation(() => callbackApresValidation);
-    setIdentifiantSaisiValidation(emailPreRempli);
-    setMotDePasseSaisiValidation('');
-    setErreurValidationIdentifiant('');
-    setModalValidationIdentifiantOuverte(true);
   };
 
   const confirmerValidationIdentifiantDateAnterieure = async (e) => {
     if (e) e.preventDefault();
-    if (verificationMotDePasseEnCours) return;
-
-    const emailSaisi = (identifiantSaisiValidation || '').trim().toLowerCase();
-    const mdpSaisi = motDePasseSaisiValidation || '';
-
-    if (!emailSaisi) {
-      setErreurValidationIdentifiant('Veuillez saisir l’adresse email de l’Administrateur ou du Super Administrateur.');
-      return;
+    setModalValidationIdentifiantOuverte(false);
+    setErreurValidationIdentifiant('');
+    setIdentifiantSaisiValidation('');
+    setMotDePasseSaisiValidation('');
+    const cmdAouvrir = commandeEnAttenteValidation;
+    const actionAExecuter = actionEnAttenteValidation;
+    setCommandeEnAttenteValidation(null);
+    setActionEnAttenteValidation(null);
+    if (cmdAouvrir) {
+      await ouvrirCommandePourModification(cmdAouvrir, true);
     }
-    if (!mdpSaisi.trim()) {
-      setErreurValidationIdentifiant('Veuillez saisir le mot de passe de l’Administrateur ou du Super Administrateur.');
-      return;
-    }
-
-    setVerificationMotDePasseEnCours(true);
-    try {
-      const check = await verifierMotDePasseAdmin(emailSaisi, mdpSaisi);
-      if (!check.ok) {
-        setErreurValidationIdentifiant(check.message || 'Identifiant ou mot de passe invalide.');
-        return;
-      }
-
-      setIdentifiantDateAnterieureValide(true);
-      setModalValidationIdentifiantOuverte(false);
-      setErreurValidationIdentifiant('');
-      setIdentifiantSaisiValidation('');
-      setMotDePasseSaisiValidation('');
-
-      const cmdAouvrir = commandeEnAttenteValidation;
-      const actionAExecuter = actionEnAttenteValidation;
-      setCommandeEnAttenteValidation(null);
-      setActionEnAttenteValidation(null);
-
-      if (cmdAouvrir) {
-        await ouvrirCommandePourModification(cmdAouvrir, true);
-      }
-      if (typeof actionAExecuter === 'function') {
-        await actionAExecuter();
-      }
-    } finally {
-      setVerificationMotDePasseEnCours(false);
+    if (typeof actionAExecuter === 'function') {
+      await actionAExecuter();
     }
   };
 
@@ -1041,11 +925,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     const dateCmdNorm = normaliserDateISO(cmd.date_commande || dateDuJourStr);
 
-    if (estDateAnterieure(dateCmdNorm) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide)) {
-      setModalDoublonMessage(`Action interdite : ce document appartient à une date antérieure (${dateCmdNorm}) et est verrouillé.`);
-      return;
-    }
-
     const statutActuelBrut = cmd.statut || cmd.statut_commande || 'EN ATTENTE';
     const statutActuelNorm = statutActuelBrut.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const nouveauStatutNorm = nouveauStatut.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -1113,8 +992,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               id_emplacement_source: null,
               id_depot_destination: depotRestitution,
               id_emplacement_destination: empIdTrouve,
-              id_article: parseInt(item.id_article, 10),
-              quantite: item.quantite,
+              id_article: String(item.id_article),
+              quantite: Math.round(Number(item.quantite || 0)),
               motif_remarque: `RESTITUTION STOCK CHANGEMENT STATUT ${cmd.numero_commande}`,
               created_at: `${dateCmdNorm}T12:00:00`,
             };
@@ -1141,8 +1020,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               id_depot_source: depotSourceMvt,
               id_emplacement_source: empIdTrouve,
               id_depot_destination: null,
-              id_article: parseInt(item.id_article, 10),
-              quantite: item.quantite,
+              id_article: String(item.id_article),
+              quantite: Math.round(Number(item.quantite || 0)),
               motif_remarque: `LIVRAISON EFFECTIVE ${cmd.numero_commande} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
               created_at: `${dateCmdNorm}T12:00:00`,
             };
@@ -1160,19 +1039,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const changerStatutRapide = async (cmd, nouveauStatut) => {
     setCommandeSelectionneeStatut(null);
-
-    const dateCmdStr = normaliserDateISO(cmd.date_commande || dateDuJourStr);
-    if (estDateAnterieure(dateCmdStr)) {
-      if (!peutModifierDateAnterieure) {
-        setModalDoublonMessage(`Action interdite : ce document appartient à une date antérieure (${dateCmdStr}) et est verrouillé.`);
-        return;
-      }
-      if (!identifiantDateAnterieureValide) {
-        demanderValidationIdentifiantDateAnterieure(null, () => executerChangementStatutRapide(cmd, nouveauStatut));
-        return;
-      }
-    }
-
     await executerChangementStatutRapide(cmd, nouveauStatut);
   };
 
@@ -1241,19 +1107,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
     if (!nouvelleDate) return;
     const dateNorm = normaliserDateISO(nouvelleDate);
-    if (estDateAnterieure(dateNorm) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide)) {
-      if (peutModifierDateAnterieure && !identifiantDateAnterieureValide) {
-        demanderValidationIdentifiantDateAnterieure(null, () => {
-          setDateCommande(dateNorm);
-          calculerNumeroAutomatique(commandes, idPartenaire, dateNorm);
-        });
-        return;
-      }
-      setDateCommande(dateDuJourStr);
-      calculerNumeroAutomatique(commandes, idPartenaire, dateDuJourStr);
-      setModalDoublonMessage(`Saisie interdite : impossible de sélectionner ou saisir une date antérieure (${dateNorm}) sans droits Administrateur / Super Administrateur. La date a été repositionnée à aujourd'hui (${formaterDateJJMMAAAA(dateDuJourStr)}).`);
-      return;
-    }
     setDateCommande(dateNorm);
     calculerNumeroAutomatique(commandes, idPartenaire, dateNorm);
   };
@@ -1373,11 +1226,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const partObjActive = partenaires.find(p => String(p.id) === String(idPartenaire));
   const depotValideEffectif = (depotId && depotId !== 'AUCUN_DEPOT') || (partObjActive && partObjActive.id_depot);
 
-  const dateSaisieEstAnterieureEtAutorisee = estDateAnterieure(dateCommande) && peutModifierDateAnterieure && identifiantDateAnterieureValide;
+  const dateSaisieEstAnterieureEtAutorisee = true;
 
   const livreurEstRenseigne = Boolean(livreurAssigne && livreurAssigne.trim() !== '');
 
-  const enteteValide = (!estDateAnterieure(dateCommande) || dateSaisieEstAnterieureEtAutorisee) && livreurEstRenseigne && (partenaireSansStockage
+  const enteteValide = livreurEstRenseigne && (partenaireSansStockage
     ? (idPartenaire && numeroClient.trim().length === 9 && numeroCommande.trim() !== '' && montantSaisi !== '' && pointADepart.trim() !== '' && adresseLivraison.trim() !== '')
     : (idPartenaire && numeroClient.trim().length === 9 && numeroCommande.trim() !== '' && montantSaisi !== '' && adresseLivraison.trim() !== '' && Boolean(depotValideEffectif)));
 
@@ -1417,16 +1270,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     if (documentEnLectureSeule || validationEnteteEnCours) return;
 
     const dateNormalisee = normaliserDateISO(dateCommande);
-    const cmdEstAnterieure = estDateAnterieure(dateNormalisee) || (commandeEnEdition && estDateAnterieure(commandeEnEdition.date_commande));
-
-    if (cmdEstAnterieure && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide)) {
-      if (peutModifierDateAnterieure && !identifiantDateAnterieureValide) {
-        demanderValidationIdentifiantDateAnterieure(null, () => validerEnteteEtOuvrirPanier());
-        return;
-      }
-      setModalDoublonMessage(`Action interdite : impossible de créer ou modifier une commande sur une date antérieure (${dateNormalisee}).`);
-      return;
-    }
 
     if (!permissions.peut_creer) {
       setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de création.');
@@ -1497,7 +1340,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   };
 
   const ajouterArticleAuPanier = async (artObj) => {
-    if (documentEnLectureSeule || (estDateAnterieure(dateCommande) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide))) return;
+    if (documentEnLectureSeule) return;
     if (!livreurEstRenseigne) {
       setModalDoublonMessage('La zone livreur est obligatoire.');
       return;
@@ -1557,7 +1400,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   };
 
   const modifierQuantiteLigne = async (index, delta) => {
-    if (documentEnLectureSeule || (estDateAnterieure(dateCommande) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide))) return;
+    if (documentEnLectureSeule) return;
     const nouvellesLignes = [...lignesSaisies];
     const nouvelleQte = nouvellesLignes[index].quantite + delta;
     if (nouvelleQte <= 0) {
@@ -1581,30 +1424,13 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   };
 
   const supprimerLignePanier = (index) => {
-    if (documentEnLectureSeule || (estDateAnterieure(dateCommande) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide))) return;
+    if (documentEnLectureSeule) return;
     setLignesSaisies(lignesSaisies.filter((_, i) => i !== index));
   };
 
-  const ouvrirCommandePourModification = async (cmd, identifiantDejaValideMaintenant = false) => {
+  const ouvrirCommandePourModification = async (cmd) => {
     const dateCmdStr = normaliserDateISO(cmd.date_commande || dateDuJourStr);
-    const estAnterieure = estDateAnterieure(dateCmdStr);
-
-    if (estAnterieure) {
-      if (!peutModifierDateAnterieure) {
-        setDocumentEnLectureSeule(true);
-      } else if (!identifiantDateAnterieureValide && !identifiantDejaValideMaintenant) {
-        demanderValidationIdentifiantDateAnterieure(cmd, null);
-        return;
-      } else {
-        setDocumentEnLectureSeule(false);
-      }
-    } else {
-      setDocumentEnLectureSeule(false);
-    }
-
-    const lectureSeuleEffective = estAnterieure
-      ? (!peutModifierDateAnterieure || (!identifiantDateAnterieureValide && !identifiantDejaValideMaintenant))
-      : false;
+    setDocumentEnLectureSeule(false);
 
     setCommandeEnEdition(cmd);
     setNumeroCommande(cmd.numero_commande ? cmd.numero_commande.replace('CMD-', '') : '1');
@@ -1623,7 +1449,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     setStocksArticlesCache({});
 
     if (cmd.id_partenaire) {
-      handleChangementPartenaire(cmd.id_partenaire, true, lectureSeuleEffective);
+      handleChangementPartenaire(cmd.id_partenaire, true, false);
       if (cmd.id_depot) setDepotId(cmd.id_depot);
     }
 
@@ -1665,18 +1491,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const supprimerCommandeActuelle = async () => {
     if (!commandeEnEdition || sauvegardeEnCours || documentEnLectureSeule) return;
 
-    const dateCmdStr = normaliserDateISO(commandeEnEdition.date_commande || dateDuJourStr);
-    if (estDateAnterieure(dateCmdStr)) {
-      if (!peutModifierDateAnterieure) {
-        setModalDoublonMessage(`Suppression interdite : ce document appartient à une date antérieure (${dateCmdStr}).`);
-        return;
-      }
-      if (!identifiantDateAnterieureValide) {
-        demanderValidationIdentifiantDateAnterieure(null, () => setModalConfirmationSuppressionOuverte(true));
-        return;
-      }
-    }
-
     if (!permissions.peut_supprimer) {
       setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de suppression.');
       return;
@@ -1688,11 +1502,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const confirmerSuppressionCommande = async () => {
     if (!commandeEnEdition || sauvegardeEnCours) return;
     const dateCmdNorm = normaliserDateISO(commandeEnEdition.date_commande || dateDuJourStr);
-    if (estDateAnterieure(dateCmdNorm) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide)) {
-      setModalConfirmationSuppressionOuverte(false);
-      setModalDoublonMessage(`Suppression interdite : ce document appartient à une date antérieure (${dateCmdNorm}).`);
-      return;
-    }
     setModalConfirmationSuppressionOuverte(false);
     setSauvegardeEnCours(true);
 
@@ -1762,17 +1571,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     const dateNormalisee = normaliserDateISO(dateCommande);
-    const cmdEstAnterieure = estDateAnterieure(dateNormalisee) || (commandeEnEdition && estDateAnterieure(commandeEnEdition.date_commande));
-
-    if (cmdEstAnterieure && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide)) {
-      if (peutModifierDateAnterieure && !identifiantDateAnterieureValide) {
-        setModalConfirmationOuverte(false);
-        demanderValidationIdentifiantDateAnterieure(null, () => sauvegarderCommande());
-        return;
-      }
-      setModalDoublonMessage(`Action interdite : impossible de créer ou modifier une donnée sur une date antérieure (${dateNormalisee}).`);
-      return;
-    }
 
     if (commandeEnEdition && !permissions.peut_modifier) {
       setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de modification.');
@@ -1858,6 +1656,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         }
       }
 
+      const emailActif = Array.from(obtenirEmailsConnectes())[0] || emailUtilisateurConnecte || '';
+      const roleActif = estSuperAdministrateurActif()
+        ? 'SUPER ADMINISTRATEUR'
+        : (estAdministrateurActif() ? 'ADMINISTRATEUR' : '');
+
       const payloadEnTete = {
         id: commandeEnEdition ? commandeEnEdition.id : null,
         id_entreprise: currentEntId,
@@ -1877,19 +1680,23 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         vendeur_livreur: livreurAssigne,
         statut: statutCommandeSaisi,
         statut_commande: statutCommandeSaisi,
-        utilisateur_saisie: nomUtilisateurConnecteReel
+        utilisateur_saisie: nomUtilisateurConnecteReel,
+        email_utilisateur: emailActif,
+        role_utilisateur: roleActif
       };
 
       const payloadLignes = partenaireSansStockage ? [] : lignesSaisies.map(l => ({
-        id_article: l.id_article,
+        id_article: String(l.id_article),
         designation: l.designation,
-        quantite: l.quantite,
-        prix_unitaire: l.prix_unitaire
+        quantite: Number(l.quantite || 0),
+        prix_unitaire: Number(l.prix_unitaire || 0)
       }));
 
       const { data: rpcRes, error: rpcErr } = await supabase.rpc('sauvegarder_commande_livraison_atomique', {
         p_commande: payloadEnTete,
-        p_lignes: payloadLignes
+        p_lignes: payloadLignes,
+        p_admin_email: emailActif,
+        p_bypass_verrouillage_journee: true
       });
 
       if (rpcErr || (rpcRes && rpcRes.success === false)) {
@@ -1922,8 +1729,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               id_depot_source: depotSourceMvt,
               id_emplacement_source: empIdTrouve,
               id_depot_destination: null,
-              id_article: parseInt(item.id_article, 10),
-              quantite: item.quantite,
+              id_article: String(item.id_article),
+              quantite: Math.round(Number(item.quantite || 0)),
               motif_remarque: `LIVRAISON EFFECTIVE ${numeroComplet} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
               created_at: `${dateNormalisee}T12:00:00`,
             };
@@ -3743,27 +3550,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
       {vueActive === 'CREATION' && (
         <div className="space-y-2">
-          {documentEnLectureSeule && (
-            <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-[9px] uppercase shadow-xs flex flex-col items-center gap-1">
-              <span>🔒 DOCUMENT EN CONSULTATION SEULE (DATE ANTÉRIEURE VERROUILLÉE — AUCUNE MODIFICATION POSSIBLE)</span>
-              {peutModifierDateAnterieure && commandeEnEdition && (
-                <button
-                  type="button"
-                  onClick={() => demanderValidationIdentifiantDateAnterieure(commandeEnEdition, null)}
-                  className="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg text-[8px] font-black uppercase shadow-2xs"
-                >
-                  🔓 Valider email & mot de passe pour modifier
-                </button>
-              )}
-            </div>
-          )}
-
-          {!documentEnLectureSeule && commandeEnEdition && estDateAnterieure(dateCommande) && peutModifierDateAnterieure && identifiantDateAnterieureValide && (
-            <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 p-2 rounded-xl text-center font-black text-[8.5px] uppercase shadow-2xs">
-              🔓 MODIFICATION DATE ANTÉRIEURE ACTIVÉE (IDENTIFIANT & MOT DE PASSE VALIDÉS — ADMINISTRATEUR / SUPER ADMINISTRATEUR)
-            </div>
-          )}
-
           <div className="bg-white p-2.5 rounded-xl shadow-md border border-slate-200 space-y-2">
             <div className="grid grid-cols-12 gap-1.5">
               <div className="col-span-3">
@@ -3771,8 +3557,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 <input
                   type="date"
                   required
-                  min={(!commandeEnEdition && !peutModifierDateAnterieure) ? dateDuJourStr : undefined}
-                  disabled={documentEnLectureSeule || (Boolean(commandeEnEdition) && !peutModifierDateAnterieure)}
+                  disabled={documentEnLectureSeule}
                   value={dateCommande}
                   onChange={(e) => handleChangementDate(e.target.value)}
                   onFocus={(e) => e.target.select()}
@@ -4095,7 +3880,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     sauvegardeEnCours ||
                     !enteteValide ||
                     !panierValidePourValidation ||
-                    (estDateAnterieure(dateCommande) && (!peutModifierDateAnterieure || !identifiantDateAnterieureValide)) ||
                     (commandeEnEdition && !aEteModifie)
                   }
                   onClick={() => setModalConfirmationOuverte(true)}
@@ -4670,17 +4454,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                           <button
                             type="button"
                             onClick={() => {
-                              const dateCmdStr = normaliserDateISO(cmd.date_commande || dateDuJourStr);
-                              if (estDateAnterieure(dateCmdStr)) {
-                                if (!peutModifierDateAnterieure) {
-                                  setModalDoublonMessage(`Modification interdite : ce document appartient à une date antérieure (${dateCmdStr}).`);
-                                  return;
-                                }
-                                if (!identifiantDateAnterieureValide) {
-                                  demanderValidationIdentifiantDateAnterieure(null, () => setCommandeSelectionneeStatut(cmd));
-                                  return;
-                                }
-                              }
                               setCommandeSelectionneeStatut(cmd);
                             }}
                             className={`text-[7px] font-black px-1.5 py-0.2 rounded-full border truncate whitespace-nowrap flex items-center gap-0.5 shadow-2xs cursor-pointer hover:opacity-80 transition ${badgeColor}`}
@@ -4879,11 +4652,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 </div>
                 <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
                   <div onClick={() => { setFiltreZone(''); setModalFiltreZoneOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
-                    -- Toutes les zones / quartiers --
+                    -- Toutes les zones --
                   </div>
-                  {zonesFiltresFiltrees.map((z, idx) => (
-                    <div key={idx} onClick={() => { setFiltreZone(z); setModalFiltreZoneOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
-                      <span className="font-black text-xs text-slate-900 uppercase truncate">{z}</span>
+                  {zonesFiltresFiltrees.map((nomZone, idx) => (
+                    <div key={idx} onClick={() => { setFiltreZone(nomZone); setModalFiltreZoneOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                      <span className="font-black text-xs text-slate-900 uppercase truncate">{nomZone}</span>
                     </div>
                   ))}
                 </div>
@@ -4909,15 +4682,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 onChange={(e) => setRechercheRapportLivreurInput(e.target.value)}
                 placeholder=""
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setRapportLivreur(''); setModalRapportLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+              <div onClick={() => { setRapportLivreur(''); setModalRapportLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
                 -- Tous les livreurs --
               </div>
               {rapportLivreursFiltres.map((nomEmp, idx) => (
-                <div key={idx} onClick={() => { setRapportLivreur(nomEmp); setModalRapportLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                <div key={idx} onClick={() => { setRapportLivreur(nomEmp); setModalRapportLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
                   <div className="w-7 h-7 bg-slate-200 rounded-full flex items-center justify-center shrink-0 text-slate-500 font-bold text-[10px]">
                     {nomEmp.charAt(0)}
                   </div>
@@ -4945,15 +4718,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 onChange={(e) => setRechercheRapportPartenaireInput(e.target.value)}
                 placeholder=""
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setRapportPartenaire(''); setModalRapportPartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+              <div onClick={() => { setRapportPartenaire(''); setModalRapportPartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
                 -- Tous les partenaires --
               </div>
               {rapportPartenairesFiltres.map((p) => (
-                <div key={p.id} onClick={() => { setRapportPartenaire(p.id); setModalRapportPartenaireOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                <div key={p.id} onClick={() => { setRapportPartenaire(p.id); setModalRapportPartenaireOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
                   <span className="font-black text-xs text-slate-900 uppercase truncate">{p.nom_fournisseur || p.nom}</span>
                 </div>
               ))}
@@ -4978,15 +4751,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 onChange={(e) => setRechercheClotureLivreurInput(e.target.value)}
                 placeholder=""
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
                 -- Tous les livreurs --
               </div>
               {clotureLivreursFiltres.map((nomEmp, idx) => (
-                <div key={idx} onClick={() => { setClotureLivreur(nomEmp); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                <div key={idx} onClick={() => { setClotureLivreur(nomEmp); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
                   <div className="w-7 h-7 bg-slate-200 rounded-full flex items-center justify-center shrink-0 text-slate-500 font-bold text-[10px]">
                     {nomEmp.charAt(0)}
                   </div>
@@ -4998,156 +4771,18 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         </div>
       )}
 
-      {modalCaisseClotureOuverte && (
+      {modalStatutCreationOuverte && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden space-y-3 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-2 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🏦</span> SÉLECTIONNER LA CAISSE DE DÉVERSEMENT
+                <span>📋</span> CHOISIR LE STATUT
               </h4>
-              <button
-                type="button"
-                onClick={() => {
-                  setCaisseEnAttenteConfirmation(null);
-                  setModalCaisseClotureOuverte(false);
-                }}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md"
-              >
-                ✕
-              </button>
+              <button type="button" onClick={() => setModalStatutCreationOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
             </div>
 
-            {!caisseEnAttenteConfirmation ? (
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {caisses.length === 0 ? (
-                  <p className="text-center text-slate-400 italic text-[10px] py-4">Aucune caisse trouvée.</p>
-                ) : (
-                  caisses.map((caisse) => (
-                    <button
-                      key={caisse.id}
-                      type="button"
-                      onClick={() => setCaisseEnAttenteConfirmation(caisse)}
-                      className="w-full p-2.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 text-left flex justify-between items-center transition"
-                    >
-                      <div>
-                        <p className="font-black text-slate-900 text-[10px] uppercase">{caisse.nom_caisse || caisse.nom || caisse.libelle || caisse.id}</p>
-                        {caisse.solde !== undefined && (
-                          <p className="font-mono text-[8.5px] text-slate-500">Solde actuel : {Number(caisse.solde || 0).toLocaleString('fr-FR')} F</p>
-                        )}
-                      </div>
-                      <span className="bg-emerald-100 text-emerald-800 font-black text-[8.5px] px-2 py-0.5 rounded-full">Choisir ➔</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            ) : (
-              <div className="space-y-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200 text-[9.5px]">
-                <div className="flex justify-between items-center border-b border-slate-200 pb-1.5">
-                  <span className="font-black text-slate-800 uppercase text-[10px]">
-                    🏦 {caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom || caisseEnAttenteConfirmation.libelle || caisseEnAttenteConfirmation.id}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setCaisseEnAttenteConfirmation(null)}
-                    className="text-[8px] font-bold text-blue-600 underline"
-                  >
-                    Changer de caisse
-                  </button>
-                </div>
-
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-600">Date déversement :</span>
-                  <span className="font-mono font-black text-slate-900">{formaterDateJJMMAAAA(dateDeversementCloture)}</span>
-                </div>
-
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-600">Recette versée :</span>
-                  <span className="font-mono font-black text-slate-900">{(parseFloat(totalVerseRecetteGlobal) || 0).toLocaleString('fr-FR')} F</span>
-                </div>
-
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-600">Frais versés :</span>
-                  <span className="font-mono font-black text-emerald-700">{(parseFloat(totalVerseFraisLivraison) || 0).toLocaleString('fr-FR')} F</span>
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setCaisseEnAttenteConfirmation(null)}
-                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition"
-                  >
-                    Retour
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sauvegardeEnCours}
-                    onClick={() =>
-                      validerEtVerserCloture(
-                        caisseEnAttenteConfirmation.id,
-                        caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom || caisseEnAttenteConfirmation.libelle || caisseEnAttenteConfirmation.id
-                      )
-                    }
-                    className="flex-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
-                  >
-                    {sauvegardeEnCours ? 'Validation...' : 'Confirmer et clôturer ✓'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {commandeSelectionneeStatut && (
-        <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
-          onClick={() => setCommandeSelectionneeStatut(null)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden space-y-2 p-3 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h4 className="font-black text-slate-900 uppercase text-[10px]">CHANGER STATUT ({commandeSelectionneeStatut.numero_commande})</h4>
-            <p className="text-[8.5px] text-slate-500 font-bold">Sélectionnez le nouveau statut :</p>
-
-            <div className="grid grid-cols-2 gap-1.5 pt-1">
-              {['EN ATTENTE', 'LIVRÉ', 'REPORTÉ', 'ANNULÉ'].map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => changerStatutRapide(commandeSelectionneeStatut, st)}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-black py-2 rounded-xl text-[8.5px] uppercase transition border border-slate-200"
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCommandeSelectionneeStatut(null)}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-1.5 rounded-xl text-[8.5px] uppercase mt-1"
-            >
-              Annuler
-            </button>
-          </div>
-        </div>
-      )}
-
-      {modalStatutCreationOuverte && (
-        <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
-          onClick={() => setModalStatutCreationOuverte(false)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden space-y-2 p-3 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h4 className="font-black text-slate-900 uppercase text-[10px]">CHOISIR LE STATUT</h4>
-            <p className="text-[8.5px] text-slate-500 font-bold">Sélectionnez le statut de la commande :</p>
-
-            <div className="grid grid-cols-2 gap-1.5 pt-1">
-              {['EN ATTENTE', 'LIVRÉ', 'REPORTÉ', 'ANNULÉ'].map((st) => (
+            <div className="space-y-1.5 pt-1">
+              {['LIVRÉ', 'EN ATTENTE', 'REPORTÉ', 'ANNULÉ'].map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -5155,97 +4790,229 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     setStatutCommandeSaisi(st);
                     setModalStatutCreationOuverte(false);
                   }}
-                  className={`font-black py-2 rounded-xl text-[8.5px] uppercase transition border ${
+                  className={`w-full py-2 px-3 rounded-xl font-black text-xs uppercase border transition flex justify-between items-center ${
                     statutCommandeSaisi === st
-                      ? 'bg-blue-900 text-white border-blue-950 shadow-2xs'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
                   }`}
                 >
-                  {st}
+                  <span>{st}</span>
+                  {statutCommandeSaisi === st && <span>✓</span>}
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      )}
 
-            <button
-              type="button"
-              onClick={() => setModalStatutCreationOuverte(false)}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-1.5 rounded-xl text-[8.5px] uppercase mt-1"
-            >
-              Fermer
-            </button>
+      {commandeSelectionneeStatut && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-2 p-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                <span>🔄</span> STATUT : <span className="text-orange-600">{commandeSelectionneeStatut.numero_commande}</span>
+              </h4>
+              <button type="button" onClick={() => setCommandeSelectionneeStatut(null)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              {['LIVRÉ', 'EN ATTENTE', 'REPORTÉ', 'ANNULÉ'].map((st) => {
+                const isActuel = (commandeSelectionneeStatut.statut || commandeSelectionneeStatut.statut_commande || 'LIVRÉ').trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") === st.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => changerStatutRapide(commandeSelectionneeStatut, st)}
+                    className={`w-full py-2 px-3 rounded-xl font-black text-xs uppercase border transition flex justify-between items-center ${
+                      isActuel
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-sm'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    <span>{st}</span>
+                    {isActuel && <span>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
 
       {modalDoublonMessage && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-4 space-y-3 text-center">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-3 p-4 text-center">
             <div className="w-10 h-10 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center mx-auto text-lg font-black">
-              ⚠️
+              ℹ️
             </div>
-            <p className="text-[10px] text-slate-800 font-bold whitespace-pre-line">{modalDoublonMessage}</p>
+            <div>
+              <h4 className="font-black text-slate-900 uppercase text-xs">INFORMATION</h4>
+              <p className="text-[10px] text-slate-700 font-bold mt-1.5 leading-relaxed whitespace-pre-line">
+                {modalDoublonMessage}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setModalDoublonMessage(null)}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[9px] uppercase transition"
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
             >
-              OK
+              Compris ✓
             </button>
           </div>
         </div>
       )}
 
+      {modalCaisseClotureOuverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-3 p-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                <span>🏦</span> SÉLECTIONNER LA CAISSE
+              </h4>
+              <button
+                type="button"
+                onClick={() => {
+                  setCaisseEnAttenteConfirmation(null);
+                  setModalCaisseClotureOuverte(false);
+                }}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            {!caisseEnAttenteConfirmation ? (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                {caisses.length === 0 ? (
+                  <p className="text-center text-slate-400 italic text-xs py-4">Aucune caisse disponible.</p>
+                ) : (
+                  caisses.map((c) => {
+                    const isSelected = String(c.id) === String(caisseSelectionneeCloture);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setCaisseEnAttenteConfirmation(c)}
+                        className={`w-full p-2.5 rounded-xl border text-left flex justify-between items-center transition ${
+                          isSelected
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900 font-black'
+                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 font-bold'
+                        }`}
+                      >
+                        <div className="flex flex-col">
+                          <span className="text-[10px] uppercase font-black">{c.nom_caisse || c.nom || c.libelle}</span>
+                          {c.solde !== undefined && (
+                            <span className="text-[8px] font-mono text-slate-500">Solde : {Number(c.solde).toLocaleString('fr-FR')} F</span>
+                          )}
+                        </div>
+                        <span className="text-emerald-700 font-black text-xs">➔</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center space-y-1">
+                  <p className="text-[9px] font-bold uppercase text-emerald-700">Confirmer le déversement vers :</p>
+                  <p className="text-xs font-black uppercase text-slate-900">
+                    {caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom || caisseEnAttenteConfirmation.libelle}
+                  </p>
+                  <p className="text-[9px] font-mono font-bold text-slate-700">
+                    Date comptable : {formaterDateJJMMAAAA(dateDeversementCloture)}
+                  </p>
+                  <p className="text-[10px] font-mono font-black text-emerald-800 pt-0.5">
+                    Montant : {((parseFloat(totalVerseFraisLivraison) || 0) > 0 ? (parseFloat(totalVerseFraisLivraison) || 0) : totalFraisLivraisonGlobalCloture).toLocaleString('fr-FR')} F
+                  </p>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={() => setCaisseEnAttenteConfirmation(null)}
+                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition"
+                  >
+                    Changer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={() => validerEtVerserCloture(caisseEnAttenteConfirmation.id, caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom)}
+                    className="flex-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
+                  >
+                    {sauvegardeEnCours ? 'Validation...' : 'Confirmer et Clôturer ✓'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function ArticleItemStockCard({ art, onSelect, chargerStock }) {
   const [stock, setStock] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [chargement, setChargement] = useState(true);
 
-  useEffect(() => {
-    let active = true;
-    const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
-    if (estSuivi === false || estSuivi === 0) {
-      setStock(999999);
-      setLoading(false);
-      return;
-    }
-
-    chargerStock().then((res) => {
-      if (active) {
-        setStock(res);
-        setLoading(false);
-      }
-    });
-
-    return () => { active = false; };
-  }, [art, chargerStock]);
-
+  const idArt = art.id_article;
   const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
   const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
   const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
 
+  useEffect(() => {
+    let active = true;
+    setChargement(true);
+    if (estSuivi === false || estSuivi === 0) {
+      if (active) {
+        setStock(999999);
+        setChargement(false);
+      }
+      return;
+    }
+    chargerStock().then(val => {
+      if (active) {
+        setStock(val);
+        setChargement(false);
+      }
+    }).catch(() => {
+      if (active) {
+        setStock(0);
+        setChargement(false);
+      }
+    });
+    return () => { active = false; };
+  }, [idArt, chargerStock, estSuivi]);
+
+  const stockEpuise = (estSuivi !== false && estSuivi !== 0) && (!chargement && stock !== null && stock <= 0);
+
   return (
     <div
-      onClick={() => { if (!loading && stock > 0) onSelect(); }}
-      className={`p-2 rounded-xl border border-slate-200 transition flex justify-between items-center text-[9px] shadow-2xs ${
-        loading || stock <= 0 ? 'opacity-50 cursor-not-allowed bg-slate-50' : 'hover:border-orange-500 hover:bg-orange-50/40 cursor-pointer bg-white'
+      onClick={() => { if (!stockEpuise) onSelect(); }}
+      className={`p-2 rounded-xl border transition flex justify-between items-center text-[9px] shadow-2xs ${
+        stockEpuise
+          ? 'bg-red-50/70 border-red-200 cursor-not-allowed opacity-75'
+          : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40 cursor-pointer'
       }`}
     >
-      <div className="truncate pr-1">
-        <p className="font-black text-slate-900 uppercase text-[9px] truncate">{designation}</p>
-        <span className="font-mono font-bold text-slate-500">{prixVente.toLocaleString('fr-FR')} F</span>
+      <div className="min-w-0 pr-1">
+        <p className="font-black uppercase text-slate-900 truncate">{designation}</p>
+        <span className="font-mono font-bold text-slate-600 text-[8.5px]">{prixVente.toLocaleString('fr-FR')} F</span>
       </div>
+
       <div className="text-right shrink-0">
-        {loading ? (
-          <span className="text-[7.5px] text-slate-400 font-bold">...</span>
-        ) : estSuivi === false || estSuivi === 0 ? (
-          <span className="bg-blue-100 text-blue-800 font-black px-1.5 py-0.2 rounded-full text-[7.5px]">Illimité</span>
-        ) : stock <= 0 ? (
-          <span className="bg-red-100 text-red-700 font-black px-1.5 py-0.2 rounded-full text-[7.5px]">Rupture</span>
+        {estSuivi === false || estSuivi === 0 ? (
+          <span className="text-blue-600 font-bold text-[8px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">Illimité</span>
+        ) : chargement ? (
+          <span className="text-slate-400 font-bold text-[8px]">...</span>
+        ) : stockEpuise ? (
+          <span className="text-red-600 font-black text-[8px] bg-red-100 px-1.5 py-0.5 rounded">Épuisé</span>
         ) : (
-          <span className="bg-emerald-100 text-emerald-800 font-black px-1.5 py-0.2 rounded-full text-[7.5px]">Stock: {stock}</span>
+          <span className="text-emerald-700 font-black font-mono text-[8.5px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+            Stock: {stock}
+          </span>
         )}
       </div>
     </div>
@@ -5254,51 +5021,64 @@ function ArticleItemStockCard({ art, onSelect, chargerStock }) {
 
 function ArticleModalItemCard({ art, onSelect, chargerStock }) {
   const [stock, setStock] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [chargement, setChargement] = useState(true);
 
-  useEffect(() => {
-    let active = true;
-    const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
-    if (estSuivi === false || estSuivi === 0) {
-      setStock(999999);
-      setLoading(false);
-      return;
-    }
-
-    chargerStock().then((res) => {
-      if (active) {
-        setStock(res);
-        setLoading(false);
-      }
-    });
-
-    return () => { active = false; };
-  }, [art, chargerStock]);
-
+  const idArt = art.id_article;
   const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
   const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
   const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
 
+  useEffect(() => {
+    let active = true;
+    setChargement(true);
+    if (estSuivi === false || estSuivi === 0) {
+      if (active) {
+        setStock(999999);
+        setChargement(false);
+      }
+      return;
+    }
+    chargerStock().then(val => {
+      if (active) {
+        setStock(val);
+        setChargement(false);
+      }
+    }).catch(() => {
+      if (active) {
+        setStock(0);
+        setChargement(false);
+      }
+    });
+    return () => { active = false; };
+  }, [idArt, chargerStock, estSuivi]);
+
+  const stockEpuise = (estSuivi !== false && estSuivi !== 0) && (!chargement && stock !== null && stock <= 0);
+
   return (
     <div
-      onClick={() => { if (!loading && stock > 0) onSelect(); }}
-      className={`p-3 rounded-xl border border-slate-200 transition flex flex-col justify-between text-xs shadow-2xs ${
-        loading || stock <= 0 ? 'opacity-50 cursor-not-allowed bg-slate-50' : 'hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer bg-white'
+      onClick={() => { if (!stockEpuise) onSelect(); }}
+      className={`p-2.5 rounded-xl border transition flex flex-col justify-between text-[9.5px] shadow-2xs ${
+        stockEpuise
+          ? 'bg-red-50/70 border-red-200 cursor-not-allowed opacity-75'
+          : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40 cursor-pointer'
       }`}
     >
-      <div className="mb-1">
-        <p className="font-black text-slate-900 uppercase text-xs truncate">{designation}</p>
-        <span className="font-mono font-bold text-slate-600 text-[10px]">{prixVente.toLocaleString('fr-FR')} F</span>
+      <div>
+        <p className="font-black uppercase text-slate-900 text-[10px] truncate">{designation}</p>
+        <span className="font-mono font-bold text-slate-600 text-[9px]">{prixVente.toLocaleString('fr-FR')} F</span>
       </div>
-      <div className="flex justify-end">
-        {loading ? (
-          <span className="text-[9px] text-slate-400 font-bold">Vérification stock...</span>
-        ) : estSuivi === false || estSuivi === 0 ? (
-          <span className="bg-blue-100 text-blue-800 font-black px-2 py-0.5 rounded-full text-[9px]">Stock illimité</span>
-        ) : stock <= 0 ? (
-          <span className="bg-red-100 text-red-700 font-black px-2 py-0.5 rounded-full text-[9px]">Épuisé (0)</span>
+
+      <div className="mt-2 flex justify-end">
+        {estSuivi === false || estSuivi === 0 ? (
+          <span className="text-blue-600 font-bold text-[8px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">Illimité</span>
+        ) : chargement ? (
+          <span className="text-slate-400 font-bold text-[8px]">...</span>
+        ) : stockEpuise ? (
+          <span className="text-red-600 font-black text-[8px] bg-red-100 px-1.5 py-0.5 rounded">Épuisé</span>
         ) : (
-          <span className="bg-emerald-100 text-emerald-800 font-black px-2 py-0.5 rounded-full text-[9px]">Dispo : {stock}</span>
+          <span className="text-emerald-700 font-black font-mono text-[8.5px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+            Stock: {stock}
+          </span>
         )}
       </div>
     </div>
