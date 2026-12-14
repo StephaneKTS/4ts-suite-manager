@@ -66,9 +66,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [validationEnteteEnCours, setValidationEnteteEnCours] = useState(false);
 
-  // Pagination et optimisation de la bande passante
-  const [limiteCommandes, setLimiteCommandes] = useState(20);
-  const [nombreMaxServeur, setNombreMaxServeur] = useState(50);
+  // Pagination illimitée (suppression du plafond PostgREST à 1000 lignes et du plafond 50)
+  const [limiteCommandes, setLimiteCommandes] = useState(50);
+  const [nombreMaxServeur, setNombreMaxServeur] = useState(null);
 
   const [roleUtilisateur, setRoleUtilisateur] = useState(null);
   const [utilisateurCourantObj, setUtilisateurCourantObj] = useState(null);
@@ -461,6 +461,35 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
   };
 
+  // Récupération paginée par tranches de 1000 lignes pour contourner la limite serveur PostgREST (max_rows = 1000)
+  const recupererToutSansLimite = async (construireRequete, limiteMaxOptionnelle = null) => {
+    const taillePage = 1000;
+    let toutesLesLignes = [];
+    let debut = 0;
+
+    while (true) {
+      const fin = limiteMaxOptionnelle !== null
+        ? Math.min(debut + taillePage - 1, limiteMaxOptionnelle - 1)
+        : debut + taillePage - 1;
+
+      const { data, error } = await construireRequete().range(debut, fin);
+      if (error) {
+        console.error('Erreur pagination Supabase :', error.message);
+        break;
+      }
+      if (!data || data.length === 0) break;
+
+      toutesLesLignes = toutesLesLignes.concat(data);
+
+      if (data.length < taillePage) break;
+      if (limiteMaxOptionnelle !== null && toutesLesLignes.length >= limiteMaxOptionnelle) break;
+
+      debut += taillePage;
+    }
+
+    return { data: toutesLesLignes };
+  };
+
   const chargerDonnees = async (limiteSupabase = nombreMaxServeur) => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     if (!entrepriseId && currentEntId) {
@@ -497,29 +526,58 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       await chargerDroitsUtilisateur();
 
       const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resComptes, resClotures] = await Promise.all([
-        supabase.from('commandes_livraison_en_tete')
-          .select('*')
-          .eq('id_entreprise', currentEntId)
-          .eq('module', moduleActuel)
-          .order('created_at', { ascending: false })
-          .limit(limiteSupabase),
+        recupererToutSansLimite(
+          () => supabase.from('commandes_livraison_en_tete')
+            .select('*')
+            .eq('id_entreprise', currentEntId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false }),
+          limiteSupabase
+        ),
 
-        supabase.from('commandes_livraison_lignes')
-          .select('*, commandes_livraison_en_tete!inner(id_entreprise)')
-          .eq('commandes_livraison_en_tete.id_entreprise', currentEntId),
+        recupererToutSansLimite(
+          () => supabase.from('commandes_livraison_lignes')
+            .select('*, commandes_livraison_en_tete!inner(id_entreprise)')
+            .eq('commandes_livraison_en_tete.id_entreprise', currentEntId)
+            .order('id', { ascending: true })
+        ),
 
-        supabase.from('fournisseurs').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel),
-        supabase.from('articles_stock').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false }),
-        supabase.from('depots_stock').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('emplacements_stock').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('utilisateurs').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('roles').select('*'),
-        supabase.from('grille_tarifaire_livraison').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel),
-        supabase.from('mouvements_stock').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('approvisionnements').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('caisses').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('comptes_comptables').select('*').eq('id_entreprise', currentEntId),
-        supabase.from('clotures_caisses').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false })
+        recupererToutSansLimite(
+          () => supabase.from('fournisseurs').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('articles_stock').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false })
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('depots_stock').select('*').eq('id_entreprise', currentEntId)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('emplacements_stock').select('*').eq('id_entreprise', currentEntId)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('utilisateurs').select('*').eq('id_entreprise', currentEntId)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('roles').select('*')
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('grille_tarifaire_livraison').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('mouvements_stock').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: true })
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('approvisionnements').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: true })
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('caisses').select('*').eq('id_entreprise', currentEntId)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('comptes_comptables').select('*').eq('id_entreprise', currentEntId)
+        ),
+        recupererToutSansLimite(
+          () => supabase.from('clotures_caisses').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false })
+        )
       ]);
 
       const commandesData = resCmd.data || [];
@@ -4552,13 +4610,20 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               })}
 
               {commandesFiltrees.length > limiteCommandes && (
-                <div className="pt-2 text-center">
+                <div className="pt-2 flex justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setLimiteCommandes(prev => prev + 20)}
+                    onClick={() => setLimiteCommandes(prev => prev + 50)}
                     className="bg-slate-800 hover:bg-slate-700 text-white font-black px-4 py-1.5 rounded-xl text-[9px] uppercase shadow-sm transition"
                   >
                     Charger plus ({commandesFiltrees.length - limiteCommandes} restantes)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLimiteCommandes(commandesFiltrees.length)}
+                    className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-xl text-[9px] uppercase shadow-sm transition"
+                  >
+                    Tout afficher ({commandesFiltrees.length})
                   </button>
                 </div>
               )}
