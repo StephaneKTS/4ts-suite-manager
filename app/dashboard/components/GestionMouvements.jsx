@@ -4,6 +4,9 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
+const TAILLE_PAGE_SUPABASE = 1000;
+const MAX_PAGES_SECURITE = 2000; // Jusqu'à 2 000 000 de lignes par chargement sans boucle infinie
+
 export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const obtenirModuleActuel = () => {
     if (typeof window !== 'undefined') {
@@ -25,6 +28,42 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const cleCacheFournisseurs = `fournisseurs_${entrepriseId}_${moduleActuel}`;
   const cleCachePrixAchatsDoc = `prix_achats_doc_${entrepriseId}_${moduleActuel}`;
   const cleCacheMetaDocs = `meta_docs_stock_${entrepriseId}_${moduleActuel}`;
+
+  const chargerToutesLesPagesTable = async (construireRequetePage) => {
+    const toutesLesLignes = [];
+    let page = 0;
+    let premiereErreur = null;
+
+    while (page < MAX_PAGES_SECURITE) {
+      const debut = page * TAILLE_PAGE_SUPABASE;
+      const fin = debut + TAILLE_PAGE_SUPABASE - 1;
+
+      const { data, error } = await construireRequetePage(debut, fin);
+
+      if (error) {
+        if (page === 0) {
+          premiereErreur = error;
+        } else {
+          console.warn(`Arrêt pagination page ${page} :`, error.message);
+        }
+        break;
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        break;
+      }
+
+      toutesLesLignes.push(...data);
+
+      if (data.length < TAILLE_PAGE_SUPABASE) {
+        break;
+      }
+
+      page += 1;
+    }
+
+    return { data: toutesLesLignes, error: premiereErreur };
+  };
 
   const obtenirPrixAchatArticle = (art) => {
     if (!art) return 0;
@@ -876,11 +915,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         localSync.sauvegarderDonneesLocales(cleCacheFournisseurs, fournisseursList);
       }
 
-      const { data: dataArticles } = await supabase
-        .from('articles_stock')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
+      const { data: dataArticles } = await chargerToutesLesPagesTable((debut, fin) =>
+        supabase
+          .from('articles_stock')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel)
+          .range(debut, fin)
+      );
       if (Array.isArray(dataArticles)) {
         setArticles(dataArticles);
         if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
@@ -896,12 +938,17 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       setFamilles(Array.isArray(dataFamilles) ? dataFamilles : []);
 
       let mouvementsList = [];
-      const { data: dataMouvements, error: errMouv } = await supabase
-        .from('mouvements_stock')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
-        .order('created_at', { ascending: false });
+      const { data: dataMouvements, error: errMouv } = await chargerToutesLesPagesTable(
+        (debut, fin) =>
+          supabase
+            .from('mouvements_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(debut, fin)
+      );
 
       if (!errMouv && Array.isArray(dataMouvements)) {
         mouvementsList = dataMouvements;
@@ -1029,13 +1076,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const correspondAuDepot = (valeurDepotFlux, depotCibleId) => {
     if (!valeurDepotFlux || !depotCibleId) return false;
-    if (String(valeurDepotFlux) === String(depotCibleId)) return true;
-    const depotObj = depots.find((d) => String(d.id) === String(depotCibleId));
+    const fluxNorm = String(valeurDepotFlux).trim().toLowerCase();
+    const cibleNorm = String(depotCibleId).trim().toLowerCase();
+    if (fluxNorm === cibleNorm) return true;
+    const depotObj = depots.find((d) => String(d.id).trim().toLowerCase() === cibleNorm);
     if (
       depotObj &&
       depotObj.nom_depot &&
-      String(valeurDepotFlux).trim().toUpperCase() ===
-        String(depotObj.nom_depot).trim().toUpperCase()
+      fluxNorm === String(depotObj.nom_depot).trim().toLowerCase()
     )
       return true;
     return false;
@@ -1135,11 +1183,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       .forEach((m) => {
         flux.push({
           date: m.created_at || '',
-          depot_source: m.id_depot_source,
+          depot_source: m.id_depot_source || m.id_depot,
           depot_destination: m.id_depot_destination,
           emplacement_source: m.id_emplacement_source,
           emplacement_destination: m.id_emplacement_destination,
-          quantite: parseInt(m.quantite || 0),
+          quantite: parseInt(m.quantite || 0, 10),
           type: (m.type_mouvement || '').toUpperCase(),
         });
       });
@@ -1167,7 +1215,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       }
       if (typeMvt === 'TRANSFERT') {
         if (matchDest) stockEmp += qte;
-        if (matchSource) stockEmp -= qte;
+        if (matchSource) stockEmp = Math.max(0, stockEmp - qte);
         return;
       }
       if (typeMvt === 'ENTREE_STOCK' && matchSource) {
@@ -1175,7 +1223,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         return;
       }
       if (matchDest) stockEmp += qte;
-      if (matchSource) stockEmp -= qte;
+      if (matchSource) stockEmp = Math.max(0, stockEmp - qte);
     });
 
     return Math.max(0, stockEmp);
@@ -1204,7 +1252,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       ) {
         stockGlobal += qte;
       } else if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES' || typeMvt === 'VENTE') {
-        stockGlobal -= qte;
+        stockGlobal = Math.max(0, stockGlobal - qte);
       } else {
         stockGlobal += qte;
       }
@@ -1222,7 +1270,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     const depotCibleId = enTeteDoc.id_depot_source;
     if (!depotCibleId) {
       const artObj = articles.find((a) => String(a.id_article || a.id) === String(articleId));
-      return parseInt(artObj?.Quantite_Stock || artObj?.quantite_stock || 0);
+      return parseInt(artObj?.Quantite_Stock || artObj?.quantite_stock || 0, 10);
     }
 
     let stockDepot = 0;
@@ -1244,7 +1292,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       if (typeMvt === 'TRANSFERT') {
         if (matchDepotSource && !m.emplacement_source) {
-          stockDepot -= qte;
+          stockDepot = Math.max(0, stockDepot - qte);
         }
         if (matchDepotDest && !m.emplacement_destination) {
           stockDepot += qte;
@@ -1266,7 +1314,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       ) {
         if (matchDepotSource || matchDepotDest) stockDepot += qte;
       } else if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES' || typeMvt === 'VENTE') {
-        if (matchDepotSource && !m.emplacement_source) stockDepot -= qte;
+        if (matchDepotSource && !m.emplacement_source) {
+          stockDepot = Math.max(0, stockDepot - qte);
+        }
       } else {
         if (matchDepotSource || matchDepotDest) stockDepot += qte;
       }
@@ -1583,7 +1633,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       return;
     }
 
-    const qte = parseInt(quantiteSaisie);
+    const qte = parseInt(quantiteSaisie, 10);
     const pu = estModeBoutique && ongletPrincipal === 'ACHATS' ? parseFloat(prixUnitaireSaisi) : 0;
 
     if (isNaN(qte) || (typeOperation === 'INVENTAIRE' ? qte < 0 : qte <= 0)) {
@@ -1608,7 +1658,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       ongletPrincipal === 'MOUVEMENTS' &&
       (typeOperation === 'SORTIE' || typeOperation === 'TRANSFERT' || typeOperation === 'AVARIES')
     ) {
-      if (quantiteTotaleDemandee > stockActuelDepot && !estUtilisateurAdminActuel()) {
+      if (quantiteTotaleDemandee > stockActuelDepot) {
         const sourceLibelle = enTeteDoc.id_emplacement_source
           ? `du livreur ${obtenirNomEmplacementParId(enTeteDoc.id_emplacement_source)}`
           : `du dépôt source ${obtenirNomDepotParId(enTeteDoc.id_depot_source)}`;
@@ -1879,6 +1929,43 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       return;
     }
 
+    const lignesUniquesMap = {};
+    for (const ligne of lignesPanier) {
+      const artId = String(ligne.id_article);
+      const qte = Number(ligne.quantite || 0);
+      const pu =
+        estModeBoutique && ongletPrincipal === 'ACHATS' ? Number(ligne.prix_unitaire || 0) : 0;
+      if (qte <= 0) continue;
+      if (!lignesUniquesMap[artId]) {
+        lignesUniquesMap[artId] = {
+          designation: ligne.designation,
+          quantite: 0,
+          prix_unitaire: pu,
+        };
+      }
+      lignesUniquesMap[artId].quantite += qte;
+      lignesUniquesMap[artId].prix_unitaire = pu;
+    }
+
+    if (
+      ongletPrincipal === 'MOUVEMENTS' &&
+      (typeOperation === 'SORTIE' || typeOperation === 'TRANSFERT' || typeOperation === 'AVARIES')
+    ) {
+      for (const [artId, dataLigne] of Object.entries(lignesUniquesMap)) {
+        const stockDispo = calculerStockPourDepotActuel(artId);
+        const qteDemandee = Number(dataLigne.quantite || 0);
+        if (qteDemandee > stockDispo) {
+          afficherMessage(
+            `Validation bloquée : stock insuffisant pour "${dataLigne.designation}" (Disponible : ${stockDispo}, Demandé : ${qteDemandee}).`,
+            'erreur',
+            'Stock insuffisant'
+          );
+          setEnTrainDeSauvegarder(false);
+          return;
+        }
+      }
+    }
+
     try {
       const motifDocumentFinal =
         mouvementEnEditionId && numeroDocOriginal ? numeroDocOriginal : enTeteDoc.numeroDoc;
@@ -1924,24 +2011,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           );
           dateMvtIso = dateSaisieObj.toISOString();
         }
-      }
-
-      const lignesUniquesMap = {};
-      for (const ligne of lignesPanier) {
-        const artId = String(ligne.id_article);
-        const qte = Number(ligne.quantite || 0);
-        const pu =
-          estModeBoutique && ongletPrincipal === 'ACHATS' ? Number(ligne.prix_unitaire || 0) : 0;
-        if (qte <= 0) continue;
-        if (!lignesUniquesMap[artId]) {
-          lignesUniquesMap[artId] = {
-            designation: ligne.designation,
-            quantite: 0,
-            prix_unitaire: pu,
-          };
-        }
-        lignesUniquesMap[artId].quantite += qte;
-        lignesUniquesMap[artId].prix_unitaire = pu;
       }
 
       const estTransfertMouvement =
@@ -2530,7 +2599,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             <span>📦</span> GESTION DU STOCK
           </h2>
           <p className="text-xs text-slate-500 font-bold">
-            Sélectionnez l'opération que vous souhaitez effectuer :
+            Sélectionnez l&apos;opération que vous souhaitez effectuer :
           </p>
         </div>
 
@@ -2572,7 +2641,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 </h3>
               </div>
               <p className="text-xs font-medium text-slate-600 leading-relaxed">
-                Permet d'effectuer des transferts, des sorties, des avaries ou des inventaires.
+                Permet d&apos;effectuer des transferts, des sorties, des avaries ou des inventaires.
               </p>
             </div>
             <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-orange-700 font-black text-xs">

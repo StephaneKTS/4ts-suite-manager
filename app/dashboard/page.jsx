@@ -68,7 +68,7 @@ function lireSessionLocaleInitiale() {
   let userLocal = localStorage.getItem('utilisateurConnecte') || '';
   let emailLocal = localStorage.getItem('emailConnecte') || '';
   let roleLocal = localStorage.getItem('roleUtilisateur') || '';
-  const entLocal = localStorage.getItem('entrepriseId') || '';
+  let entLocal = localStorage.getItem('entrepriseId') || '';
   const modLocal = (
     localStorage.getItem('module_actif') ||
     localStorage.getItem('moduleActif') ||
@@ -79,14 +79,17 @@ function lireSessionLocaleInitiale() {
     const rawObj = localStorage.getItem('utilisateur_connecte');
     if (rawObj) {
       const parsedUser = JSON.parse(rawObj);
-      if (!userLocal && parsedUser?.nom_complet) {
-        userLocal = String(parsedUser.nom_complet).trim();
+      if (!userLocal && (parsedUser?.nom_complet || parsedUser?.nom || parsedUser?.telephone)) {
+        userLocal = String(parsedUser.nom_complet || parsedUser.nom || parsedUser.telephone).trim();
       }
-      if (!emailLocal && parsedUser?.email) {
-        emailLocal = String(parsedUser.email).trim();
+      if (!emailLocal && (parsedUser?.email || parsedUser?.telephone || parsedUser?.identifiant)) {
+        emailLocal = String(parsedUser.email || parsedUser.telephone || parsedUser.identifiant).trim();
       }
       if (!roleLocal && (parsedUser?.nom_role || parsedUser?.role)) {
         roleLocal = String(parsedUser.nom_role || parsedUser.role).trim();
+      }
+      if (!entLocal && (parsedUser?.id_entreprise || parsedUser?.entrepriseId)) {
+        entLocal = String(parsedUser.id_entreprise || parsedUser.entrepriseId).trim();
       }
     }
   } catch (e) {}
@@ -104,29 +107,136 @@ function DashboardContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const sessionInitiale = lireSessionLocaleInitiale();
-  const entrepriseIdUrl =
-    searchParams.get('entreprise') || sessionInitiale.entLocal || null;
+  const entrepriseIdParam = searchParams.get('entreprise');
 
-  const [mounted, setMounted] = useState(typeof window !== 'undefined');
-  const [authentifie, setAuthentifie] = useState(
-    Boolean(sessionInitiale.userLocal && sessionInitiale.emailLocal && entrepriseIdUrl)
-  );
+  const [mounted, setMounted] = useState(false);
+  const [authentifie, setAuthentifie] = useState(false);
 
-  const [baseActive, setBaseActive] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('4ts_base_preferee') || 'NOUVELLE';
-    }
-    return 'NOUVELLE';
-  });
-
+  const [baseActive, setBaseActive] = useState('NOUVELLE');
   const clientActif = baseActive === 'ANCIENNE' ? supabaseAncien : supabase;
 
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof window !== 'undefined' ? navigator.onLine : true
-  );
+  const [isOnline, setIsOnline] = useState(true);
+
+  const [entrepriseId, setEntrepriseId] = useState(entrepriseIdParam || null);
+
+  const [infosEntreprise, setInfosEntreprise] = useState({
+    nom_entreprise: '4TS SUITE MANAGER',
+    email: '',
+    telephone: '',
+    espaces_souscrits: [],
+    module_actif: 'BOUTIQUE',
+    logo: '',
+    mot_de_passe: '',
+  });
+
+  const [moduleActif, setModuleActif] = useState(null);
+  const [ongletNavigation, setOngletNavigation] = useState('accueil');
+  const [nombreCommandesEnAttente, setNombreCommandesEnAttente] = useState(0);
+
+  const [moduleCourant, setModuleCourant] = useState('BOUTIQUE');
+  const [utilisateurConnecte, setUtilisateurConnecte] = useState('');
+  const [emailConnecte, setEmailConnecte] = useState('');
+  const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState('');
+  const [logoEntreprise, setLogoEntreprise] = useState('');
+
+  const [isDarkMode, setIsDarkMode] = useState(true);
+
+  const [audioActiveGlobal, setAudioActiveGlobal] = useState(true);
+  const fileDAbsolueAudio = useRef([]);
+  const enTrainDeJouerAudio = useRef(false);
+  const idsCommandesConnuesGlobal = useRef(new Set());
 
   useEffect(() => {
+    setMounted(true);
+
+    if (typeof window === 'undefined') return;
+
+    const enLigneActuel = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setIsOnline(enLigneActuel);
+
+    const session = lireSessionLocaleInitiale();
+    const idEntEffectif = entrepriseIdParam || session.entLocal || null;
+
+    const basePref = localStorage.getItem('4ts_base_preferee') || 'NOUVELLE';
+    setBaseActive(basePref);
+
+    const themeLocal = localStorage.getItem('4ts_theme_mode');
+    if (themeLocal !== null) {
+      setIsDarkMode(themeLocal === 'dark');
+    } else {
+      localStorage.setItem('4ts_theme_mode', 'dark');
+      setIsDarkMode(true);
+    }
+
+    const preferenceAudio = localStorage.getItem('4ts_audio_active');
+    if (preferenceAudio !== null) {
+      setAudioActiveGlobal(preferenceAudio === 'true');
+    }
+
+    const identifiantPresent = Boolean(session.userLocal || session.emailLocal);
+
+    if (!identifiantPresent || !idEntEffectif) {
+      if (enLigneActuel) {
+        setAuthentifie(false);
+        router.replace('/connexion');
+        return;
+      }
+      // En mode hors ligne, tenter de récupérer l'entreprise en cache si présente
+      if (idEntEffectif) {
+        setEntrepriseId(idEntEffectif);
+        setUtilisateurConnecte(session.userLocal || 'OPÉRATEUR LOCAL');
+        setEmailConnecte(session.emailLocal || '');
+        setRoleUtilisateurConnecte(session.roleLocal || 'ADMINISTRATEUR');
+        setModuleCourant(session.modLocal || 'BOUTIQUE');
+        setAuthentifie(true);
+      } else {
+        setAuthentifie(false);
+        router.replace('/connexion');
+        return;
+      }
+    } else {
+      setEntrepriseId(idEntEffectif);
+      setUtilisateurConnecte(session.userLocal || session.emailLocal.toUpperCase());
+      setEmailConnecte(session.emailLocal || '');
+      if (session.roleLocal) {
+        setRoleUtilisateurConnecte(session.roleLocal);
+      }
+      if (session.modLocal) {
+        setModuleCourant(session.modLocal);
+      }
+      setAuthentifie(true);
+    }
+
+    if (idEntEffectif) {
+      const objetCache = localSync.recupererObjetLocal(`dashboard_ent_${idEntEffectif}`, {
+        ignorerExpiration: true,
+      });
+      if (objetCache && typeof objetCache === 'object') {
+        setInfosEntreprise(objetCache);
+        setLogoEntreprise(objetCache.logo || '');
+      } else {
+        const cacheVal = localStorage.getItem(`4ts_dashboard_cache_${idEntEffectif}`);
+        if (cacheVal) {
+          try {
+            const parsedEnt = JSON.parse(cacheVal);
+            setInfosEntreprise(parsedEnt);
+            setLogoEntreprise(parsedEnt.logo || '');
+          } catch (e) {}
+        }
+      }
+
+      const cachedCmds = localSync.recupererDonneesLocales(`qr_attente_${idEntEffectif}`, {
+        ignorerExpiration: true,
+      });
+      if (Array.isArray(cachedCmds)) {
+        setNombreCommandesEnAttente(cachedCmds.length);
+      }
+    }
+  }, [entrepriseIdParam, router]);
+
+  useEffect(() => {
+    if (!mounted) return;
+
     const handleOnline = () => {
       setIsOnline(true);
       localSync.synchroniserVersCloud(clientActif).catch(() => {});
@@ -136,7 +246,7 @@ function DashboardContent() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    if (typeof window !== 'undefined' && navigator.onLine) {
+    if (navigator.onLine) {
       localSync.synchroniserVersCloud(clientActif).catch(() => {});
     }
 
@@ -144,69 +254,7 @@ function DashboardContent() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [clientActif]);
-
-  const [entrepriseId, setEntrepriseId] = useState(entrepriseIdUrl);
-
-  const [infosEntreprise, setInfosEntreprise] = useState(() => {
-    if (typeof window !== 'undefined' && entrepriseIdUrl) {
-      const objetCache = localSync.recupererObjetLocal(`dashboard_ent_${entrepriseIdUrl}`, {
-        ignorerExpiration: true,
-      });
-      if (objetCache && typeof objetCache === 'object') {
-        return objetCache;
-      }
-
-      const cacheVal = localStorage.getItem(`4ts_dashboard_cache_${entrepriseIdUrl}`);
-      if (cacheVal) {
-        try {
-          return JSON.parse(cacheVal);
-        } catch (e) {}
-      }
-    }
-    return {
-      nom_entreprise: '4TS SUITE MANAGER',
-      email: '',
-      telephone: '',
-      espaces_souscrits: [],
-      module_actif: sessionInitiale.modLocal || 'BOUTIQUE',
-      logo: '',
-      mot_de_passe: '',
-    };
-  });
-
-  const [moduleActif, setModuleActif] = useState(null);
-  const [ongletNavigation, setOngletNavigation] = useState('accueil');
-  const [nombreCommandesEnAttente, setNombreCommandesEnAttente] = useState(() => {
-    if (typeof window !== 'undefined' && entrepriseIdUrl) {
-      const cached = localSync.recupererDonneesLocales(`qr_attente_${entrepriseIdUrl}`, {
-        ignorerExpiration: true,
-      });
-      return Array.isArray(cached) ? cached.length : 0;
-    }
-    return 0;
-  });
-
-  const [moduleCourant, setModuleCourant] = useState(sessionInitiale.modLocal || 'BOUTIQUE');
-  const [utilisateurConnecte, setUtilisateurConnecte] = useState(sessionInitiale.userLocal);
-  const [emailConnecte, setEmailConnecte] = useState(sessionInitiale.emailLocal);
-  const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState(sessionInitiale.roleLocal);
-  const [logoEntreprise, setLogoEntreprise] = useState(() => infosEntreprise.logo || '');
-
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const themeLocal = localStorage.getItem('4ts_theme_mode');
-      if (themeLocal !== null) {
-        return themeLocal === 'dark';
-      }
-    }
-    return true;
-  });
-
-  const [audioActiveGlobal, setAudioActiveGlobal] = useState(true);
-  const fileDAbsolueAudio = useRef([]);
-  const enTrainDeJouerAudio = useRef(false);
-  const idsCommandesConnuesGlobal = useRef(new Set());
+  }, [mounted, clientActif]);
 
   const formaterNumeroElegant = (numeroBrut) => {
     if (!numeroBrut) return 'CMD-000';
@@ -344,12 +392,7 @@ function DashboardContent() {
   };
 
   useEffect(() => {
-    if (!authentifie || !entrepriseId || !isOnline) return;
-
-    const preferenceAudio = localStorage.getItem('4ts_audio_active');
-    if (preferenceAudio !== null) {
-      setAudioActiveGlobal(preferenceAudio === 'true');
-    }
+    if (!mounted || !authentifie || !entrepriseId || !isOnline) return;
 
     async function initialiserCommandesConnues() {
       try {
@@ -436,9 +479,11 @@ function DashboardContent() {
       supabase.removeChannel(canalGlobal);
       clearInterval(intervalSecoursGlobal);
     };
-  }, [authentifie, entrepriseId, audioActiveGlobal, baseActive, isOnline]);
+  }, [mounted, authentifie, entrepriseId, audioActiveGlobal, baseActive, isOnline]);
 
   useEffect(() => {
+    if (!mounted) return;
+
     const synchroniserModuleStockage = () => {
       if (typeof window !== 'undefined') {
         const modStock = localStorage.getItem('module_actif') || localStorage.getItem('moduleActif');
@@ -455,40 +500,7 @@ function DashboardContent() {
       window.removeEventListener('storage', synchroniserModuleStockage);
       clearInterval(intervalId);
     };
-  }, [moduleCourant]);
-
-  useEffect(() => {
-    setMounted(true);
-    if (typeof window !== 'undefined') {
-      const session = lireSessionLocaleInitiale();
-
-      if (!session.userLocal || !session.emailLocal || !entrepriseIdUrl) {
-        if (navigator.onLine) {
-          localStorage.clear();
-        }
-        router.replace('/connexion');
-        return;
-      }
-
-      setAuthentifie(true);
-      setEntrepriseId(entrepriseIdUrl);
-      setUtilisateurConnecte(session.userLocal);
-      setEmailConnecte(session.emailLocal);
-      if (session.roleLocal) {
-        setRoleUtilisateurConnecte(session.roleLocal);
-      }
-      if (session.modLocal) {
-        setModuleCourant(session.modLocal);
-      }
-
-      const themeLocal = localStorage.getItem('4ts_theme_mode');
-      if (themeLocal) {
-        setIsDarkMode(themeLocal === 'dark');
-      } else {
-        localStorage.setItem('4ts_theme_mode', 'dark');
-      }
-    }
-  }, [router, entrepriseIdUrl]);
+  }, [mounted, moduleCourant]);
 
   const basculerTheme = () => {
     const nouveauMode = !isDarkMode;
@@ -499,11 +511,11 @@ function DashboardContent() {
   };
 
   useEffect(() => {
-    if (!authentifie || !entrepriseIdUrl) return;
+    if (!mounted || !authentifie || !entrepriseId) return;
 
-    const cleCacheDashboard = `4ts_dashboard_cache_${entrepriseIdUrl}`;
-    const cleSyncEntreprise = `dashboard_ent_${entrepriseIdUrl}`;
-    const cleSyncUsers = `dashboard_users_${entrepriseIdUrl}`;
+    const cleCacheDashboard = `4ts_dashboard_cache_${entrepriseId}`;
+    const cleSyncEntreprise = `dashboard_ent_${entrepriseId}`;
+    const cleSyncUsers = `dashboard_users_${entrepriseId}`;
 
     const appliquerUtilisateursLocaux = (listeUsers) => {
       if (!Array.isArray(listeUsers) || listeUsers.length === 0) return;
@@ -513,6 +525,7 @@ function DashboardContent() {
         listeUsers.find(
           (u) =>
             (u.email && u.email.toLowerCase().trim() === (emailConnecte || '').toLowerCase().trim()) ||
+            (u.telephone && String(u.telephone).trim() === (emailConnecte || '').trim()) ||
             (u.nom_complet &&
               u.nom_complet.toUpperCase().trim() === (utilisateurConnecte || '').trim())
         ) || listeUsers[0];
@@ -572,7 +585,7 @@ function DashboardContent() {
           clientActif
             .from('entreprises')
             .select('*')
-            .eq('id_entreprise', entrepriseIdUrl)
+            .eq('id_entreprise', entrepriseId)
             .maybeSingle(),
           TIMEOUT_DASHBOARD_MS
         );
@@ -594,7 +607,7 @@ function DashboardContent() {
             clientActif
               .from('utilisateurs')
               .select('*')
-              .eq('id_entreprise', entrepriseIdUrl),
+              .eq('id_entreprise', entrepriseId),
             TIMEOUT_DASHBOARD_MS
           );
 
@@ -609,7 +622,7 @@ function DashboardContent() {
     }
 
     fetchEntrepriseData();
-  }, [authentifie, entrepriseIdUrl, baseActive, isOnline]);
+  }, [mounted, authentifie, entrepriseId, baseActive, isOnline]);
 
   const estModeBoutique = moduleCourant === 'BOUTIQUE';
   const estModeLivraison = moduleCourant === 'LIVRAISON';
@@ -636,7 +649,7 @@ function DashboardContent() {
   } = usePermissions(entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant);
 
   const tenterAccesModule = (moduleId, nomModuleAffichage) => {
-    if (verifierPermission(moduleId, estAdministrateurGlobal)) {
+    if (!isOnline || verifierPermission(moduleId, estAdministrateurGlobal)) {
       setModuleActif(moduleId);
     } else {
       alert(`⛔ Accès refusé : Vous n'avez pas les droits de lecture sur le module "${nomModuleAffichage}".`);
@@ -784,6 +797,8 @@ function DashboardContent() {
           <GestionVentesHistoriques
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
+            isOnline={isOnline}
+            clientActif={clientActif}
             autoriserCreation={verifierCreation('caisse', estAdministrateurGlobal)}
             autoriserModification={verifierModification('caisse', estAdministrateurGlobal)}
             autoriserSuppression={verifierSuppression('caisse', estAdministrateurGlobal)}
