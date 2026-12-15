@@ -460,34 +460,47 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     const idEnt = ent.id_entreprise || ent.id;
     if (!idEnt) return;
 
-    localStorage.setItem('entreprise_id', idEnt);
-    localStorage.setItem('entrepriseId', idEnt);
-    localStorage.setItem('id_entreprise', idEnt);
-    
-    if (ent.nom_entreprise) {
-      localStorage.setItem('nom_entreprise', ent.nom_entreprise);
-      localStorage.setItem('utilisateurConnecte', ent.nom_entreprise);
-    } else {
-      localStorage.setItem('utilisateurConnecte', 'Super Administrateur (KTS)');
-    }
-    
     let moduleActifCible = ent.module_actif;
     if (!moduleActifCible && ent.espaces_souscrits) {
-      const espaces = Array.isArray(ent.espaces_souscrits) 
-        ? ent.espaces_souscrits 
+      const espaces = Array.isArray(ent.espaces_souscrits)
+        ? ent.espaces_souscrits
         : String(ent.espaces_souscrits).split(',').map(s => s.trim());
       if (espaces.length > 0) moduleActifCible = espaces[0];
     }
     if (!moduleActifCible) moduleActifCible = 'LIVRAISON';
 
-    localStorage.setItem('module_actif', moduleActifCible);
-    localStorage.setItem('moduleActif', moduleActifCible);
-    localStorage.setItem('permissions_utilisateur', JSON.stringify({ _plein_acces: true }));
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('entreprise_id', String(idEnt));
+      localStorage.setItem('entrepriseId', String(idEnt));
+      localStorage.setItem('id_entreprise', String(idEnt));
+      localStorage.setItem('entreprise_active', JSON.stringify(ent));
+
+      if (ent.nom_entreprise) {
+        localStorage.setItem('nom_entreprise', ent.nom_entreprise);
+        localStorage.setItem('utilisateurConnecte', ent.nom_entreprise);
+      } else {
+        localStorage.setItem('utilisateurConnecte', 'Super Administrateur (KTS)');
+      }
+
+      localStorage.setItem('module_actif', moduleActifCible);
+      localStorage.setItem('moduleActif', moduleActifCible);
+      localStorage.setItem('vue_active', 'accueil');
+      localStorage.setItem('permissions_utilisateur', JSON.stringify({ _plein_acces: true }));
+
+      window.dispatchEvent(new CustomEvent('entrepriseChangee', {
+        detail: { entreprise: ent, idEntreprise: idEnt, moduleActif: moduleActifCible, vue: 'accueil' }
+      }));
+    }
 
     setEntrepriseCibleAcces(null);
     setModalActive(null);
 
-    router.push(`/dashboard?entreprise=${idEnt}&vue=accueil`);
+    const cibleUrl = `/dashboard?entreprise=${encodeURIComponent(idEnt)}&vue=accueil`;
+    if (typeof window !== 'undefined') {
+      window.location.assign(cibleUrl);
+    } else {
+      router.push(cibleUrl);
+    }
   };
 
   const ouvrirDetailsEntreprise = async (ent) => {
@@ -777,7 +790,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     }
   };
 
-  // Calculs propres pour l'entreprise en cours d'édition
   const idEntEdition = entrepriseSelectionnee ? (entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id) : null;
   const nbConsommesEdition = idEntEdition ? (utilisateursParEntreprise[idEntEdition] || 0) : 0;
   const limiteMaxEdition = donneesEdition ? (Number(donneesEdition.limite_utilisateurs) || 1) : 1;
@@ -1770,7 +1782,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
-      {/* Modal d'édition d'entreprise */}
       {entrepriseSelectionnee && donneesEdition && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
