@@ -5,7 +5,8 @@ import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
 const TAILLE_PAGE_SUPABASE = 1000;
-const MAX_PAGES_SECURITE = 2000; // Jusqu'à 2 000 000 de lignes par chargement sans boucle infinie
+const MAX_PAGES_SECURITE = 2000;
+const EMAIL_COMPTE_MAITRE = 'stephs7352@gmail.com';
 
 export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const obtenirModuleActuel = () => {
@@ -422,9 +423,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const [modalConfirmation, setModalConfirmation] = useState(null);
 
   const [modalAdminOverrideOuvert, setModalAdminOverrideOuvert] = useState(false);
-  const [adminEmailSaisi, setAdminEmailSaisi] = useState('stephs7352@gmail.com');
+  const [adminEmailSaisi, setAdminEmailSaisi] = useState(EMAIL_COMPTE_MAITRE);
   const [adminPasswordSaisi, setAdminPasswordSaisi] = useState('');
   const [adminOverrideCallback, setAdminOverrideCallback] = useState(null);
+  const [autorisationMaitreAccordee, setAutorisationMaitreAccordee] = useState(false);
 
   const [roleNom, setRoleNom] = useState('');
   const [emailConnecteUser, setEmailConnecteUser] = useState('');
@@ -486,8 +488,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const [lignesPanier, setLignesPanier] = useState([]);
   const [mouvementEnEditionId, setMouvementEnEditionId] = useState(null);
   const [numeroDocOriginal, setNumeroDocOriginal] = useState(null);
-  const [modificationDateAnterieureAutorisee, setModificationDateAnterieureAutorisee] =
-    useState(false);
 
   const [etatInitialEdition, setEtatInitialEdition] = useState(null);
 
@@ -507,7 +507,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setModalMessage({ texte, type, titre });
   };
 
-  // Saisie de nouveaux documents à une date antérieure autorisée
   const gererChangementDateDoc = (nouvelleDate) => {
     const dateDuJour = obtenirDateLocaleDuJour();
     setEnTeteDoc((prev) => ({
@@ -517,6 +516,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const estUtilisateurAdminActuel = () => {
+    if (autorisationMaitreAccordee) return true;
+
     const emailEtat = (emailConnecteUser || '').trim().toLowerCase();
     const roleEtat = (roleNom || '').trim().toUpperCase();
 
@@ -537,7 +538,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     const emailEffectif = emailEtat || emailStorage;
     const roleEffectif = roleEtat || roleStorage;
 
-    const estEmailAutorise = emailEffectif === 'stephs7352@gmail.com';
+    const estCompteMaitre = emailEffectif === EMAIL_COMPTE_MAITRE;
     const estRoleAdminOuSuperAdmin =
       roleEffectif === 'ADMINISTRATEUR' ||
       roleEffectif === 'SUPER ADMINISTRATEUR' ||
@@ -545,7 +546,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       roleEffectif.includes('ADMINISTRATEUR') ||
       roleEffectif.includes('ADMIN');
 
-    return estEmailAutorise || estRoleAdminOuSuperAdmin;
+    return estCompteMaitre || estRoleAdminOuSuperAdmin;
   };
 
   const estDocumentExistantDateAnterieure = useMemo(() => {
@@ -554,76 +555,82 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     return dateInitiale < obtenirDateLocaleDuJour();
   }, [mouvementEnEditionId, etatInitialEdition]);
 
-  // Seule la modification d'un document déjà saisi à une date antérieure exige Admin ou stephs7352@gmail.com
-  const modificationDateAnterieureBloquee =
-    estDocumentExistantDateAnterieure &&
-    !estUtilisateurAdminActuel() &&
-    !modificationDateAnterieureAutorisee;
-
   const demanderValidationAdmin = (callbackAction) => {
-    setAdminEmailSaisi('stephs7352@gmail.com');
+    setAdminEmailSaisi(EMAIL_COMPTE_MAITRE);
     setAdminPasswordSaisi('');
     setAdminOverrideCallback(() => callbackAction);
     setModalAdminOverrideOuvert(true);
   };
 
   const verifierIdentifiantsAdmin = async () => {
-    const emailTest = (adminEmailSaisi || 'stephs7352@gmail.com').trim().toLowerCase();
+    const emailTest = (adminEmailSaisi || EMAIL_COMPTE_MAITRE).trim().toLowerCase();
     if (!emailTest || !adminPasswordSaisi) {
       afficherMessage(
-        'Veuillez saisir l’e-mail et le mot de passe de l’administrateur.',
+        'Veuillez saisir l’e-mail et le mot de passe du compte Super Administrateur.',
         'erreur',
         'Champs requis'
       );
       return;
     }
+
     setEnTrainDeSauvegarder(true);
     try {
-      const { data: userTable } = await supabase
-        .from('utilisateurs')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .ilike('email', emailTest)
-        .maybeSingle();
+      let authentifie = false;
+      let estPrivilegie = false;
 
-      if (userTable) {
-        const motDePasseEnBase = String(
-          userTable.mot_de_passe || userTable.password || userTable.pin || userTable.code_pin || ''
-        ).trim();
-
-        if (motDePasseEnBase !== '' && motDePasseEnBase === String(adminPasswordSaisi).trim()) {
-          const roleU = (userTable.nom_role || userTable.role || '').trim().toUpperCase();
-          if (
-            emailTest === 'stephs7352@gmail.com' ||
-            roleU.includes('ADMIN') ||
-            roleU.includes('ADMINISTRATEUR')
-          ) {
-            setModalAdminOverrideOuvert(false);
-            setEnTrainDeSauvegarder(false);
-            if (adminOverrideCallback) {
-              adminOverrideCallback();
-            }
-            return;
-          } else {
-            afficherMessage(
-              'Ce compte n’a pas les privilèges d’administrateur requis.',
-              'erreur',
-              'Accès refusé'
-            );
-            setEnTrainDeSauvegarder(false);
-            return;
-          }
-        }
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
+      // 1. Authentification Supabase Auth avec l'email et le mot de passe du compte maître / admin
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
         email: emailTest,
         password: adminPasswordSaisi,
       });
 
-      if (error || !data.user) {
+      if (!authError && authData?.user) {
+        authentifie = true;
+        const emailAuthed = (authData.user.email || '').trim().toLowerCase();
+        estPrivilegie = emailAuthed === EMAIL_COMPTE_MAITRE;
+
+        if (!estPrivilegie) {
+          const { data: profilUser } = await supabase
+            .from('utilisateurs')
+            .select('nom_role, role')
+            .ilike('email', emailAuthed)
+            .limit(1)
+            .maybeSingle();
+
+          const roleU = (profilUser?.nom_role || profilUser?.role || '').trim().toUpperCase();
+          if (roleU.includes('ADMIN') || roleU.includes('ADMINISTRATEUR')) {
+            estPrivilegie = true;
+          }
+        }
+      }
+
+      // 2. Repli éventuel sur la table utilisateurs (mot de passe / code stocké)
+      if (!authentifie) {
+        const { data: userTable } = await supabase
+          .from('utilisateurs')
+          .select('*')
+          .ilike('email', emailTest)
+          .limit(1)
+          .maybeSingle();
+
+        if (userTable) {
+          const mdpStocke = String(
+            userTable.mot_de_passe || userTable.password || userTable.pin || userTable.code_pin || ''
+          ).trim();
+          if (mdpStocke !== '' && mdpStocke === String(adminPasswordSaisi).trim()) {
+            authentifie = true;
+            const roleU = (userTable.nom_role || userTable.role || '').trim().toUpperCase();
+            estPrivilegie =
+              emailTest === EMAIL_COMPTE_MAITRE ||
+              roleU.includes('ADMIN') ||
+              roleU.includes('ADMINISTRATEUR');
+          }
+        }
+      }
+
+      if (!authentifie) {
         afficherMessage(
-          'Identifiants administrateur incorrects.',
+          'E-mail ou mot de passe incorrect pour le compte Super Administrateur.',
           'erreur',
           'Échec d’authentification'
         );
@@ -631,27 +638,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         return;
       }
 
-      const emailAuthed = (data.user.email || '').trim().toLowerCase();
-      let estAdminValid = emailAuthed === 'stephs7352@gmail.com';
-      if (!estAdminValid) {
-        const { data: userData } = await supabase
-          .from('utilisateurs')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .ilike('email', emailAuthed)
-          .maybeSingle();
-
-        if (userData) {
-          const roleU = (userData.nom_role || userData.role || '').trim().toUpperCase();
-          if (roleU.includes('ADMIN') || roleU.includes('ADMINISTRATEUR')) {
-            estAdminValid = true;
-          }
-        }
-      }
-
-      if (!estAdminValid) {
+      if (!estPrivilegie) {
         afficherMessage(
-          'Ce compte n’a pas les privilèges d’administrateur requis.',
+          'Ce compte ne dispose pas des droits Super Administrateur / Administrateur.',
           'erreur',
           'Accès refusé'
         );
@@ -659,10 +648,21 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         return;
       }
 
+      setAutorisationMaitreAccordee(true);
+      setPermissions({
+        peut_creer: true,
+        peut_modifier: true,
+        peut_supprimer: true,
+        peut_valider: true,
+      });
       setModalAdminOverrideOuvert(false);
+      setAdminPasswordSaisi('');
       setEnTrainDeSauvegarder(false);
-      if (adminOverrideCallback) {
-        adminOverrideCallback();
+
+      if (typeof adminOverrideCallback === 'function') {
+        const cb = adminOverrideCallback;
+        setAdminOverrideCallback(null);
+        cb();
       }
     } catch (err) {
       afficherMessage('Erreur lors de la vérification : ' + err.message, 'erreur', 'Erreur');
@@ -834,7 +834,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             setRoleNom(nomRoleUser);
 
             const estSuperAdminOuAdmin =
-              emailConnecte === 'stephs7352@gmail.com' ||
+              emailConnecte === EMAIL_COMPTE_MAITRE ||
               nomRoleUser.includes('ADMINISTRATEUR') ||
               nomRoleUser === 'ADMINISTRATEUR' ||
               nomRoleUser.includes('ADMIN');
@@ -1025,7 +1025,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setModeAffichage('SAISIE');
     setMouvementEnEditionId(null);
     setNumeroDocOriginal(null);
-    setModificationDateAnterieureAutorisee(false);
     setEtatInitialEdition(null);
     setLignesPanier([]);
     setArticleSelectionneTemp(null);
@@ -1057,7 +1056,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setModeAffichage('SAISIE');
     setMouvementEnEditionId(null);
     setNumeroDocOriginal(null);
-    setModificationDateAnterieureAutorisee(false);
     setEtatInitialEdition(null);
     setLignesPanier([]);
     setArticleSelectionneTemp(null);
@@ -1600,16 +1598,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const ajouterArticleAuPanier = () => {
     if (enTrainDeSauvegarder || enTrainDInsertion) return;
-
-    if (!permissions.peut_creer && !mouvementEnEditionId && !estUtilisateurAdminActuel()) {
-      afficherMessage(
-        'Action non autorisée : Votre profil n’a pas le droit de créer des mouvements.',
-        'erreur',
-        'Permission refusée'
-      );
-      return;
-    }
-
     if (!verifierEnTeteRempli()) return;
     if (!articleSelectionneTemp) {
       afficherMessage('Sélectionnez un article.', 'erreur', 'Article manquant');
@@ -1822,7 +1810,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             setLignesPanier([]);
             setMouvementEnEditionId(null);
             setNumeroDocOriginal(null);
-            setModificationDateAnterieureAutorisee(false);
             setEtatInitialEdition(null);
             setArticleSelectionneTemp(null);
             setQuantiteSaisie(1);
@@ -1866,31 +1853,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const executerValidationDocument = async () => {
-    if (
-      mouvementEnEditionId &&
-      !permissions.peut_modifier &&
-      !estUtilisateurAdminActuel() &&
-      !modificationDateAnterieureAutorisee
-    ) {
-      afficherMessage('Action non autorisée : Modification refusée.', 'erreur', 'Permission refusée');
-      setEnTrainDeSauvegarder(false);
-      return;
-    }
-    if (!mouvementEnEditionId && !permissions.peut_creer && !estUtilisateurAdminActuel()) {
-      afficherMessage('Action non autorisée : Création refusée.', 'erreur', 'Permission refusée');
-      setEnTrainDeSauvegarder(false);
-      return;
-    }
-    if (
-      !permissions.peut_valider &&
-      !estUtilisateurAdminActuel() &&
-      !modificationDateAnterieureAutorisee
-    ) {
-      afficherMessage('Action non autorisée : Validation refusée.', 'erreur', 'Permission refusée');
-      setEnTrainDeSauvegarder(false);
-      return;
-    }
-
     if (!verifierEnTeteRempli() || lignesPanier.length === 0) {
       if (lignesPanier.length === 0)
         afficherMessage('Ajoutez des articles.', 'erreur', 'Panier vide');
@@ -2209,7 +2171,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       setLignesPanier([]);
       setMouvementEnEditionId(null);
       setNumeroDocOriginal(null);
-      setModificationDateAnterieureAutorisee(false);
       setEtatInitialEdition(null);
       setStatutReglement('SOLDE');
       setMontantPayeAchat(0);
@@ -2255,17 +2216,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       });
     };
 
-    // Si on modifie un document déjà saisi à une date antérieure, exiger Admin ou stephs7352@gmail.com
     if (
       mouvementEnEditionId &&
       estDocumentExistantDateAnterieure &&
-      !estUtilisateurAdminActuel() &&
-      !modificationDateAnterieureAutorisee
+      !estUtilisateurAdminActuel()
     ) {
-      demanderValidationAdmin(() => {
-        setModificationDateAnterieureAutorisee(true);
-        lancerConfirmationEnregistrement();
-      });
+      demanderValidationAdmin(lancerConfirmationEnregistrement);
       return;
     }
 
@@ -2476,15 +2432,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     };
 
     if (estDateAnterieure && !estUtilisateurAdminActuel()) {
-      setModificationDateAnterieureAutorisee(false);
-      demanderValidationAdmin(() => {
-        setModificationDateAnterieureAutorisee(true);
-        chargerEdition();
-      });
+      demanderValidationAdmin(chargerEdition);
       return;
     }
 
-    setModificationDateAnterieureAutorisee(estDateAnterieure && estUtilisateurAdminActuel());
     chargerEdition();
   };
 
@@ -2704,7 +2655,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               setModeAffichage('SAISIE');
               setMouvementEnEditionId(null);
               setNumeroDocOriginal(null);
-              setModificationDateAnterieureAutorisee(false);
               setEtatInitialEdition(null);
               setLignesPanier([]);
               setStatutReglement('SOLDE');
@@ -2742,7 +2692,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                 }
                 setNumeroDocOriginal(null);
                 setMouvementEnEditionId(null);
-                setModificationDateAnterieureAutorisee(false);
                 setModeAffichage('LISTE_DOCS');
               }
             }}
@@ -2762,16 +2711,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           {mouvementEnEditionId && estDocumentExistantDateAnterieure && (
             <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4 shrink-0">
               <span>
-                {modificationDateAnterieureBloquee
-                  ? '🔒 DOCUMENT À DATE ANTÉRIEURE — IDENTIFIANTS ADMIN / SUPER ADMIN REQUIS POUR MODIFIER'
-                  : '🔓 MODIFICATION DOCUMENT À DATE ANTÉRIEURE AUTORISÉE (ADMIN / SUPER ADMIN)'}
+                {!estUtilisateurAdminActuel()
+                  ? '🔒 DOCUMENT À DATE ANTÉRIEURE — MOT DE PASSE SUPER ADMIN REQUIS POUR MODIFIER'
+                  : '🔓 MODIFICATION DOCUMENT À DATE ANTÉRIEURE AUTORISÉE'}
               </span>
-              {modificationDateAnterieureBloquee && (
+              {!estUtilisateurAdminActuel() && (
                 <button
                   type="button"
-                  onClick={() =>
-                    demanderValidationAdmin(() => setModificationDateAnterieureAutorisee(true))
-                  }
+                  onClick={() => demanderValidationAdmin(() => {})}
                   className="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg text-[10px] uppercase cursor-pointer"
                 >
                   Saisir identifiants Admin
@@ -3581,13 +3528,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   </label>
                   <button
                     type="button"
-                    disabled={
-                      enTrainDeSauvegarder ||
-                      enTrainDInsertion ||
-                      (!permissions.peut_creer &&
-                        !mouvementEnEditionId &&
-                        !estUtilisateurAdminActuel())
-                    }
+                    disabled={enTrainDeSauvegarder || enTrainDInsertion}
                     onClick={ajouterArticleAuPanier}
                     className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2 rounded-xl text-center text-[11px] uppercase shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed truncate"
                   >
@@ -3644,13 +3585,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   </label>
                   <button
                     type="button"
-                    disabled={
-                      enTrainDeSauvegarder ||
-                      enTrainDInsertion ||
-                      (!permissions.peut_creer &&
-                        !mouvementEnEditionId &&
-                        !estUtilisateurAdminActuel())
-                    }
+                    disabled={enTrainDeSauvegarder || enTrainDInsertion}
                     onClick={ajouterArticleAuPanier}
                     className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2 rounded-xl text-center text-[11px] uppercase shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed truncate"
                   >
@@ -4270,7 +4205,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </h3>
               <p className="text-slate-600 font-medium text-xs leading-relaxed">
                 Veuillez saisir les identifiants d&apos;un compte Administrateur ou Super Admin
-                (stephs7352@gmail.com) pour modifier un document à date antérieure.
+                ({EMAIL_COMPTE_MAITRE}) pour modifier un document à date antérieure.
               </p>
             </div>
             <div className="space-y-3 pt-2">
@@ -4282,7 +4217,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   type="email"
                   value={adminEmailSaisi}
                   onChange={(e) => setAdminEmailSaisi(e.target.value)}
-                  placeholder="admin@entreprise.com"
+                  placeholder="stephs7352@gmail.com"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-slate-900 text-xs"
                   autoFocus
                 />
@@ -4306,7 +4241,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             <div className="grid grid-cols-2 gap-2.5 pt-2">
               <button
                 type="button"
-                onClick={() => setModalAdminOverrideOuvert(false)}
+                onClick={() => {
+                  setModalAdminOverrideOuvert(false);
+                  setAdminOverrideCallback(null);
+                }}
                 className="py-3 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer"
               >
                 Annuler
