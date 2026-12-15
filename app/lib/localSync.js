@@ -25,6 +25,63 @@ export const localSync = {
     }
   },
 
+  // Récupère toutes les lignes d'une table par lots pour dépasser la limite de 1 000 lignes de Supabase
+  recupererTout: async (
+    supabaseClient,
+    nomTable,
+    construireFiltres = null,
+    {
+      colonnes = '*',
+      tailleLot = 1000,
+      timeoutMs = 8000,
+      ordreColonne = 'id',
+      ascendant = true,
+      maxPages = 100,
+    } = {}
+  ) => {
+    if (!supabaseClient || !nomTable) {
+      throw new Error('Client Supabase ou nom de table manquant pour recupererTout');
+    }
+
+    const toutesLesLignes = [];
+    let from = 0;
+    let page = 0;
+
+    while (page < maxPages) {
+      let requete = supabaseClient.from(nomTable).select(colonnes);
+
+      if (typeof construireFiltres === 'function') {
+        requete = construireFiltres(requete);
+      }
+
+      if (ordreColonne) {
+        requete = requete.order(ordreColonne, { ascending: ascendant });
+      }
+
+      const { data, error } = await localSync.avecTimeout(
+        requete.range(from, from + tailleLot - 1),
+        timeoutMs,
+        `Délai dépassé lors du chargement de ${nomTable}`
+      );
+
+      if (error) {
+        throw error;
+      }
+
+      const lot = Array.isArray(data) ? data : [];
+      toutesLesLignes.push(...lot);
+
+      if (lot.length < tailleLot) {
+        break;
+      }
+
+      from += tailleLot;
+      page += 1;
+    }
+
+    return toutesLesLignes;
+  },
+
   // 1. Lire les données locales (avec option d'ignorer l'expiration en mode hors-ligne ou réseau lent)
   recupererDonneesLocales: (nomTable, { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false } = {}) => {
     if (typeof window === 'undefined') return [];
