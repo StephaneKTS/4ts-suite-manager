@@ -4443,10 +4443,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               <p className="text-center text-slate-400 py-6 text-[10px]">Aucune caisse clôturée pour ces critères.</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-[9.5px]">
+                <table className="w-full text-left text-[9.5px] whitespace-nowrap">
                   <thead className="bg-slate-100 text-slate-700 border-b border-slate-200 uppercase text-[8px] font-black">
                     <tr>
                       <th className="p-2">Période</th>
+                      <th className="p-2">Caissier</th>
                       <th className="p-2 text-right">Montant Attendu</th>
                       <th className="p-2 text-right">Montant Versé</th>
                       <th className="p-2 text-right">Écart</th>
@@ -4459,11 +4460,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                       const mttAttendu = Number(cl.montant_attendu || 0);
                       const mttVerse = Number(cl.montant_reel_verse || cl.montant_attendu || 0);
                       const ecartVal = Number(cl.ecart_caisse || (mttVerse - mttAttendu));
+                      const nomCaissierCloture = (cl.caissier || caissierNomActuel || 'UTILISATEUR').toUpperCase();
                       const cleUniqueLigne = cl.id ? String(cl.id) : `cloture_${cl.date_debut}_${cl.date_fin}_${index}`;
 
                       return (
                         <tr key={cleUniqueLigne} className="hover:bg-slate-50 transition">
                           <td className="p-2 text-slate-900 font-bold">{cl.date_debut} au {cl.date_fin}</td>
+                          <td className="p-2 font-extrabold uppercase text-slate-800 max-w-[130px] truncate" title={nomCaissierCloture}>
+                            {nomCaissierCloture}
+                          </td>
                           <td className="p-2 text-right font-mono font-bold text-blue-700">{mttAttendu.toLocaleString('fr-FR')} CFA</td>
                           <td className="p-2 text-right font-mono font-black text-emerald-700">{mttVerse.toLocaleString('fr-FR')} CFA</td>
                           <td className={`p-2 text-right font-mono font-bold ${ecartVal < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
@@ -4930,26 +4935,25 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                           key={artId}
                           onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterAuPanier(a)}
                           className={`p-2.5 border rounded-xl flex justify-between items-center transition shadow-2xs ${
-                            estEpuise ? 'bg-slate-100 opacity-50 cursor-not-allowed' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
+                            estEpuise ? 'bg-slate-100 opacity-50 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
                           }`}
                         >
                           <div>
                             <p className="font-extrabold uppercase text-slate-900 text-[11px]">{desA}</p>
-                            <p className={`text-[9.5px] font-mono font-bold ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
-                              {estSuivi ? `Stock dépôt : ${stockA} ${estEpuise ? '(Épuisé)' : ''}` : <span className="italic text-slate-400">Stock non suivi (Libre)</span>}
+                            <p className="text-[9.5px] font-mono font-bold text-slate-600">
+                              {estSuivi ? `Stock dépôt : ${stockA} ${estEpuise ? '(Épuisé)' : ''}` : 'Stock non suivi'}
                             </p>
                           </div>
                           <span className="font-black text-emerald-700 font-mono text-[11px]">{prixA.toLocaleString('fr-FR')} F</span>
                         </div>
                       );
                     })}
-
                     {limiteArticlesModal < articlesFiltres.length && (
-                      <div className="text-center pt-2 pb-1">
+                      <div className="pt-2">
                         <button
                           type="button"
                           onClick={() => setLimiteArticlesModal(prev => prev + 20)}
-                          className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold px-3 py-1.5 rounded-xl text-[10px] transition shadow-xs border border-slate-300 w-full"
+                          className="w-full bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold py-1.5 rounded-xl text-[10px] transition"
                         >
                           📥 Charger 20 articles de plus ({articlesFiltres.length - limiteArticlesModal} restants)
                         </button>
@@ -4967,34 +4971,29 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
           <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
             <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>📂 RAPPELER UN TICKET EN ATTENTE ({ticketsEnAttente.length})</span>
+              <span>📂 TICKETS EN ATTENTE ({ticketsEnAttente.length})</span>
               <button onClick={() => setAfficherModalAttente(false)} className="text-slate-400 hover:text-white">✕</button>
             </div>
             <div className="p-3 space-y-2 overflow-y-auto">
               {ticketsEnAttente.length === 0 ? (
-                <p className="text-center text-slate-400 py-6 text-[10px]">Aucun ticket en attente actuellement.</p>
+                <p className="text-center text-slate-400 py-6 text-[10px]">Aucun ticket en attente pour le moment.</p>
               ) : (
                 ticketsEnAttente.map((t) => {
-                  const totalTicketAttente = t.panier.reduce((acc, item) => acc + item.quantite * Number(item.prix_unitaire || 0), 0);
+                  const totalT = t.panier.reduce((acc, item) => acc + item.quantite * item.prix_unitaire, 0);
                   return (
-                    <div
-                      key={t.idAttente}
-                      className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center transition shadow-2xs"
-                    >
+                    <div key={t.idAttente} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center shadow-2xs">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-black text-orange-600 text-xs">{t.numeroTicket}</span>
-                          <span className="text-[9.5px] font-bold text-slate-500">({t.date})</span>
-                        </div>
-                        <p className="font-extrabold uppercase text-slate-900 text-[11px] mt-0.5">{t.client}</p>
-                        <p className="text-[9.5px] font-mono text-slate-600 font-bold mt-0.5">
-                          {t.panier.length} article(s) • <strong className="text-emerald-700">{totalTicketAttente.toLocaleString('fr-FR')} F</strong>
+                        <p className="font-black text-slate-900 text-[11px]">
+                          Ticket {formaterNumeroTicket(t.numeroTicket)} • <span className="text-orange-600">{t.client}</span>
+                        </p>
+                        <p className="text-[9.5px] font-bold text-slate-600">
+                          Heure : {t.date} | {t.panier.length} article(s) | Total : <strong className="text-emerald-700 font-mono">{totalT.toLocaleString('fr-FR')} F</strong>
                         </p>
                       </div>
                       <button
-                        type="button"
+                        disabled={enTrainDeSauvegarder}
                         onClick={() => rappelerTicket(t)}
-                        className="bg-orange-600 hover:bg-orange-500 text-white font-black px-3 py-1.5 rounded-lg text-[10px] shadow-xs transition"
+                        className="bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] shadow-2xs transition"
                       >
                         Rappeler
                       </button>
@@ -5008,75 +5007,48 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalSuccesTicket && ticketDernierValide && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <div className="flex items-center gap-2">
-                <span>✅ FACTURE ENREGISTRÉE</span>
-                <div className="flex bg-slate-800 rounded-lg p-0.5 border border-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => changerFormatImpression('TICKET_80')}
-                    className={`px-1.5 py-0.5 text-[8.5px] font-black rounded-md transition ${
-                      formatImpression === 'TICKET_80' ? 'bg-orange-600 text-white' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    80mm
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => changerFormatImpression('A4')}
-                    className={`px-1.5 py-0.5 text-[8.5px] font-black rounded-md transition ${
-                      formatImpression === 'A4' ? 'bg-orange-600 text-white' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    A4
-                  </button>
-                </div>
-              </div>
-              <button onClick={() => setAfficherModalSuccesTicket(false)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
+            <div className="p-4 bg-emerald-600 text-white flex justify-between items-center text-xs font-black">
+              <span>✅ VENTE VALIDÉE AVEC SUCCÈS !</span>
+              <button onClick={() => setAfficherModalSuccesTicket(false)} className="text-emerald-100 hover:text-white">✕</button>
             </div>
-            <div className="p-4 space-y-3 text-center">
-              <div className="space-y-1">
-                <p className="text-xs font-extrabold text-slate-900 uppercase">
-                  Ticket <span className="font-mono font-black text-orange-600">#{formaterNumeroTicket(ticketDernierValide.numero_ticket)}</span>
+
+            <div className="p-4 space-y-3">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-center space-y-1">
+                <span className="text-[9px] text-slate-500 uppercase font-bold block">Ticket généré</span>
+                <p className="font-mono font-black text-lg text-slate-900">{formaterNumeroTicket(ticketDernierValide.numero_ticket)}</p>
+                <p className="text-[10px] text-slate-700 font-bold">
+                  Client : {ticketDernierValide.nom_client || 'CLIENTS DIVERS'} | Total : <strong className="text-emerald-700 font-mono">{Number(ticketDernierValide.total_montant || 0).toLocaleString('fr-FR')} CFA</strong>
                 </p>
-                <p className="text-[10.5px] font-bold text-slate-600">
-                  {moduleActuel === 'LIVRAISON' ? 'Livreur' : 'Client'} : <strong className="text-slate-900 uppercase">{ticketDernierValide.nom_client || 'CLIENTS DIVERS'}</strong>
-                </p>
-                <p className="text-[10.5px] font-bold text-slate-600">
-                  Règlement : <strong className="text-orange-600">{ticketDernierValide.type_reglement || 'COMPTANT'}</strong> ({ticketDernierValide.mode_paiement})
-                </p>
-                <p className="text-sm font-black text-emerald-700 font-mono mt-1">
-                  Net à payer : {Number(ticketDernierValide.total_montant || 0).toLocaleString('fr-FR')} CFA
-                </p>
-                {Number(ticketDernierValide.montant_credit || 0) > 0 && (
-                  <p className="text-[10px] font-bold text-rose-600">
-                    Dont Crédit : {Number(ticketDernierValide.montant_credit).toLocaleString('fr-FR')} CFA
-                  </p>
-                )}
               </div>
 
-              <div className="pt-2 flex gap-2 border-t border-slate-100">
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-slate-700">Format d'impression :</span>
+                <select
+                  value={formatImpression}
+                  onChange={(e) => changerFormatImpression(e.target.value)}
+                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900"
+                >
+                  <option value="TICKET_80">Ticket caisse (80mm)</option>
+                  <option value="A4">Facture A4</option>
+                </select>
+              </div>
+
+              <div className="flex gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setTicketSelectionne(ticketDernierValide);
-                    setAfficherModalSuccesTicket(false);
-                    setTimeout(() => {
-                      declencherImpressionSecurisee();
-                    }, 100);
-                  }}
-                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  onClick={declencherImpressionSecurisee}
+                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl text-[10px] transition shadow-xs flex items-center justify-center gap-1"
                 >
                   🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
                 </button>
                 <button
                   type="button"
                   onClick={() => setAfficherModalSuccesTicket(false)}
-                  className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  Continuer
+                  Terminer
                 </button>
               </div>
             </div>
@@ -5086,95 +5058,80 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       {ticketSelectionne && (
         <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
             <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <div className="flex items-center gap-2">
-                <span>DÉTAIL TICKET #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
-                <div className="flex bg-slate-800 rounded-lg p-0.5 border border-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => changerFormatImpression('TICKET_80')}
-                    className={`px-1.5 py-0.5 text-[8.5px] font-black rounded-md transition ${
-                      formatImpression === 'TICKET_80' ? 'bg-orange-600 text-white' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    80mm
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => changerFormatImpression('A4')}
-                    className={`px-1.5 py-0.5 text-[8.5px] font-black rounded-md transition ${
-                      formatImpression === 'A4' ? 'bg-orange-600 text-white' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    A4
-                  </button>
-                </div>
-              </div>
+              <span>DÉTAILS TICKET #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
               <button onClick={() => setTicketSelectionne(null)} className="text-slate-400 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto text-[10px]">
-              <div className="flex justify-between font-bold text-slate-700 border-b border-slate-100 pb-1">
-                <span>Date: {ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleDateString('fr-FR') : '-'}</span>
-                <span>{moduleActuel === 'LIVRAISON' ? 'Livreur' : 'Client'}: {ticketSelectionne.nom_client || 'CLIENTS DIVERS'}</span>
+            <div className="p-3 space-y-2 overflow-y-auto">
+              <div className="flex justify-between text-[10px] text-slate-700 font-bold bg-slate-50 p-2 rounded-lg border border-slate-100">
+                <span>Date : {ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleString('fr-FR') : '-'}</span>
+                <span className="text-orange-600 font-extrabold uppercase">{ticketSelectionne.nom_client || 'CLIENTS DIVERS'}</span>
               </div>
-              <div className="space-y-1">
+              <div className="flex justify-between text-[10px] text-slate-600 font-bold px-1">
+                <span>Type : {ticketSelectionne.type_reglement || 'COMPTANT'}</span>
+                <span>Paiement : {ticketSelectionne.mode_paiement || 'ESPECES'}</span>
+              </div>
+              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white">
                 {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => (
-                  <div key={idx} className="flex justify-between items-center py-1 border-b border-slate-50">
-                    <div>
-                      <p className="font-extrabold uppercase text-slate-900">{item.designation}</p>
-                      <p className="text-[9.5px] text-slate-600 font-mono font-bold">{item.quantite} x {Number(item.prix_unitaire || 0).toLocaleString('fr-FR')} F</p>
-                    </div>
-                    <span className="font-black text-slate-900 font-mono">{Number(item.quantite * item.prix_unitaire).toLocaleString('fr-FR')} F</span>
+                  <div key={idx} className="p-2 flex justify-between items-center text-[10px]">
+                    <span className="font-extrabold uppercase text-slate-900">{item.designation}</span>
+                    <span className="font-mono text-slate-700">
+                      {item.quantite} x {Number(item.prix_unitaire || 0).toLocaleString('fr-FR')} = <strong className="text-emerald-700">{(item.quantite * Number(item.prix_unitaire || 0)).toLocaleString('fr-FR')} F</strong>
+                    </span>
                   </div>
                 ))}
               </div>
-              <div className="flex justify-between font-black text-xs text-emerald-700 pt-2 border-t border-slate-100">
-                <span>TOTAL PAYÉ</span>
-                <span>{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} F</span>
+              <div className="flex justify-between font-black text-slate-900 text-xs pt-2 border-t border-slate-200">
+                <span>TOTAL :</span>
+                <span className="font-mono text-emerald-700">{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
               </div>
-
-              <div className="pt-2 flex flex-wrap gap-1.5 justify-end border-t border-slate-100">
-                {Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0) > 0 && (
+              {Number(ticketSelectionne.montant_regle) < Number(ticketSelectionne.total_montant) && (
+                <div className="bg-rose-50 p-2 rounded-lg border border-rose-200 text-rose-800 text-[10px] flex justify-between items-center font-bold">
+                  <span>Reste à payer : {Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle || 0)).toLocaleString('fr-FR')} CFA</span>
                   <button
-                    type="button"
                     disabled={enTrainDeSauvegarder}
                     onClick={() => declencherReglementFacture(ticketSelectionne)}
-                    className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-xl text-[10px] shadow-xs transition"
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded text-[9px] font-black shadow-2xs transition"
                   >
-                    💵 Régler
+                    💰 Régler le solde
                   </button>
-                )}
+                </div>
+              )}
 
-                {!estTicketDejaCloture(ticketSelectionne) && (
-                  <button
-                    type="button"
-                    disabled={enTrainDeSauvegarder}
-                    onClick={() => ouvrirModificationTicket(ticketSelectionne)}
-                    className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-xl text-[10px] shadow-xs transition"
-                  >
-                    ✏️ Modifier
-                  </button>
-                )}
+              <div className="bg-slate-50 p-2 rounded-lg border border-slate-200 flex items-center justify-between gap-2 mt-1">
+                <span className="text-[9.5px] font-bold text-slate-700">Format d'impression :</span>
+                <select
+                  value={formatImpression}
+                  onChange={(e) => changerFormatImpression(e.target.value)}
+                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[9.5px] font-bold text-slate-900"
+                >
+                  <option value="TICKET_80">Ticket caisse (80mm)</option>
+                  <option value="A4">Facture A4</option>
+                </select>
+              </div>
 
-                {!estTicketDejaCloture(ticketSelectionne) && (
-                  <button
-                    type="button"
-                    disabled={enTrainDeSauvegarder}
-                    onClick={() => declencherSuppressionTicket(ticketSelectionne)}
-                    className="bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-xl text-[10px] shadow-xs transition"
-                  >
-                    🗑️ Supprimer
-                  </button>
-                )}
-
+              <div className="flex gap-2 pt-2">
                 <button
-                  type="button"
                   disabled={enTrainDeSauvegarder}
-                  onClick={() => declencherImpressionSecurisee()}
-                  className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-xl text-[10px] shadow-xs transition"
+                  onClick={declencherImpressionSecurisee}
+                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-[10px] shadow-2xs flex items-center justify-center gap-1 transition"
                 >
                   🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
+                </button>
+                <button
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => ouvrirModificationTicket(ticketSelectionne)}
+                  className="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-extrabold px-2.5 py-2 rounded-xl text-[10px] shadow-2xs flex items-center justify-center gap-1 transition"
+                >
+                  ✏️ Modifier
+                </button>
+                <button
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => declencherSuppressionTicket(ticketSelectionne)}
+                  className="bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-200 font-bold px-2.5 py-2 rounded-xl text-[10px] shadow-2xs flex items-center justify-center gap-1 transition"
+                >
+                  🗑️ Supprimer
                 </button>
               </div>
             </div>
@@ -5202,13 +5159,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             </div>
 
             <form onSubmit={sauvegarderModificationTicket} className="p-4 space-y-3 overflow-y-auto flex-1">
-              <div className="flex justify-between items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[10px] font-bold text-slate-700">
+              <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[10px] font-bold text-slate-700">
                 <span>Client : <strong className="text-slate-900 uppercase">{ticketEnEdition.nom_client || 'CLIENTS DIVERS'}</strong></span>
-                <span>Total : <strong className="font-mono text-emerald-700 text-xs">{totalEditionCalcule.toLocaleString('fr-FR')} F</strong></span>
+                <span>Caissier : <strong className="text-slate-900 uppercase">{ticketEnEdition.caissier || caissierNomActuel}</strong></span>
               </div>
 
               <div className="flex justify-between items-center">
-                <span className="text-[10px] font-black uppercase text-slate-700">Articles du ticket ({articlesEditionTicket.length})</span>
+                <span className="text-[10px] font-extrabold text-slate-700 uppercase">
+                  Articles du ticket ({articlesEditionTicket.length})
+                </span>
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
@@ -5216,69 +5175,79 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     setRechercheArticleEditionInput('');
                     setAfficherModalAjoutArticleEdition(true);
                   }}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-2.5 py-1 rounded-lg text-[10px] shadow-2xs transition"
+                  className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 rounded-lg text-[10px] transition shadow-2xs"
                 >
-                  ➕ Ajouter article
+                  + Ajouter un article
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+              <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white max-h-60 overflow-y-auto">
                 {articlesEditionTicket.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucun article dans ce ticket.</p>
+                  <p className="p-4 text-center text-slate-400 text-[10px]">Aucun article dans le ticket.</p>
                 ) : (
-                  articlesEditionTicket.map((ligne, idx) => (
-                    <div key={`${ligne.id}_${idx}`} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-                      <div className="flex justify-between items-center gap-2">
-                        <span className="font-extrabold uppercase text-slate-900 text-[10.5px] truncate">{ligne.designation}</span>
-                        <button
-                          type="button"
-                          disabled={enTrainDeSauvegarder}
-                          onClick={() => supprimerLigneEditionTicket(idx)}
-                          className="text-rose-600 hover:text-rose-700 font-black text-[10px] px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200"
-                        >
-                          ✕
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2 items-center text-[9.5px]">
-                        <div>
-                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Quantité</label>
-                          <input
-                            type="number"
-                            min="1"
+                  articlesEditionTicket.map((ligne, idx) => {
+                    const sousTotalLigne = Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0);
+                    return (
+                      <div key={`${ligne.id}_${idx}`} className="p-2.5 space-y-1.5 text-[10px]">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="font-extrabold uppercase text-slate-900 truncate">{ligne.designation}</span>
+                          <button
+                            type="button"
                             disabled={enTrainDeSauvegarder}
-                            value={ligne.quantite}
-                            onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
-                            onFocus={selectionnerToutLeContenu}
-                            onClick={selectionnerToutLeContenu}
-                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-900"
-                          />
+                            onClick={() => supprimerLigneEditionTicket(idx)}
+                            className="text-rose-600 hover:text-rose-800 font-bold text-[10px] px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200"
+                          >
+                            Retirer
+                          </button>
                         </div>
 
-                        <div>
-                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Prix Unit. (F)</label>
-                          <input
-                            type="number"
-                            min="0"
-                            disabled={enTrainDeSauvegarder}
-                            value={ligne.prix_unitaire}
-                            onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
-                            onFocus={selectionnerToutLeContenu}
-                            onClick={selectionnerToutLeContenu}
-                            className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-900"
-                          />
-                        </div>
+                        <div className="grid grid-cols-3 gap-2 items-center">
+                          <div>
+                            <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Qté</label>
+                            <input
+                              type="number"
+                              min="1"
+                              disabled={enTrainDeSauvegarder}
+                              value={ligne.quantite}
+                              onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
+                              onFocus={selectionnerToutLeContenu}
+                              onClick={selectionnerToutLeContenu}
+                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-[10.5px] text-slate-900"
+                            />
+                          </div>
 
-                        <div className="text-right">
-                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Sous-total</label>
-                          <span className="font-mono font-black text-emerald-700 text-[11px] block py-1">
-                            {(Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0)).toLocaleString('fr-FR')} F
-                          </span>
+                          <div>
+                            <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Prix U. (CFA)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              disabled={enTrainDeSauvegarder}
+                              value={ligne.prix_unitaire}
+                              onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
+                              onFocus={selectionnerToutLeContenu}
+                              onClick={selectionnerToutLeContenu}
+                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-[10.5px] text-slate-900"
+                            />
+                          </div>
+
+                          <div className="text-right">
+                            <span className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Sous-total</span>
+                            <span className="font-mono font-black text-emerald-700 text-[11px]">
+                              {sousTotalLigne.toLocaleString('fr-FR')} F
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
+              </div>
+
+              <div className="bg-slate-900 text-white p-3 rounded-xl flex justify-between items-center">
+                <span className="text-[10px] font-bold uppercase text-slate-300">NOUVEAU TOTAL TICKET :</span>
+                <span className="text-sm font-black font-mono text-emerald-400">
+                  {totalEditionCalcule.toLocaleString('fr-FR')} CFA
+                </span>
               </div>
 
               <div className="flex gap-2 pt-2 border-t border-slate-100">
@@ -5296,10 +5265,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 </button>
                 <button
                   type="submit"
-                  disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  disabled={enTrainDeSauvegarder || articlesEditionTicket.length === 0}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  {enTrainDeSauvegarder ? 'Enregistrement...' : '💾 Enregistrer'}
+                  {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
               </div>
             </form>
@@ -5307,17 +5276,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {afficherModalAjoutArticleEdition && ticketEnEdition && (
-        <div
-          onClick={() => setAfficherModalAjoutArticleEdition(false)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200"
-          >
+      {afficherModalAjoutArticleEdition && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>➕ AJOUTER UN ARTICLE AU TICKET #{formaterNumeroTicket(ticketEnEdition.numero_ticket)}</span>
+              <span>➕ AJOUTER UN ARTICLE AU TICKET ({articlesFiltresEdition.length})</span>
               <button
                 type="button"
                 onClick={() => setAfficherModalAjoutArticleEdition(false)}
@@ -5326,7 +5289,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 ✕
               </button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto flex-1">
+            <div className="p-3 space-y-2 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
@@ -5336,40 +5299,38 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
                 placeholder="RECHERCHER UN ARTICLE..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-[11px] font-extrabold uppercase text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400"
               />
               <div className="space-y-1.5 pt-1">
                 {articlesFiltresEdition.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucun article trouvé.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun article trouvé.</p>
                 ) : (
-                  articlesFiltresEdition.slice(0, 30).map((art) => {
-                    const artId = art.id_article ?? art.id;
-                    const desA = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
-                    const prixA = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
+                  articlesFiltresEdition.map((art) => {
+                    const idArt = art.id_article ?? art.id;
+                    const desArt = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
+                    const prixArt = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
                     const estSuivi = articleEstSuiviEnStock(art);
-                    const stockA = estSuivi ? getStockReelArticle(art) : 999999;
-                    const estEpuise = estSuivi && stockA <= 0;
+                    const stockArt = estSuivi ? getStockReelArticle(art) : 999999;
+                    const estEpuise = estSuivi && stockArt <= 0;
 
                     return (
                       <div
-                        key={artId}
+                        key={idArt}
                         onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterArticleDepuisModaleEdition(art)}
-                        className={`p-2.5 border rounded-xl flex justify-between items-center transition shadow-2xs ${
+                        className={`p-2.5 border rounded-xl flex justify-between items-center transition ${
                           estEpuise
                             ? 'bg-slate-100 opacity-50 cursor-not-allowed border-slate-200'
                             : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
                         }`}
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-[11px]">{desA}</p>
-                          <p className={`text-[9.5px] font-mono font-bold ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
-                            {estSuivi
-                              ? `Stock : ${stockA} ${estEpuise ? '(Épuisé)' : ''}`
-                              : <span className="italic text-slate-400">Stock non suivi</span>}
+                          <p className="font-extrabold uppercase text-slate-900 text-[11px]">{desArt}</p>
+                          <p className="text-[9.5px] font-mono font-bold text-slate-600">
+                            {estSuivi ? `Stock disponible : ${stockArt}` : 'Stock non suivi'}
                           </p>
                         </div>
                         <span className="font-black text-emerald-700 font-mono text-[11px]">
-                          {prixA.toLocaleString('fr-FR')} F
+                          {prixArt.toLocaleString('fr-FR')} F
                         </span>
                       </div>
                     );
@@ -5381,46 +5342,36 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {afficherModalAuthSuppression && ticketEnCoursDeSuppression && (
+      {afficherModalAuthSuppression && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🔒 AUTORISATION SUPPRESSION TICKET #{formaterNumeroTicket(ticketEnCoursDeSuppression.numero_ticket)}</span>
-              <button
-                type="button"
-                disabled={enTrainDeSauvegarder}
-                onClick={() => {
-                  setAfficherModalAuthSuppression(false);
-                  setTicketEnCoursDeSuppression(null);
-                }}
-                className="text-slate-300 hover:text-white"
-              >
-                ✕
-              </button>
+            <div className="p-3 bg-rose-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔒 AUTORISATION SUPERVISEUR REQUISE</span>
+              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-rose-200 hover:text-white">✕</button>
             </div>
+
             <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3">
-              <p className="text-[10px] text-slate-600 font-bold">
-                La suppression d'un ticket validé nécessite les identifiants d'un <strong className="text-slate-900">Administrateur</strong> ou <strong className="text-slate-900">Superviseur</strong>.
+              <p className="text-[10px] text-slate-600 font-bold bg-rose-50 p-2 rounded-lg border border-rose-100">
+                La suppression définitive d'un ticket de vente requiert la validation d'un superviseur ou administrateur.
               </p>
 
               <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Email Superviseur / Admin</label>
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Email Superviseur / Admin :</label>
                 <input
                   type="email"
                   required
-                  autoFocus
                   disabled={enTrainDeSauvegarder}
                   value={adminEmailAuth}
                   onChange={(e) => setAdminEmailAuth(e.target.value)}
                   onFocus={selectionnerToutLeContenu}
                   onClick={selectionnerToutLeContenu}
-                  placeholder="admin@exemple.com"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-bold"
+                  placeholder="admin@entreprise.com"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-900"
                 />
               </div>
 
               <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Mot de passe</label>
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Mot de passe :</label>
                 <input
                   type="password"
                   required
@@ -5430,7 +5381,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   onFocus={selectionnerToutLeContenu}
                   onClick={selectionnerToutLeContenu}
                   placeholder="••••••••"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-bold"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
                 />
               </div>
 
@@ -5438,10 +5389,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
-                  onClick={() => {
-                    setAfficherModalAuthSuppression(false);
-                    setTicketEnCoursDeSuppression(null);
-                  }}
+                  onClick={() => setAfficherModalAuthSuppression(false)}
                   className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
                 >
                   Annuler
@@ -5449,9 +5397,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <button
                   type="submit"
                   disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer suppression'}
+                  {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer et Supprimer'}
                 </button>
               </div>
             </form>
@@ -5461,28 +5409,30 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       {afficherModalVersementCloture && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>💸 VERSEMENT DE CLÔTURE CAISSE</span>
-              <button type="button" onClick={() => setAfficherModalVersementCloture(false)} className="text-slate-300 hover:text-white">✕</button>
+              <span>💰 VERSEMENT DE CLÔTURE VERS CAISSE PRINCIPALE</span>
+              <button onClick={() => setAfficherModalVersementCloture(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
+
             <form onSubmit={validerClotureCaisseEtVerser} className="p-4 space-y-3">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 text-[10px]">
-                <p className="font-bold text-slate-600">Caissier : <strong className="text-slate-900 uppercase">{clotureCaissierNomSelectionne}</strong></p>
-                <p className="font-bold text-slate-600">Montant attendu : <strong className="font-mono text-blue-700">{montantAttenduCloture.toLocaleString('fr-FR')} CFA</strong></p>
-                <p className="font-bold text-slate-600">Montant versé : <strong className="font-mono text-emerald-700 text-xs">{(montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture).toLocaleString('fr-FR')} CFA</strong></p>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs flex justify-between items-center">
+                <span className="font-bold text-slate-600">Montant à verser :</span>
+                <span className="font-black font-mono text-emerald-700 text-sm">
+                  {(montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture).toLocaleString('fr-FR')} CFA
+                </span>
               </div>
 
               <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Caisse de destination *</label>
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Caisse de destination (Principale) :</label>
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
                   onClick={() => setAfficherModalDestVersement(true)}
-                  className="w-full bg-slate-50 hover:bg-orange-50/40 border border-slate-300 rounded-xl p-2.5 text-xs font-extrabold text-slate-900 flex justify-between items-center cursor-pointer text-left"
+                  className="w-full bg-slate-50 hover:bg-orange-50/40 border border-slate-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 flex justify-between items-center text-left transition"
                 >
                   <span className="truncate">{caisseDestinationNomSelectionnee}</span>
-                  <span className="text-[10px] text-slate-400 shrink-0">🔍</span>
+                  <span className="text-[10px] text-slate-500 shrink-0">🔍</span>
                 </button>
               </div>
 
@@ -5498,9 +5448,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <button
                   type="submit"
                   disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  {enTrainDeSauvegarder ? 'Validation...' : 'Valider versement'}
+                  {enTrainDeSauvegarder ? 'Versement...' : 'Confirmer le Versement'}
                 </button>
               </div>
             </form>
@@ -5511,45 +5461,46 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       {afficherModalDestVersement && (
         <div
           onClick={() => setAfficherModalDestVersement(false)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200"
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
           >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🏦 SÉLECTIONNER LA CAISSE DE DESTINATION</span>
+              <span>🏦 SÉLECTIONNER LA CAISSE PRINCIPALE ({caissesPrincipalesVersementList.length})</span>
               <button
                 type="button"
                 onClick={() => setAfficherModalDestVersement(false)}
-                className="text-slate-300 hover:text-white"
+                className="text-slate-300 hover:text-white cursor-pointer"
               >
                 ✕
               </button>
             </div>
-            <div className="p-3 space-y-1.5 overflow-y-auto flex-1">
+            <div className="p-4 space-y-2 overflow-y-auto">
               {caissesPrincipalesVersementList.length === 0 ? (
-                <p className="text-center text-slate-400 py-6 text-[10px]">Aucune caisse de destination disponible.</p>
+                <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse principale trouvée.</p>
               ) : (
-                caissesPrincipalesVersementList.map((c) => {
-                  const nomC = c.nom_caisse || c.code_caisse || 'Caisse Principale';
-                  const estSel = String(c.id) === String(caisseDestinationVersementId);
+                caissesPrincipalesVersementList.map((cp) => {
+                  const codeCp = cp.code_caisse ? `[${cp.code_caisse}] ` : '';
+                  const nomCp = cp.nom_caisse || 'Caisse Principale';
+                  const estSel = String(cp.id) === String(caisseDestinationVersementId);
                   return (
                     <div
-                      key={c.id}
+                      key={cp.id}
                       onClick={() => {
-                        setCaisseDestinationVersementId(c.id);
-                        setCaisseDestinationNomSelectionnee(nomC);
+                        setCaisseDestinationVersementId(cp.id);
+                        setCaisseDestinationNomSelectionnee(`${codeCp}${nomCp}`);
                         setAfficherModalDestVersement(false);
                       }}
                       className={`p-3 border rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs ${
-                        estSel ? 'bg-emerald-50 border-emerald-400' : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
+                        estSel ? 'bg-orange-50 border-orange-500' : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
                       }`}
                     >
                       <div>
-                        <p className="font-extrabold uppercase text-slate-900 text-xs">{nomC}</p>
-                        <span className="text-[8.5px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-bold">
-                          {(c.nature || 'CAISSE PRINCIPALE').toUpperCase()}
+                        <p className="font-extrabold uppercase text-slate-900 text-xs">{codeCp}{nomCp}</p>
+                        <span className="text-[8.5px] bg-orange-100 text-orange-800 px-2 py-0.5 rounded-md font-bold">
+                          {cp.nature || cp.type_caisse || 'CAISSE PRINCIPALE'}
                         </span>
                       </div>
                       <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">
@@ -5565,47 +5516,44 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {clotureDetailSelectionnee && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>DÉTAIL CLÔTURE #{clotureDetailSelectionnee.code_cloture || formaterNumeroTicket(clotureDetailSelectionnee.id)}</span>
-              <button onClick={() => setClotureDetailSelectionnee(null)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>📋 DÉTAILS CLÔTURE ({clotureDetailSelectionnee.date_debut} au {clotureDetailSelectionnee.date_fin})</span>
+              <button onClick={() => setClotureDetailSelectionnee(null)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto text-[10px]">
-              <div className="space-y-1 border-b border-slate-100 pb-2">
-                <p><strong>Période :</strong> {clotureDetailSelectionnee.date_debut} au {clotureDetailSelectionnee.date_fin}</p>
-                <p><strong>Caissier :</strong> <span className="uppercase">{clotureDetailSelectionnee.caissier || 'UTILISATEUR'}</span></p>
-                <p><strong>Montant Attendu :</strong> <span className="font-mono font-bold text-blue-700">{Number(clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</span></p>
-                <p><strong>Montant Versé :</strong> <span className="font-mono font-black text-emerald-700">{Number(clotureDetailSelectionnee.montant_reel_verse || clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</span></p>
-                <p><strong>Écart :</strong> <span className={`font-mono font-bold ${Number(clotureDetailSelectionnee.ecart_caisse || 0) < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{Number(clotureDetailSelectionnee.ecart_caisse || 0).toLocaleString('fr-FR')} CFA</span></p>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1 text-xs">
+                <p><strong>Caissier :</strong> {(clotureDetailSelectionnee.caissier || caissierNomActuel || 'UTILISATEUR').toUpperCase()}</p>
+                <p><strong>Attendu :</strong> {Number(clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</p>
+                <p><strong>Versé :</strong> {Number(clotureDetailSelectionnee.montant_reel_verse || 0).toLocaleString('fr-FR')} CFA</p>
+                <p><strong>Écart :</strong> {Number(clotureDetailSelectionnee.ecart_caisse || 0).toLocaleString('fr-FR')} CFA</p>
               </div>
-
-              <div>
-                <p className="font-extrabold uppercase text-slate-700 mb-1">Tickets inclus ({clotureDetailSelectionnee.details_tickets?.length || 0})</p>
-                <div className="space-y-1 max-h-40 overflow-y-auto">
-                  {Array.isArray(clotureDetailSelectionnee.details_tickets) && clotureDetailSelectionnee.details_tickets.map((t, idx) => (
-                    <div key={idx} className="flex justify-between items-center py-1 px-2 bg-slate-50 rounded-lg border border-slate-100">
-                      <span className="font-mono font-bold text-orange-600">#{formaterNumeroTicket(t.numero_ticket)}</span>
-                      <span className="text-[9.5px] font-bold text-slate-700 uppercase">{t.nom_client || 'CLIENTS DIVERS'}</span>
-                      <span className="font-mono font-black text-emerald-700">{Number(t.total_montant || 0).toLocaleString('fr-FR')} F</span>
+              <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white">
+                {Array.isArray(clotureDetailSelectionnee.details_tickets) && clotureDetailSelectionnee.details_tickets.length > 0 ? (
+                  clotureDetailSelectionnee.details_tickets.map((t, idx) => (
+                    <div key={idx} className="p-2 flex justify-between items-center text-[10px]">
+                      <span className="font-mono font-bold text-orange-600">{formaterNumeroTicket(t.numero_ticket)}</span>
+                      <span className="font-bold text-slate-900">{t.nom_client || 'CLIENTS DIVERS'}</span>
+                      <span className="font-mono font-black text-emerald-700">{Number(t.montant_regle || t.total_montant || 0).toLocaleString('fr-FR')} F</span>
                     </div>
-                  ))}
-                </div>
+                  ))
+                ) : (
+                  <p className="p-3 text-center text-slate-400 text-[10px]">{clotureDetailSelectionnee.ids_tickets?.length || 0} ticket(s) inclus dans cette clôture.</p>
+                )}
               </div>
-
-              <div className="pt-2 flex justify-end border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setClotureDetailSelectionnee(null)}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-black px-4 py-1.5 rounded-xl text-[10px] shadow-xs transition"
-                >
-                  Fermer
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setClotureDetailSelectionnee(null)}
+                className="w-full bg-slate-900 text-white font-black py-2 rounded-xl text-[10px]"
+              >
+                Fermer
+              </button>
             </div>
           </div>
         </div>
       )}
+
     </div>
   );
 }
