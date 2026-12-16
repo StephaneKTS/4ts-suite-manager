@@ -4,7 +4,17 @@ import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
-const TIMEOUT_VENTES_MS = 4000;
+const TIMEOUT_VENTES_MS = 12000;
+
+const extraireObjetSnapshotCache = (brut) => {
+  if (!brut || typeof brut !== 'object' || Array.isArray(brut)) {
+    return null;
+  }
+  if ('snapshot' in brut && brut.snapshot && typeof brut.snapshot === 'object') {
+    return brut.snapshot;
+  }
+  return brut;
+};
 
 const extraireCaissesAutoriseesDepuisUser = (userObj) => {
   if (!userObj || typeof userObj !== 'object') return [];
@@ -131,6 +141,16 @@ const lireSnapshotInitial = (entrepriseId) => {
       cacheTarifsPartage: null,
       caissierNom: 'UTILISATEUR',
       roleNom: '',
+      caisseInitId: '',
+      caisseInitNom: '-- Saisir une caisse --',
+      codeCaisseInit: 'C01',
+      depotInitId: '',
+      depotInitNom: '-- Aucun dépôt --',
+      caissesAutoriseesInitIds: [],
+      caisseDefautUserInitId: '',
+      depotsAutorisesInitIds: [],
+      depotDefautUserInitId: '',
+      numeroTicketInit: '',
     };
   }
 
@@ -140,17 +160,20 @@ const lireSnapshotInitial = (entrepriseId) => {
   const cacheTarifsPartage = localSync.recupererDonneesLocales(cleCacheTarifsPartagee, {
     ignorerExpiration: true,
   });
-  const cacheBrut = localSync.recupererDonneesLocales(cacheKey, {
+  const rawCache = localSync.recupererDonneesLocales(cacheKey, {
     ignorerExpiration: true,
   });
+  const cacheBrut = extraireObjetSnapshotCache(rawCache);
 
   let caissierNom = (localStorage.getItem('utilisateurConnecte') || 'UTILISATEUR').toUpperCase();
   let roleNom = '';
+  let userObj = null;
 
   const utilisateurConnecteStr = localStorage.getItem('utilisateur_connecte');
   if (utilisateurConnecteStr) {
     try {
       const parsedUser = JSON.parse(utilisateurConnecteStr);
+      userObj = parsedUser;
       caissierNom = (
         parsedUser.nom_complet ||
         parsedUser.nom_complet_utilisateur ||
@@ -163,6 +186,104 @@ const lireSnapshotInitial = (entrepriseId) => {
     } catch (e) {}
   }
 
+  const estAdminInit =
+    roleNom === 'ADMINISTRATEUR' ||
+    roleNom === 'SUPER ADMINISTRATEUR' ||
+    roleNom === 'SUPER_ADMIN';
+
+  const caissesAutoriseesInitIds = extraireCaissesAutoriseesDepuisUser(userObj);
+  const caisseDefautUserInitId = String(
+    userObj?.id_caisse_defaut ?? userObj?.id_caisse ?? caissesAutoriseesInitIds[0] ?? ''
+  ).trim();
+
+  const depotsAutorisesInitIds = extraireDepotsAutorisesDepuisUser(userObj);
+  const depotDefautUserInitId = getDepotDefautIdDepuisUser(userObj);
+
+  const caissesCache =
+    Array.isArray(cacheBrut?.caissesList) && cacheBrut.caissesList.length > 0
+      ? cacheBrut.caissesList
+      : localSync.recupererDonneesLocales(`4ts_cache_caisses_${entrepriseId}_${moduleActuel}`, {
+          ignorerExpiration: true,
+        });
+  const depotsCache =
+    Array.isArray(cacheBrut?.depotsList) && cacheBrut.depotsList.length > 0
+      ? cacheBrut.depotsList
+      : localSync.recupererDonneesLocales(`4ts_cache_depots_${entrepriseId}_${moduleActuel}`, {
+          ignorerExpiration: true,
+        });
+  const ventesCache = Array.isArray(cacheBrut?.ventes) ? cacheBrut.ventes : [];
+
+  let caissesPermisesInit = caissesCache;
+  if (caissesAutoriseesInitIds.length > 0) {
+    const setPerm = new Set(caissesAutoriseesInitIds.map(String));
+    const match = caissesCache.filter((c) => setPerm.has(String(c.id)));
+    if (match.length > 0) caissesPermisesInit = match;
+  } else if (!estAdminInit && caisseDefautUserInitId) {
+    const matchDef = caissesCache.filter((c) => String(c.id) === caisseDefautUserInitId);
+    if (matchDef.length > 0) caissesPermisesInit = matchDef;
+  }
+
+  const caisseChoisieInit =
+    (caisseDefautUserInitId
+      ? caissesPermisesInit.find((c) => String(c.id) === caisseDefautUserInitId)
+      : null) ||
+    caissesPermisesInit[0] ||
+    caissesCache.find((c) => c.est_defaut === true) ||
+    caissesCache[0] ||
+    null;
+
+  const caisseInitId = caisseChoisieInit ? caisseChoisieInit.id : '';
+  const caisseInitNom = caisseChoisieInit
+    ? caisseChoisieInit.nom_caisse || caisseChoisieInit.code_caisse || 'CAISSE'
+    : '-- Saisir une caisse --';
+  const codeCaisseInit = caisseChoisieInit?.code_caisse || 'C01';
+
+  let depotsPermisesInit = depotsCache;
+  if (depotsAutorisesInitIds.length > 0) {
+    const setDep = new Set(depotsAutorisesInitIds.map(String));
+    const matchDep = depotsCache.filter((d) => {
+      const idVal = d ? String(d.id ?? d.ID ?? '').trim() : '';
+      return setDep.has(idVal);
+    });
+    if (matchDep.length > 0) depotsPermisesInit = matchDep;
+  } else if (!estAdminInit && depotDefautUserInitId) {
+    const matchDepDef = depotsCache.filter((d) => {
+      const idVal = d ? String(d.id ?? d.ID ?? '').trim() : '';
+      return idVal === depotDefautUserInitId;
+    });
+    if (matchDepDef.length > 0) depotsPermisesInit = matchDepDef;
+  }
+
+  const depotChoisieInit =
+    (depotDefautUserInitId
+      ? depotsPermisesInit.find((d) => String(d?.id ?? d?.ID ?? '').trim() === depotDefautUserInitId)
+      : null) ||
+    depotsPermisesInit.find((d) => d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true) ||
+    depotsPermisesInit[0] ||
+    null;
+
+  const depotInitId = depotChoisieInit ? String(depotChoisieInit.id ?? depotChoisieInit.ID ?? '').trim() : '';
+  const depotInitNom = depotChoisieInit
+    ? String(depotChoisieInit.nom_depot ?? depotChoisieInit.nom ?? depotChoisieInit.designation ?? depotChoisieInit.libelle ?? 'DÉPÔT').trim()
+    : '-- Aucun dépôt --';
+
+  let numeroTicketInit = '';
+  if (caisseInitId) {
+    const prefixe = String(codeCaisseInit || 'C01').trim().toUpperCase();
+    let maxNumExistant = 0;
+    ventesCache.forEach((v) => {
+      if (!v || !v.numero_ticket) return;
+      const matchCaisse = v.id_caisse !== null && v.id_caisse !== undefined && String(v.id_caisse) === String(caisseInitId);
+      const numStr = String(v.numero_ticket).trim().toUpperCase();
+      if (matchCaisse || numStr.startsWith(`${prefixe}-`)) {
+        const parsed = parseInt(numStr.split('-').pop(), 10);
+        if (!Number.isNaN(parsed) && parsed > maxNumExistant) maxNumExistant = parsed;
+      }
+    });
+    const nbTix = ventesCache.filter((v) => String(v.id_caisse) === String(caisseInitId)).length;
+    numeroTicketInit = `${prefixe}-${String(Math.max(nbTix + 1, maxNumExistant + 1)).padStart(2, '0')}`;
+  }
+
   return {
     moduleActuel,
     cacheKey,
@@ -171,6 +292,16 @@ const lireSnapshotInitial = (entrepriseId) => {
     cacheTarifsPartage,
     caissierNom,
     roleNom,
+    caisseInitId,
+    caisseInitNom,
+    codeCaisseInit,
+    depotInitId,
+    depotInitNom,
+    caissesAutoriseesInitIds,
+    caisseDefautUserInitId,
+    depotsAutorisesInitIds,
+    depotDefautUserInitId,
+    numeroTicketInit,
   };
 };
 
@@ -182,9 +313,18 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       : null;
 
   const [ventes, setVentes] = useState(() => (Array.isArray(initialCache?.ventes) ? initialCache.ventes : []));
-  const [articlesStock, setArticlesStock] = useState(() =>
-    Array.isArray(initialCache?.articlesStock) ? initialCache.articlesStock : []
-  );
+  const [articlesStock, setArticlesStock] = useState(() => {
+    if (Array.isArray(initialCache?.articlesStock) && initialCache.articlesStock.length > 0) {
+      return initialCache.articlesStock;
+    }
+    if (typeof window !== 'undefined') {
+      const mod = obtenirModuleActuelClient();
+      return localSync.recupererDonneesLocales(`4ts_cache_articles_${entrepriseId}_${mod}`, {
+        ignorerExpiration: true,
+      });
+    }
+    return [];
+  });
   const [tarifsCaissesList, setTarifsCaissesList] = useState(() => {
     if (snapshotInitial.cacheTarifsPartage && typeof snapshotInitial.cacheTarifsPartage === 'object') {
       return convertirTarifsMapEnListe(snapshotInitial.cacheTarifsPartage);
@@ -200,12 +340,30 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [categoriesList, setCategoriesList] = useState(() =>
     Array.isArray(initialCache?.categoriesList) ? initialCache.categoriesList : []
   );
-  const [caissesList, setCaissesList] = useState(() =>
-    Array.isArray(initialCache?.caissesList) ? initialCache.caissesList : []
-  );
-  const [depotsList, setDepotsList] = useState(() =>
-    Array.isArray(initialCache?.depotsList) ? initialCache.depotsList : []
-  );
+  const [caissesList, setCaissesList] = useState(() => {
+    if (Array.isArray(initialCache?.caissesList) && initialCache.caissesList.length > 0) {
+      return initialCache.caissesList;
+    }
+    if (typeof window !== 'undefined') {
+      const mod = obtenirModuleActuelClient();
+      return localSync.recupererDonneesLocales(`4ts_cache_caisses_${entrepriseId}_${mod}`, {
+        ignorerExpiration: true,
+      });
+    }
+    return [];
+  });
+  const [depotsList, setDepotsList] = useState(() => {
+    if (Array.isArray(initialCache?.depotsList) && initialCache.depotsList.length > 0) {
+      return initialCache.depotsList;
+    }
+    if (typeof window !== 'undefined') {
+      const mod = obtenirModuleActuelClient();
+      return localSync.recupererDonneesLocales(`4ts_cache_depots_${entrepriseId}_${mod}`, {
+        ignorerExpiration: true,
+      });
+    }
+    return [];
+  });
   const [mouvements, setMouvements] = useState(() =>
     Array.isArray(initialCache?.mouvements) ? initialCache.mouvements : []
   );
@@ -231,12 +389,31 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [chargement, setChargement] = useState(false);
   const chargementEnCoursRef = useRef(false);
 
+  const [nbEnAttenteSync, setNbEnAttenteSync] = useState(() =>
+    typeof localSync.compterFileAttente === 'function' ? localSync.compterFileAttente() : 0
+  );
+  const [syncManuelleEnCours, setSyncManuelleEnCours] = useState(false);
+
+  const actualiserCompteurSync = () => {
+    if (typeof window === 'undefined') return;
+    if (typeof localSync.compterFileAttente === 'function') {
+      setNbEnAttenteSync(localSync.compterFileAttente());
+      return;
+    }
+    try {
+      const q = JSON.parse(localStorage.getItem('4ts_offline_queue') || '[]');
+      setNbEnAttenteSync(Array.isArray(q) ? q.length : 0);
+    } catch {
+      setNbEnAttenteSync(0);
+    }
+  };
+
   const [roleNom, setRoleNom] = useState(snapshotInitial.roleNom);
   const [caissierNomActuel, setCaissierNomActuel] = useState(snapshotInitial.caissierNom);
-  const [caissesAutoriseesIds, setCaissesAutoriseesIds] = useState([]);
-  const [caisseDefautUserId, setCaisseDefautUserId] = useState('');
-  const [depotsAutorisesIds, setDepotsAutorisesIds] = useState([]);
-  const [depotDefautUserId, setDepotDefautUserId] = useState('');
+  const [caissesAutoriseesIds, setCaissesAutoriseesIds] = useState(snapshotInitial.caissesAutoriseesInitIds);
+  const [caisseDefautUserId, setCaisseDefautUserId] = useState(snapshotInitial.caisseDefautUserInitId);
+  const [depotsAutorisesIds, setDepotsAutorisesIds] = useState(snapshotInitial.depotsAutorisesInitIds);
+  const [depotDefautUserId, setDepotDefautUserId] = useState(snapshotInitial.depotDefautUserInitId);
   const [permissions, setPermissions] = useState({
     lecture: true,
     creation: true,
@@ -339,21 +516,21 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [filtreDateDebut, setFiltreDateDebut] = useState(premierJourMoisStr);
   const [filtreDateFin, setFiltreDateFin] = useState(dernierJourMoisStr);
 
-  const [caisseId, setCaisseId] = useState('');
-  const [caisseNomSelectionnee, setCaisseNomSelectionnee] = useState('-- Saisir une caisse --');
+  const [caisseId, setCaisseId] = useState(snapshotInitial.caisseInitId);
+  const [caisseNomSelectionnee, setCaisseNomSelectionnee] = useState(snapshotInitial.caisseInitNom);
   const [afficherModalCaisse, setAfficherModalCaisse] = useState(false);
   const [rechercheCaisseInput, setRechercheCaisseInput] = useState('');
 
   const [afficherModalCaissier, setAfficherModalCaissier] = useState(false);
   const [rechercheCaissierInput, setRechercheCaissierInput] = useState('');
 
-  const [depotId, setDepotId] = useState('');
-  const [depotNomSelectionne, setDepotNomSelectionne] = useState('-- Aucun dépôt --');
+  const [depotId, setDepotId] = useState(snapshotInitial.depotInitId);
+  const [depotNomSelectionne, setDepotNomSelectionne] = useState(snapshotInitial.depotInitNom);
   const [afficherModalDepot, setAfficherModalDepot] = useState(false);
   const [rechercheDepotInput, setRechercheDepotInput] = useState('');
 
-  const [codeCaisseActif, setCodeCaisseActif] = useState('C01');
-  const [numeroTicket, setNumeroTicket] = useState('');
+  const [codeCaisseActif, setCodeCaisseActif] = useState(snapshotInitial.codeCaisseInit);
+  const [numeroTicket, setNumeroTicket] = useState(snapshotInitial.numeroTicketInit);
   const [dateJour, setDateJour] = useState(dateDuJourStr);
   const [modePaiementTicket, setModePaiementTicket] = useState('ESPECES');
 
@@ -625,34 +802,58 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setTarifsCaissesList(convertirTarifsMapEnListe(cacheTarifsPartage));
       }
 
-      const cacheBrut = localSync.recupererDonneesLocales(cacheKey, {
+      const rawCache = localSync.recupererDonneesLocales(cacheKey, {
         ignorerExpiration: true,
       });
-      if (cacheBrut && typeof cacheBrut === 'object') {
-        const ventesCache = Array.isArray(cacheBrut.ventes) ? cacheBrut.ventes : [];
-        const articlesCache = Array.isArray(cacheBrut.articlesStock) ? cacheBrut.articlesStock : [];
-        const caissesCache = Array.isArray(cacheBrut.caissesList) ? cacheBrut.caissesList : [];
-        const depotsCache = Array.isArray(cacheBrut.depotsList) ? cacheBrut.depotsList : [];
-        const mouvementsCache = Array.isArray(cacheBrut.mouvements) ? cacheBrut.mouvements : [];
-        const approCache = Array.isArray(cacheBrut.approvisionnements) ? cacheBrut.approvisionnements : [];
+      const cacheBrut = extraireObjetSnapshotCache(rawCache);
 
+      const articlesSecours = localSync.recupererDonneesLocales(
+        `4ts_cache_articles_${entrepriseId}_${moduleActuel}`,
+        { ignorerExpiration: true }
+      );
+      const caissesSecours = localSync.recupererDonneesLocales(
+        `4ts_cache_caisses_${entrepriseId}_${moduleActuel}`,
+        { ignorerExpiration: true }
+      );
+      const depotsSecours = localSync.recupererDonneesLocales(
+        `4ts_cache_depots_${entrepriseId}_${moduleActuel}`,
+        { ignorerExpiration: true }
+      );
+
+      const ventesCache = Array.isArray(cacheBrut?.ventes) ? cacheBrut.ventes : [];
+      const articlesCache =
+        Array.isArray(cacheBrut?.articlesStock) && cacheBrut.articlesStock.length > 0
+          ? cacheBrut.articlesStock
+          : articlesSecours;
+      const caissesCache =
+        Array.isArray(cacheBrut?.caissesList) && cacheBrut.caissesList.length > 0
+          ? cacheBrut.caissesList
+          : caissesSecours;
+      const depotsCache =
+        Array.isArray(cacheBrut?.depotsList) && cacheBrut.depotsList.length > 0
+          ? cacheBrut.depotsList
+          : depotsSecours;
+      const mouvementsCache = Array.isArray(cacheBrut?.mouvements) ? cacheBrut.mouvements : [];
+      const approCache = Array.isArray(cacheBrut?.approvisionnements) ? cacheBrut.approvisionnements : [];
+
+      if (cacheBrut || articlesCache.length > 0 || caissesCache.length > 0 || depotsCache.length > 0) {
         setVentes(ventesCache);
         setVentesHistoriques(ventesCache);
         setArticlesStock(articlesCache);
-        if (!cacheTarifsPartage && Array.isArray(cacheBrut.tarifsCaissesList)) {
+        if (!cacheTarifsPartage && Array.isArray(cacheBrut?.tarifsCaissesList)) {
           setTarifsCaissesList(cacheBrut.tarifsCaissesList);
         }
-        setFamillesArticles(Array.isArray(cacheBrut.famillesArticles) ? cacheBrut.famillesArticles : []);
-        setClientsList(Array.isArray(cacheBrut.clientsList) ? cacheBrut.clientsList : []);
-        setCategoriesList(Array.isArray(cacheBrut.categoriesList) ? cacheBrut.categoriesList : []);
+        setFamillesArticles(Array.isArray(cacheBrut?.famillesArticles) ? cacheBrut.famillesArticles : []);
+        setClientsList(Array.isArray(cacheBrut?.clientsList) ? cacheBrut.clientsList : []);
+        setCategoriesList(Array.isArray(cacheBrut?.categoriesList) ? cacheBrut.categoriesList : []);
         setCaissesList(caissesCache);
         setDepotsList(depotsCache);
         setMouvements(mouvementsCache);
         setApprovisionnements(approCache);
-        setUtilisateursList(Array.isArray(cacheBrut.utilisateursList) ? cacheBrut.utilisateursList : []);
-        setCloturesList(Array.isArray(cacheBrut.cloturesList) ? cacheBrut.cloturesList : []);
-        setComptesList(Array.isArray(cacheBrut.comptesList) ? cacheBrut.comptesList : []);
-        if (Array.isArray(cacheBrut.reglesPromotions)) setReglesPromotions(cacheBrut.reglesPromotions);
+        setUtilisateursList(Array.isArray(cacheBrut?.utilisateursList) ? cacheBrut.utilisateursList : []);
+        setCloturesList(Array.isArray(cacheBrut?.cloturesList) ? cacheBrut.cloturesList : []);
+        setComptesList(Array.isArray(cacheBrut?.comptesList) ? cacheBrut.comptesList : []);
+        if (Array.isArray(cacheBrut?.reglesPromotions)) setReglesPromotions(cacheBrut.reglesPromotions);
 
         if (caissesCache.length > 0 && !caisseId) {
           const premiereCaisse = caissesCache[0];
@@ -683,17 +884,39 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const sauvegarderCacheLocal = (donnees) => {
     if (typeof window === 'undefined') return;
     try {
-      const cacheExistant = localSync.recupererDonneesLocales(cacheKey, {
+      const rawExistant = localSync.recupererDonneesLocales(cacheKey, {
         ignorerExpiration: true,
-      }) || {};
+      });
+      const cacheExistant = extraireObjetSnapshotCache(rawExistant) || {};
 
-      localSync.sauvegarderDonneesLocales(cacheKey, {
+      const snapshotComplet = {
         ...cacheExistant,
         entrepriseId,
         module: moduleActuel,
         timestamp: Date.now(),
         ...donnees,
-      });
+      };
+
+      localSync.sauvegarderDonneesLocales(cacheKey, snapshotComplet);
+
+      if (Array.isArray(snapshotComplet.articlesStock) && snapshotComplet.articlesStock.length > 0) {
+        localSync.sauvegarderDonneesLocales(
+          `4ts_cache_articles_${entrepriseId}_${moduleActuel}`,
+          snapshotComplet.articlesStock
+        );
+      }
+      if (Array.isArray(snapshotComplet.caissesList) && snapshotComplet.caissesList.length > 0) {
+        localSync.sauvegarderDonneesLocales(
+          `4ts_cache_caisses_${entrepriseId}_${moduleActuel}`,
+          snapshotComplet.caissesList
+        );
+      }
+      if (Array.isArray(snapshotComplet.depotsList) && snapshotComplet.depotsList.length > 0) {
+        localSync.sauvegarderDonneesLocales(
+          `4ts_cache_depots_${entrepriseId}_${moduleActuel}`,
+          snapshotComplet.depotsList
+        );
+      }
     } catch (e) {
       console.error('Erreur écriture cache local :', e);
     }
@@ -789,9 +1012,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setCaissierNomActuel(nomReelCaissier);
       }
 
-      const cacheActuel = localSync.recupererDonneesLocales(cacheKey, {
+      const rawActuel = localSync.recupererDonneesLocales(cacheKey, {
         ignorerExpiration: true,
-      }) || {};
+      });
+      const cacheActuel = extraireObjetSnapshotCache(rawActuel) || {};
 
       const estEnLigne = typeof navigator === 'undefined' ? true : navigator.onLine;
 
@@ -1042,30 +1266,68 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
+  const executerSynchronisationCiblee = async ({ forcer = false } = {}) => {
+    actualiserCompteurSync();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!supabase) return;
+    setSyncManuelleEnCours(true);
+    try {
+      if (forcer && typeof localSync.forcerSynchronisationVersCloud === 'function') {
+        await localSync.forcerSynchronisationVersCloud(supabase);
+      } else {
+        await localSync.synchroniserVersCloud(supabase);
+      }
+      actualiserCompteurSync();
+      await chargerDonneesEtPermissions({ afficherIndicateur: false });
+    } catch (e) {
+      console.warn('Sync différée :', e?.message || e);
+    } finally {
+      actualiserCompteurSync();
+      setSyncManuelleEnCours(false);
+    }
+  };
+
   useEffect(() => {
+    actualiserCompteurSync();
     chargerDonneesEtPermissions({ afficherIndicateur: false });
 
     const gererRetourEnLigne = () => {
-      localSync.synchroniserVersCloud(supabase).catch(() => {});
-      chargerDonneesEtPermissions({ afficherIndicateur: false });
+      executerSynchronisationCiblee({ forcer: true });
+    };
+
+    const gererVisibiliteOnglet = () => {
+      actualiserCompteurSync();
+      if (
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine) &&
+        (typeof localSync.compterFileAttente === 'function' ? localSync.compterFileAttente() > 0 : false)
+      ) {
+        executerSynchronisationCiblee({ forcer: false });
+      }
     };
 
     const gererRafraichissementExterne = () => {
+      actualiserCompteurSync();
       chargerDonneesEtPermissions({ afficherIndicateur: false });
     };
 
     window.addEventListener('online', gererRetourEnLigne);
+    document.addEventListener('visibilitychange', gererVisibiliteOnglet);
     window.addEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
     window.addEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
     window.addEventListener('4ts_personnel_updated', gererRafraichissementExterne);
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
-      localSync.synchroniserVersCloud(supabase).catch(() => {});
+      localSync
+        .synchroniserVersCloud(supabase)
+        .then(() => actualiserCompteurSync())
+        .catch(() => {});
     }
 
     if (!entrepriseId) {
       return () => {
         window.removeEventListener('online', gererRetourEnLigne);
+        document.removeEventListener('visibilitychange', gererVisibiliteOnglet);
         window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
         window.removeEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
         window.removeEventListener('4ts_personnel_updated', gererRafraichissementExterne);
@@ -1121,6 +1383,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
     return () => {
       window.removeEventListener('online', gererRetourEnLigne);
+      document.removeEventListener('visibilitychange', gererVisibiliteOnglet);
       window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
       window.removeEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
       window.removeEventListener('4ts_personnel_updated', gererRafraichissementExterne);
@@ -1913,9 +2176,18 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         }
       }
 
+      actualiserCompteurSync();
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        localSync
+          .synchroniserVersCloud(supabase)
+          .then(() => actualiserCompteurSync())
+          .catch(() => {});
+      }
+
     } catch (err) {
       setModalAlerteMessage('Erreur enregistrement : ' + err.message);
     } finally {
+      actualiserCompteurSync();
       setEnTrainDeSauvegarder(false);
     }
   };
@@ -2270,6 +2542,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         });
       }
 
+      actualiserCompteurSync();
       setTicketEnEdition(null);
       setArticlesEditionTicket([]);
       setAfficherModalAjoutArticleEdition(false);
@@ -2279,6 +2552,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la modification du ticket : ' + err.message);
     } finally {
+      actualiserCompteurSync();
       setEnTrainDeSauvegarder(false);
     }
   };
@@ -2348,11 +2622,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             }
           }
 
+          actualiserCompteurSync();
           setModalAlerteMessage(`Facture #${formaterNumeroTicket(ticket.numero_ticket)} réglée avec succès !`);
           await chargerDonneesEtPermissions({ afficherIndicateur: false });
         } catch (err) {
           setModalAlerteMessage("Erreur lors du règlement : " + err.message);
         } finally {
+          actualiserCompteurSync();
           setEnTrainDeSauvegarder(false);
         }
       }
@@ -2479,6 +2755,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       });
       setVentesHistoriques(prev => prev.filter(v => String(v.id) !== String(ticketCible.id)));
 
+      actualiserCompteurSync();
       setModalAlerteMessage(`Ticket #${formaterNumeroTicket(ticketCible.numero_ticket)} supprimé avec succès et stock restitué !`);
       setAfficherModalAuthSuppression(false);
       setTicketSelectionne(null);
@@ -2487,6 +2764,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
+      actualiserCompteurSync();
       setEnTrainDeSauvegarder(false);
     }
   };
@@ -2880,6 +3158,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         return listeMaj;
       });
 
+      actualiserCompteurSync();
       const infoCompte = compteVente ? ` sur le compte [${compteVente.code_compte || ''} ${compteVente.intitule_compte}]` : '';
       setModalAlerteMessage(`Clôture [${codeClotureRef}] validée ! Montant de ${montantAVerser.toLocaleString('fr-FR')} CFA versé dans "${nomCaisseDest}" et reflété dans le journal de caisse${infoCompte}.`);
 
@@ -2896,6 +3175,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
     } finally {
+      actualiserCompteurSync();
       setEnTrainDeSauvegarder(false);
     }
   };
@@ -3408,6 +3688,31 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             Clôture
           </button>
         </div>
+
+        <button
+          type="button"
+          disabled={enTrainDeSauvegarder || syncManuelleEnCours}
+          onClick={() => {
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              setModalAlerteMessage(
+                `Mode hors ligne : ${nbEnAttenteSync} opération(s) en attente de synchronisation dès le retour du réseau.`
+              );
+              return;
+            }
+            executerSynchronisationCiblee({ forcer: true });
+          }}
+          title="Données en attente de synchronisation vers le cloud (cliquer pour synchroniser)"
+          className={`ml-1.5 px-2 py-1 rounded-xl text-[9px] font-black flex items-center gap-1 shrink-0 transition border ${
+            nbEnAttenteSync > 0
+              ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+          }`}
+        >
+          <span>{syncManuelleEnCours ? '🔄' : nbEnAttenteSync > 0 ? '⏳' : '☁️'}</span>
+          <span className="font-mono">
+            {syncManuelleEnCours ? 'Sync...' : `${nbEnAttenteSync} en attente`}
+          </span>
+        </button>
       </div>
 
       {ongletActif === 'vente' && (
@@ -4680,44 +4985,42 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>💼 SÉLECTIONNER UNE CAISSE ({caissesFiltrees.length})</span>
+              <span>💰 SÉLECTIONNER UNE CAISSE AUTORISÉE</span>
               <button onClick={() => setAfficherModalCaisse(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
-                disabled={enTrainDeSauvegarder}
                 value={rechercheCaisseInput}
-                onChange={(e) => setRechercheCaisseInput(e.target.value.toUpperCase())}
+                onChange={(e) => setRechercheCaisseInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UNE CAISSE..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
+                placeholder="Rechercher par nom de caisse..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {caissesFiltrees.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse autorisée trouvée.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse autorisée disponible.</p>
                 ) : (
                   caissesFiltrees.map((c) => {
-                    const nomC = c.nom_caisse || 'CAISSE';
-                    const estDefautUser = String(c.id) === String(caisseDefautUserId);
-                    const estActive = String(c.id) === String(caisseId);
+                    const estDefautUser = caisseDefautUserId && String(c.id) === String(caisseDefautUserId);
                     return (
                       <div
                         key={c.id}
-                        onClick={() => !enTrainDeSauvegarder && selectionnerCaisseModale(c)}
-                        className={`p-3 border rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs ${
-                          estActive ? 'bg-orange-50 border-orange-400' : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
-                        }`}
+                        onClick={() => selectionnerCaisseModale(c)}
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
                           <div className="flex items-center gap-1.5">
-                            <p className="font-extrabold uppercase text-slate-900 text-xs">{nomC}</p>
+                            <p className="font-extrabold uppercase text-slate-900 text-xs">{c.nom_caisse}</p>
                             {estDefautUser && (
-                              <span className="text-[8px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-black">★ Défaut</span>
+                              <span className="text-[8px] bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded font-black">
+                                DÉFAUT
+                              </span>
                             )}
                           </div>
+                          <p className="text-[9.5px] text-slate-500">Code : {c.code_caisse || 'C01'}</p>
                         </div>
                         <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
@@ -4741,33 +5044,84 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               <input
                 type="text"
                 autoFocus
-                disabled={enTrainDeSauvegarder || !peutChangerDeCaissier}
                 value={rechercheCaissierInput}
-                onChange={(e) => setRechercheCaissierInput(e.target.value.toUpperCase())}
+                onChange={(e) => setRechercheCaissierInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UN CAISSIER..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
+                placeholder="Rechercher par nom ou email..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
-                {!peutChangerDeCaissier ? (
-                  <p className="text-center text-rose-600 font-bold py-6 text-xs">
-                    Accès refusé : le caissier est verrouillé sur l’utilisateur connecté.
-                  </p>
-                ) : caissiersFiltres.length === 0 ? (
+                {caissiersFiltres.length === 0 ? (
                   <p className="text-center text-slate-400 py-6 text-xs">Aucun utilisateur trouvé.</p>
                 ) : (
-                  caissiersFiltres.map((u) => {
-                    const nomU = (u.nom_complet || u.email || 'UTILISATEUR').toUpperCase();
+                  caissiersFiltres.map((u) => (
+                    <div
+                      key={u.id}
+                      onClick={() => selectionnerCaissierModale(u)}
+                      className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                    >
+                      <div>
+                        <p className="font-extrabold uppercase text-slate-900 text-xs">{u.nom_complet || u.email}</p>
+                        <p className="text-[9.5px] text-slate-500">{u.email}</p>
+                      </div>
+                      <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {afficherModalDepot && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🏬 SÉLECTIONNER UN DÉPÔT AUTORISÉ</span>
+              <button onClick={() => setAfficherModalDepot(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <input
+                type="text"
+                autoFocus
+                value={rechercheDepotInput}
+                onChange={(e) => setRechercheDepotInput(e.target.value)}
+                onFocus={selectionnerToutLeContenu}
+                onClick={selectionnerToutLeContenu}
+                placeholder="Rechercher par nom de dépôt..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
+              />
+              <div className="space-y-1.5 pt-1">
+                {depotsFiltres.length === 0 ? (
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun dépôt autorisé disponible.</p>
+                ) : (
+                  depotsFiltres.map((d) => {
+                    const idD = getDepotIdVal(d);
+                    const nomD = getDepotNomVal(d);
+                    const estParDefaut =
+                      (depotDefautUserId && idD === String(depotDefautUserId)) ||
+                      d.est_depot_par_defaut === true ||
+                      d.Est_Depot_Par_Defaut === true;
                     return (
                       <div
-                        key={u.id}
-                        onClick={() => !enTrainDeSauvegarder && selectionnerCaissierModale(u)}
+                        key={idD}
+                        onClick={() => selectionnerDepotModale(d)}
                         className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomU}</p>
-                          <p className="text-[9.5px] text-slate-500">{u.email || ''}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-extrabold uppercase text-slate-900 text-xs">{nomD}</p>
+                            {estParDefaut && (
+                              <span className="text-[8px] bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded font-black">
+                                DÉFAUT
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[9.5px] text-slate-500">
+                            {estParDefaut ? 'Dépôt de vente / par défaut' : 'Dépôt autorisé'}
+                          </p>
                         </div>
                         <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
@@ -4780,111 +5134,41 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {afficherModalDepot && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>SÉLECTIONNER UN DÉPÔT ({depotsFiltres.length})</span>
-              <button onClick={() => setAfficherModalDepot(false)} className="text-slate-400 hover:text-white">✕</button>
-            </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
-              <input
-                type="text"
-                autoFocus
-                disabled={enTrainDeSauvegarder || aUnSeulDepotAutorise}
-                value={rechercheDepotInput}
-                onChange={(e) => setRechercheDepotInput(e.target.value.toUpperCase())}
-                onFocus={selectionnerToutLeContenu}
-                onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UN DÉPÔT..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
-              />
-              <div className="space-y-1 pt-1">
-                {aUnSeulDepotAutorise ? (
-                  <p className="text-center text-rose-600 font-bold py-6 text-[10px]">
-                    Accès refusé : ce caissier n’a droit qu’à un seul dépôt.
-                  </p>
-                ) : depotsFiltres.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucun dépôt trouvé.</p>
-                ) : (
-                  depotsFiltres.map((d) => {
-                    const idD = getDepotIdVal(d);
-                    const nomD = getDepotNomVal(d);
-                    const estDefautUser = depotDefautUserId && idD === String(depotDefautUserId);
-                    const estDefautVente = d.est_depot_par_defaut === true || d.Est_Depot_Par_Defaut === true;
-                    const estActive = String(depotId) === idD;
-
-                    return (
-                      <div
-                        key={idD}
-                        onClick={() => !enTrainDeSauvegarder && selectionnerDepotModale(d)}
-                        className={`p-2.5 border rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs ${
-                          estActive
-                            ? 'bg-orange-50 border-orange-400'
-                            : estDefautUser
-                              ? 'bg-emerald-50/60 hover:bg-orange-50 border-emerald-300'
-                              : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <p className="font-extrabold uppercase text-slate-900 text-[11px]">{nomD}</p>
-                            {estDefautUser && (
-                              <span className="text-[8px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-black">★ Défaut</span>
-                            )}
-                            {estDefautVente && (
-                              <span className="bg-amber-100 text-amber-900 text-[8px] font-black px-1.5 py-0.5 rounded-full">Facturation / Vente</span>
-                            )}
-                          </div>
-                          <p className="text-[9.5px] text-slate-600 font-mono font-bold">{d.adresse_localisation || ''}</p>
-                        </div>
-                        <span className="font-bold text-orange-600 text-[10px] bg-orange-100 px-2 py-0.5 rounded-lg">Sélectionner</span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {afficherModalClient && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>{moduleActuel === 'LIVRAISON' ? 'SÉLECTIONNER UN LIVREUR' : 'SÉLECTIONNER UN CLIENT'}</span>
-              <button onClick={() => setAfficherModalClient(false)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>👥 {moduleActuel === 'LIVRAISON' ? 'SÉLECTIONNER UN LIVREUR' : 'SÉLECTIONNER UN CLIENT'}</span>
+              <button onClick={() => setAfficherModalClient(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
+            <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
-                disabled={enTrainDeSauvegarder}
                 value={rechercheClientInput}
-                onChange={(e) => setRechercheClientInput(e.target.value.toUpperCase())}
+                onChange={(e) => setRechercheClientInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder={moduleActuel === 'LIVRAISON' ? "RECHERCHER UN LIVREUR..." : "RECHERCHER UN CLIENT..."}
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
+                placeholder={moduleActuel === 'LIVRAISON' ? 'Rechercher un livreur...' : 'Rechercher un client...'}
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
               />
-              <div className="space-y-1 pt-1">
+              <div className="space-y-1.5 pt-1">
                 {clientsFiltres.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucun résultat trouvé.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun résultat trouvé.</p>
                 ) : (
                   clientsFiltres.map((c) => {
-                    const nomC = c.nom_client || c.nom || c.libelle || 'CLIENT';
+                    const nomExact = (c.nom_client || c.nom || c.libelle || c.raison_sociale || 'CLIENTS DIVERS').toUpperCase();
                     return (
                       <div
                         key={c.id}
-                        onClick={() => !enTrainDeSauvegarder && selectionnerClient(c)}
-                        className="p-2.5 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                        onClick={() => selectionnerClient(c)}
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-[11px]">{nomC}</p>
-                          <p className="text-[9.5px] text-slate-600 font-mono font-bold">{c.telephone || ''}</p>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomExact}</p>
+                          <p className="text-[9.5px] text-slate-500">Tél : {c.telephone || c.contact || '-'}</p>
                         </div>
-                        <span className="font-bold text-orange-600 text-[10px] bg-orange-100 px-2 py-0.5 rounded-lg">Sélectionner</span>
+                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
                     );
                   })
@@ -4896,70 +5180,67 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalArticle && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>AJOUTER UN ARTICLE ({articlesFiltres.length})</span>
-              <button onClick={() => setAfficherModalArticle(false)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>📦 RECHERCHER UN ARTICLE ({articlesFiltres.length})</span>
+              <button onClick={() => setAfficherModalArticle(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
+            <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
-                disabled={enTrainDeSauvegarder}
                 value={rechercheArticleInput}
-                onChange={(e) => {
-                  setSearchArticleInput(e.target.value.toUpperCase());
-                  setLimiteArticlesModal(20);
-                }}
+                onChange={(e) => setSearchArticleInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UN ARTICLE..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-2xs"
+                placeholder="Rechercher par désignation..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
               />
-              <div className="space-y-1 pt-1">
+              <div className="space-y-1.5 pt-1">
                 {articlesFiltresModalAffiches.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-[10px]">Aucun article trouvé.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun article trouvé.</p>
                 ) : (
-                  <>
-                    {articlesFiltresModalAffiches.map((a) => {
-                      const artId = a.id_article || a.id;
-                      const desA = (a.Designation || a.nom || '').toUpperCase();
-                      const prixA = getPrixArticlePourCaisse(a, caisseId);
-                      const estSuivi = articleEstSuiviEnStock(a);
-                      const stockA = estSuivi ? getStockReelArticle(a) : 999999;
-                      const estEpuise = estSuivi && stockA <= 0;
+                  articlesFiltresModalAffiches.map((art) => {
+                    const artId = art.id_article || art.id;
+                    const artDes = (art.Designation || art.nom || '').toUpperCase();
+                    const artPrix = getPrixArticlePourCaisse(art, caisseId);
+                    const estSuivi = articleEstSuiviEnStock(art);
+                    const artStock = estSuivi ? getStockReelArticle(art) : 999999;
+                    const estEpuise = estSuivi && artStock <= 0;
 
-                      return (
-                        <div
-                          key={artId}
-                          onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterAuPanier(a)}
-                          className={`p-2.5 border rounded-xl flex justify-between items-center transition shadow-2xs ${
-                            estEpuise ? 'bg-slate-100 opacity-50 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
-                          }`}
-                        >
-                          <div>
-                            <p className="font-extrabold uppercase text-slate-900 text-[11px]">{desA}</p>
-                            <p className="text-[9.5px] font-mono font-bold text-slate-600">
-                              {estSuivi ? `Stock dépôt : ${stockA} ${estEpuise ? '(Épuisé)' : ''}` : 'Stock non suivi'}
-                            </p>
-                          </div>
-                          <span className="font-black text-emerald-700 font-mono text-[11px]">{prixA.toLocaleString('fr-FR')} F</span>
+                    return (
+                      <div
+                        key={artId}
+                        onClick={() => !estEpuise && ajouterAuPanier(art)}
+                        className={`p-3 border rounded-xl flex justify-between items-center transition shadow-2xs ${
+                          estEpuise ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
+                        }`}
+                      >
+                        <div className="max-w-[70%]">
+                          <p className={`font-extrabold uppercase text-xs break-words ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                            {artDes}
+                          </p>
+                          <p className={`text-[9.5px] font-mono ${estEpuise ? 'text-rose-500 font-bold' : 'text-slate-500'}`}>
+                            {estSuivi ? `Stock dépôt : ${artStock} ${estEpuise ? '(Épuisé)' : ''}` : 'Stock libre'}
+                          </p>
                         </div>
-                      );
-                    })}
-                    {limiteArticlesModal < articlesFiltres.length && (
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setLimiteArticlesModal(prev => prev + 20)}
-                          className="w-full bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold py-1.5 rounded-xl text-[10px] transition"
-                        >
-                          📥 Charger 20 articles de plus ({articlesFiltres.length - limiteArticlesModal} restants)
-                        </button>
+                        <span className={`font-black font-mono text-xs whitespace-nowrap ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
+                          {artPrix.toLocaleString('fr-FR')} F
+                        </span>
                       </div>
-                    )}
-                  </>
+                    );
+                  })
+                )}
+
+                {limiteArticlesModal < articlesFiltres.length && (
+                  <button
+                    type="button"
+                    onClick={() => setLimiteArticlesModal(prev => prev + 20)}
+                    className="w-full mt-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold py-2 rounded-xl text-[10px] border border-slate-300 transition"
+                  >
+                    📥 Charger 20 articles de plus ({articlesFiltres.length - limiteArticlesModal} restants)
+                  </button>
                 )}
               </div>
             </div>
@@ -4968,35 +5249,36 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalAttente && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>📂 TICKETS EN ATTENTE ({ticketsEnAttente.length})</span>
-              <button onClick={() => setAfficherModalAttente(false)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>📂 RAPPELER UN TICKET EN ATTENTE ({ticketsEnAttente.length})</span>
+              <button onClick={() => setAfficherModalAttente(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
+            <div className="p-4 space-y-2 overflow-y-auto">
               {ticketsEnAttente.length === 0 ? (
-                <p className="text-center text-slate-400 py-6 text-[10px]">Aucun ticket en attente pour le moment.</p>
+                <p className="text-center text-slate-400 py-6 text-xs">Aucun ticket mis en attente.</p>
               ) : (
                 ticketsEnAttente.map((t) => {
-                  const totalT = t.panier.reduce((acc, item) => acc + item.quantite * item.prix_unitaire, 0);
+                  const totalT = t.panier.reduce((acc, i) => acc + i.quantite * Number(i.prix_unitaire || 0), 0);
                   return (
-                    <div key={t.idAttente} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex justify-between items-center shadow-2xs">
+                    <div
+                      key={t.idAttente}
+                      className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center transition shadow-2xs"
+                    >
                       <div>
-                        <p className="font-black text-slate-900 text-[11px]">
-                          Ticket {formaterNumeroTicket(t.numeroTicket)} • <span className="text-orange-600">{t.client}</span>
-                        </p>
-                        <p className="text-[9.5px] font-bold text-slate-600">
-                          Heure : {t.date} | {t.panier.length} article(s) | Total : <strong className="text-emerald-700 font-mono">{totalT.toLocaleString('fr-FR')} F</strong>
-                        </p>
+                        <p className="font-black text-slate-900 text-xs">{t.numeroTicket} - {t.client}</p>
+                        <p className="text-[9.5px] text-slate-500">Heure : {t.date} • {t.panier.length} art.</p>
                       </div>
-                      <button
-                        disabled={enTrainDeSauvegarder}
-                        onClick={() => rappelerTicket(t)}
-                        className="bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] shadow-2xs transition"
-                      >
-                        Rappeler
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-emerald-700 text-xs">{totalT.toLocaleString('fr-FR')} F</span>
+                        <button
+                          onClick={() => rappelerTicket(t)}
+                          className="bg-orange-600 hover:bg-orange-500 text-white font-bold px-2.5 py-1 rounded-lg text-[10px]"
+                        >
+                          Rappeler
+                        </button>
+                      </div>
                     </div>
                   );
                 })
@@ -5009,46 +5291,67 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       {afficherModalSuccesTicket && ticketDernierValide && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-4 bg-emerald-600 text-white flex justify-between items-center text-xs font-black">
-              <span>✅ VENTE VALIDÉE AVEC SUCCÈS !</span>
+            <div className="p-3 bg-emerald-700 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🎉 VENTE ENREGISTRÉE !</span>
               <button onClick={() => setAfficherModalSuccesTicket(false)} className="text-emerald-100 hover:text-white">✕</button>
             </div>
-
-            <div className="p-4 space-y-3">
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-center space-y-1">
-                <span className="text-[9px] text-slate-500 uppercase font-bold block">Ticket généré</span>
-                <p className="font-mono font-black text-lg text-slate-900">{formaterNumeroTicket(ticketDernierValide.numero_ticket)}</p>
-                <p className="text-[10px] text-slate-700 font-bold">
-                  Client : {ticketDernierValide.nom_client || 'CLIENTS DIVERS'} | Total : <strong className="text-emerald-700 font-mono">{Number(ticketDernierValide.total_montant || 0).toLocaleString('fr-FR')} CFA</strong>
+            <div className="p-4 space-y-3 text-center">
+              <div className="bg-amber-50 border border-amber-200 rounded-xl py-2 px-3">
+                <span className="block text-[9px] font-black uppercase tracking-wider text-slate-500">
+                  Numéro de ticket
+                </span>
+                <p className="text-2xl sm:text-3xl font-black font-mono text-orange-600 leading-tight mt-0.5">
+                  #{formaterNumeroTicket(ticketDernierValide.numero_ticket)}
                 </p>
               </div>
+              <p className="text-xs text-slate-700 font-bold">
+                Montant total : <span className="font-mono font-black text-emerald-700">{Number(ticketDernierValide.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
+              </p>
 
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-slate-700">Format d'impression :</span>
-                <select
-                  value={formatImpression}
-                  onChange={(e) => changerFormatImpression(e.target.value)}
-                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900"
-                >
-                  <option value="TICKET_80">Ticket caisse (80mm)</option>
-                  <option value="A4">Facture A4</option>
-                </select>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1.5 text-left">
+                <span className="text-[8.5px] font-black text-slate-500 uppercase block">Format d'impression souhaité :</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => changerFormatImpression('TICKET_80')}
+                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
+                      formatImpression === 'TICKET_80'
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    🧾 Ticket Thermique (80mm)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => changerFormatImpression('A4')}
+                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
+                      formatImpression === 'A4'
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    📄 Facture Standard (A4)
+                  </button>
+                </div>
               </div>
 
-              <div className="flex gap-2 pt-1">
+              <div className="flex gap-2 pt-2">
                 <button
-                  type="button"
-                  onClick={declencherImpressionSecurisee}
-                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl text-[10px] transition shadow-xs flex items-center justify-center gap-1"
+                  onClick={() => {
+                    setTicketSelectionne(ticketDernierValide);
+                    setAfficherModalSuccesTicket(false);
+                    setTimeout(() => declencherImpressionSecurisee(), 200);
+                  }}
+                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl text-xs transition shadow-2xs"
                 >
                   🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
                 </button>
                 <button
-                  type="button"
                   onClick={() => setAfficherModalSuccesTicket(false)}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-[10px] transition shadow-xs"
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs transition shadow-2xs"
                 >
-                  Terminer
+                  Continuer
                 </button>
               </div>
             </div>
@@ -5057,82 +5360,140 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {ticketSelectionne && (
-        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-3">
-          <div className="bg-white w-full max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-2.5 bg-slate-900 text-white flex justify-between items-center text-[11px] font-bold">
-              <span>DÉTAILS TICKET #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
-              <button onClick={() => setTicketSelectionne(null)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🧾 DÉTAILS DU TICKET #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
+              <button onClick={() => setTicketSelectionne(null)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
-              <div className="flex justify-between text-[10px] text-slate-700 font-bold bg-slate-50 p-2 rounded-lg border border-slate-100">
-                <span>Date : {ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleString('fr-FR') : '-'}</span>
-                <span className="text-orange-600 font-extrabold uppercase">{ticketSelectionne.nom_client || 'CLIENTS DIVERS'}</span>
+            <div className="p-4 space-y-3 overflow-y-auto text-[11px]">
+              <div className="space-y-1 border-b border-slate-100 pb-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Date :</span>
+                  <span className="font-mono font-bold text-slate-900">{ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleString('fr-FR') : '-'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">{moduleActuel === 'LIVRAISON' ? 'Livreur :' : 'Client :'}</span>
+                  <span className="font-extrabold uppercase text-slate-900">{ticketSelectionne.nom_client || (moduleActuel === 'LIVRAISON' ? 'LIVREURS DIVERS' : 'CLIENTS DIVERS')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Caissier :</span>
+                  <span className="font-extrabold uppercase text-slate-800">{ticketSelectionne.caissier || caissierNomActuel}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Règlement :</span>
+                  <span className="font-bold text-orange-600">{ticketSelectionne.type_reglement || 'COMPTANT'} ({ticketSelectionne.mode_paiement || 'ESPECES'})</span>
+                </div>
               </div>
-              <div className="flex justify-between text-[10px] text-slate-600 font-bold px-1">
-                <span>Type : {ticketSelectionne.type_reglement || 'COMPTANT'}</span>
-                <span>Paiement : {ticketSelectionne.mode_paiement || 'ESPECES'}</span>
+
+              <div className="space-y-1.5 divide-y divide-slate-100">
+                <p className="text-[10px] font-black uppercase text-slate-500">Articles achetés :</p>
+                {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => {
+                  const qte = Number(item.quantite || 1);
+                  const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
+                  const pt = qte * pv;
+                  return (
+                    <div key={idx} className="pt-1 flex justify-between items-center text-[10px]">
+                      <div>
+                        <span className="font-extrabold uppercase text-slate-900">{item.designation}</span>
+                        <span className="text-slate-500 font-bold ml-1">x{qte} ({pv.toLocaleString('fr-FR')} F)</span>
+                      </div>
+                      <span className="font-mono font-black text-emerald-700">{pt.toLocaleString('fr-FR')} F</span>
+                    </div>
+                  );
+                })}
               </div>
-              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white">
-                {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => (
-                  <div key={idx} className="p-2 flex justify-between items-center text-[10px]">
-                    <span className="font-extrabold uppercase text-slate-900">{item.designation}</span>
-                    <span className="font-mono text-slate-700">
-                      {item.quantite} x {Number(item.prix_unitaire || 0).toLocaleString('fr-FR')} = <strong className="text-emerald-700">{(item.quantite * Number(item.prix_unitaire || 0)).toLocaleString('fr-FR')} F</strong>
-                    </span>
-                  </div>
-                ))}
+
+              <div className="border-t border-slate-200 pt-2 space-y-1 text-xs">
+                <div className="flex justify-between font-black text-sm text-slate-900">
+                  <span>TOTAL :</span>
+                  <span className="text-emerald-700 font-mono">{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
+                </div>
+                {Number(ticketSelectionne.montant_regle) < Number(ticketSelectionne.total_montant) && (
+                  <>
+                    <div className="flex justify-between text-[11px] font-bold text-slate-700">
+                      <span>Montant réglé :</span>
+                      <span className="font-mono">{Number(ticketSelectionne.montant_regle || 0).toLocaleString('fr-FR')} CFA</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] font-black text-rose-600">
+                      <span>Reste dû :</span>
+                      <span className="font-mono">{Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle || 0)).toLocaleString('fr-FR')} CFA</span>
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="flex justify-between font-black text-slate-900 text-xs pt-2 border-t border-slate-200">
-                <span>TOTAL :</span>
-                <span className="font-mono text-emerald-700">{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
-              </div>
-              {Number(ticketSelectionne.montant_regle) < Number(ticketSelectionne.total_montant) && (
-                <div className="bg-rose-50 p-2 rounded-lg border border-rose-200 text-rose-800 text-[10px] flex justify-between items-center font-bold">
-                  <span>Reste à payer : {Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle || 0)).toLocaleString('fr-FR')} CFA</span>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1.5 text-left">
+                <span className="text-[8.5px] font-black text-slate-500 uppercase block">Format d'impression :</span>
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
-                    disabled={enTrainDeSauvegarder}
-                    onClick={() => declencherReglementFacture(ticketSelectionne)}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded text-[9px] font-black shadow-2xs transition"
+                    type="button"
+                    onClick={() => changerFormatImpression('TICKET_80')}
+                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
+                      formatImpression === 'TICKET_80'
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
                   >
-                    💰 Régler le solde
+                    🧾 Ticket (80mm)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => changerFormatImpression('A4')}
+                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
+                      formatImpression === 'A4'
+                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    📄 Facture (A4)
                   </button>
                 </div>
-              )}
-
-              <div className="bg-slate-50 p-2 rounded-lg border border-slate-200 flex items-center justify-between gap-2 mt-1">
-                <span className="text-[9.5px] font-bold text-slate-700">Format d'impression :</span>
-                <select
-                  value={formatImpression}
-                  onChange={(e) => changerFormatImpression(e.target.value)}
-                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-[9.5px] font-bold text-slate-900"
-                >
-                  <option value="TICKET_80">Ticket caisse (80mm)</option>
-                  <option value="A4">Facture A4</option>
-                </select>
               </div>
 
-              <div className="flex gap-2 pt-2">
-                <button
-                  disabled={enTrainDeSauvegarder}
-                  onClick={declencherImpressionSecurisee}
-                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-[10px] shadow-2xs flex items-center justify-center gap-1 transition"
-                >
-                  🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
-                </button>
-                <button
-                  disabled={enTrainDeSauvegarder}
-                  onClick={() => ouvrirModificationTicket(ticketSelectionne)}
-                  className="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-extrabold px-2.5 py-2 rounded-xl text-[10px] shadow-2xs flex items-center justify-center gap-1 transition"
-                >
-                  ✏️ Modifier
-                </button>
-                <button
-                  disabled={enTrainDeSauvegarder}
-                  onClick={() => declencherSuppressionTicket(ticketSelectionne)}
-                  className="bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-200 font-bold px-2.5 py-2 rounded-xl text-[10px] shadow-2xs flex items-center justify-center gap-1 transition"
-                >
-                  🗑️ Supprimer
-                </button>
+              <div className="flex flex-col gap-2 pt-2">
+                {Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0)) > 0 && (
+                  <button
+                    type="button"
+                    disabled={enTrainDeSauvegarder}
+                    onClick={() => declencherReglementFacture(ticketSelectionne)}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[11px] transition shadow-xs flex items-center justify-center gap-1"
+                  >
+                    💰 Régler et encaisser
+                  </button>
+                )}
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => declencherImpressionSecurisee()}
+                    className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[10.5px] transition shadow-2xs"
+                  >
+                    🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
+                  </button>
+
+                  {!estTicketDejaCloture(ticketSelectionne) && (
+                    <button
+                      type="button"
+                      disabled={enTrainDeSauvegarder}
+                      onClick={() => ouvrirModificationTicket(ticketSelectionne)}
+                      className="bg-amber-600 hover:bg-amber-500 text-white font-black px-3 py-2 rounded-xl text-[10.5px] transition shadow-2xs"
+                    >
+                      ✏️ Modifier
+                    </button>
+                  )}
+
+                  {!estTicketDejaCloture(ticketSelectionne) && (
+                    <button
+                      type="button"
+                      disabled={enTrainDeSauvegarder}
+                      onClick={() => declencherSuppressionTicket(ticketSelectionne)}
+                      className="bg-rose-600 hover:bg-rose-500 text-white font-black px-3 py-2 rounded-xl text-[10.5px] transition shadow-2xs"
+                    >
+                      🗑️ Supprimer
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -5158,14 +5519,20 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </button>
             </div>
 
-            <form onSubmit={sauvegarderModificationTicket} className="p-4 space-y-3 overflow-y-auto flex-1">
-              <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[10px] font-bold text-slate-700">
-                <span>Client : <strong className="text-slate-900 uppercase">{ticketEnEdition.nom_client || 'CLIENTS DIVERS'}</strong></span>
-                <span>Caissier : <strong className="text-slate-900 uppercase">{ticketEnEdition.caissier || caissierNomActuel}</strong></span>
+            <form onSubmit={sauvegarderModificationTicket} className="p-4 space-y-3 overflow-y-auto text-[11px] flex-1">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex flex-wrap justify-between gap-2 text-[10px]">
+                <div>
+                  <span className="text-slate-500 font-bold">Client : </span>
+                  <strong className="uppercase text-slate-900">{ticketEnEdition.nom_client || 'CLIENTS DIVERS'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-bold">Caissier : </span>
+                  <strong className="uppercase text-slate-800">{ticketEnEdition.caissier || caissierNomActuel}</strong>
+                </div>
               </div>
 
               <div className="flex justify-between items-center">
-                <span className="text-[10px] font-extrabold text-slate-700 uppercase">
+                <span className="font-black uppercase text-slate-700 text-[10px]">
                   Articles du ticket ({articlesEditionTicket.length})
                 </span>
                 <button
@@ -5181,59 +5548,73 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 </button>
               </div>
 
-              <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white max-h-60 overflow-y-auto">
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
                 {articlesEditionTicket.length === 0 ? (
-                  <p className="p-4 text-center text-slate-400 text-[10px]">Aucun article dans le ticket.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun article sur ce ticket.</p>
                 ) : (
                   articlesEditionTicket.map((ligne, idx) => {
-                    const sousTotalLigne = Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0);
+                    const qteLigne = Number(ligne.quantite || 1);
+                    const pvLigne = Number(ligne.prix_unitaire || 0);
+                    const totalLigne = qteLigne * pvLigne;
+
                     return (
-                      <div key={`${ligne.id}_${idx}`} className="p-2.5 space-y-1.5 text-[10px]">
-                        <div className="flex justify-between items-center gap-2">
-                          <span className="font-extrabold uppercase text-slate-900 truncate">{ligne.designation}</span>
+                      <div
+                        key={`${ligne.id}_${idx}`}
+                        className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2"
+                      >
+                        <div className="flex justify-between items-start gap-2">
+                          <span className="font-extrabold uppercase text-slate-900 text-[10.5px] leading-tight">
+                            {ligne.designation}
+                          </span>
                           <button
                             type="button"
                             disabled={enTrainDeSauvegarder}
                             onClick={() => supprimerLigneEditionTicket(idx)}
-                            className="text-rose-600 hover:text-rose-800 font-bold text-[10px] px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200"
+                            className="bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold px-2 py-0.5 rounded-md text-[9.5px] shrink-0"
                           >
                             Retirer
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 items-center">
+                        <div className="grid grid-cols-3 gap-2 items-end">
                           <div>
-                            <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Qté</label>
+                            <label className="block text-[8.5px] font-bold text-slate-500 uppercase mb-0.5">
+                              Quantité
+                            </label>
                             <input
                               type="number"
                               min="1"
                               disabled={enTrainDeSauvegarder}
-                              value={ligne.quantite}
+                              value={qteLigne}
                               onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
                               onFocus={selectionnerToutLeContenu}
                               onClick={selectionnerToutLeContenu}
-                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-[10.5px] text-slate-900"
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-xs text-slate-900"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Prix U. (CFA)</label>
+                            <label className="block text-[8.5px] font-bold text-slate-500 uppercase mb-0.5">
+                              Prix Unitaire (F)
+                            </label>
                             <input
                               type="number"
                               min="0"
                               disabled={enTrainDeSauvegarder}
-                              value={ligne.prix_unitaire}
+                              value={pvLigne}
                               onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
                               onFocus={selectionnerToutLeContenu}
                               onClick={selectionnerToutLeContenu}
-                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-[10.5px] text-slate-900"
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-xs text-slate-900"
                             />
                           </div>
 
                           <div className="text-right">
-                            <span className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Sous-total</span>
-                            <span className="font-mono font-black text-emerald-700 text-[11px]">
-                              {sousTotalLigne.toLocaleString('fr-FR')} F
+                            <span className="block text-[8.5px] font-bold text-slate-500 uppercase mb-0.5">
+                              Sous-total
+                            </span>
+                            <span className="font-mono font-black text-emerald-700 text-xs">
+                              {totalLigne.toLocaleString('fr-FR')} F
                             </span>
                           </div>
                         </div>
@@ -5243,9 +5624,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 )}
               </div>
 
-              <div className="bg-slate-900 text-white p-3 rounded-xl flex justify-between items-center">
-                <span className="text-[10px] font-bold uppercase text-slate-300">NOUVEAU TOTAL TICKET :</span>
-                <span className="text-sm font-black font-mono text-emerald-400">
+              <div className="border-t border-slate-200 pt-2.5 flex justify-between items-center">
+                <span className="font-black uppercase text-slate-700 text-xs">Nouveau Total :</span>
+                <span className="font-mono font-black text-emerald-700 text-sm">
                   {totalEditionCalcule.toLocaleString('fr-FR')} CFA
                 </span>
               </div>
@@ -5265,8 +5646,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 </button>
                 <button
                   type="submit"
-                  disabled={enTrainDeSauvegarder || articlesEditionTicket.length === 0}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  disabled={enTrainDeSauvegarder}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
                   {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
@@ -5277,10 +5658,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalAjoutArticleEdition && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>➕ AJOUTER UN ARTICLE AU TICKET ({articlesFiltresEdition.length})</span>
+              <span>📦 AJOUTER UN ARTICLE AU TICKET</span>
               <button
                 type="button"
                 onClick={() => setAfficherModalAjoutArticleEdition(false)}
@@ -5289,48 +5670,47 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 ✕
               </button>
             </div>
-            <div className="p-3 space-y-2 overflow-y-auto">
+            <div className="p-3 space-y-2.5 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
-                disabled={enTrainDeSauvegarder}
                 value={rechercheArticleEditionInput}
-                onChange={(e) => setRechercheArticleEditionInput(e.target.value.toUpperCase())}
+                onChange={(e) => setRechercheArticleEditionInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UN ARTICLE..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400"
+                placeholder="Rechercher un article..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900"
               />
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1.5">
                 {articlesFiltresEdition.length === 0 ? (
                   <p className="text-center text-slate-400 py-6 text-xs">Aucun article trouvé.</p>
                 ) : (
-                  articlesFiltresEdition.map((art) => {
-                    const idArt = art.id_article ?? art.id;
-                    const desArt = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
-                    const prixArt = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
+                  articlesFiltresEdition.slice(0, 30).map((art) => {
+                    const artId = art.id_article ?? art.id;
+                    const des = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
+                    const prix = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
                     const estSuivi = articleEstSuiviEnStock(art);
-                    const stockArt = estSuivi ? getStockReelArticle(art) : 999999;
-                    const estEpuise = estSuivi && stockArt <= 0;
+                    const stockDispo = estSuivi ? getStockReelArticle(art) : 999999;
+                    const estEpuise = estSuivi && stockDispo <= 0;
 
                     return (
                       <div
-                        key={idArt}
-                        onClick={() => !enTrainDeSauvegarder && !estEpuise && ajouterArticleDepuisModaleEdition(art)}
+                        key={artId}
+                        onClick={() => !estEpuise && ajouterArticleDepuisModaleEdition(art)}
                         className={`p-2.5 border rounded-xl flex justify-between items-center transition ${
                           estEpuise
-                            ? 'bg-slate-100 opacity-50 cursor-not-allowed border-slate-200'
+                            ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200'
                             : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
                         }`}
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-[11px]">{desArt}</p>
-                          <p className="text-[9.5px] font-mono font-bold text-slate-600">
-                            {estSuivi ? `Stock disponible : ${stockArt}` : 'Stock non suivi'}
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{des}</p>
+                          <p className="text-[9.5px] font-mono text-slate-500">
+                            {estSuivi ? `Stock : ${stockDispo}` : 'Stock libre'}
                           </p>
                         </div>
-                        <span className="font-black text-emerald-700 font-mono text-[11px]">
-                          {prixArt.toLocaleString('fr-FR')} F
+                        <span className="font-mono font-black text-emerald-700 text-xs">
+                          {Number(prix || 0).toLocaleString('fr-FR')} F
                         </span>
                       </div>
                     );
@@ -5342,17 +5722,16 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {afficherModalAuthSuppression && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+      {afficherModalAuthSuppression && ticketEnCoursDeSuppression && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-rose-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🔒 AUTORISATION SUPERVISEUR REQUISE</span>
-              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-rose-200 hover:text-white">✕</button>
+            <div className="p-3 bg-rose-700 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔐 AUTORISATION SUPERVISEUR / ADMIN</span>
+              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-rose-100 hover:text-white">✕</button>
             </div>
-
-            <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3">
-              <p className="text-[10px] text-slate-600 font-bold bg-rose-50 p-2 rounded-lg border border-rose-100">
-                La suppression définitive d'un ticket de vente requiert la validation d'un superviseur ou administrateur.
+            <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3 text-[11px]">
+              <p className="text-[10.5px] text-slate-700 font-bold">
+                La suppression du ticket <strong className="font-mono text-rose-700">#{formaterNumeroTicket(ticketEnCoursDeSuppression.numero_ticket)}</strong> requiert l’authentification d’un administrateur ou superviseur.
               </p>
 
               <div>
@@ -5360,13 +5739,13 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <input
                   type="email"
                   required
-                  disabled={enTrainDeSauvegarder}
+                  autoFocus
                   value={adminEmailAuth}
                   onChange={(e) => setAdminEmailAuth(e.target.value)}
                   onFocus={selectionnerToutLeContenu}
                   onClick={selectionnerToutLeContenu}
                   placeholder="admin@entreprise.com"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900"
                 />
               </div>
 
@@ -5375,20 +5754,18 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 <input
                   type="password"
                   required
-                  disabled={enTrainDeSauvegarder}
                   value={adminPasswordAuth}
                   onChange={(e) => setAdminPasswordAuth(e.target.value)}
                   onFocus={selectionnerToutLeContenu}
                   onClick={selectionnerToutLeContenu}
                   placeholder="••••••••"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900"
                 />
               </div>
 
               <div className="flex gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  disabled={enTrainDeSauvegarder}
                   onClick={() => setAfficherModalAuthSuppression(false)}
                   className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
                 >
@@ -5399,7 +5776,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   disabled={enTrainDeSauvegarder}
                   className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer et Supprimer'}
+                  {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer la suppression'}
                 </button>
               </div>
             </form>
@@ -5409,37 +5786,41 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       {afficherModalVersementCloture && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>💰 VERSEMENT DE CLÔTURE VERS CAISSE PRINCIPALE</span>
-              <button onClick={() => setAfficherModalVersementCloture(false)} className="text-slate-300 hover:text-white">✕</button>
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
+            <div className="p-3 bg-emerald-700 text-white flex justify-between items-center text-[11px] font-black">
+              <span>💸 VERSEMENT DE CLÔTURE DE CAISSE</span>
+              <button onClick={() => setAfficherModalVersementCloture(false)} className="text-emerald-100 hover:text-white">✕</button>
             </div>
-
-            <form onSubmit={validerClotureCaisseEtVerser} className="p-4 space-y-3">
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs flex justify-between items-center">
-                <span className="font-bold text-slate-600">Montant à verser :</span>
-                <span className="font-black font-mono text-emerald-700 text-sm">
-                  {(montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture).toLocaleString('fr-FR')} CFA
-                </span>
+            <form onSubmit={validerClotureCaisseEtVerser} className="p-4 space-y-3 text-[11px]">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1">
+                <div className="flex justify-between font-bold text-[10px]">
+                  <span className="text-slate-500">Caissier :</span>
+                  <span className="uppercase text-slate-900">{clotureCaissierId}</span>
+                </div>
+                <div className="flex justify-between font-bold text-[10px]">
+                  <span className="text-slate-500">Montant attendu :</span>
+                  <span className="font-mono text-blue-700">{montantAttenduCloture.toLocaleString('fr-FR')} CFA</span>
+                </div>
+                <div className="flex justify-between font-black text-xs text-slate-900 pt-1 border-t border-slate-200">
+                  <span>Montant à verser :</span>
+                  <span className="font-mono text-emerald-700">{montantReelClotureNum.toLocaleString('fr-FR')} CFA</span>
+                </div>
               </div>
 
               <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Caisse de destination (Principale) :</label>
-                <button
-                  type="button"
-                  disabled={enTrainDeSauvegarder}
-                  onClick={() => setAfficherModalDestVersement(true)}
-                  className="w-full bg-slate-50 hover:bg-orange-50/40 border border-slate-300 rounded-xl px-3 py-2 text-xs font-extrabold text-slate-900 flex justify-between items-center text-left transition"
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Caisse de destination (Caisse Principale) *</label>
+                <div
+                  onClick={() => !enTrainDeSauvegarder && setAfficherModalDestVersement(true)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-extrabold text-slate-900 cursor-pointer flex justify-between items-center"
                 >
                   <span className="truncate">{caisseDestinationNomSelectionnee}</span>
-                  <span className="text-[10px] text-slate-500 shrink-0">🔍</span>
-                </button>
+                  <span className="text-[10px] text-slate-400">🔍</span>
+                </div>
               </div>
 
               <div className="flex gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  disabled={enTrainDeSauvegarder}
                   onClick={() => setAfficherModalVersementCloture(false)}
                   className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
                 >
@@ -5450,7 +5831,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                   disabled={enTrainDeSauvegarder}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  {enTrainDeSauvegarder ? 'Versement...' : 'Confirmer le Versement'}
+                  {enTrainDeSauvegarder ? 'Versement...' : 'Confirmer & Verser'}
                 </button>
               </div>
             </form>
@@ -5465,51 +5846,30 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+            className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
           >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🏦 SÉLECTIONNER LA CAISSE PRINCIPALE ({caissesPrincipalesVersementList.length})</span>
-              <button
-                type="button"
-                onClick={() => setAfficherModalDestVersement(false)}
-                className="text-slate-300 hover:text-white cursor-pointer"
-              >
-                ✕
-              </button>
+              <span>🏦 SÉLECTIONNER LA CAISSE DE DESTINATION</span>
+              <button type="button" onClick={() => setAfficherModalDestVersement(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-4 space-y-2 overflow-y-auto">
-              {caissesPrincipalesVersementList.length === 0 ? (
-                <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse principale trouvée.</p>
-              ) : (
-                caissesPrincipalesVersementList.map((cp) => {
-                  const codeCp = cp.code_caisse ? `[${cp.code_caisse}] ` : '';
-                  const nomCp = cp.nom_caisse || 'Caisse Principale';
-                  const estSel = String(cp.id) === String(caisseDestinationVersementId);
-                  return (
-                    <div
-                      key={cp.id}
-                      onClick={() => {
-                        setCaisseDestinationVersementId(cp.id);
-                        setCaisseDestinationNomSelectionnee(`${codeCp}${nomCp}`);
-                        setAfficherModalDestVersement(false);
-                      }}
-                      className={`p-3 border rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs ${
-                        estSel ? 'bg-orange-50 border-orange-500' : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
-                      }`}
-                    >
-                      <div>
-                        <p className="font-extrabold uppercase text-slate-900 text-xs">{codeCp}{nomCp}</p>
-                        <span className="text-[8.5px] bg-orange-100 text-orange-800 px-2 py-0.5 rounded-md font-bold">
-                          {cp.nature || cp.type_caisse || 'CAISSE PRINCIPALE'}
-                        </span>
-                      </div>
-                      <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">
-                        Sélectionner
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+            <div className="p-3 space-y-1.5 overflow-y-auto">
+              {caissesPrincipalesVersementList.map((c) => (
+                <div
+                  key={c.id}
+                  onClick={() => {
+                    setCaisseDestinationVersementId(c.id);
+                    setCaisseDestinationNomSelectionnee(c.nom_caisse || c.code_caisse || 'Caisse Principale');
+                    setAfficherModalDestVersement(false);
+                  }}
+                  className="p-3 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                >
+                  <div>
+                    <p className="font-extrabold uppercase text-slate-900 text-xs">{c.nom_caisse || c.code_caisse}</p>
+                    <p className="text-[9px] text-slate-500">{c.nature || 'CAISSE PRINCIPALE'}</p>
+                  </div>
+                  <span className="font-bold text-emerald-700 text-xs bg-emerald-100 px-2.5 py-1 rounded-lg">Choisir</span>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -5519,36 +5879,56 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>📋 DÉTAILS CLÔTURE ({clotureDetailSelectionnee.date_debut} au {clotureDetailSelectionnee.date_fin})</span>
+              <span>📋 DÉTAILS DE CLÔTURE : {clotureDetailSelectionnee.code_cloture}</span>
               <button onClick={() => setClotureDetailSelectionnee(null)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-4 space-y-3 overflow-y-auto">
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1 text-xs">
-                <p><strong>Caissier :</strong> {(clotureDetailSelectionnee.caissier || caissierNomActuel || 'UTILISATEUR').toUpperCase()}</p>
-                <p><strong>Attendu :</strong> {Number(clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</p>
-                <p><strong>Versé :</strong> {Number(clotureDetailSelectionnee.montant_reel_verse || 0).toLocaleString('fr-FR')} CFA</p>
-                <p><strong>Écart :</strong> {Number(clotureDetailSelectionnee.ecart_caisse || 0).toLocaleString('fr-FR')} CFA</p>
+            <div className="p-4 space-y-3 overflow-y-auto text-[11px]">
+              <div className="space-y-1 border-b border-slate-100 pb-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Période :</span>
+                  <span className="font-bold text-slate-900">{clotureDetailSelectionnee.date_debut} au {clotureDetailSelectionnee.date_fin}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Caissier :</span>
+                  <span className="font-extrabold uppercase text-slate-900">{clotureDetailSelectionnee.caissier || caissierNomActuel}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Montant Attendu :</span>
+                  <span className="font-mono font-bold text-blue-700">{Number(clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Montant Versé :</span>
+                  <span className="font-mono font-black text-emerald-700">{Number(clotureDetailSelectionnee.montant_reel_verse || clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Écart :</span>
+                  <span className={`font-mono font-bold ${Number(clotureDetailSelectionnee.ecart_caisse || 0) < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    {Number(clotureDetailSelectionnee.ecart_caisse || 0).toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
               </div>
-              <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white">
-                {Array.isArray(clotureDetailSelectionnee.details_tickets) && clotureDetailSelectionnee.details_tickets.length > 0 ? (
-                  clotureDetailSelectionnee.details_tickets.map((t, idx) => (
-                    <div key={idx} className="p-2 flex justify-between items-center text-[10px]">
-                      <span className="font-mono font-bold text-orange-600">{formaterNumeroTicket(t.numero_ticket)}</span>
-                      <span className="font-bold text-slate-900">{t.nom_client || 'CLIENTS DIVERS'}</span>
-                      <span className="font-mono font-black text-emerald-700">{Number(t.montant_regle || t.total_montant || 0).toLocaleString('fr-FR')} F</span>
+
+              <div className="space-y-1.5 divide-y divide-slate-100">
+                <p className="text-[10px] font-black uppercase text-slate-500">Tickets inclus ({clotureDetailSelectionnee.details_tickets?.length || 0}) :</p>
+                {Array.isArray(clotureDetailSelectionnee.details_tickets) && clotureDetailSelectionnee.details_tickets.map((t, idx) => (
+                  <div key={idx} className="pt-1 flex justify-between items-center text-[10px]">
+                    <div>
+                      <span className="font-mono font-bold text-orange-600 mr-1.5">#{formaterNumeroTicket(t.numero_ticket)}</span>
+                      <span className="font-bold text-slate-800">{t.nom_client || 'CLIENTS DIVERS'}</span>
                     </div>
-                  ))
-                ) : (
-                  <p className="p-3 text-center text-slate-400 text-[10px]">{clotureDetailSelectionnee.ids_tickets?.length || 0} ticket(s) inclus dans cette clôture.</p>
-                )}
+                    <span className="font-mono font-black text-emerald-700">{Number(t.montant_regle ?? t.total_montant ?? 0).toLocaleString('fr-FR')} F</span>
+                  </div>
+                ))}
               </div>
-              <button
-                type="button"
-                onClick={() => setClotureDetailSelectionnee(null)}
-                className="w-full bg-slate-900 text-white font-black py-2 rounded-xl text-[10px]"
-              >
-                Fermer
-              </button>
+
+              <div className="pt-2">
+                <button
+                  onClick={() => setClotureDetailSelectionnee(null)}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-xs transition"
+                >
+                  Fermer
+                </button>
+              </div>
             </div>
           </div>
         </div>

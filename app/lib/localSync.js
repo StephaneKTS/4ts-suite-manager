@@ -9,17 +9,33 @@ let syncEnCours = false;
 let derniereSyncAt = 0;
 
 export const localSync = {
-  // Exécute une promesse réseau avec une limite de temps pour éviter les blocages sur connexion faible
-  avecTimeout: async (promesse, delaiMs = 4000, messageErreur = 'Délai réseau dépassé') => {
+  // Exécute une promesse réseau avec une limite de temps sans provoquer de rejet non géré
+  avecTimeout: async (promesse, delaiMs = 12000, messageErreur = 'Délai réseau dépassé') => {
     let timerId;
+    let expire = false;
+
     const timeoutPromise = new Promise((_, reject) => {
       timerId = setTimeout(() => {
+        expire = true;
         reject(new Error(messageErreur));
       }, delaiMs);
     });
 
     try {
-      return await Promise.race([promesse, timeoutPromise]);
+      return await Promise.race([
+        Promise.resolve(promesse).catch((err) => {
+          if (expire) {
+            return { data: null, error: null, timeout: true };
+          }
+          throw err;
+        }),
+        timeoutPromise,
+      ]);
+    } catch (err) {
+      if (err?.message === messageErreur) {
+        return { data: null, error: null, timeout: true };
+      }
+      throw err;
     } finally {
       clearTimeout(timerId);
     }
@@ -33,7 +49,7 @@ export const localSync = {
     {
       colonnes = '*',
       tailleLot = 1000,
-      timeoutMs = 8000,
+      timeoutMs = 12000,
       ordreColonne = 'id',
       ascendant = true,
       maxPages = 100,
@@ -58,11 +74,15 @@ export const localSync = {
         requete = requete.order(ordreColonne, { ascending: ascendant });
       }
 
-      const { data, error } = await localSync.avecTimeout(
+      const { data, error, timeout } = await localSync.avecTimeout(
         requete.range(from, from + tailleLot - 1),
         timeoutMs,
         `Délai dépassé lors du chargement de ${nomTable}`
       );
+
+      if (timeout) {
+        break;
+      }
 
       if (error) {
         throw error;
@@ -82,7 +102,7 @@ export const localSync = {
     return toutesLesLignes;
   },
 
-  // 1. Lire les données locales (avec option d'ignorer l'expiration en mode hors-ligne ou réseau lent)
+  // 1. Lire les données locales (supporte aussi bien un tableau d'items qu'un objet snapshot)
   recupererDonneesLocales: (nomTable, { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false } = {}) => {
     if (typeof window === 'undefined') return [];
     try {
@@ -96,7 +116,18 @@ export const localSync = {
         return parsed;
       }
 
-      if (!parsed || !Array.isArray(parsed.items)) return [];
+      if (!parsed || typeof parsed !== 'object') return [];
+
+      // Cas objet snapshot (ex: { ventes, articlesStock, caissesList, depotsList, ... })
+      if ('snapshot' in parsed && parsed.snapshot && typeof parsed.snapshot === 'object') {
+        const estExpire = Date.now() - (parsed.updatedAt || 0) > dureeMaxMs;
+        if (estExpire && !ignorerExpiration && navigator.onLine) {
+          return parsed.snapshot;
+        }
+        return parsed.snapshot;
+      }
+
+      if (!Array.isArray(parsed.items)) return [];
 
       const estExpire = Date.now() - (parsed.updatedAt || 0) > dureeMaxMs;
       if (estExpire && !ignorerExpiration && navigator.onLine) {
@@ -124,23 +155,49 @@ export const localSync = {
     }
   },
 
-  // 2. Enregistrer en local en limitant la taille pour ménager localStorage
+  // 2. Enregistrer en local (tableau limité OU objet snapshot complet)
   sauvegarderDonneesLocales: (nomTable, data, maxLignes = MAX_LIGNES_CACHE) => {
     if (typeof window === 'undefined') return;
     try {
-      const liste = Array.isArray(data) ? data.slice(-maxLignes) : [];
-      const enveloppe = {
-        updatedAt: Date.now(),
-        items: liste,
-      };
-      localStorage.setItem(PREFIXE_CACHE + nomTable, JSON.stringify(enveloppe));
+      if (Array.isArray(data)) {
+        const enveloppe = {
+          updatedAt: Date.now(),
+          items: data.slice(-maxLignes),
+        };
+        localStorage.setItem(PREFIXE_CACHE + nomTable, JSON.stringify(enveloppe));
+        return;
+      }
+
+      if (data && typeof data === 'object') {
+        const snapshotLimite = { ...data };
+        Object.keys(snapshotLimite).forEach((cle) => {
+          if (Array.isArray(snapshotLimite[cle])) {
+            snapshotLimite[cle] = snapshotLimite[cle].slice(-maxLignes);
+          }
+        });
+        const enveloppeObjet = {
+          updatedAt: Date.now(),
+          snapshot: snapshotLimite,
+        };
+        localStorage.setItem(PREFIXE_CACHE + nomTable, JSON.stringify(enveloppeObjet));
+      }
     } catch (e) {
-      // Si localStorage est plein (QuotaExceededError), on garde uniquement les 100 dernières lignes
       try {
         if (Array.isArray(data)) {
           localStorage.setItem(
             PREFIXE_CACHE + nomTable,
             JSON.stringify({ updatedAt: Date.now(), items: data.slice(-100) })
+          );
+        } else if (data && typeof data === 'object') {
+          const snapshotReduit = { ...data };
+          Object.keys(snapshotReduit).forEach((cle) => {
+            if (Array.isArray(snapshotReduit[cle])) {
+              snapshotReduit[cle] = snapshotReduit[cle].slice(-100);
+            }
+          });
+          localStorage.setItem(
+            PREFIXE_CACHE + nomTable,
+            JSON.stringify({ updatedAt: Date.now(), snapshot: snapshotReduit })
           );
         }
       } catch (err2) {
@@ -202,13 +259,24 @@ export const localSync = {
     }
   },
 
+  // Compter le nombre d'opérations actuellement en attente de synchronisation
+  compterFileAttente: () => {
+    if (typeof window === 'undefined') return 0;
+    try {
+      const queue = JSON.parse(localStorage.getItem(CLE_QUEUE) || '[]');
+      return Array.isArray(queue) ? queue.length : 0;
+    } catch (e) {
+      return 0;
+    }
+  },
+
   // 4. Synchroniser la file d'attente uniquement si nécessaire et avec anti-spam (cooldown)
-  synchroniserVersCloud: async (supabaseClient, { cooldownMs = 15000, timeoutMs = 5000 } = {}) => {
+  synchroniserVersCloud: async (supabaseClient, { cooldownMs = 15000, timeoutMs = 10000 } = {}) => {
     if (typeof window === 'undefined' || !navigator.onLine || !supabaseClient) return;
     if (syncEnCours) return;
 
     const maintenant = Date.now();
-    if (maintenant - derniereSyncAt < cooldownMs) return;
+    if (cooldownMs > 0 && maintenant - derniereSyncAt < cooldownMs) return;
 
     try {
       const queue = JSON.parse(localStorage.getItem(CLE_QUEUE) || '[]');
@@ -307,5 +375,13 @@ export const localSync = {
     } finally {
       syncEnCours = false;
     }
+  },
+
+  // Forcer une synchronisation immédiate (ignore le cooldown anti-spam pour un clic manuel)
+  forcerSynchronisationVersCloud: async (supabaseClient, { timeoutMs = 10000 } = {}) => {
+    return localSync.synchroniserVersCloud(supabaseClient, {
+      cooldownMs: 0,
+      timeoutMs,
+    });
   },
 };
