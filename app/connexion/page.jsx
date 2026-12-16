@@ -8,6 +8,7 @@ import { localSync } from '@/lib/localSync';
 
 const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
 const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
+const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 const TIMEOUT_AUTH_MS = 4000;
 
 export default function ConnexionEntreprise() {
@@ -17,29 +18,44 @@ export default function ConnexionEntreprise() {
   const [showPin, setShowPin] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [horsLigneOuLent, setHorsLigneOuLent] = useState(false);
   const [derniereBoutiqueId, setDerniereBoutiqueId] = useState('');
 
   useEffect(() => {
-    const clesASupprimer = [
-      'utilisateurConnecte',
-      'emailConnecte',
-      'telephoneConnecte',
-      'utilisateurId',
-      'roleUtilisateur',
-      'entrepriseId',
-      'utilisateur_connecte',
-      'permissions_utilisateur',
-      'moduleActif',
-      'module_actif',
-    ];
-    clesASupprimer.forEach((cle) => localStorage.removeItem(cle));
+    const enLigneInitial = typeof window !== 'undefined' ? navigator.onLine : true;
+
+    const mettreAJourEtatReseau = () => {
+      if (typeof window !== 'undefined') {
+        setHorsLigneOuLent(!navigator.onLine);
+      }
+    };
+
+    mettreAJourEtatReseau();
+    window.addEventListener('online', mettreAJourEtatReseau);
+    window.addEventListener('offline', mettreAJourEtatReseau);
 
     try {
-      Object.keys(localStorage).forEach((cle) => {
-        if (cle.startsWith('sb-') && cle.endsWith('-auth-token')) {
-          localStorage.removeItem(cle);
-        }
-      });
+      if (enLigneInitial) {
+        const clesASupprimer = [
+          'utilisateurConnecte',
+          'emailConnecte',
+          'telephoneConnecte',
+          'utilisateurId',
+          'roleUtilisateur',
+          'entrepriseId',
+          'utilisateur_connecte',
+          'permissions_utilisateur',
+          'moduleActif',
+          'module_actif',
+        ];
+        clesASupprimer.forEach((cle) => localStorage.removeItem(cle));
+
+        Object.keys(localStorage).forEach((cle) => {
+          if (cle.startsWith('sb-') && cle.endsWith('-auth-token')) {
+            localStorage.removeItem(cle);
+          }
+        });
+      }
 
       const stockFavoris =
         localStorage.getItem('4ts_boutiques_recentes') ||
@@ -59,9 +75,13 @@ export default function ConnexionEntreprise() {
       } catch (e) {}
     }
     purgerSessionSupabase();
+
+    return () => {
+      window.removeEventListener('online', mettreAJourEtatReseau);
+      window.removeEventListener('offline', mettreAJourEtatReseau);
+    };
   }, []);
 
-  // Normalise un numéro en clé canonique (ex: "+237 655 597 099" -> "237655597099")
   const normaliserTelephoneCanonique = (valeur) => {
     const digits = String(valeur || '').replace(/[^0-9]/g, '');
     if (!digits) return '';
@@ -74,7 +94,9 @@ export default function ConnexionEntreprise() {
     return digits;
   };
 
-  // Génère toutes les variantes possibles pour interroger la base proprement
+  const local9Safe = (canonique) =>
+    canonique.startsWith('237') && canonique.length > 9 ? canonique.slice(3) : canonique;
+
   const construireVariantesTelephone = (valeur) => {
     const canonique = normaliserTelephoneCanonique(valeur);
     if (!canonique || canonique.length < 7) return [];
@@ -93,9 +115,6 @@ export default function ConnexionEntreprise() {
 
     return Array.from(variantes);
   };
-
-  const local9Safe = (canonique) =>
-    canonique.startsWith('237') && canonique.length > 9 ? canonique.slice(3) : canonique;
 
   const telephoneCorrespond = (telBase, inputDigitsOrRaw) => {
     const baseCanon = normaliserTelephoneCanonique(telBase);
@@ -120,6 +139,25 @@ export default function ConnexionEntreprise() {
     return attendu === pin;
   };
 
+  const lireCoffreDirect = () => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(CLE_COFFRE_OFFLINE);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  };
+
+  const ecrireCoffreDirect = (liste) => {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(liste.slice(0, 20)));
+    } catch (e) {}
+  };
+
   const enregistrerSessionLocaleAuth = ({
     cleanIdentifiant,
     cleanPin,
@@ -132,37 +170,55 @@ export default function ConnexionEntreprise() {
     nomEntreprise,
   }) => {
     try {
-      const cacheExistant =
-        localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
-      const listeSessions = Array.isArray(cacheExistant) ? cacheExistant : [];
-
       const nouvelleEntree = {
-        identifiantSaisi: cleanIdentifiant.toLowerCase(),
+        identifiantSaisi: String(cleanIdentifiant || '').trim().toLowerCase(),
         email: String(sessionUtilisateurObj?.email || '').trim().toLowerCase(),
         telephone: String(sessionUtilisateurObj?.telephone || '').trim(),
         nomComplet: String(nomUtilisateurConnecte || '').trim().toUpperCase(),
-        entrepriseId: entrepriseIdCible,
+        entrepriseId: String(entrepriseIdCible || '').trim(),
         nomEntreprise: nomEntreprise || entrepriseIdCible,
         mdpStocke: String(mdpStocke || '').trim(),
         pinUtilise: String(cleanPin || '').trim(),
-        matrixPermissions,
-        moduleActifEntreprise,
-        sessionUtilisateurObj,
+        matrixPermissions: matrixPermissions || { _plein_acces: true },
+        moduleActifEntreprise: String(moduleActifEntreprise || 'BOUTIQUE').toUpperCase(),
+        sessionUtilisateurObj: sessionUtilisateurObj || null,
         misAJourLe: Date.now(),
       };
 
-      const filtree = listeSessions.filter((item) => {
-        const memeEnt = String(item.entrepriseId || '') === String(entrepriseIdCible);
+      const coffreActuel = lireCoffreDirect();
+      const coffreFiltre = coffreActuel.filter((item) => {
+        const memeEnt = String(item.entrepriseId || '') === String(nouvelleEntree.entrepriseId);
         const memeEmail =
           nouvelleEntree.email && item.email && item.email === nouvelleEntree.email;
+        const memeTel =
+          nouvelleEntree.telephone &&
+          item.telephone &&
+          telephoneCorrespond(item.telephone, nouvelleEntree.telephone);
         const memeId =
           nouvelleEntree.identifiantSaisi &&
           item.identifiantSaisi === nouvelleEntree.identifiantSaisi;
-        return !(memeEnt && (memeEmail || memeId));
+        return !(memeEnt && (memeEmail || memeTel || memeId));
       });
+      coffreFiltre.unshift(nouvelleEntree);
+      ecrireCoffreDirect(coffreFiltre);
 
-      filtree.unshift(nouvelleEntree);
-      localSync.sauvegarderObjetLocal(CLE_CACHE_SESSIONS_AUTH, filtree.slice(0, 15));
+      try {
+        const cacheExistant =
+          localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) ||
+          [];
+        const listeSessions = Array.isArray(cacheExistant) ? cacheExistant : [];
+        const filtree = listeSessions.filter((item) => {
+          const memeEnt = String(item.entrepriseId || '') === String(nouvelleEntree.entrepriseId);
+          const memeEmail =
+            nouvelleEntree.email && item.email && item.email === nouvelleEntree.email;
+          const memeId =
+            nouvelleEntree.identifiantSaisi &&
+            item.identifiantSaisi === nouvelleEntree.identifiantSaisi;
+          return !(memeEnt && (memeEmail || memeId));
+        });
+        filtree.unshift(nouvelleEntree);
+        localSync.sauvegarderObjetLocal(CLE_CACHE_SESSIONS_AUTH, filtree.slice(0, 15));
+      } catch (e) {}
 
       const cleDashboard = `4ts_dashboard_cache_${entrepriseIdCible}`;
       const dashboardPrecedent = JSON.parse(localStorage.getItem(cleDashboard) || '{}');
@@ -174,24 +230,70 @@ export default function ConnexionEntreprise() {
           nom_entreprise:
             nomEntreprise || dashboardPrecedent.nom_entreprise || entrepriseIdCible,
           module_actif: moduleActifEntreprise,
-          email:
-            sessionUtilisateurObj?.email || dashboardPrecedent.email || '',
+          email: sessionUtilisateurObj?.email || dashboardPrecedent.email || '',
+          telephone: sessionUtilisateurObj?.telephone || dashboardPrecedent.telephone || '',
         })
       );
     } catch (e) {}
   };
 
+  const collecterSessionsCacheDisponibles = () => {
+    const sessions = [];
+
+    const coffre = lireCoffreDirect();
+    if (Array.isArray(coffre)) {
+      sessions.push(...coffre);
+    }
+
+    try {
+      const cachePrincipal =
+        localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
+      if (Array.isArray(cachePrincipal)) {
+        sessions.push(...cachePrincipal);
+      }
+    } catch (e) {}
+
+    if (typeof window !== 'undefined') {
+      try {
+        Object.keys(localStorage).forEach((cle) => {
+          if (cle.startsWith('4ts_dashboard_cache_')) {
+            const parsed = JSON.parse(localStorage.getItem(cle) || '{}');
+            if (parsed?.id_entreprise) {
+              sessions.push({
+                identifiantSaisi: String(parsed.telephone || parsed.email || '').toLowerCase(),
+                email: String(parsed.email || '').trim().toLowerCase(),
+                telephone: String(parsed.telephone || '').trim(),
+                nomComplet: String(parsed.nom_entreprise || parsed.id_entreprise).toUpperCase(),
+                entrepriseId: String(parsed.id_entreprise).trim(),
+                nomEntreprise: parsed.nom_entreprise || parsed.id_entreprise,
+                mdpStocke: String(parsed.mot_de_passe || '').trim(),
+                pinUtilise: '',
+                matrixPermissions: { _plein_acces: true },
+                moduleActifEntreprise: String(parsed.module_actif || 'BOUTIQUE').toUpperCase(),
+                sessionUtilisateurObj: null,
+                misAJourLe: 0,
+              });
+            }
+          }
+        });
+      } catch (e) {}
+    }
+
+    return sessions;
+  };
+
   const tenterConnexionDepuisCacheLocal = (cleanIdentifiant, cleanPin) => {
-    const cacheExistant =
-      localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
-    if (!Array.isArray(cacheExistant) || cacheExistant.length === 0) return null;
+    const toutesSessions = collecterSessionsCacheDisponibles();
+    if (toutesSessions.length === 0) {
+      return { session: null, raison: 'CACHE_VIDE' };
+    }
 
     const lowerId = cleanIdentifiant.toLowerCase();
     const upperId = cleanIdentifiant.toUpperCase();
     const estEmail = cleanIdentifiant.includes('@');
     const telCanon = normaliserTelephoneCanonique(cleanIdentifiant);
 
-    const candidats = cacheExistant.filter((item) => {
+    const candidats = toutesSessions.filter((item) => {
       if (estEmail) {
         return item.email === lowerId || item.identifiantSaisi === lowerId;
       }
@@ -208,15 +310,21 @@ export default function ConnexionEntreprise() {
       );
     });
 
-    if (candidats.length === 0) return null;
+    if (candidats.length === 0) {
+      return { session: null, raison: 'IDENTIFIANT_ABSENT_CACHE' };
+    }
 
     const match = candidats.find(
       (item) =>
         verifierMotDePasse(item.mdpStocke, cleanPin) ||
-        String(item.pinUtilise || '') === String(cleanPin || '')
+        (item.pinUtilise && String(item.pinUtilise).trim() === String(cleanPin || '').trim())
     );
 
-    return match || null;
+    if (!match) {
+      return { session: null, raison: 'PIN_DIFFERENT_CACHE' };
+    }
+
+    return { session: match, raison: 'OK' };
   };
 
   const resoudrePermissionsEtModule = async (utilisateurRow, toutesLignesActives = []) => {
@@ -346,8 +454,27 @@ export default function ConnexionEntreprise() {
     estEmail,
     lowerEmail,
     estRechercheTelephone,
+    connexionHorsLigne = false,
   }) => {
+    enregistrerSessionLocaleAuth({
+      cleanIdentifiant,
+      cleanPin,
+      mdpStocke,
+      entrepriseIdCible,
+      nomUtilisateurConnecte,
+      nomEntreprise,
+      matrixPermissions,
+      moduleActifEntreprise,
+      sessionUtilisateurObj,
+    });
+
     localStorage.setItem('utilisateurConnecte', nomUtilisateurConnecte);
+    if (connexionHorsLigne) {
+      localStorage.setItem('4ts_connexion_hors_ligne', '1');
+    } else {
+      localStorage.removeItem('4ts_connexion_hors_ligne');
+    }
+
     if (sessionUtilisateurObj) {
       localStorage.setItem('utilisateur_connecte', JSON.stringify(sessionUtilisateurObj));
       if (sessionUtilisateurObj.id) {
@@ -381,19 +508,20 @@ export default function ConnexionEntreprise() {
     localStorage.setItem('moduleActif', moduleActifEntreprise);
     localStorage.setItem('module_actif', moduleActifEntreprise);
 
-    enregistrerSessionLocaleAuth({
-      cleanIdentifiant,
-      cleanPin,
-      mdpStocke,
-      entrepriseIdCible,
-      nomUtilisateurConnecte,
-      nomEntreprise,
-      matrixPermissions,
-      moduleActifEntreprise,
-      sessionUtilisateurObj,
-    });
-
     router.replace(`/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}`);
+  };
+
+  const formaterMessageEchecCache = (raison, reseauDisponible) => {
+    if (!reseauDisponible) {
+      if (raison === 'PIN_DIFFERENT_CACHE') {
+        return "Mode hors ligne : identifiant trouvé dans le cache local, mais le mot de passe / PIN ne correspond pas à la session enregistrée. Les informations saisies ne seront synchronisées qu'après le retour de la connexion.";
+      }
+      if (raison === 'CACHE_VIDE') {
+        return "Mode hors ligne : aucune session locale enregistrée sur cet appareil (connectez-vous une fois avec réseau pour initialiser le cache). Les informations saisies ne seront synchronisées qu'après le retour de la connexion.";
+      }
+      return "Mode hors ligne : identifiant introuvable dans le cache local de cet appareil. Les informations saisies ne seront synchronisées qu'après le retour de la connexion.";
+    }
+    return 'Identifiant ou mot de passe incorrect. Accès non autorisé.';
   };
 
   const handleConnexion = async (e) => {
@@ -418,6 +546,7 @@ export default function ConnexionEntreprise() {
     const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
 
     const reseauDisponible = typeof window !== 'undefined' && navigator.onLine;
+    setHorsLigneOuLent(!reseauDisponible);
 
     try {
       let entrepriseIdCible = null;
@@ -428,9 +557,10 @@ export default function ConnexionEntreprise() {
       let moduleActifEntreprise = 'BOUTIQUE';
       let sessionUtilisateurObj = null;
       let authenticated = false;
+      let utiliseCacheOuReseauLent = !reseauDisponible;
+      let raisonCache = 'IDENTIFIANT_ABSENT_CACHE';
 
       if (reseauDisponible) {
-        // 1. RECHERCHE PRIORITAIRE DANS `utilisateurs` (Email, Téléphone ou Nom)
         if (!isStrictEntrepriseId) {
           const conditionsUser = [];
 
@@ -450,13 +580,15 @@ export default function ConnexionEntreprise() {
           }
 
           if (conditionsUser.length > 0) {
-            const { data: utilisateurRows, error: errUser } = await localSync.avecTimeout(
-              supabase.from('utilisateurs').select('*').or(conditionsUser.join(',')),
-              TIMEOUT_AUTH_MS
-            );
+            const { data: utilisateurRows, error: errUser, timeout: timeoutUser } =
+              await localSync.avecTimeout(
+                supabase.from('utilisateurs').select('*').or(conditionsUser.join(',')),
+                TIMEOUT_AUTH_MS
+              );
 
-            if (errUser) {
-              console.warn('Avertissement requête utilisateurs :', errUser.message);
+            if (timeoutUser) {
+              utiliseCacheOuReseauLent = true;
+              setHorsLigneOuLent(true);
             }
 
             if (!errUser && Array.isArray(utilisateurRows) && utilisateurRows.length > 0) {
@@ -546,11 +678,22 @@ export default function ConnexionEntreprise() {
                 id_entreprise: entrepriseIdCible,
               };
               authenticated = true;
+
+              enregistrerSessionLocaleAuth({
+                cleanIdentifiant,
+                cleanPin,
+                mdpStocke: mdpStockeResolu,
+                entrepriseIdCible,
+                nomUtilisateurConnecte,
+                nomEntreprise: nomEntrepriseResolu,
+                matrixPermissions,
+                moduleActifEntreprise,
+                sessionUtilisateurObj,
+              });
             }
           }
         }
 
-        // 2. RECHERCHE DANS `entreprises` UNIQUEMENT SI AUCUN UTILISATEUR N'A MATCHÉ
         if (!authenticated) {
           const conditionsEnt = [];
           if (isStrictEntrepriseId) {
@@ -567,13 +710,15 @@ export default function ConnexionEntreprise() {
           }
 
           if (conditionsEnt.length > 0) {
-            const { data: entRows, error: errEnt } = await localSync.avecTimeout(
-              supabase.from('entreprises').select('*').or(conditionsEnt.join(',')),
-              TIMEOUT_AUTH_MS
-            );
+            const { data: entRows, error: errEnt, timeout: timeoutEnt } =
+              await localSync.avecTimeout(
+                supabase.from('entreprises').select('*').or(conditionsEnt.join(',')),
+                TIMEOUT_AUTH_MS
+              );
 
-            if (errEnt) {
-              console.warn('Avertissement requête entreprises :', errEnt.message);
+            if (timeoutEnt) {
+              utiliseCacheOuReseauLent = true;
+              setHorsLigneOuLent(true);
             }
 
             if (!errEnt && Array.isArray(entRows) && entRows.length > 0) {
@@ -618,15 +763,28 @@ export default function ConnexionEntreprise() {
                 id_entreprise: entrepriseIdCible,
               };
               authenticated = true;
+
+              enregistrerSessionLocaleAuth({
+                cleanIdentifiant,
+                cleanPin,
+                mdpStocke: mdpStockeResolu,
+                entrepriseIdCible,
+                nomUtilisateurConnecte,
+                nomEntreprise: nomEntrepriseResolu,
+                matrixPermissions,
+                moduleActifEntreprise,
+                sessionUtilisateurObj,
+              });
             }
           }
         }
       }
 
-      // 3. REPLI CACHE LOCAL (HORS LIGNE OU CONNEXION LENTE / EXPIRÉE)
       if (!authenticated) {
-        const sessionCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
-        if (sessionCache) {
+        const resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+        raisonCache = resultatCache.raison;
+        if (resultatCache.session) {
+          const sessionCache = resultatCache.session;
           entrepriseIdCible = sessionCache.entrepriseId;
           nomUtilisateurConnecte = sessionCache.nomComplet;
           nomEntrepriseResolu = sessionCache.nomEntreprise || sessionCache.entrepriseId;
@@ -635,10 +793,10 @@ export default function ConnexionEntreprise() {
           moduleActifEntreprise = sessionCache.moduleActifEntreprise || 'BOUTIQUE';
           sessionUtilisateurObj = sessionCache.sessionUtilisateurObj || null;
           authenticated = true;
+          utiliseCacheOuReseauLent = true;
         }
       }
 
-      // 4. SECOURS ADMINISTRATEUR UNIVERSEL
       if (
         !authenticated &&
         lowerEmail === 'stephs7352@gmail.com' &&
@@ -666,11 +824,7 @@ export default function ConnexionEntreprise() {
       }
 
       if (!authenticated || !entrepriseIdCible) {
-        setErrorMsg(
-          !reseauDisponible
-            ? 'Mode hors ligne : identifiant ou mot de passe introuvable dans le cache local de cet appareil.'
-            : 'Identifiant ou mot de passe incorrect. Accès non autorisé.'
-        );
+        setErrorMsg(formaterMessageEchecCache(raisonCache, reseauDisponible));
         setLoading(false);
         return;
       }
@@ -688,11 +842,13 @@ export default function ConnexionEntreprise() {
         estEmail,
         lowerEmail,
         estRechercheTelephone,
+        connexionHorsLigne: utiliseCacheOuReseauLent,
       });
     } catch (err) {
-      // Dernier recours sur timeout / erreur réseau : tenter la connexion locale en cache
-      const sessionCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
-      if (sessionCache) {
+      setHorsLigneOuLent(true);
+      const resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+      if (resultatCache.session) {
+        const sessionCache = resultatCache.session;
         finaliserConnexionEtRediriger({
           cleanIdentifiant,
           cleanPin,
@@ -706,12 +862,15 @@ export default function ConnexionEntreprise() {
           estEmail,
           lowerEmail,
           estRechercheTelephone,
+          connexionHorsLigne: true,
         });
         return;
       }
 
       console.error('Erreur technique de connexion :', err);
-      setErrorMsg('Connexion lente ou indisponible. Vérifiez votre réseau ou vos identifiants.');
+      setErrorMsg(
+        "Connexion lente ou absente : vous êtes hors connexion. Les informations saisies ne seront synchronisées qu'après le retour de la connexion."
+      );
     } finally {
       setLoading(false);
     }
@@ -739,8 +898,16 @@ export default function ConnexionEntreprise() {
           </p>
         </div>
 
+        {horsLigneOuLent && (
+          <div className="p-3 bg-amber-500/20 border border-amber-400/60 text-amber-100 rounded-xl text-xs font-semibold text-center leading-relaxed">
+            📡 Connexion lente ou absente : vous êtes <strong>hors connexion</strong>. Les
+            informations que vous saisissez sont enregistrées localement et{' '}
+            <strong>ne seront synchronisées qu&apos;après le retour de la connexion</strong>.
+          </div>
+        )}
+
         {errorMsg && (
-          <div className="p-3 bg-rose-500/25 border border-rose-500/60 text-rose-200 rounded-xl text-xs font-semibold text-center">
+          <div className="p-3 bg-rose-500/25 border border-rose-500/60 text-rose-200 rounded-xl text-xs font-semibold text-center leading-relaxed">
             {errorMsg}
           </div>
         )}

@@ -512,7 +512,20 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
 
   const executerDeconnexion = () => {
     if (typeof window !== 'undefined') {
-      localStorage.clear();
+      // Préserve les caches hors ligne (4ts_auth_offline_vault_v1, 4ts_local_cache_*, 4ts_cache_profil_complet_*, 4ts_offline_queue)
+      const clesSessionActive = [
+        'utilisateurConnecte',
+        'emailConnecte',
+        'telephoneConnecte',
+        'utilisateurId',
+        'roleUtilisateur',
+        'entrepriseId',
+        'entreprise_id',
+        'utilisateur_connecte',
+        'permissions_utilisateur',
+        '4ts_connexion_hors_ligne',
+      ];
+      clesSessionActive.forEach((cle) => localStorage.removeItem(cle));
       window.location.href = '/connexion';
     }
   };

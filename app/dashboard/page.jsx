@@ -116,6 +116,7 @@ function DashboardContent() {
   const clientActif = baseActive === 'ANCIENNE' ? supabaseAncien : supabase;
 
   const [isOnline, setIsOnline] = useState(true);
+  const [nbEnAttenteSync, setNbEnAttenteSync] = useState(0);
 
   const [entrepriseId, setEntrepriseId] = useState(entrepriseIdParam || null);
 
@@ -146,6 +147,12 @@ function DashboardContent() {
   const enTrainDeJouerAudio = useRef(false);
   const idsCommandesConnuesGlobal = useRef(new Set());
 
+  const mettreAJourCompteurSync = () => {
+    if (typeof localSync?.compterFileAttente === 'function') {
+      setNbEnAttenteSync(localSync.compterFileAttente());
+    }
+  };
+
   useEffect(() => {
     setMounted(true);
 
@@ -153,6 +160,7 @@ function DashboardContent() {
 
     const enLigneActuel = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setIsOnline(enLigneActuel);
+    mettreAJourCompteurSync();
 
     const session = lireSessionLocaleInitiale();
     const idEntEffectif = entrepriseIdParam || session.entLocal || null;
@@ -181,7 +189,6 @@ function DashboardContent() {
         router.replace('/connexion');
         return;
       }
-      // En mode hors ligne, tenter de récupérer l'entreprise en cache si présente
       if (idEntEffectif) {
         setEntrepriseId(idEntEffectif);
         setUtilisateurConnecte(session.userLocal || 'OPÉRATEUR LOCAL');
@@ -237,22 +244,35 @@ function DashboardContent() {
   useEffect(() => {
     if (!mounted) return;
 
-    const handleOnline = () => {
+    const handleOnline = async () => {
       setIsOnline(true);
-      localSync.synchroniserVersCloud(clientActif).catch(() => {});
+      try {
+        await localSync.synchroniserVersCloud(clientActif);
+      } catch (e) {}
+      mettreAJourCompteurSync();
     };
-    const handleOffline = () => setIsOnline(false);
+
+    const handleOffline = () => {
+      setIsOnline(false);
+      mettreAJourCompteurSync();
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
+    const intervalSyncBadge = setInterval(mettreAJourCompteurSync, 3000);
+
     if (navigator.onLine) {
-      localSync.synchroniserVersCloud(clientActif).catch(() => {});
+      localSync
+        .synchroniserVersCloud(clientActif)
+        .then(mettreAJourCompteurSync)
+        .catch(() => {});
     }
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      clearInterval(intervalSyncBadge);
     };
   }, [mounted, clientActif]);
 
@@ -987,12 +1007,16 @@ function DashboardContent() {
       className={`h-full w-full min-h-[100vh] md:min-h-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}
     >
       {!isOnline && (
-        <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between shrink-0 shadow-lg z-30 animate-pulse w-full">
+        <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between gap-2 shrink-0 shadow-lg z-30 w-full">
           <div className="flex items-center gap-1.5">
             <span className="text-sm">📡</span>
-            <span>MODE HORS LIGNE : Connexion Internet perdue. Navigation locale active.</span>
+            <span>
+              MODE HORS LIGNE : Connexion absente ou lente. Les informations saisies ne seront
+              synchronisées qu&apos;après le retour de la connexion.
+              {nbEnAttenteSync > 0 ? ` (${nbEnAttenteSync} en attente)` : ''}
+            </span>
           </div>
-          <span className="bg-black/30 px-2 py-0.5 rounded text-[9px] uppercase tracking-wider">
+          <span className="bg-black/30 px-2 py-0.5 rounded text-[9px] uppercase tracking-wider shrink-0">
             Hors ligne
           </span>
         </div>
