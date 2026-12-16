@@ -80,7 +80,35 @@ const libérerVerrouDistribuéOnglets = (idEntreprise = null, token = null) => {
   }
 };
 
+const lireQueueBrute = (idEntreprise = null) => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const queue = JSON.parse(localStorage.getItem(cleQueue(idEntreprise)) || '[]');
+    return Array.isArray(queue) ? queue : [];
+  } catch {
+    return [];
+  }
+};
+
+const notifierMiseAJourQueue = (idEntreprise = null) => {
+  if (typeof window === 'undefined') return;
+  const tenant = normaliserEntrepriseId(idEntreprise);
+  const queue = lireQueueBrute(idEntreprise);
+  window.dispatchEvent(
+    new CustomEvent('4ts:queue-updated', {
+      detail: {
+        idEntreprise: tenant,
+        count: queue.length,
+        livraisonsNonSynchronisees: localSync.compterLivraisonsNonSynchronisees(idEntreprise),
+      },
+    })
+  );
+};
+
 export const localSync = {
+  // Indique si le navigateur est connecté au réseau
+  estEnLigne: () => (typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true),
+
   // Exécute une promesse réseau avec une limite de temps sans provoquer de rejet non géré
   avecTimeout: async (promesse, delaiMs = 12000, messageErreur = 'Délai réseau dépassé') => {
     let timerId;
@@ -367,12 +395,14 @@ export const localSync = {
             timestamp: nouvelleOp.timestamp,
           };
           localStorage.setItem(cle, JSON.stringify(queue));
+          notifierMiseAJourQueue(idEntreprise);
           return;
         }
       }
 
       queue.push(nouvelleOp);
       localStorage.setItem(cle, JSON.stringify(queue));
+      notifierMiseAJourQueue(idEntreprise);
     } catch (e) {
       console.error("Erreur file d'attente hors-ligne", e);
     }
@@ -380,13 +410,81 @@ export const localSync = {
 
   // Compter le nombre d'opérations actuellement en attente de synchronisation
   compterFileAttente: (idEntreprise = null) => {
-    if (typeof window === 'undefined') return 0;
-    try {
-      const queue = JSON.parse(localStorage.getItem(cleQueue(idEntreprise)) || '[]');
-      return Array.isArray(queue) ? queue.length : 0;
-    } catch {
-      return 0;
+    return lireQueueBrute(idEntreprise).length;
+  },
+
+  // Compter spécifiquement les livraisons / opérations de livraison non synchronisées
+  compterLivraisonsNonSynchronisees: (idEntreprise = null) => {
+    const queue = lireQueueBrute(idEntreprise);
+    if (!queue.length) return 0;
+
+    const idsCommandes = new Set();
+    let operationsLivraisonSansId = 0;
+
+    for (const op of queue) {
+      const table = String(op?.table || '');
+      const payload = op?.payload;
+      const premier = Array.isArray(payload) ? payload[0] : payload;
+
+      const idCmd =
+        premier?.id_commande ||
+        premier?.commande_id ||
+        premier?.id_livraison ||
+        (table.includes('commande') || table.includes('livraison') ? premier?.id : null);
+
+      if (idCmd) {
+        idsCommandes.add(String(idCmd));
+      } else if (
+        table.includes('commande') ||
+        table.includes('livraison') ||
+        table.includes('cloture')
+      ) {
+        operationsLivraisonSansId += 1;
+      }
     }
+
+    return idsCommandes.size + operationsLivraisonSansId;
+  },
+
+  // Enregistrer automatiquement les écouteurs 'online' et '4ts:queue-updated' pour synchroniser au retour du réseau
+  activerSynchronisationAutomatique: (
+    supabaseClient,
+    { idEntreprise = null, cooldownMs = 2000, timeoutMs = 10000, onConflict = null, onSyncComplete = null } = {}
+  ) => {
+    if (typeof window === 'undefined' || !supabaseClient) return () => {};
+
+    const executerSynchro = async () => {
+      if (!localSync.estEnLigne()) return;
+      if (localSync.compterFileAttente(idEntreprise) === 0) return;
+      await localSync.synchroniserVersCloud(supabaseClient, {
+        cooldownMs,
+        timeoutMs,
+        idEntreprise,
+        onConflict,
+      });
+    };
+
+    const handleOnline = () => {
+      executerSynchro();
+    };
+
+    const handleSyncDone = (event) => {
+      if (typeof onSyncComplete === 'function') {
+        onSyncComplete(event?.detail || {});
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('4ts:sync-complete', handleSyncDone);
+
+    if (localSync.estEnLigne() && localSync.compterFileAttente(idEntreprise) > 0) {
+      executerSynchro();
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('4ts:sync-complete', handleSyncDone);
+    };
   },
 
   // 4. Synchroniser la file d'attente avec anti-spam, verrou multi-onglets, ordre chronologique et gestion des timeouts
@@ -566,6 +664,7 @@ export const localSync = {
           detail: {
             idEntreprise: tenantKey,
             restants: nouvelleQueue.length,
+            livraisonsNonSynchronisees: localSync.compterLivraisonsNonSynchronisees(idEntreprise),
             erreurs: erreursIsoles.length,
           },
         })

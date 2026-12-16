@@ -24,6 +24,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const cleCacheMouvements = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
   const cleCacheArticles = `articles_${entrepriseId}_${moduleActuel}`;
+  const cleCacheArticlesStock = `articles_stock_${entrepriseId}_${moduleActuel}`;
   const cleCacheDepots = `depots_${entrepriseId}_${moduleActuel}`;
   const cleCacheEmplacements = `emplacements_${entrepriseId}_${moduleActuel}`;
   const cleCacheFournisseurs = `fournisseurs_${entrepriseId}_${moduleActuel}`;
@@ -60,7 +61,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       setOperationsArticlesEnAttente(safeList);
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem(cleFileAttenteArticles, JSON.stringify(safeList));
+          if (safeList.length === 0) {
+            localStorage.removeItem(cleFileAttenteArticles);
+          } else {
+            localStorage.setItem(cleFileAttenteArticles, JSON.stringify(safeList));
+          }
         } catch (e) {}
       }
     },
@@ -68,32 +73,41 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   );
 
   const diffuserMiseAJourStockLocale = useCallback(
-    (articlesMisAJour) => {
+    (articlesMisAJour, articlesModifiesIds = []) => {
       if (typeof window === 'undefined') return;
+      const listeSafe = Array.isArray(articlesMisAJour) ? articlesMisAJour : [];
+      const payloadEvent = {
+        type: 'ARTICLES_STOCK_UPDATED',
+        entrepriseId,
+        module: moduleActuel,
+        articles: listeSafe,
+        articleIds: Array.isArray(articlesModifiesIds) ? articlesModifiesIds : [],
+        ts: Date.now(),
+      };
+
       try {
+        localStorage.setItem(cleCacheArticles, JSON.stringify(listeSafe));
+        localStorage.setItem(cleCacheArticlesStock, JSON.stringify(listeSafe));
         localStorage.setItem(
           `dernier_sync_stock_${entrepriseId}_${moduleActuel}`,
-          JSON.stringify({
-            ts: Date.now(),
-            articles: Array.isArray(articlesMisAJour) ? articlesMisAJour : [],
-          })
+          JSON.stringify(payloadEvent)
         );
       } catch (e) {}
+
+      try {
+        window.dispatchEvent(new CustomEvent('articles-stock-updated', { detail: payloadEvent }));
+        window.dispatchEvent(new CustomEvent('mouvement-stock-mis-a-jour', { detail: payloadEvent }));
+      } catch (e) {}
+
       try {
         if (typeof BroadcastChannel !== 'undefined') {
           const bc = new BroadcastChannel(nomCanalSyncLocale);
-          bc.postMessage({
-            type: 'ARTICLES_STOCK_UPDATED',
-            entrepriseId,
-            module: moduleActuel,
-            articles: Array.isArray(articlesMisAJour) ? articlesMisAJour : [],
-            ts: Date.now(),
-          });
+          bc.postMessage(payloadEvent);
           bc.close();
         }
       } catch (e) {}
     },
-    [entrepriseId, moduleActuel, nomCanalSyncLocale]
+    [entrepriseId, moduleActuel, nomCanalSyncLocale, cleCacheArticles, cleCacheArticlesStock]
   );
 
   const enregistrerOperationArticleLocale = useCallback(
@@ -426,7 +440,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       localSync &&
       typeof localSync.recupererDonneesLocales === 'function'
     ) {
-      const data = localSync.recupererDonneesLocales(cleCacheArticles);
+      const data =
+        localSync.recupererDonneesLocales(cleCacheArticles) ||
+        localSync.recupererDonneesLocales(cleCacheArticlesStock);
       return Array.isArray(data) ? data : [];
     }
     return [];
@@ -457,9 +473,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
         localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMaj);
+        localSync.sauvegarderDonneesLocales(cleCacheArticlesStock, listeMaj);
       }
 
-      diffuserMiseAJourStockLocale(listeMaj);
+      diffuserMiseAJourStockLocale(listeMaj, [String(artId)]);
 
       if (mettreEnFile) {
         enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
@@ -467,6 +484,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     },
     [
       cleCacheArticles,
+      cleCacheArticlesStock,
       diffuserMiseAJourStockLocale,
       enregistrerOperationArticleLocale,
     ]
@@ -1003,7 +1021,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       const articlesLocaux =
         localSync && typeof localSync.recupererDonneesLocales === 'function'
-          ? localSync.recupererDonneesLocales(cleCacheArticles)
+          ? localSync.recupererDonneesLocales(cleCacheArticles) ||
+            localSync.recupererDonneesLocales(cleCacheArticlesStock)
           : [];
 
       if (Array.isArray(articlesLocaux) && articlesLocaux.length > 0) {
@@ -1143,6 +1162,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           setArticles(articlesFusionnes);
           if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
             localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesFusionnes);
+            localSync.sauvegarderDonneesLocales(cleCacheArticlesStock, articlesFusionnes);
           }
         }
 
@@ -1225,6 +1245,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       moduleActuel,
       cleCacheMouvements,
       cleCacheArticles,
+      cleCacheArticlesStock,
       cleCacheDepots,
       cleCacheEmplacements,
       cleCacheFournisseurs,
@@ -1265,6 +1286,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           }
         }
         ecrireFileAttenteArticlesLocale(restantes);
+      } else {
+        ecrireFileAttenteArticlesLocale([]);
       }
 
       await chargerDonnees(true);
@@ -1310,10 +1333,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     const gererStorageExterne = (e) => {
       if (!e || !e.key) return;
-      if (e.key === cleCacheArticles) {
+      if (e.key === cleCacheArticles || e.key === cleCacheArticlesStock) {
         const data =
           localSync && typeof localSync.recupererDonneesLocales === 'function'
-            ? localSync.recupererDonneesLocales(cleCacheArticles)
+            ? localSync.recupererDonneesLocales(e.key)
             : null;
         if (Array.isArray(data)) {
           articlesRef.current = data;
@@ -1344,6 +1367,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             setArticles(msg.articles);
             if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
               localSync.sauvegarderDonneesLocales(cleCacheArticles, msg.articles);
+              localSync.sauvegarderDonneesLocales(cleCacheArticlesStock, msg.articles);
             }
           }
         };
@@ -1422,6 +1446,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             articlesRef.current = listeMiseAJour;
             if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
               localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMiseAJour);
+              localSync.sauvegarderDonneesLocales(cleCacheArticlesStock, listeMiseAJour);
             }
 
             return listeMiseAJour;
@@ -1464,6 +1489,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     entrepriseId,
     moduleActuel,
     cleCacheArticles,
+    cleCacheArticlesStock,
     cleCacheMouvements,
     cleFileAttenteArticles,
     nomCanalSyncLocale,
@@ -2235,7 +2261,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
             }
 
-            // Mise à jour locale immédiate des stocks des articles concernés
             articlesConcernes.forEach((artId) => {
               const nouveauStock = calculerStockGlobalArticle(artId, motifSuppr, listeMaj);
               const artExistant = (articlesRef.current || []).find(
@@ -2536,6 +2561,13 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       }
 
       await Promise.allSettled(tachesSecondaires);
+
+      // Nettoyage final des opérations synchronisées pour vider le compteur dès synchronisation effective
+      const idsTraites = Object.keys(lignesUniquesMap).map((id) => String(id));
+      const fileRestante = lireFileAttenteArticlesLocale().filter(
+        (op) => !idsTraites.includes(String(op.id_article))
+      );
+      ecrireFileAttenteArticlesLocale(fileRestante);
     } catch (errBg) {
       console.warn('Synchronisation arrière-plan reportée en file locale :', errBg);
       if (localSync && typeof localSync.ajouterFileAttente === 'function') {
@@ -2734,14 +2766,18 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMajOptimiste);
     }
 
-    // Propagation locale immédiate du stock (et prix d'achat si achat boutique) vers la liste articles
+    // Propagation locale immédiate du stock (et prix d'achat si achat boutique) vers la liste articles et les autres vues
+    const idsArticlesModifies = [];
+    let articlesCourantsMaj = Array.isArray(articlesRef.current) ? [...articlesRef.current] : [];
+
     Object.entries(lignesUniquesMap).forEach(([artId, dataLigne]) => {
+      idsArticlesModifies.push(String(artId));
       const nouveauStockGlobal = calculerStockGlobalArticle(
         artId,
         null,
         listeMajOptimiste
       );
-      const artExistant = (articlesRef.current || []).find(
+      const artExistant = articlesCourantsMaj.find(
         (a) => String(a.id_article ?? a.id ?? '') === String(artId)
       );
       const champsMaj = {};
@@ -2768,8 +2804,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         }
       }
 
-      appliquerChampsArticleLocalement(artId, champsMaj, true);
+      articlesCourantsMaj = articlesCourantsMaj.map((a) =>
+        String(a.id_article ?? a.id ?? '') === String(artId) ? { ...a, ...champsMaj } : a
+      );
+
+      enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
     });
+
+    articlesRef.current = articlesCourantsMaj;
+    setArticles(articlesCourantsMaj);
+    if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesCourantsMaj);
+      localSync.sauvegarderDonneesLocales(cleCacheArticlesStock, articlesCourantsMaj);
+    }
+    diffuserMiseAJourStockLocale(articlesCourantsMaj, idsArticlesModifies);
 
     libererVerrouDoc(motifDocumentFinal);
 
@@ -2808,8 +2856,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     afficherMessage(
       estHorsLigneActuel
-        ? `Document (${libelleDocValide}) enregistré en mode hors ligne et stocks mis à jour localement. Envoi au serveur dès le retour de la connexion.`
-        : `Document (${libelleDocValide}) validé et enregistré instantanément par ${operateurActuel} !`,
+        ? `Document (${libelleDocValide}) enregistré en mode hors ligne et gestion article mise à jour instantanément. Synchronisation au retour de la connexion.`
+        : `Document (${libelleDocValide}) validé et gestion article mise à jour instantanément par ${operateurActuel} !`,
       'succès',
       estHorsLigneActuel ? 'Enregistré hors ligne' : 'Validation confirmée'
     );
@@ -3158,42 +3206,23 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       ? obtenirNomDepotParId(enTeteDoc.id_depot_source)
       : '');
 
-  const badgeSyncLocale = (
-    <div className="flex items-center gap-1.5 shrink-0">
-      <button
-        type="button"
-        onClick={() => synchroniserFileLocaleVersServeur()}
-        disabled={!estEnLigne || enSynchronisationLocale}
-        title="Synchroniser la file locale avec le serveur"
-        className={`px-2 py-1 rounded-lg font-black text-[10px] uppercase flex items-center gap-1 transition border ${
-          !estEnLigne
-            ? 'bg-amber-950/80 text-amber-300 border-amber-600/60 cursor-default'
-            : operationsArticlesEnAttente.length > 0
-              ? 'bg-sky-900/80 hover:bg-sky-800 text-sky-200 border-sky-500/60 cursor-pointer'
-              : 'bg-emerald-950/70 text-emerald-300 border-emerald-600/50 cursor-pointer'
-        }`}
-      >
-        <span>
-          {enSynchronisationLocale
-            ? '🔄'
-            : !estEnLigne
-              ? '📴'
-              : operationsArticlesEnAttente.length > 0
-                ? '⏳'
-                : '🟢'}
-        </span>
-        <span className="hidden sm:inline">
-          {enSynchronisationLocale
-            ? 'Sync...'
-            : !estEnLigne
-              ? 'Hors ligne'
-              : operationsArticlesEnAttente.length > 0
-                ? `${operationsArticlesEnAttente.length} en attente`
-                : 'Sync OK'}
-        </span>
-      </button>
-    </div>
-  );
+  const nombreSyncRestantes = enSynchronisationLocale ? 0 : operationsArticlesEnAttente.length;
+
+  const badgeSyncLocale =
+    nombreSyncRestantes > 0 ? (
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => synchroniserFileLocaleVersServeur()}
+          disabled={!estEnLigne || enSynchronisationLocale}
+          title="Synchroniser la file locale avec le serveur"
+          className="px-2 py-1 rounded-lg font-black text-[10px] uppercase flex items-center gap-1 transition border bg-sky-900/80 hover:bg-sky-800 text-sky-200 border-sky-500/60 cursor-pointer"
+        >
+          <span>⏳</span>
+          <span className="hidden sm:inline">{nombreSyncRestantes} en attente</span>
+        </button>
+      </div>
+    ) : null;
 
   if (ongletPrincipal === null) {
     return (
@@ -3203,21 +3232,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             <span className="text-[10px] font-black uppercase text-slate-400">
               {moduleActuel}
             </span>
-            <span
-              className={`px-2.5 py-1 rounded-full font-black text-[10px] uppercase border ${
-                !estEnLigne
-                  ? 'bg-amber-50 text-amber-700 border-amber-300'
-                  : operationsArticlesEnAttente.length > 0
-                    ? 'bg-sky-50 text-sky-700 border-sky-300'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-300'
-              }`}
-            >
-              {!estEnLigne
-                ? '📴 Mode Hors Ligne (Local actif)'
-                : operationsArticlesEnAttente.length > 0
-                  ? `⏳ ${operationsArticlesEnAttente.length} MAJ stock en attente`
-                  : '🟢 Synchronisé en temps réel'}
-            </span>
+            {nombreSyncRestantes > 0 && (
+              <span className="px-2.5 py-1 rounded-full font-black text-[10px] uppercase border bg-sky-50 text-sky-700 border-sky-300">
+                ⏳ {nombreSyncRestantes} MAJ stock en attente
+              </span>
+            )}
           </div>
           <h2 className="text-sm font-black uppercase text-slate-900 tracking-wider flex items-center justify-center gap-2">
             <span>📦</span> GESTION DU STOCK

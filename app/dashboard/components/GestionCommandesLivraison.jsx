@@ -66,6 +66,12 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [validationEnteteEnCours, setValidationEnteteEnCours] = useState(false);
 
+  // État réseau & file d'attente hors-ligne
+  const [estConnecteReseau, setEstConnecteReseau] = useState(
+    typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true
+  );
+  const [livraisonsNonSynchronisees, setLivraisonsNonSynchronisees] = useState(0);
+
   // Pagination illimitée (suppression du plafond PostgREST à 1000 lignes et du plafond 50)
   const [limiteCommandes, setLimiteCommandes] = useState(50);
   const [nombreMaxServeur, setNombreMaxServeur] = useState(null);
@@ -213,6 +219,14 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const rapportRef = useRef(null);
   const [lignesSaisies, setLignesSaisies] = useState([]);
   const moduleActuel = 'LIVRAISON';
+
+  const rafraichirCompteurNonSynchro = (entId = entrepriseId || propEntrepriseId || '4TS-234321') => {
+    if (typeof localSync.compterLivraisonsNonSynchronisees === 'function') {
+      setLivraisonsNonSynchronisees(localSync.compterLivraisonsNonSynchronisees(entId));
+    } else {
+      setLivraisonsNonSynchronisees(localSync.compterFileAttente(entId));
+    }
+  };
 
   // --- VÉRIFICATION SUPER ADMINISTRATEUR & RÔLE ADMINISTRATEUR ---
   const obtenirEmailsConnectes = () => {
@@ -457,11 +471,12 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         }
       }
     } catch (err) {
-      console.error('Erreur chargement des droits :', err.message);
+      console.error('Erreur chargement des droits :', err?.message || err);
     }
   };
 
   // Récupération paginée par tranches de 1000 lignes pour contourner la limite serveur PostgREST (max_rows = 1000)
+  // avec réessai automatique en cas de coupure réseau ("Failed to fetch")
   const recupererToutSansLimite = async (construireRequete, limiteMaxOptionnelle = null) => {
     const taillePage = 1000;
     let toutesLesLignes = [];
@@ -472,9 +487,28 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         ? Math.min(debut + taillePage - 1, limiteMaxOptionnelle - 1)
         : debut + taillePage - 1;
 
-      const { data, error } = await construireRequete().range(debut, fin);
+      let data = null;
+      let error = null;
+      const maxTentatives = 3;
+
+      for (let tentative = 1; tentative <= maxTentatives; tentative++) {
+        try {
+          const res = await construireRequete().range(debut, fin);
+          data = res?.data ?? null;
+          error = res?.error ?? null;
+          if (!error) break;
+        } catch (err) {
+          error = err;
+        }
+
+        if (tentative < maxTentatives) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * tentative));
+        }
+      }
+
       if (error) {
-        console.error('Erreur pagination Supabase :', error.message);
+        const msgErreur = error?.message || (typeof error === 'string' ? error : 'Erreur réseau ou fetch interrompu');
+        console.warn('Erreur pagination Supabase :', msgErreur);
         break;
       }
       if (!data || data.length === 0) break;
@@ -496,36 +530,50 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setEntrepriseId(currentEntId);
     }
 
-    setChargement(true);
+    rafraichirCompteurNonSynchro(currentEntId);
 
-    const commandesLocales = localSync.recupererDonneesLocales(`commandes_livraison_${currentEntId}`);
-    const lignesLocales = localSync.recupererDonneesLocales(`lignes_commandes_${currentEntId}`);
-    const partenairesLocaux = localSync.recupererDonneesLocales(`partenaires_livraison_${currentEntId}`);
-    const articlesLocaux = localSync.recupererDonneesLocales(`articles_livraison_${currentEntId}`) || localSync.recupererDonneesLocales(`4ts_local_cache_articles_livraison_${currentEntId}`);
-    const depotsLocaux = localSync.recupererDonneesLocales(`depots_livraison_${currentEntId}`);
-    const emplacementsLocaux = localSync.recupererDonneesLocales(`emplacements_livraison_${currentEntId}`);
-    const grilleLocale = localSync.recupererDonneesLocales(`grille_tarifaire_${currentEntId}`);
-    const mouvementsLocaux = localSync.recupererDonneesLocales(`mouvements_stock_${currentEntId}`);
-    const approLocaux = localSync.recupererDonneesLocales(`approvisionnements_${currentEntId}`);
-    const caissesLocales = localSync.recupererDonneesLocales(`caisses_${currentEntId}_${moduleActuel}`);
-    const cloturesLocales = localSync.recupererDonneesLocales(`clotures_livraison_${currentEntId}`);
+    const commandesLocales = localSync.recupererDonneesLocales(`commandes_livraison_${currentEntId}`, { ignorerExpiration: true });
+    const lignesLocales = localSync.recupererDonneesLocales(`lignes_commandes_${currentEntId}`, { ignorerExpiration: true });
+    const partenairesLocaux = localSync.recupererDonneesLocales(`partenaires_livraison_${currentEntId}`, { ignorerExpiration: true });
+    const articlesLocaux = localSync.recupererDonneesLocales(`articles_livraison_${currentEntId}`, { ignorerExpiration: true }) || localSync.recupererDonneesLocales(`4ts_local_cache_articles_livraison_${currentEntId}`, { ignorerExpiration: true });
+    const depotsLocaux = localSync.recupererDonneesLocales(`depots_livraison_${currentEntId}`, { ignorerExpiration: true });
+    const emplacementsLocaux = localSync.recupererDonneesLocales(`emplacements_livraison_${currentEntId}`, { ignorerExpiration: true });
+    const grilleLocale = localSync.recupererDonneesLocales(`grille_tarifaire_${currentEntId}`, { ignorerExpiration: true });
+    const mouvementsLocaux = localSync.recupererDonneesLocales(`mouvements_stock_${currentEntId}`, { ignorerExpiration: true });
+    const approLocaux = localSync.recupererDonneesLocales(`approvisionnements_${currentEntId}`, { ignorerExpiration: true });
+    const caissesLocales = localSync.recupererDonneesLocales(`caisses_${currentEntId}_${moduleActuel}`, { ignorerExpiration: true });
+    const cloturesLocales = localSync.recupererDonneesLocales(`clotures_livraison_${currentEntId}`, { ignorerExpiration: true });
 
-    if (commandesLocales && commandesLocales.length > 0) setCommandes(commandesLocales);
-    if (lignesLocales) setLignesCommandesMap(lignesLocales);
-    if (partenairesLocaux && partenairesLocaux.length > 0) setPartenaires(partenairesLocaux);
-    if (articlesLocaux && articlesLocaux.length > 0) setArticles(articlesLocaux);
-    if (depotsLocaux && depotsLocaux.length > 0) setDepots(depotsLocaux);
-    if (emplacementsLocaux && emplacementsLocaux.length > 0) setEmplacements(emplacementsLocaux);
-    if (grilleLocale && grilleLocale.length > 0) setGrilleTarifaire(grilleLocale);
-    if (mouvementsLocaux) setMouvements(mouvementsLocaux);
-    if (approLocaux) setApprovisionnements(approLocaux);
-    if (caissesLocales && caissesLocales.length > 0) setCaisses(caissesLocales);
-    if (cloturesLocales && cloturesLocales.length > 0) setCloturesEffectuees(cloturesLocales);
+    const cacheCmdList = Array.isArray(commandesLocales) ? commandesLocales : [];
+    const cacheLignesObj = (lignesLocales && typeof lignesLocales === 'object' && !Array.isArray(lignesLocales)) ? lignesLocales : {};
+
+    const aCacheLocal = cacheCmdList.length > 0;
+    if (cacheCmdList.length > 0) setCommandes(cacheCmdList);
+    if (Object.keys(cacheLignesObj).length > 0) setLignesCommandesMap(cacheLignesObj);
+    if (Array.isArray(partenairesLocaux) && partenairesLocaux.length > 0) setPartenaires(partenairesLocaux);
+    if (Array.isArray(articlesLocaux) && articlesLocaux.length > 0) setArticles(articlesLocaux);
+    if (Array.isArray(depotsLocaux) && depotsLocaux.length > 0) setDepots(depotsLocaux);
+    if (Array.isArray(emplacementsLocaux) && emplacementsLocaux.length > 0) setEmplacements(emplacementsLocaux);
+    if (Array.isArray(grilleLocale) && grilleLocale.length > 0) setGrilleTarifaire(grilleLocale);
+    if (Array.isArray(mouvementsLocaux)) setMouvements(mouvementsLocaux);
+    if (Array.isArray(approLocaux)) setApprovisionnements(approLocaux);
+    if (Array.isArray(caissesLocales) && caissesLocales.length > 0) setCaisses(caissesLocales);
+    if (Array.isArray(cloturesLocales) && cloturesLocales.length > 0) setCloturesEffectuees(cloturesLocales);
+
+    if (!aCacheLocal) {
+      setChargement(true);
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setChargement(false);
+      return;
+    }
 
     try {
       await chargerDroitsUtilisateur();
 
-      const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser, resRoles, resTarif, resMouv, resAppro, resCaisses, resComptes, resClotures] = await Promise.all([
+      // Lot 1 : Commandes, lignes et référentiels principaux
+      const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser] = await Promise.all([
         recupererToutSansLimite(
           () => supabase.from('commandes_livraison_en_tete')
             .select('*')
@@ -556,7 +604,11 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         ),
         recupererToutSansLimite(
           () => supabase.from('utilisateurs').select('*').eq('id_entreprise', currentEntId)
-        ),
+        )
+      ]);
+
+      // Lot 2 : Rôles, tarifs, stocks, caisses et clôtures
+      const [resRoles, resTarif, resMouv, resAppro, resCaisses, resComptes, resClotures] = await Promise.all([
         recupererToutSansLimite(
           () => supabase.from('roles').select('*')
         ),
@@ -581,21 +633,51 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       ]);
 
       const commandesData = resCmd.data || [];
-      if (commandesData.length > 0) {
-        setCommandes(commandesData);
-        localSync.sauvegarderDonneesLocales(`commandes_livraison_${currentEntId}`, commandesData);
+      const fileAttenteActive = localSync.compterFileAttente(currentEntId) > 0;
+
+      // Fusionne les commandes locales non encore présentes côté cloud afin qu'une commande validée ne disparaisse jamais après synchro
+      const commandesCloudIds = new Set(commandesData.map(c => String(c.id)));
+      const commandesCloudSignatures = new Set(
+        commandesData.map(c => `${String(c.id_partenaire)}|${normaliserDateISO(c.date_commande)}|${String(c.numero_commande || '').trim().toUpperCase()}`)
+      );
+
+      const commandesLocalesNonRefletees = cacheCmdList.filter(c => {
+        const estLoc = String(c.id || '').startsWith('local_') || String(c.id || '').startsWith('temp_');
+        const sig = `${String(c.id_partenaire)}|${normaliserDateISO(c.date_commande)}|${String(c.numero_commande || '').trim().toUpperCase()}`;
+        if (commandesCloudIds.has(String(c.id)) || commandesCloudSignatures.has(sig)) {
+          return false;
+        }
+        return fileAttenteActive || estLoc;
+      });
+
+      const commandesFusionnees = [...commandesLocalesNonRefletees, ...commandesData];
+
+      if (commandesFusionnees.length > 0 || !fileAttenteActive) {
+        if (commandesFusionnees.length > 0) {
+          setCommandes(commandesFusionnees);
+          localSync.sauvegarderDonneesLocales(`commandes_livraison_${currentEntId}`, commandesFusionnees);
+        }
       }
 
-      const mapLignes = {};
+      const mapLignes = { ...cacheLignesObj };
       if (resLignesAll.data) {
+        const lignesParCmdCloud = {};
         resLignesAll.data.forEach(l => {
-          if (!mapLignes[l.id_commande]) {
-            mapLignes[l.id_commande] = [];
+          if (!lignesParCmdCloud[l.id_commande]) {
+            lignesParCmdCloud[l.id_commande] = [];
           }
-          mapLignes[l.id_commande].push(l);
+          lignesParCmdCloud[l.id_commande].push(l);
+        });
+        Object.keys(lignesParCmdCloud).forEach(cmdIdKey => {
+          mapLignes[cmdIdKey] = lignesParCmdCloud[cmdIdKey];
         });
         setLignesCommandesMap(mapLignes);
         localSync.sauvegarderDonneesLocales(`lignes_commandes_${currentEntId}`, mapLignes);
+      }
+
+      if (resMouv.data && !fileAttenteActive) {
+        setMouvements(resMouv.data);
+        localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, resMouv.data);
       }
 
       if (resPart.data && resPart.data.length > 0) {
@@ -620,10 +702,6 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         setGrilleTarifaire(resTarif.data);
         localSync.sauvegarderDonneesLocales(`grille_tarifaire_${currentEntId}`, resTarif.data);
       }
-      if (resMouv.data) {
-        setMouvements(resMouv.data);
-        localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, resMouv.data);
-      }
       if (resAppro.data) {
         setApprovisionnements(resAppro.data);
         localSync.sauvegarderDonneesLocales(`approvisionnements_${currentEntId}`, resAppro.data);
@@ -641,12 +719,13 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       }
 
       setStocksArticlesCache({});
-      calculerNumeroAutomatique(commandesData, idPartenaire, dateCommande);
+      calculerNumeroAutomatique(commandesFusionnees, idPartenaire, dateCommande);
 
     } catch (err) {
-      console.error('Mode hors-ligne actif ou erreur réseau :', err.message);
+      console.error('Mode hors-ligne actif ou erreur réseau :', err?.message || err);
     } finally {
       setChargement(false);
+      rafraichirCompteurNonSynchro(currentEntId);
     }
   };
 
@@ -679,11 +758,54 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   useEffect(() => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-    if (currentEntId) {
-      if (!entrepriseId) setEntrepriseId(currentEntId);
-      chargerDonnees(nombreMaxServeur);
-      localSync.synchroniserVersCloud(supabase);
+    if (!currentEntId) return;
+
+    if (!entrepriseId) setEntrepriseId(currentEntId);
+    rafraichirCompteurNonSynchro(currentEntId);
+    chargerDonnees(nombreMaxServeur);
+
+    const mettreAJourEtatReseau = () => {
+      const online = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
+      setEstConnecteReseau(online);
+      rafraichirCompteurNonSynchro(currentEntId);
+    };
+
+    const handleQueueUpdated = () => {
+      rafraichirCompteurNonSynchro(currentEntId);
+    };
+
+    const handleSyncComplete = async (event) => {
+      rafraichirCompteurNonSynchro(currentEntId);
+      const restants = event?.detail?.restants ?? localSync.compterFileAttente(currentEntId);
+      if (restants === 0 && typeof navigator !== 'undefined' && navigator.onLine) {
+        await chargerDonnees(nombreMaxServeur);
+      }
+    };
+
+    window.addEventListener('online', mettreAJourEtatReseau);
+    window.addEventListener('offline', mettreAJourEtatReseau);
+    window.addEventListener('4ts:queue-updated', handleQueueUpdated);
+    window.addEventListener('4ts:sync-complete', handleSyncComplete);
+
+    const cleanupAutoSync = typeof localSync.activerSynchronisationAutomatique === 'function'
+      ? localSync.activerSynchronisationAutomatique(supabase, {
+          idEntreprise: currentEntId,
+          cooldownMs: 2000,
+          timeoutMs: 10000,
+        })
+      : () => {};
+
+    if (typeof navigator !== 'undefined' && navigator.onLine && localSync.compterFileAttente(currentEntId) > 0) {
+      localSync.forcerSynchronisationVersCloud(supabase, { idEntreprise: currentEntId });
     }
+
+    return () => {
+      window.removeEventListener('online', mettreAJourEtatReseau);
+      window.removeEventListener('offline', mettreAJourEtatReseau);
+      window.removeEventListener('4ts:queue-updated', handleQueueUpdated);
+      window.removeEventListener('4ts:sync-complete', handleSyncComplete);
+      cleanupAutoSync();
+    };
   }, [entrepriseId, propEntrepriseId]);
 
   const listeZonesUniques = () => {
@@ -781,6 +903,10 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     let compteTrouve = chercherDansListe(comptesComptables);
     if (compteTrouve) return compteTrouve;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return null;
+    }
 
     try {
       const { data: comptesCloud } = await supabase
@@ -951,28 +1077,33 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     try {
       const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-      const { data, error } = await supabase.rpc('calculer_stock_reel', {
-        p_article_id: String(articleId),
-        p_entreprise_id: currentEntId,
-        p_depot_id: (depotCibleEffectif && depotCibleEffectif !== 'AUCUN_DEPOT') ? depotCibleEffectif : null,
-        p_emplacement_id: empIdCible
-      });
+      const { data, error } = await localSync.avecTimeout(
+        supabase.rpc('calculer_stock_reel', {
+          p_article_id: String(articleId),
+          p_entreprise_id: currentEntId,
+          p_depot_id: (depotCibleEffectif && depotCibleEffectif !== 'AUCUN_DEPOT') ? depotCibleEffectif : null,
+          p_emplacement_id: empIdCible
+        }),
+        4000
+      );
 
-      if (!error && data !== null) {
+      if (!error && data !== null && data !== undefined) {
         let stockRpc = parseInt(data, 10);
-        if (commandeEnEdition) {
-          const statutCmdActuel = (commandeEnEdition.statut || commandeEnEdition.statut_commande || '').trim().toUpperCase();
-          const etaitEffectifLivre = statutCmdActuel === 'LIVRE' || statutCmdActuel === 'LIVRÉ';
-          if (etaitEffectifLivre) {
-            const lignesOrigine = (snapshotCommandeInitiale && snapshotCommandeInitiale.lignes) ? snapshotCommandeInitiale.lignes : (lignesCommandesMap[commandeEnEdition.id] || []);
-            lignesOrigine.forEach(l => {
-              if (String(l.id_article) === String(articleId)) {
-                stockRpc += Number(l.quantite || 0);
-              }
-            });
+        if (!isNaN(stockRpc)) {
+          if (commandeEnEdition) {
+            const statutCmdActuel = (commandeEnEdition.statut || commandeEnEdition.statut_commande || '').trim().toUpperCase();
+            const etaitEffectifLivre = statutCmdActuel === 'LIVRE' || statutCmdActuel === 'LIVRÉ';
+            if (etaitEffectifLivre) {
+              const lignesOrigine = (snapshotCommandeInitiale && snapshotCommandeInitiale.lignes) ? snapshotCommandeInitiale.lignes : (lignesCommandesMap[commandeEnEdition.id] || []);
+              lignesOrigine.forEach(l => {
+                if (String(l.id_article) === String(articleId)) {
+                  stockRpc += Number(l.quantite || 0);
+                }
+              });
+            }
           }
+          return stockRpc;
         }
-        return stockRpc;
       }
     } catch (err) {}
 
@@ -982,6 +1113,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const executerChangementStatutRapide = async (cmd, nouveauStatut) => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     const dateCmdNorm = normaliserDateISO(cmd.date_commande || dateDuJourStr);
+    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
 
     const statutActuelBrut = cmd.statut || cmd.statut_commande || 'EN ATTENTE';
     const statutActuelNorm = statutActuelBrut.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -1019,18 +1151,30 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         }
       }
 
-      const { error: errUp } = await supabase
-        .from('commandes_livraison_en_tete')
-        .update({ statut: nouveauStatut, statut_commande: nouveauStatut })
-        .eq('id', cmd.id);
+      const payloadStatut = { id: cmd.id, id_entreprise: currentEntId, statut: nouveauStatut, statut_commande: nouveauStatut };
+      let syncDifferee = !estEnLigne;
 
-      if (errUp) {
-        throw new Error(errUp.message || 'Erreur lors de la mise à jour du statut.');
+      if (estEnLigne) {
+        const resUp = await localSync.avecTimeout(
+          supabase
+            .from('commandes_livraison_en_tete')
+            .update({ statut: nouveauStatut, statut_commande: nouveauStatut })
+            .eq('id', cmd.id),
+          6000
+        );
+        if (resUp?.timeout || resUp?.error) {
+          syncDifferee = true;
+          localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', payloadStatut, { idEntreprise: currentEntId });
+        }
+      } else {
+        localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', payloadStatut, { idEntreprise: currentEntId });
       }
 
       const commandesMaj = commandes.map(c => c.id === cmd.id ? { ...c, statut: nouveauStatut, statut_commande: nouveauStatut } : c);
       setCommandes(commandesMaj);
       localSync.sauvegarderDonneesLocales(`commandes_livraison_${currentEntId}`, commandesMaj);
+
+      let nouveauxMouvements = [...mouvements];
 
       if (!estSansStockage && etaitDejaLivre && !estLivreVerif) {
         const estSuperviseurCmd = estUnSuperviseur(cmd.vendeur_livreur);
@@ -1043,6 +1187,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
           if (estSuiviArticle !== false && estSuiviArticle !== 0) {
             const payloadRestitution = {
+              id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
               id_entreprise: currentEntId,
               module: moduleActuel,
               type_mouvement: 'ENTREE',
@@ -1055,8 +1200,21 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               motif_remarque: `RESTITUTION STOCK CHANGEMENT STATUT ${cmd.numero_commande}`,
               created_at: `${dateCmdNorm}T12:00:00`,
             };
-            const { error: errRestit } = await supabase.from('mouvements_stock').insert([payloadRestitution]);
-            if (errRestit) throw new Error(errRestit.message);
+
+            nouveauxMouvements.push(payloadRestitution);
+
+            if (!syncDifferee && estEnLigne) {
+              const resRestit = await localSync.avecTimeout(
+                supabase.from('mouvements_stock').insert([payloadRestitution]),
+                6000
+              );
+              if (resRestit?.timeout || resRestit?.error) {
+                syncDifferee = true;
+                localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', payloadRestitution, { idEntreprise: currentEntId });
+              }
+            } else {
+              localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', payloadRestitution, { idEntreprise: currentEntId });
+            }
           }
         }
       }
@@ -1072,6 +1230,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
           if (estSuiviArticle !== false && estSuiviArticle !== 0) {
             const payloadMouvement = {
+              id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
               id_entreprise: currentEntId,
               module: moduleActuel,
               type_mouvement: 'SORTIE',
@@ -1083,10 +1242,31 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               motif_remarque: `LIVRAISON EFFECTIVE ${cmd.numero_commande} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
               created_at: `${dateCmdNorm}T12:00:00`,
             };
-            const { error: errMvt } = await supabase.from('mouvements_stock').insert([payloadMouvement]);
-            if (errMvt) throw new Error(errMvt.message);
+
+            nouveauxMouvements.push(payloadMouvement);
+
+            if (!syncDifferee && estEnLigne) {
+              const resMvt = await localSync.avecTimeout(
+                supabase.from('mouvements_stock').insert([payloadMouvement]),
+                6000
+              );
+              if (resMvt?.timeout || resMvt?.error) {
+                syncDifferee = true;
+                localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', payloadMouvement, { idEntreprise: currentEntId });
+              }
+            } else {
+              localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', payloadMouvement, { idEntreprise: currentEntId });
+            }
           }
         }
+      }
+
+      setMouvements(nouveauxMouvements);
+      localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, nouveauxMouvements);
+      rafraichirCompteurNonSynchro(currentEntId);
+
+      if (syncDifferee) {
+        setModalDoublonMessage(`Statut mis à jour en local (${nouveauStatut}). La synchronisation cloud s'effectuera automatiquement dès le rétablissement du réseau.`);
       }
     } catch (err) {
       setModalDoublonMessage('Erreur lors du changement de statut : ' + err.message);
@@ -1376,23 +1556,28 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         return;
       }
 
-      try {
-        const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-        const { data: doublonCloud } = await supabase
-          .from('commandes_livraison_en_tete')
-          .select('id')
-          .eq('id_entreprise', currentEntId)
-          .eq('module', moduleActuel)
-          .eq('numero_commande', numeroComplet)
-          .eq('date_commande', dateNormalisee)
-          .eq('id_partenaire', idPartenaire)
-          .maybeSingle();
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        try {
+          const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+          const { data: doublonCloud } = await localSync.avecTimeout(
+            supabase
+              .from('commandes_livraison_en_tete')
+              .select('id')
+              .eq('id_entreprise', currentEntId)
+              .eq('module', moduleActuel)
+              .eq('numero_commande', numeroComplet)
+              .eq('date_commande', dateNormalisee)
+              .eq('id_partenaire', idPartenaire)
+              .maybeSingle(),
+            4000
+          );
 
-        if (doublonCloud) {
-          setModalDoublonMessage(`DOUBLE SÉCURITÉ : La commande (${numeroComplet}) est déjà enregistrée en base de données pour ce partenaire à cette date.`);
-          return;
-        }
-      } catch (err) {}
+          if (doublonCloud) {
+            setModalDoublonMessage(`DOUBLE SÉCURITÉ : La commande (${numeroComplet}) est déjà enregistrée en base de données pour ce partenaire à cette date.`);
+            return;
+          }
+        } catch (err) {}
+      }
     }
 
     setModalPanierOuverte(true);
@@ -1513,12 +1698,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }
 
     let lignesInit = lignesCommandesMap[cmd.id] || [];
-    if (lignesInit.length === 0) {
+    if (lignesInit.length === 0 && typeof navigator !== 'undefined' && navigator.onLine) {
       try {
-        const { data: resLignes } = await supabase
-          .from('commandes_livraison_lignes')
-          .select('*')
-          .eq('id_commande', cmd.id);
+        const { data: resLignes } = await localSync.avecTimeout(
+          supabase
+            .from('commandes_livraison_lignes')
+            .select('*')
+            .eq('id_commande', cmd.id),
+          4000
+        );
         if (resLignes && resLignes.length > 0) {
           lignesInit = resLignes;
           setLignesCommandesMap(prev => ({ ...prev, [cmd.id]: resLignes }));
@@ -1560,43 +1748,66 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const confirmerSuppressionCommande = async () => {
     if (!commandeEnEdition || sauvegardeEnCours) return;
-    const dateCmdNorm = normaliserDateISO(commandeEnEdition.date_commande || dateDuJourStr);
     setModalConfirmationSuppressionOuverte(false);
     setSauvegardeEnCours(true);
 
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
+    const cmdId = commandeEnEdition.id;
+    const numeroComplet = commandeEnEdition.numero_commande;
+
     try {
-      const numeroComplet = commandeEnEdition.numero_commande;
-
-      const { error: errMvt } = await supabase
-        .from('mouvements_stock')
-        .delete()
-        .eq('id_entreprise', currentEntId)
-        .eq('module', moduleActuel)
-        .ilike('motif_remarque', `LIVRAISON EFFECTIVE ${numeroComplet} (%`);
-      if (errMvt) throw new Error(errMvt.message);
-
-      const { error: errLignes } = await supabase
-        .from('commandes_livraison_lignes')
-        .delete()
-        .eq('id_commande', commandeEnEdition.id);
-      if (errLignes) throw new Error(errLignes.message);
-
-      const { error: errEntete } = await supabase
-        .from('commandes_livraison_en_tete')
-        .delete()
-        .eq('id', commandeEnEdition.id);
-      if (errEntete) throw new Error(errEntete.message);
-
-      const commandesMaj = commandes.filter(c => c.id !== commandeEnEdition.id);
+      const commandesMaj = commandes.filter(c => c.id !== cmdId);
       setCommandes(commandesMaj);
       localSync.sauvegarderDonneesLocales(`commandes_livraison_${currentEntId}`, commandesMaj);
+
+      const mapLignesMaj = { ...lignesCommandesMap };
+      delete mapLignesMaj[cmdId];
+      setLignesCommandesMap(mapLignesMaj);
+      localSync.sauvegarderDonneesLocales(`lignes_commandes_${currentEntId}`, mapLignesMaj);
 
       const mouvementsMaj = mouvements.filter(m => !(m.motif_remarque && m.motif_remarque.includes(numeroComplet)));
       setMouvements(mouvementsMaj);
       localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, mouvementsMaj);
 
-      setModalDoublonMessage('Commande et mouvements de stock associés supprimés avec succès.');
+      const estIdLocal = String(cmdId).startsWith('local_') || String(cmdId).startsWith('temp_');
+      if (!estIdLocal) {
+        if (estEnLigne) {
+          const resEntete = await localSync.avecTimeout(
+            supabase.from('commandes_livraison_en_tete').delete().eq('id', cmdId),
+            6000
+          );
+          if (resEntete?.timeout || resEntete?.error) {
+            localSync.ajouterFileAttente('DELETE', 'commandes_livraison_en_tete', { id: cmdId }, { idEntreprise: currentEntId });
+          }
+          await localSync.avecTimeout(
+            supabase.from('commandes_livraison_lignes').delete().eq('id_commande', cmdId),
+            6000
+          );
+          if (numeroComplet) {
+            await localSync.avecTimeout(
+              supabase
+                .from('mouvements_stock')
+                .delete()
+                .eq('id_entreprise', currentEntId)
+                .eq('module', moduleActuel)
+                .ilike('motif_remarque', `LIVRAISON EFFECTIVE ${numeroComplet} (%`),
+              6000
+            );
+          }
+        } else {
+          localSync.ajouterFileAttente('DELETE', 'commandes_livraison_en_tete', { id: cmdId }, { idEntreprise: currentEntId });
+          localSync.ajouterFileAttente('DELETE', 'commandes_livraison_lignes', { id_commande: cmdId }, { idEntreprise: currentEntId });
+        }
+      }
+
+      rafraichirCompteurNonSynchro(currentEntId);
+
+      setModalDoublonMessage(
+        estEnLigne
+          ? 'Commande et mouvements de stock associés supprimés avec succès.'
+          : 'Commande supprimée en local. La suppression cloud sera synchronisée au retour du réseau.'
+      );
       setNumeroCommande('1');
       setIdPartenaire('');
       setDepotId('AUCUN_DEPOT');
@@ -1616,7 +1827,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setDocumentEnLectureSeule(false);
       setStocksArticlesCache({});
       setVueActive('LISTE');
-      await chargerDonnees(nombreMaxServeur);
+      if (estEnLigne) {
+        await chargerDonnees(nombreMaxServeur);
+      }
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
@@ -1630,6 +1843,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     const dateNormalisee = normaliserDateISO(dateCommande);
+    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
 
     if (commandeEnEdition && !permissions.peut_modifier) {
       setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de modification.');
@@ -1720,6 +1934,8 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         ? 'SUPER ADMINISTRATEUR'
         : (estAdministrateurActif() ? 'ADMINISTRATEUR' : '');
 
+      const idCommandeEffectif = commandeEnEdition ? commandeEnEdition.id : `local_cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
       const payloadEnTete = {
         id: commandeEnEdition ? commandeEnEdition.id : null,
         id_entreprise: currentEntId,
@@ -1751,26 +1967,32 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         prix_unitaire: Number(l.prix_unitaire || 0)
       }));
 
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('sauvegarder_commande_livraison_atomique', {
-        p_commande: payloadEnTete,
-        p_lignes: payloadLignes,
-        p_admin_email: emailActif,
-        p_bypass_verrouillage_journee: true
-      });
+      const commandeLocaleObj = {
+        ...payloadEnTete,
+        id: idCommandeEffectif,
+        created_at: commandeEnEdition?.created_at || new Date().toISOString(),
+      };
 
-      if (rpcErr || (rpcRes && rpcRes.success === false)) {
-        throw new Error(rpcErr?.message || rpcRes?.error || 'Erreur lors de la sauvegarde atomique.');
-      }
+      const commandesMaj = commandeEnEdition
+        ? commandes.map(c => c.id === commandeEnEdition.id ? commandeLocaleObj : c)
+        : [commandeLocaleObj, ...commandes];
 
-      if (commandeEnEdition) {
-        const { error: errDelMvt } = await supabase
-          .from('mouvements_stock')
-          .delete()
-          .eq('id_entreprise', currentEntId)
-          .eq('module', moduleActuel)
-          .ilike('motif_remarque', `LIVRAISON EFFECTIVE ${numeroComplet} (%`);
-        if (errDelMvt) throw new Error(errDelMvt.message);
-      }
+      setCommandes(commandesMaj);
+      localSync.sauvegarderDonneesLocales(`commandes_livraison_${currentEntId}`, commandesMaj);
+
+      const lignesMapMaj = {
+        ...lignesCommandesMap,
+        [idCommandeEffectif]: payloadLignes.map((l, idx) => ({
+          id: `local_ligne_${Date.now()}_${idx}`,
+          id_commande: idCommandeEffectif,
+          ...l,
+        })),
+      };
+      setLignesCommandesMap(lignesMapMaj);
+      localSync.sauvegarderDonneesLocales(`lignes_commandes_${currentEntId}`, lignesMapMaj);
+
+      const nouveauxMouvements = [...mouvements];
+      const mouvementsAInserer = [];
 
       if (!partenaireSansStockage && estLivreVerif) {
         const estSuperviseurCmd = estUnSuperviseur(livreurAssigne);
@@ -1782,6 +2004,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
           if (estSuiviArticle !== false && estSuiviArticle !== 0) {
             const payloadMouvement = {
+              id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
               id_entreprise: currentEntId,
               module: moduleActuel,
               type_mouvement: 'SORTIE',
@@ -1793,17 +2016,76 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               motif_remarque: `LIVRAISON EFFECTIVE ${numeroComplet} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
               created_at: `${dateNormalisee}T12:00:00`,
             };
-
-            const { error: errMvt } = await supabase.from('mouvements_stock').insert([payloadMouvement]);
-            if (errMvt) throw new Error(errMvt.message);
+            mouvementsAInserer.push(payloadMouvement);
+            nouveauxMouvements.push(payloadMouvement);
           }
         }
       }
 
+      setMouvements(nouveauxMouvements);
+      localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, nouveauxMouvements);
+
+      if (estEnLigne) {
+        const resRpc = await localSync.avecTimeout(
+          supabase.rpc('sauvegarder_commande_livraison_atomique', {
+            p_commande: payloadEnTete,
+            p_lignes: payloadLignes,
+            p_admin_email: emailActif,
+            p_bypass_verrouillage_journee: true
+          }),
+          8000
+        );
+
+        const rpcErr = resRpc?.error || (resRpc?.data && resRpc.data.success === false ? new Error(resRpc.data.error || 'Erreur sauvegarde') : null);
+        if (resRpc?.timeout || rpcErr) {
+          localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', commandeLocaleObj, { idEntreprise: currentEntId });
+          if (payloadLignes.length > 0) {
+            localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_lignes', lignesMapMaj[idCommandeEffectif], { idEntreprise: currentEntId });
+          }
+          mouvementsAInserer.forEach((mvt) => {
+            localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', mvt, { idEntreprise: currentEntId });
+          });
+        } else {
+          if (commandeEnEdition) {
+            await localSync.avecTimeout(
+              supabase
+                .from('mouvements_stock')
+                .delete()
+                .eq('id_entreprise', currentEntId)
+                .eq('module', moduleActuel)
+                .ilike('motif_remarque', `LIVRAISON EFFECTIVE ${numeroComplet} (%`),
+              6000
+            );
+          }
+          if (mouvementsAInserer.length > 0) {
+            const resMvt = await localSync.avecTimeout(
+              supabase.from('mouvements_stock').insert(mouvementsAInserer),
+              6000
+            );
+            if (resMvt?.timeout || resMvt?.error) {
+              mouvementsAInserer.forEach((mvt) => {
+                localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', mvt, { idEntreprise: currentEntId });
+              });
+            }
+          }
+        }
+      } else {
+        localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', commandeLocaleObj, { idEntreprise: currentEntId });
+        if (payloadLignes.length > 0) {
+          localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_lignes', lignesMapMaj[idCommandeEffectif], { idEntreprise: currentEntId });
+        }
+        mouvementsAInserer.forEach((mvt) => {
+          localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', mvt, { idEntreprise: currentEntId });
+        });
+      }
+
+      rafraichirCompteurNonSynchro(currentEntId);
       setModalConfirmationOuverte(false);
       setModalPostSuccesOuverte(true);
 
-      await chargerDonnees(nombreMaxServeur);
+      if (estEnLigne && localSync.compterFileAttente(currentEntId) === 0) {
+        await chargerDonnees(nombreMaxServeur);
+      }
     } catch (err) {
       setModalDoublonMessage('Erreur technique : ' + (err.message || err));
     } finally {
@@ -2282,6 +2564,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const validerEtVerserCloture = async (caisseId, nomCaisse) => {
     if (sauvegardeEnCours) return;
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
     const montantFraisVerséNum = parseFloat(totalVerseFraisLivraison) || 0;
     if (montantFraisVerséNum <= 0 && totalVerseRecetteGlobal === '') {
       setModalDoublonMessage('Veuillez renseigner au moins un montant versé.');
@@ -2336,17 +2619,33 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         const prefixLivreur = livreurEffectifNom ? `${livreurEffectifNom} - ` : '';
         codePieceCloture = `${prefixLivreur}${baseCodePiece}`;
 
-        const { data: existCloture } = await supabase
-          .from('clotures_caisses')
-          .select('id')
-          .eq('id_entreprise', currentEntId)
-          .eq('code_cloture', codePieceCloture)
-          .maybeSingle();
+        const existeLocal = cloturesEffectuees.some(
+          (cl) => String(cl.code_cloture || '').trim().toUpperCase() === codePieceCloture.toUpperCase()
+        );
 
-        if (!existCloture) {
-          doublonExiste = false;
-        } else {
+        if (existeLocal) {
           prochainNum++;
+          continue;
+        }
+
+        if (estEnLigne) {
+          const { data: existCloture } = await localSync.avecTimeout(
+            supabase
+              .from('clotures_caisses')
+              .select('id')
+              .eq('id_entreprise', currentEntId)
+              .eq('code_cloture', codePieceCloture)
+              .maybeSingle(),
+            4000
+          );
+
+          if (!existCloture) {
+            doublonExiste = false;
+          } else {
+            prochainNum++;
+          }
+        } else {
+          doublonExiste = false;
         }
       }
 
@@ -2367,13 +2666,23 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         created_at: dateDeversementIso
       };
 
-      const { data: insertedData, error: errCloture } = await supabase.from('clotures_caisses').insert([payloadCloture]).select().single();
+      const clotureLocaleObj = { id: `local_cloture_${Date.now()}`, ...payloadCloture };
+      let clotureAjoutee = clotureLocaleObj;
 
-      if (errCloture) {
-        throw new Error(errCloture.message || "Erreur base de données lors de l'insertion de la clôture.");
+      if (estEnLigne) {
+        const resCloture = await localSync.avecTimeout(
+          supabase.from('clotures_caisses').insert([payloadCloture]).select().single(),
+          6000
+        );
+        if (resCloture?.data) {
+          clotureAjoutee = resCloture.data;
+        } else if (resCloture?.timeout || resCloture?.error) {
+          localSync.ajouterFileAttente('UPSERT', 'clotures_caisses', clotureLocaleObj, { idEntreprise: currentEntId });
+        }
+      } else {
+        localSync.ajouterFileAttente('UPSERT', 'clotures_caisses', clotureLocaleObj, { idEntreprise: currentEntId });
       }
 
-      const clotureAjoutee = insertedData || { id: Date.now(), ...payloadCloture };
       const nouvellesClotures = [clotureAjoutee, ...cloturesEffectuees];
       setCloturesEffectuees(nouvellesClotures);
       localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, nouvellesClotures);
@@ -2391,8 +2700,17 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         created_at: dateDeversementIso
       };
 
-      const { error: errMvtCaisse } = await supabase.from('mouvements_caisse').insert([payloadMvtCaisse]);
-      if (errMvtCaisse) localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMvtCaisse);
+      if (estEnLigne) {
+        const resMvtCaisse = await localSync.avecTimeout(
+          supabase.from('mouvements_caisse').insert([payloadMvtCaisse]),
+          6000
+        );
+        if (resMvtCaisse?.timeout || resMvtCaisse?.error) {
+          localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMvtCaisse, { idEntreprise: currentEntId });
+        }
+      } else {
+        localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMvtCaisse, { idEntreprise: currentEntId });
+      }
 
       const payloadGrandLivreEncaisse = {
         id_entreprise: currentEntId,
@@ -2405,8 +2723,17 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         created_at: dateDeversementIso
       };
 
-      const { error: errGLEnc } = await supabase.from('grand_livre').insert([payloadGrandLivreEncaisse]);
-      if (errGLEnc) localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreEncaisse);
+      if (estEnLigne) {
+        const resGLEnc = await localSync.avecTimeout(
+          supabase.from('grand_livre').insert([payloadGrandLivreEncaisse]),
+          6000
+        );
+        if (resGLEnc?.timeout || resGLEnc?.error) {
+          localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreEncaisse, { idEntreprise: currentEntId });
+        }
+      } else {
+        localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreEncaisse, { idEntreprise: currentEntId });
+      }
 
       const totalManquantRecette = ecartRecetteGlobale < 0 ? Math.abs(ecartRecetteGlobale) : 0;
       const totalManquantFrais = ecartFraisLivraison < 0 ? Math.abs(ecartFraisLivraison) : 0;
@@ -2424,15 +2751,27 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           created_at: dateDeversementIso
         };
 
-        const { error: errGLManq } = await supabase.from('grand_livre').insert([payloadGrandLivreManquant]);
-        if (errGLManq) localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreManquant);
+        if (estEnLigne) {
+          const resGLManq = await localSync.avecTimeout(
+            supabase.from('grand_livre').insert([payloadGrandLivreManquant]),
+            6000
+          );
+          if (resGLManq?.timeout || resGLManq?.error) {
+            localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreManquant, { idEntreprise: currentEntId });
+          }
+        } else {
+          localSync.ajouterFileAttente('INSERT', 'grand_livre', payloadGrandLivreManquant, { idEntreprise: currentEntId });
+        }
       }
+
+      rafraichirCompteurNonSynchro(currentEntId);
 
       setModalDoublonMessage(
         `Clôture enregistrée sous le numéro ${codePieceCloture}.\n` +
         `Date de déversement comptable : ${formaterDateJJMMAAAA(dateDeversementNorm)}\n` +
         `Compte général : ${intituleCompteLivraison}` +
-        (livreurEffectifNom ? `\nCompte tiers : ${livreurEffectifNom}` : '')
+        (livreurEffectifNom ? `\nCompte tiers : ${livreurEffectifNom}` : '') +
+        (!estEnLigne ? `\n(Enregistrée hors-ligne : synchronisation auto au retour du réseau)` : '')
       );
 
       setCaisseSelectionneeCloture(caisseId);
@@ -2440,7 +2779,9 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       setModalCaisseClotureOuverte(false);
       setTotalVerseRecetteGlobal('');
       setTotalVerseFraisLivraison('');
-      await chargerDonnees(nombreMaxServeur);
+      if (estEnLigne) {
+        await chargerDonnees(nombreMaxServeur);
+      }
     } catch (err) {
       setModalDoublonMessage('Erreur lors du versement : ' + (err.message || JSON.stringify(err)));
     } finally {
@@ -2452,6 +2793,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     if (!clotureEnEdition || sauvegardeEnCours) return;
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
 
     try {
       const nouveauVerse = parseFloat(verseModifieCloture) || 0;
@@ -2463,23 +2805,32 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         ecart_caisse: nouvelEcart
       };
 
-      const { error } = await supabase
-        .from('clotures_caisses')
-        .update(payloadUpdate)
-        .eq('id', clotureEnEdition.id);
-
-      if (error) {
-        localSync.ajouterFileAttente('UPDATE', 'clotures_caisses', { id: clotureEnEdition.id, ...payloadUpdate });
+      if (estEnLigne) {
+        const resUp = await localSync.avecTimeout(
+          supabase
+            .from('clotures_caisses')
+            .update(payloadUpdate)
+            .eq('id', clotureEnEdition.id),
+          6000
+        );
+        if (resUp?.timeout || resUp?.error) {
+          localSync.ajouterFileAttente('UPSERT', 'clotures_caisses', { id: clotureEnEdition.id, ...payloadUpdate }, { idEntreprise: currentEntId });
+        }
+      } else {
+        localSync.ajouterFileAttente('UPSERT', 'clotures_caisses', { id: clotureEnEdition.id, ...payloadUpdate }, { idEntreprise: currentEntId });
       }
 
       const cloturesMaj = cloturesEffectuees.map(cl => cl.id === clotureEnEdition.id ? { ...cl, ...payloadUpdate } : cl);
       setCloturesEffectuees(cloturesMaj);
       localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, cloturesMaj);
+      rafraichirCompteurNonSynchro(currentEntId);
 
       setModalModificationClotureOuverte(false);
       setClotureEnEdition(null);
       setModalDoublonMessage('Clôture modifiée avec succès.');
-      await chargerDonnees(nombreMaxServeur);
+      if (estEnLigne) {
+        await chargerDonnees(nombreMaxServeur);
+      }
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la modification de la clôture : ' + err.message);
     } finally {
@@ -2491,34 +2842,52 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     if (!clotureEnEdition || sauvegardeEnCours) return;
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
     const codePiece = clotureEnEdition.code_cloture;
 
     try {
-      await supabase
-        .from('clotures_caisses')
-        .delete()
-        .eq('id', clotureEnEdition.id);
-
-      await supabase
-        .from('mouvements_caisse')
-        .delete()
-        .eq('id_entreprise', currentEntId)
-        .eq('piece_physique', codePiece);
-
-      await supabase
-        .from('grand_livre')
-        .delete()
-        .eq('id_entreprise', currentEntId)
-        .eq('piece_physique', codePiece);
-
       const cloturesMaj = cloturesEffectuees.filter(cl => cl.id !== clotureEnEdition.id);
       setCloturesEffectuees(cloturesMaj);
       localSync.sauvegarderDonneesLocales(`clotures_livraison_${currentEntId}`, cloturesMaj);
 
+      if (estEnLigne) {
+        await localSync.avecTimeout(
+          supabase
+            .from('clotures_caisses')
+            .delete()
+            .eq('id', clotureEnEdition.id),
+          6000
+        );
+
+        await localSync.avecTimeout(
+          supabase
+            .from('mouvements_caisse')
+            .delete()
+            .eq('id_entreprise', currentEntId)
+            .eq('piece_physique', codePiece),
+          6000
+        );
+
+        await localSync.avecTimeout(
+          supabase
+            .from('grand_livre')
+            .delete()
+            .eq('id_entreprise', currentEntId)
+            .eq('piece_physique', codePiece),
+          6000
+        );
+      } else {
+        localSync.ajouterFileAttente('DELETE', 'clotures_caisses', { id: clotureEnEdition.id }, { idEntreprise: currentEntId });
+      }
+
+      rafraichirCompteurNonSynchro(currentEntId);
+
       setModalModificationClotureOuverte(false);
       setClotureEnEdition(null);
       setModalDoublonMessage('Clôture supprimée avec succès, et les écritures associées ont été retirées du journal de caisse et du grand livre.');
-      await chargerDonnees(nombreMaxServeur);
+      if (estEnLigne) {
+        await chargerDonnees(nombreMaxServeur);
+      }
     } catch (err) {
       setModalDoublonMessage('Erreur lors de la suppression de la clôture : ' + err.message);
     } finally {
@@ -2673,6 +3042,20 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     }, 150);
   };
 
+  const formaterLienWhatsApp = (telBrut) => {
+    if (!telBrut) return '';
+    let chiffres = String(telBrut).replace(/\D/g, '');
+    if (!chiffres) return '';
+    if (chiffres.length === 9) {
+      chiffres = `237${chiffres}`;
+    }
+    return `https://wa.me/${chiffres}`;
+  };
+
+  const commandePourModaleStatut = commandeSelectionneeStatut
+    ? commandes.find(c => c.id === commandeSelectionneeStatut)
+    : null;
+
   return (
     <div className="space-y-2 text-[10px] font-sans px-0.5 max-w-full overflow-x-hidden">
 
@@ -2705,6 +3088,32 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 ? 'SUPER ADMIN'
                 : (roleUtilisateur?.nom_role || roleUtilisateur?.nom || 'Employé')}
             </span>
+          )}
+          {!estConnecteReseau && (
+            <span className="text-[7px] bg-amber-100 text-amber-800 px-1 py-0.2 rounded-full font-black border border-amber-300 shrink-0">
+              HORS-LIGNE
+            </span>
+          )}
+          {livraisonsNonSynchronisees > 0 && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (estConnecteReseau) {
+                  await localSync.forcerSynchronisationVersCloud(supabase, {
+                    idEntreprise: entrepriseId || propEntrepriseId || '4TS-234321',
+                  });
+                  rafraichirCompteurNonSynchro();
+                } else {
+                  setModalDoublonMessage(
+                    `${livraisonsNonSynchronisees} livraison(s) enregistrée(s) en local en attente de connexion réseau pour synchronisation automatique.`
+                  );
+                }
+              }}
+              title="Livraisons non synchronisées (cliquez pour synchroniser si en ligne)"
+              className="text-[7px] bg-orange-100 hover:bg-orange-200 text-orange-800 px-1.5 py-0.2 rounded-full font-black border border-orange-300 shrink-0 transition"
+            >
+              ⏳ {livraisonsNonSynchronisees} non synchro
+            </button>
           )}
         </div>
 
@@ -4434,303 +4843,428 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                   </button>
                   <button
                     type="button"
+                    onClick={() => setFiltreStatut('ANNULÉ')}
+                    className={`py-1 px-0.5 rounded font-extrabold text-[7.5px] uppercase transition shadow-2xs truncate text-center ${
+                      filtreStatut === 'ANNULÉ' ? 'bg-red-600 text-white' : 'bg-white hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    Annulé
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setFiltreStatut('REPORTÉ')}
                     className={`py-1 px-0.5 rounded font-extrabold text-[7.5px] uppercase transition shadow-2xs truncate text-center ${
                       filtreStatut === 'REPORTÉ' ? 'bg-blue-600 text-white' : 'bg-white hover:bg-slate-50 text-slate-700'
                     }`}
                   >
-                    Report
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFiltreStatut('ANNULÉ')}
-                    className={`py-1 px-0.5 rounded font-extrabold text-[7.5px] uppercase transition shadow-2xs truncate text-center ${
-                      filtreStatut === 'ANNULÉ' ? 'bg-rose-600 text-white' : 'bg-white hover:bg-slate-50 text-slate-700'
-                    }`}
-                  >
-                    Annulé
+                    Reporté
                   </button>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="bg-slate-900 text-white px-2 py-1.5 rounded-xl border border-slate-800 shadow-2xs flex justify-between items-center text-[9px] font-black">
-            <span>Commandes affichées ({commandesAffichees.length} / {commandesFiltrees.length})</span>
+          <div className="flex justify-between items-center bg-slate-100 p-2 rounded-lg border border-slate-200">
+            <h4 className="font-black text-[9px] uppercase tracking-wider text-slate-900">LISTE DES COMMANDES</h4>
+            <div className="bg-white px-2 py-0.5 rounded-lg border border-slate-200 text-[8.5px] font-bold text-slate-800 shadow-2xs">
+              Total : <strong className="text-orange-600">{commandesFiltrees.length}</strong>
+            </div>
           </div>
 
           {chargement && commandes.length === 0 ? (
-            <div className="p-4 text-center text-slate-500 font-bold">Chargement...</div>
+            <div className="p-6 text-center text-slate-400 font-bold bg-white rounded-xl border border-slate-200">Chargement...</div>
           ) : commandesFiltrees.length === 0 ? (
-            <div className="p-4 text-center text-slate-500 bg-white border border-slate-200 rounded-xl font-bold text-[9.5px]">
-              Aucune commande ne correspond aux filtres.
-            </div>
+            <div className="p-6 text-center text-slate-400 font-bold italic bg-white rounded-xl border border-slate-200 text-[9px]">Aucune commande ne correspond à vos critères.</div>
           ) : (
             <div className="space-y-1.5">
               {commandesAffichees.map((cmd) => {
-                const statut = cmd.statut || cmd.statut_commande || 'LIVRÉ';
-                let badgeColor = 'bg-amber-100 text-amber-800 border-amber-300';
-                if (statut === 'LIVRÉ' || statut === 'LIVRE') badgeColor = 'bg-emerald-100 text-emerald-800 border-emerald-300';
-                if (statut === 'REPORTÉ') badgeColor = 'bg-blue-100 text-blue-800 border-blue-300';
-                if (statut === 'ANNULÉ') badgeColor = 'bg-rose-100 text-rose-800 border-rose-300';
-
                 const lignesCmd = lignesCommandesMap[cmd.id] || [];
+                const statutReel = (cmd.statut || cmd.statut_commande || 'EN ATTENTE').toUpperCase();
+                const statutNorm = statutReel.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                const estLivre = statutNorm === 'LIVRE';
+                const estAnnule = statutNorm === 'ANNULE';
+                const estReporte = statutNorm === 'REPORTE';
+                const estEnAttente = statutNorm === 'EN ATTENTE' || (!estLivre && !estAnnule && !estReporte);
 
-                const estEnAttente = statut === 'EN ATTENTE';
-                const dejaAppele = Boolean(commandesAppelees[cmd.id]);
-
-                let styleNumero = '';
-                if (estEnAttente) {
-                  if (!dejaAppele) {
-                    styleNumero = 'text-rose-600 font-black animate-clignote-rouge';
-                  } else {
-                    styleNumero = 'text-blue-600 font-black animate-clignote-bleu';
-                  }
-                } else {
-                  styleNumero = 'text-slate-700 font-bold';
+                let badgeStyle = 'bg-amber-100 text-amber-800 border-amber-200';
+                let statutTexte = 'EN ATTENTE';
+                if (estLivre) {
+                  badgeStyle = 'bg-emerald-100 text-emerald-800 border-emerald-200';
+                  statutTexte = 'LIVRÉ';
+                } else if (estAnnule) {
+                  badgeStyle = 'bg-red-100 text-red-800 border-red-200';
+                  statutTexte = 'ANNULÉ';
+                } else if (estReporte) {
+                  badgeStyle = 'bg-blue-100 text-blue-800 border-blue-200';
+                  statutTexte = 'REPORTÉ';
                 }
+
+                const estAppelee = Boolean(commandesAppelees[cmd.id]);
+                const utilisateurSaisieAffichage = (cmd.utilisateur_saisie || nomUtilisateurConnecteReel || '').trim().toUpperCase();
 
                 return (
                   <div
                     key={cmd.id}
-                    onClick={() => ouvrirCommandePourModification(cmd)}
-                    className="bg-white border border-slate-200 p-2 rounded-xl shadow-2xs hover:border-orange-500 cursor-pointer transition flex flex-col space-y-1"
+                    onClick={async () => {
+                      if (!permissions.peut_modifier) {
+                        setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de modification.');
+                        return;
+                      }
+                      await demanderValidationIdentifiantDateAnterieure(cmd, async () => {
+                        await ouvrirCommandePourModification(cmd);
+                      });
+                    }}
+                    className={`rounded-xl p-2 border shadow-sm space-y-1 text-slate-900 cursor-pointer transition hover:border-orange-400 hover:shadow-md ${
+                      estAnnule
+                        ? 'bg-rose-50 border-rose-200'
+                        : 'bg-white border-slate-200'
+                    }`}
                   >
-                    <div className="flex justify-between items-center gap-1 border-b border-slate-100 pb-0.5">
-                      <div className="flex items-center gap-1 min-w-0 shrink-0">
-                        <span className="font-mono font-black text-orange-600 text-[9.5px] shrink-0">{cmd.numero_commande}</span>
-                        <span className="text-slate-300 text-[8px]">•</span>
-                        <span className="font-extrabold text-slate-900 text-[8.5px] uppercase truncate max-w-[75px]">{cmd.nom_partenaire}</span>
+                    <div className="flex justify-between items-start gap-1.5 border-b border-slate-100 pb-1">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-mono text-[8.5px] text-slate-500 font-bold block leading-tight truncate">
+                          <span className="font-mono font-black text-orange-600 mr-1">{cmd.numero_commande}</span>
+                          • {formaterDateCourte(cmd.date_commande)}
+                          {utilisateurSaisieAffichage && (
+                            <span className="ml-1.5 bg-yellow-200 text-slate-900 px-1.5 py-0.2 rounded font-sans font-extrabold text-[7.5px] uppercase">
+                              {utilisateurSaisieAffichage}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-black text-[10px] uppercase text-slate-900 leading-tight block truncate">
+                          {cmd.nom_partenaire}
+                        </span>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-slate-600 text-[8px] font-bold whitespace-nowrap">{formaterDateCourte(cmd.date_commande)}</span>
-                        {cmd.utilisateur_saisie && (
-                          <span className="text-[7.5px] bg-blue-50 text-blue-800 px-1 py-0.2 rounded font-mono font-bold border border-blue-200 uppercase truncate max-w-[90px]" title={`Saisi par ${cmd.utilisateur_saisie}`}>
-                            👤 {cmd.utilisateur_saisie}
-                          </span>
-                        )}
+                      <div className="relative shrink-0 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCommandesAppelees(prev => ({ ...prev, [cmd.id]: !prev[cmd.id] }));
+                          }}
+                          title="Marquer comme appelé"
+                          className={`px-1.5 py-0.5 rounded-full text-[7.5px] font-black uppercase border shadow-2xs transition cursor-pointer ${
+                            estAppelee
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                              : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                          }`}
+                        >
+                          {estAppelee ? 'Appel ✓' : 'Appel'}
+                        </button>
 
-                        <div className="relative" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCommandeSelectionneeStatut(cmd);
-                            }}
-                            className={`text-[7px] font-black px-1.5 py-0.2 rounded-full border truncate whitespace-nowrap flex items-center gap-0.5 shadow-2xs cursor-pointer hover:opacity-80 transition ${badgeColor}`}
-                            title="Changer le statut"
-                          >
-                            <span>{statut}</span>
-                            <span className="text-[5px]">▼</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!permissions.peut_modifier) {
+                              setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de modification.');
+                              return;
+                            }
+                            setCommandeSelectionneeStatut(cmd.id);
+                          }}
+                          className={`px-2 py-0.5 rounded-full text-[7.5px] font-black uppercase border shadow-2xs transition cursor-pointer flex items-center gap-0.5 ${badgeStyle} ${
+                            estEnAttente ? 'animate-clignote-rouge' : (estReporte ? 'animate-clignote-bleu' : '')
+                          }`}
+                        >
+                          <span>{statutTexte}</span>
+                          <span className="text-[6.5px] opacity-80">▼</span>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="pt-0.5 flex justify-between items-center gap-1.5 text-[9px]">
-                      <div className="text-slate-800 font-bold truncate">
-                        {cmd.point_a ? (
-                          <span className="truncate">
-                            📍 <strong className="text-slate-900">{cmd.point_a}</strong> ➔ <strong className="text-orange-600">{cmd.adresse_livraison}</strong>
+                    <div className="space-y-1 text-[9px] pt-0.5">
+                      {cmd.numero_client && (
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-[8.5px] text-blue-700 font-extrabold truncate">
+                            📞 {cmd.numero_client}
                           </span>
-                        ) : (
-                          <span className="truncate">
-                            📍 <strong className="text-slate-900">{cmd.adresse_livraison}</strong>
-                          </span>
-                        )}
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            <a
+                              href={`tel:${String(cmd.numero_client).replace(/\s+/g, '')}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-1.5 py-0.5 rounded text-[7.5px] uppercase shadow-2xs flex items-center gap-0.5 transition"
+                            >
+                              📞 Appeler
+                            </a>
+                            {formaterLienWhatsApp(cmd.numero_client) && (
+                              <a
+                                href={formaterLienWhatsApp(cmd.numero_client)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="bg-green-500 hover:bg-green-600 text-white font-black px-1.5 py-0.5 rounded text-[7.5px] uppercase shadow-2xs flex items-center gap-0.5 transition"
+                              >
+                                💬 WhatsApp
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
-                        {cmd.zone_effective_livraison && cmd.zone_effective_livraison !== cmd.adresse_livraison && (
-                          <span className="text-orange-600 font-extrabold ml-1">🚀 {cmd.zone_effective_livraison}</span>
-                        )}
-                      </div>
+                      {lignesCmd.length > 0 ? (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {lignesCmd.map((l, idx) => (
+                            <span key={idx} className="bg-slate-100 text-slate-800 font-bold px-1.5 py-0.5 rounded text-[8px]">
+                              {l.designation} <span className="text-orange-600 font-black">x{l.quantite}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : cmd.point_a ? (
+                        <div className="text-[8.5px] text-slate-800 font-bold truncate">
+                          📍 <strong className="text-slate-900">{cmd.point_a}</strong> ➔ <strong className="text-orange-600">{cmd.adresse_livraison}</strong>
+                        </div>
+                      ) : cmd.nature_colis ? (
+                        <div className="text-[8.5px] text-blue-700 font-bold truncate">
+                          📦 {cmd.nature_colis}
+                        </div>
+                      ) : null}
 
-                      <div className="text-right shrink-0 flex items-baseline gap-1">
-                        {Number(cmd.frais_livraison || 0) > 0 && (
-                          <span className="font-bold text-slate-400 text-[8px] font-mono">
-                            Frais:{Number(cmd.frais_livraison || 0).toLocaleString('fr-FR')}F
+                      <div className="grid grid-cols-3 gap-1 text-[8px] text-slate-600 pt-1 border-t border-slate-100 items-center">
+                        <span className="truncate font-bold text-blue-700 uppercase">🛵 {cmd.vendeur_livreur || '-'}</span>
+                        <span className="truncate text-center font-bold text-slate-800 uppercase">📍 {cmd.adresse_livraison || '-'}</span>
+                        <span className="text-right font-mono font-black text-emerald-700 text-[9px] truncate">
+                          {Number(cmd.montant_commande || 0).toLocaleString('fr-FR')} F
+                          <span className="text-slate-600 font-bold ml-1">
+                            • Frais: {Number(cmd.frais_livraison || 0).toLocaleString('fr-FR')} F
                           </span>
-                        )}
-                        <span className="font-black text-emerald-700 text-[9.5px] font-mono">
-                          {Number(cmd.montant_commande || 0).toLocaleString('fr-FR')}F
                         </span>
                       </div>
                     </div>
-
-                    <div className="flex justify-between items-center gap-1.5 pt-0.5 text-[8.5px]">
-                      <span className="font-extrabold text-blue-700 uppercase text-[8.5px]" title={cmd.vendeur_livreur || 'NON ASSIGNÉ'}>
-                        🛵 {cmd.vendeur_livreur || 'NON ASSIGNÉ'}
-                      </span>
-
-                      {cmd.numero_client && (
-                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <a
-                            href={`https://wa.me/${cmd.numero_client.replace(/[^0-9]/g, '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="bg-green-100 hover:bg-green-200 text-green-700 border border-green-300 px-1.5 py-0.5 rounded text-[8px] font-black transition flex items-center gap-0.5 shadow-2xs"
-                            title={`WhatsApp ${cmd.numero_client}`}
-                          >
-                            <span>💬</span>
-                            <span>WA</span>
-                          </a>
-                          <a
-                            href={`tel:${cmd.numero_client}`}
-                            onClick={() => {
-                              setCommandesAppelees(prev => ({ ...prev, [cmd.id]: true }));
-                            }}
-                            className={`font-mono px-1.5 py-0.5 rounded border flex items-center gap-0.5 transition shadow-sm text-[8.5px] font-black ${styleNumero} ${
-                              estEnAttente
-                                ? (!dejaAppele ? 'bg-rose-50 border-rose-300 hover:bg-rose-100' : 'bg-blue-50 border-blue-300 hover:bg-blue-100')
-                                : 'bg-slate-100 border-slate-300 hover:bg-slate-200'
-                            }`}
-                            title={`Appeler ${cmd.numero_client}`}
-                          >
-                            <span>📞</span>
-                            <span>{cmd.numero_client}</span>
-                          </a>
-                        </div>
-                      )}
-                    </div>
-
-                    {lignesCmd.length > 0 ? (
-                      <div className="pt-0.5 flex flex-wrap gap-0.5 border-t border-slate-100 mt-0.5">
-                        {lignesCmd.map((l, idx) => (
-                          <span key={idx} className="bg-slate-100 text-slate-800 font-bold px-1.5 py-0.2 rounded text-[8px]">
-                            {l.designation} <span className="text-orange-600 font-black">x{l.quantite}</span>
-                          </span>
-                        ))}
-                      </div>
-                    ) : cmd.nature_colis ? (
-                      <div className="pt-0.5 text-[8px] font-bold text-blue-700 border-t border-slate-100 mt-0.5 truncate">
-                        📦 Colis : {cmd.nature_colis}
-                      </div>
-                    ) : null}
                   </div>
                 );
               })}
 
               {commandesFiltrees.length > limiteCommandes && (
-                <div className="pt-2 flex justify-center gap-2">
+                <div className="pt-2 pb-1 text-center">
                   <button
                     type="button"
                     onClick={() => setLimiteCommandes(prev => prev + 50)}
-                    className="bg-slate-800 hover:bg-slate-700 text-white font-black px-4 py-1.5 rounded-xl text-[9px] uppercase shadow-sm transition"
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-black px-4 py-2 rounded-xl text-[9px] uppercase tracking-wider shadow-sm transition"
                   >
-                    Charger plus ({commandesFiltrees.length - limiteCommandes} restantes)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLimiteCommandes(commandesFiltrees.length)}
-                    className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-xl text-[9px] uppercase shadow-sm transition"
-                  >
-                    Tout afficher ({commandesFiltrees.length})
+                    Voir plus de commandes ({commandesFiltrees.length - limiteCommandes} restantes) ➔
                   </button>
                 </div>
               )}
             </div>
           )}
+        </div>
+      )}
 
-          {modalFiltrePartenaireOuverte && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
-              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
-                <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                  <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                    <span>🔍</span> FILTRER PAR PARTENAIRE
-                  </h4>
-                  <button type="button" onClick={() => setModalFiltrePartenaireOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
-                </div>
-                <div>
-                  <input
-                    type="text"
-                    value={rechercheFiltrePartenaireInput}
-                    onChange={(e) => setRechercheFiltrePartenaireInput(e.target.value)}
-                    placeholder=""
-                    autoFocus
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
-                  />
-                </div>
-                <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-                  <div onClick={() => { setFiltrePartenaire(''); setModalFiltrePartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
-                    -- Tous les partenaires --
-                  </div>
-                  {filtrePartenairesFiltres.map((p) => (
-                    <div key={p.id} onClick={() => { setFiltrePartenaire(p.id); setModalFiltrePartenaireOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
-                      <span className="font-black text-xs text-slate-900 uppercase truncate">{p.nom_fournisseur || p.nom}</span>
-                    </div>
-                  ))}
-                </div>
+      {/* JOLIE MODALE POUR LE BOUTON DU STATUT DANS LA LISTE */}
+      {commandePourModaleStatut && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={() => setCommandeSelectionneeStatut(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <div>
+                <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                  <span>🏷️</span> CHANGER LE STATUT
+                </h4>
+                <p className="text-[8.5px] font-mono font-bold text-slate-500 mt-0.5">
+                  {commandePourModaleStatut.numero_commande} • {commandePourModaleStatut.nom_partenaire}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setCommandeSelectionneeStatut(null)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
             </div>
-          )}
 
-          {modalFiltreLivreurOuverte && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
-              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
-                <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                  <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                    <span>🔍</span> FILTRER PAR LIVREUR
-                  </h4>
-                  <button type="button" onClick={() => setModalFiltreLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
-                </div>
-                <div>
-                  <input
-                    type="text"
-                    value={rechercheFiltreLivreurInput}
-                    onChange={(e) => setRechercheFiltreLivreurInput(e.target.value)}
-                    placeholder=""
-                    autoFocus
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
-                  />
-                </div>
-                <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-                  <div onClick={() => { setFiltreLivreur(''); setModalFiltreLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
-                    -- Tous les livreurs --
-                  </div>
-                  {filtreLivreursFiltres.map((nomEmp, idx) => (
-                    <div key={idx} onClick={() => { setFiltreLivreur(nomEmp); setModalFiltreLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
-                      <div className="w-7 h-7 bg-slate-200 rounded-full flex items-center justify-center shrink-0 text-slate-500 font-bold text-[10px]">
-                        {nomEmp.charAt(0)}
-                      </div>
-                      <span className="font-black text-xs text-slate-900 uppercase truncate">{nomEmp}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
+            <div className="grid grid-cols-1 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => changerStatutRapide(commandePourModaleStatut, 'EN ATTENTE')}
+                className="w-full py-2.5 px-3 rounded-xl font-black text-[9.5px] uppercase bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 flex items-center justify-between transition shadow-2xs cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">⏳ EN ATTENTE</span>
+                <span className="text-[8px] font-bold">Sélectionner ➔</span>
+              </button>
 
-          {modalFiltreZoneOuverte && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
-              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
-                <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                  <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                    <span>🔍</span> FILTRER PAR ZONE / QUARTIER
-                  </h4>
-                  <button type="button" onClick={() => setModalFiltreZoneOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
-                </div>
-                <div>
-                  <input
-                    type="text"
-                    value={rechercheFiltreZoneInput}
-                    onChange={(e) => setRechercheFiltreZoneInput(e.target.value)}
-                    placeholder=""
-                    autoFocus
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
-                  />
-                </div>
-                <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-                  <div onClick={() => { setFiltreZone(''); setModalFiltreZoneOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
-                    -- Toutes les zones --
-                  </div>
-                  {zonesFiltresFiltrees.map((nomZone, idx) => (
-                    <div key={idx} onClick={() => { setFiltreZone(nomZone); setModalFiltreZoneOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
-                      <span className="font-black text-xs text-slate-900 uppercase truncate">{nomZone}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => changerStatutRapide(commandePourModaleStatut, 'LIVRÉ')}
+                className="w-full py-2.5 px-3 rounded-xl font-black text-[9.5px] uppercase bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center justify-between transition shadow-2xs cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">✅ LIVRÉ</span>
+                <span className="text-[8px] font-bold">Sélectionner ➔</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => changerStatutRapide(commandePourModaleStatut, 'ANNULÉ')}
+                className="w-full py-2.5 px-3 rounded-xl font-black text-[9.5px] uppercase bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 flex items-center justify-between transition shadow-2xs cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">❌ ANNULÉ</span>
+                <span className="text-[8px] font-bold">Sélectionner ➔</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => changerStatutRapide(commandePourModaleStatut, 'REPORTÉ')}
+                className="w-full py-2.5 px-3 rounded-xl font-black text-[9.5px] uppercase bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 flex items-center justify-between transition shadow-2xs cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">🔄 REPORTÉ</span>
+                <span className="text-[8px] font-bold">Sélectionner ➔</span>
+              </button>
             </div>
-          )}
+          </div>
+        </div>
+      )}
+
+      {modalStatutCreationOuverte && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          onClick={() => setModalStatutCreationOuverte(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                <span>🏷️</span> CHOISIR LE STATUT
+              </h4>
+              <button
+                type="button"
+                onClick={() => setModalStatutCreationOuverte(false)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5">
+              {['LIVRÉ', 'EN ATTENTE', 'ANNULÉ', 'REPORTÉ'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setStatutCommandeSaisi(st);
+                    setModalStatutCreationOuverte(false);
+                  }}
+                  className={`w-full py-2 px-3 rounded-xl font-black text-[9.5px] uppercase border text-left flex justify-between items-center transition cursor-pointer ${
+                    statutCommandeSaisi === st
+                      ? 'bg-blue-900 text-white border-blue-900'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
+                  }`}
+                >
+                  <span>{st}</span>
+                  {statutCommandeSaisi === st && <span>✓</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalFiltrePartenaireOuverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                <span>🔍</span> FILTRER PAR PARTENAIRE
+              </h4>
+              <button type="button" onClick={() => setModalFiltrePartenaireOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+            </div>
+            <div>
+              <input
+                type="text"
+                value={rechercheFiltrePartenaireInput}
+                onChange={(e) => setRechercheFiltrePartenaireInput(e.target.value)}
+                placeholder=""
+                autoFocus
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+            <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
+              <div onClick={() => { setFiltrePartenaire(''); setModalFiltrePartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+                -- Tous les partenaires --
+              </div>
+              {filtrePartenairesFiltres.map((p) => (
+                <div key={p.id} onClick={() => { setFiltrePartenaire(p.id); setModalFiltrePartenaireOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                  <span className="font-black text-xs text-slate-900 uppercase truncate">{p.nom_fournisseur || p.nom}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalFiltreLivreurOuverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                <span>🔍</span> FILTRER PAR LIVREUR
+              </h4>
+              <button type="button" onClick={() => setModalFiltreLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+            </div>
+            <div>
+              <input
+                type="text"
+                value={rechercheFiltreLivreurInput}
+                onChange={(e) => setRechercheFiltreLivreurInput(e.target.value)}
+                placeholder=""
+                autoFocus
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+            <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
+              <div onClick={() => { setFiltreLivreur(''); setModalFiltreLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+                -- Tous les livreurs --
+              </div>
+              {filtreLivreursFiltres.map((nomEmp, idx) => (
+                <div key={idx} onClick={() => { setFiltreLivreur(nomEmp); setModalFiltreLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                  <div className="w-7 h-7 bg-slate-200 rounded-full flex items-center justify-center shrink-0 text-slate-500 font-bold text-[10px]">
+                    {nomEmp.charAt(0)}
+                  </div>
+                  <span className="font-black text-xs text-slate-900 uppercase truncate">{nomEmp}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalFiltreZoneOuverte && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                <span>🔍</span> FILTRER PAR ZONE / QUARTIER
+              </h4>
+              <button type="button" onClick={() => setModalFiltreZoneOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
+            </div>
+            <div>
+              <input
+                type="text"
+                value={rechercheFiltreZoneInput}
+                onChange={(e) => setRechercheFiltreZoneInput(e.target.value)}
+                placeholder=""
+                autoFocus
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+            <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
+              <div onClick={() => { setFiltreZone(''); setModalFiltreZoneOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+                -- Toutes les zones --
+              </div>
+              {zonesFiltresFiltrees.map((zoneStr, idx) => (
+                <div key={idx} onClick={() => { setFiltreZone(zoneStr); setModalFiltreZoneOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                  <span className="font-black text-xs text-slate-900 uppercase truncate">{zoneStr}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -4739,7 +5273,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🔍</span> FILTRER PAR LIVREUR (RAPPORT)
+                <span>🔍</span> RAPPORT PAR LIVREUR
               </h4>
               <button type="button" onClick={() => setModalRapportLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
             </div>
@@ -4750,15 +5284,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 onChange={(e) => setRechercheRapportLivreurInput(e.target.value)}
                 placeholder=""
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
             </div>
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setRapportLivreur(''); setModalRapportLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+              <div onClick={() => { setRapportLivreur(''); setModalRapportLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
                 -- Tous les livreurs --
               </div>
               {rapportLivreursFiltres.map((nomEmp, idx) => (
-                <div key={idx} onClick={() => { setRapportLivreur(nomEmp); setModalRapportLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                <div key={idx} onClick={() => { setRapportLivreur(nomEmp); setModalRapportLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
                   <div className="w-7 h-7 bg-slate-200 rounded-full flex items-center justify-center shrink-0 text-slate-500 font-bold text-[10px]">
                     {nomEmp.charAt(0)}
                   </div>
@@ -4775,7 +5309,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🔍</span> FILTRER PAR PARTENAIRE (RAPPORT)
+                <span>🔍</span> RAPPORT PAR PARTENAIRE
               </h4>
               <button type="button" onClick={() => setModalRapportPartenaireOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
             </div>
@@ -4786,15 +5320,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 onChange={(e) => setRechercheRapportPartenaireInput(e.target.value)}
                 placeholder=""
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
             </div>
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setRapportPartenaire(''); setModalRapportPartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+              <div onClick={() => { setRapportPartenaire(''); setModalRapportPartenaireOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
                 -- Tous les partenaires --
               </div>
               {rapportPartenairesFiltres.map((p) => (
-                <div key={p.id} onClick={() => { setRapportPartenaire(p.id); setModalRapportPartenaireOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                <div key={p.id} onClick={() => { setRapportPartenaire(p.id); setModalRapportPartenaireOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
                   <span className="font-black text-xs text-slate-900 uppercase truncate">{p.nom_fournisseur || p.nom}</span>
                 </div>
               ))}
@@ -4808,7 +5342,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🔍</span> FILTRER PAR LIVREUR (CLÔTURE)
+                <span>🔍</span> CLÔTURE PAR LIVREUR
               </h4>
               <button type="button" onClick={() => setModalClotureLivreurOuverte(false)} className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition">✕</button>
             </div>
@@ -4819,15 +5353,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                 onChange={(e) => setRechercheClotureLivreurInput(e.target.value)}
                 placeholder=""
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
             </div>
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
+              <div onClick={() => { setClotureLivreur(''); setModalClotureLivreurOuverte(false); }} className="col-span-2 p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer font-bold text-slate-500 text-xs text-center">
                 -- Tous les livreurs --
               </div>
               {clotureLivreursFiltres.map((nomEmp, idx) => (
-                <div key={idx} onClick={() => { setClotureLivreur(nomEmp); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
+                <div key={idx} onClick={() => { setClotureLivreur(nomEmp); setModalClotureLivreurOuverte(false); }} className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer flex items-center gap-2 shadow-2xs">
                   <div className="w-7 h-7 bg-slate-200 rounded-full flex items-center justify-center shrink-0 text-slate-500 font-bold text-[10px]">
                     {nomEmp.charAt(0)}
                   </div>
@@ -4840,225 +5374,75 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       )}
 
       {modalCaisseClotureOuverte && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-10 z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden space-y-3 p-4">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden p-4 space-y-3">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🏦</span> SÉLECTIONNER LA CAISSE DE DESTINATION
+                <span>🏦</span> SÉLECTION DE CAISSE DE DÉVERSEMENT
               </h4>
               <button
                 type="button"
                 onClick={() => {
-                  setCaisseEnAttenteConfirmation(null);
                   setModalCaisseClotureOuverte(false);
+                  setCaisseEnAttenteConfirmation(null);
                 }}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md"
               >
                 ✕
               </button>
             </div>
 
-            {!caisseEnAttenteConfirmation ? (
-              <>
-                <p className="text-[9px] text-slate-500 font-bold">
-                  Choisissez la caisse dans laquelle les fonds seront reversés :
+            {caisseEnAttenteConfirmation ? (
+              <div className="space-y-3 py-2 text-center">
+                <p className="text-[10px] text-slate-700 font-bold">
+                  Confirmez-vous le déversement de cette clôture vers la caisse :
                 </p>
-
-                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                  {caisses.length === 0 ? (
-                    <div className="p-4 text-center text-slate-400 font-bold italic text-xs">
-                      Aucune caisse configurée dans le module Trésorerie.
-                    </div>
-                  ) : (
-                    caisses.map((c) => {
-                      const nomC = c.nom_caisse || c.libelle || `Caisse #${c.id}`;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          disabled={sauvegardeEnCours}
-                          onClick={() => setCaisseEnAttenteConfirmation(c)}
-                          className="w-full p-2.5 rounded-xl border border-slate-200 hover:border-emerald-600 hover:bg-emerald-50 text-left flex justify-between items-center transition shadow-2xs disabled:opacity-50"
-                        >
-                          <div>
-                            <span className="block font-black text-xs text-slate-900 uppercase">{nomC}</span>
-                            <span className="text-[8px] font-bold text-slate-500 uppercase">{c.type_caisse || 'Caisse'}</span>
-                          </div>
-                          <span className="text-emerald-700 font-black text-xs">Sélectionner ➔</span>
-                        </button>
-                      );
-                    })
-                  )}
+                <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl font-black text-emerald-900 uppercase text-xs">
+                  {caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom || caisseEnAttenteConfirmation.libelle}
                 </div>
-              </>
-            ) : (
-              <div className="space-y-3">
-                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2 text-[10px]">
-                  <p className="font-black text-amber-900 uppercase text-[10.5px] flex items-center gap-1">
-                    <span>⚠️</span> CONFIRMER LE VERSEMENT EN CAISSE
-                  </p>
-
-                  <div className="flex justify-between items-center border-b border-amber-200 pb-1">
-                    <span className="font-bold text-slate-600 uppercase text-[9px]">Caisse choisie :</span>
-                    <span className="font-black text-slate-900 uppercase">
-                      {caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.libelle || `Caisse #${caisseEnAttenteConfirmation.id}`}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-center border-b border-amber-200 pb-1">
-                    <span className="font-bold text-slate-600 uppercase text-[9px]">Date déversement :</span>
-                    <span className="font-mono font-black text-orange-700">
-                      {formaterDateJJMMAAAA(dateDeversementCloture)}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-center border-b border-amber-200 pb-1">
-                    <span className="font-bold text-slate-600 uppercase text-[9px]">Frais de livraison versés :</span>
-                    <span className="font-mono font-black text-emerald-700">
-                      {(parseFloat(totalVerseFraisLivraison) || 0).toLocaleString('fr-FR')} F
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-slate-600 uppercase text-[9px]">Recette partenaire versée :</span>
-                    <span className="font-mono font-black text-slate-900">
-                      {(parseFloat(totalVerseRecetteGlobal) || 0).toLocaleString('fr-FR')} F
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
+                <p className="text-[8.5px] font-bold text-slate-500">
+                  Date de déversement : <strong className="text-slate-800 font-mono">{formaterDateJJMMAAAA(dateDeversementCloture)}</strong>
+                </p>
+                <div className="flex gap-2 pt-2">
                   <button
                     type="button"
-                    disabled={sauvegardeEnCours}
                     onClick={() => setCaisseEnAttenteConfirmation(null)}
-                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition disabled:opacity-50"
+                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black py-2 rounded-xl text-[9px] uppercase transition"
                   >
-                    ← Changer de caisse
+                    Retour
                   </button>
                   <button
                     type="button"
                     disabled={sauvegardeEnCours}
-                    onClick={() =>
-                      validerEtVerserCloture(
-                        caisseEnAttenteConfirmation.id,
-                        caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.libelle
-                      )
-                    }
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase shadow-md transition disabled:opacity-50"
+                    onClick={() => validerEtVerserCloture(
+                      caisseEnAttenteConfirmation.id,
+                      caisseEnAttenteConfirmation.nom_caisse || caisseEnAttenteConfirmation.nom || caisseEnAttenteConfirmation.libelle
+                    )}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 rounded-xl text-[9px] uppercase transition shadow-md"
                   >
-                    {sauvegardeEnCours ? 'Validation...' : 'Confirmer le versement ✓'}
+                    {sauvegardeEnCours ? 'Validation...' : 'Confirmer ✓'}
                   </button>
                 </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {caisses.length === 0 ? (
+                  <p className="text-center text-slate-400 font-bold italic text-[9px] py-4">Aucune caisse trouvée.</p>
+                ) : (
+                  caisses.map((caisse) => (
+                    <button
+                      key={caisse.id}
+                      type="button"
+                      onClick={() => setCaisseEnAttenteConfirmation(caisse)}
+                      className="w-full p-2.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 text-left font-black text-slate-900 uppercase text-xs flex justify-between items-center transition cursor-pointer"
+                    >
+                      <span>{caisse.nom_caisse || caisse.nom || caisse.libelle || 'Caisse'}</span>
+                      <span className="text-emerald-600 font-bold text-[10px]">➔</span>
+                    </button>
+                  ))
+                )}
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {commandeSelectionneeStatut && (
-        <div
-          onClick={() => setCommandeSelectionneeStatut(null)}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden p-4 space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
-          >
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <div>
-                <h4 className="font-black text-slate-900 uppercase text-[10px]">CHANGER LE STATUT</h4>
-                <p className="text-[9px] text-orange-600 font-mono font-black">{commandeSelectionneeStatut.numero_commande}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCommandeSelectionneeStatut(null)}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-1.5 pt-0.5">
-              {[
-                { label: 'EN ATTENTE', couleur: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
-                { label: 'LIVRÉ', couleur: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
-                { label: 'REPORTÉ', couleur: 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
-                { label: 'ANNULÉ', couleur: 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' }
-              ].map((st) => {
-                const statutActuel = (commandeSelectionneeStatut.statut || commandeSelectionneeStatut.statut_commande || 'EN ATTENTE').toUpperCase();
-                const estSelectionne = statutActuel === st.label || (statutActuel === 'LIVRE' && st.label === 'LIVRÉ');
-                return (
-                  <button
-                    key={st.label}
-                    type="button"
-                    disabled={sauvegardeEnCours}
-                    onClick={() => changerStatutRapide(commandeSelectionneeStatut, st.label)}
-                    className={`w-full text-left px-3 py-2.5 rounded-xl text-[10px] font-black uppercase border flex items-center justify-between transition shadow-2xs ${st.couleur} ${estSelectionne ? 'ring-2 ring-slate-900' : ''}`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className={`w-2.5 h-2.5 rounded-full ${st.dot}`} />
-                      <span>{st.label}</span>
-                    </div>
-                    {estSelectionne && <span className="text-slate-900 font-black text-xs">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {modalStatutCreationOuverte && (
-        <div
-          onClick={() => setModalStatutCreationOuverte(false)}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xs overflow-hidden p-4 space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
-          >
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <div>
-                <h4 className="font-black text-slate-900 uppercase text-[10px]">CHOISIR LE STATUT</h4>
-                <p className="text-[9px] text-blue-700 font-bold">Statut initial de la commande</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalStatutCreationOuverte(false)}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-1.5 pt-0.5">
-              {[
-                { label: 'EN ATTENTE', couleur: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500' },
-                { label: 'LIVRÉ', couleur: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200', dot: 'bg-emerald-500' },
-                { label: 'REPORTÉ', couleur: 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-500' },
-                { label: 'ANNULÉ', couleur: 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-500' }
-              ].map((st) => {
-                const estSelectionne = statutCommandeSaisi.toUpperCase() === st.label;
-                return (
-                  <button
-                    key={st.label}
-                    type="button"
-                    onClick={() => {
-                      setStatutCommandeSaisi(st.label);
-                      setModalStatutCreationOuverte(false);
-                    }}
-                    className={`w-full text-left px-3 py-2.5 rounded-xl text-[10px] font-black uppercase border flex items-center justify-between transition shadow-2xs ${st.couleur} ${estSelectionne ? 'ring-2 ring-slate-900' : ''}`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className={`w-2.5 h-2.5 rounded-full ${st.dot}`} />
-                      <span>{st.label}</span>
-                    </div>
-                    {estSelectionne && <span className="text-slate-900 font-black text-xs">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
           </div>
         </div>
       )}
@@ -5066,13 +5450,12 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
       {modalDoublonMessage && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden space-y-3 p-4 text-center">
-            <div className="w-10 h-10 bg-orange-100 text-orange-600 rounded-full flex items-center justify-center mx-auto text-lg font-black">
-              ℹ️
+            <div className="w-10 h-10 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto text-lg font-black">
+              ⚠️
             </div>
-            <div>
-              <h4 className="font-black text-slate-900 uppercase text-xs">INFORMATION SYSTÈME</h4>
-              <p className="text-[10px] text-slate-700 font-bold mt-1.5 leading-relaxed whitespace-pre-line">{modalDoublonMessage}</p>
-            </div>
+            <p className="text-[10px] text-slate-700 font-bold leading-relaxed whitespace-pre-line">
+              {modalDoublonMessage}
+            </p>
             <button
               type="button"
               onClick={() => setModalDoublonMessage(null)}
@@ -5088,107 +5471,90 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 }
 
 function ArticleItemStockCard({ art, onSelect, chargerStock }) {
-  const [stockDispo, setStockDispo] = useState(null);
-  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
-  const estSuiviBool = estSuivi !== false && estSuivi !== 0;
+  const [stock, setStock] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let actif = true;
-    if (!estSuiviBool) {
-      setStockDispo(999999);
-      return;
-    }
-    chargerStock().then((val) => {
-      if (actif) setStockDispo(val);
+    let active = true;
+    setLoading(true);
+    chargerStock().then(val => {
+      if (active) {
+        setStock(val);
+        setLoading(false);
+      }
     });
-    return () => { actif = false; };
-  }, [art.id_article, estSuiviBool]);
+    return () => { active = false; };
+  }, [art, chargerStock]);
 
   const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
   const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
-  const epuise = estSuiviBool && stockDispo !== null && stockDispo <= 0;
+  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
+  const estEpuise = (estSuivi !== false && estSuivi !== 0) && !loading && stock <= 0;
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      disabled={epuise || (estSuiviBool && stockDispo === null)}
-      className={`w-full text-left p-2 rounded-xl border text-[9px] flex justify-between items-center transition shadow-2xs ${
-        epuise
-          ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed'
-          : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40 cursor-pointer'
+    <div
+      onClick={() => { if (!estEpuise) onSelect(); }}
+      className={`p-1.5 rounded-lg border flex justify-between items-center transition ${
+        estEpuise ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed' : 'bg-white border-slate-200 hover:border-orange-500 cursor-pointer'
       }`}
     >
       <div className="truncate pr-1">
-        <p className="font-black text-slate-900 uppercase truncate">{designation}</p>
-        <span className="font-mono text-slate-500 font-bold">{prixVente.toLocaleString('fr-FR')} F</span>
+        <p className="font-black text-[9px] uppercase text-slate-900 truncate">{designation}</p>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono font-bold text-slate-500 text-[8px]">{prixVente} F</span>
+          {(estSuivi !== false && estSuivi !== 0) ? (
+            <span className={`font-mono text-[8px] font-bold ${estEpuise ? 'text-red-500' : 'text-emerald-600'}`}>
+              ({loading ? '...' : `Stock : ${stock}`})
+            </span>
+          ) : (
+            <span className="font-mono text-[8px] font-bold text-blue-500">(Illimité)</span>
+          )}
+        </div>
       </div>
-      <span
-        className={`shrink-0 px-1.5 py-0.5 rounded font-mono font-black text-[8px] ${
-          !estSuiviBool
-            ? 'bg-blue-50 text-blue-700'
-            : stockDispo === null
-            ? 'bg-slate-100 text-slate-400'
-            : epuise
-            ? 'bg-rose-100 text-rose-700'
-            : 'bg-emerald-100 text-emerald-800'
-        }`}
-      >
-        {!estSuiviBool ? 'Illimité' : stockDispo === null ? '...' : `${stockDispo}`}
-      </span>
-    </button>
+      <span className="bg-orange-100 text-orange-700 font-black px-1.5 py-0.5 rounded text-[8px] shrink-0">+</span>
+    </div>
   );
 }
 
 function ArticleModalItemCard({ art, onSelect, chargerStock }) {
-  const [stockDispo, setStockDispo] = useState(null);
-  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
-  const estSuiviBool = estSuivi !== false && estSuivi !== 0;
+  const [stock, setStock] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let actif = true;
-    if (!estSuiviBool) {
-      setStockDispo(999999);
-      return;
-    }
-    chargerStock().then((val) => {
-      if (actif) setStockDispo(val);
+    let active = true;
+    setLoading(true);
+    chargerStock().then(val => {
+      if (active) {
+        setStock(val);
+        setLoading(false);
+      }
     });
-    return () => { actif = false; };
-  }, [art.id_article, estSuiviBool]);
+    return () => { active = false; };
+  }, [art, chargerStock]);
 
   const designation = (art.Designation || art.designation || art.nom || '').toUpperCase();
   const prixVente = Number(art.Prix_Vente || art.prix_vente || art.p_v || art.prix_unitaire || 0);
-  const epuise = estSuiviBool && stockDispo !== null && stockDispo <= 0;
+  const estSuivi = art.suivi_stock ?? art.Suivi_Stock ?? true;
+  const estEpuise = (estSuivi !== false && estSuivi !== 0) && !loading && stock <= 0;
 
   return (
     <div
-      onClick={() => {
-        if (!epuise && (!estSuiviBool || stockDispo !== null)) onSelect();
-      }}
-      className={`p-3 rounded-xl border flex flex-col justify-between gap-1 shadow-2xs transition ${
-        epuise
-          ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed'
-          : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
+      onClick={() => { if (!estEpuise) onSelect(); }}
+      className={`p-3 rounded-xl border flex justify-between items-center transition ${
+        estEpuise ? 'bg-slate-50 border-slate-200 opacity-50 cursor-not-allowed' : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 cursor-pointer'
       }`}
     >
-      <span className="font-black text-xs text-slate-900 uppercase truncate">{designation}</span>
-      <div className="flex justify-between items-center text-[10px]">
-        <span className="font-mono font-bold text-slate-600">{prixVente.toLocaleString('fr-FR')} F</span>
-        <span
-          className={`px-1.5 py-0.5 rounded font-mono font-black text-[9px] ${
-            !estSuiviBool
-              ? 'bg-blue-50 text-blue-700'
-              : stockDispo === null
-              ? 'bg-slate-100 text-slate-400'
-              : epuise
-              ? 'bg-rose-100 text-rose-700'
-              : 'bg-emerald-100 text-emerald-800'
-          }`}
-        >
-          {!estSuiviBool ? 'Illimité' : stockDispo === null ? '...' : `Stock: ${stockDispo}`}
-        </span>
+      <div className="truncate pr-2">
+        <span className="font-black text-xs text-slate-900 uppercase block truncate">{designation}</span>
+        <span className="font-mono text-[10px] font-bold text-slate-500">{prixVente} F</span>
       </div>
+      {(estSuivi !== false && estSuivi !== 0) ? (
+        <span className={`font-mono text-[10px] font-black shrink-0 ${estEpuise ? 'text-red-500' : 'text-emerald-600'}`}>
+          {loading ? '...' : `Stock : ${stock}`}
+        </span>
+      ) : (
+        <span className="font-mono text-[10px] font-black text-blue-500 shrink-0">Illimité</span>
+      )}
     </div>
   );
 }
