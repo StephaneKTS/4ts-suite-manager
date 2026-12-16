@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
@@ -29,6 +29,123 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const cleCacheFournisseurs = `fournisseurs_${entrepriseId}_${moduleActuel}`;
   const cleCachePrixAchatsDoc = `prix_achats_doc_${entrepriseId}_${moduleActuel}`;
   const cleCacheMetaDocs = `meta_docs_stock_${entrepriseId}_${moduleActuel}`;
+  const cleFileAttenteArticles = `file_attente_articles_stock_${entrepriseId}_${moduleActuel}`;
+
+  const nomCanalSyncLocale = `sync-stock-articles-${entrepriseId}-${moduleActuel}`;
+
+  const [estEnLigne, setEstEnLigne] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [enSynchronisationLocale, setEnSynchronisationLocale] = useState(false);
+
+  const lireFileAttenteArticlesLocale = useCallback(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(cleFileAttenteArticles);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }, [cleFileAttenteArticles]);
+
+  const [operationsArticlesEnAttente, setOperationsArticlesEnAttente] = useState(() =>
+    lireFileAttenteArticlesLocale()
+  );
+
+  const ecrireFileAttenteArticlesLocale = useCallback(
+    (liste) => {
+      const safeList = Array.isArray(liste) ? liste : [];
+      setOperationsArticlesEnAttente(safeList);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(cleFileAttenteArticles, JSON.stringify(safeList));
+        } catch (e) {}
+      }
+    },
+    [cleFileAttenteArticles]
+  );
+
+  const diffuserMiseAJourStockLocale = useCallback(
+    (articlesMisAJour) => {
+      if (typeof window === 'undefined') return;
+      try {
+        localStorage.setItem(
+          `dernier_sync_stock_${entrepriseId}_${moduleActuel}`,
+          JSON.stringify({
+            ts: Date.now(),
+            articles: Array.isArray(articlesMisAJour) ? articlesMisAJour : [],
+          })
+        );
+      } catch (e) {}
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel(nomCanalSyncLocale);
+          bc.postMessage({
+            type: 'ARTICLES_STOCK_UPDATED',
+            entrepriseId,
+            module: moduleActuel,
+            articles: Array.isArray(articlesMisAJour) ? articlesMisAJour : [],
+            ts: Date.now(),
+          });
+          bc.close();
+        }
+      } catch (e) {}
+    },
+    [entrepriseId, moduleActuel, nomCanalSyncLocale]
+  );
+
+  const enregistrerOperationArticleLocale = useCallback(
+    (artId, champsMaj, operation = 'UPDATE') => {
+      if (!artId || !champsMaj || typeof champsMaj !== 'object') return;
+
+      const entreeOperation = {
+        id_op: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        operation,
+        table: 'articles_stock',
+        id_article: String(artId),
+        id_entreprise: entrepriseId,
+        module: moduleActuel,
+        champs: { ...champsMaj },
+        updated_at: new Date().toISOString(),
+      };
+
+      const existantes = lireFileAttenteArticlesLocale();
+      const idxExistant = existantes.findIndex(
+        (op) => String(op.id_article) === String(artId) && op.operation === operation
+      );
+
+      let nouvelleFile;
+      if (idxExistant !== -1) {
+        nouvelleFile = [...existantes];
+        nouvelleFile[idxExistant] = {
+          ...nouvelleFile[idxExistant],
+          champs: {
+            ...nouvelleFile[idxExistant].champs,
+            ...champsMaj,
+          },
+          updated_at: entreeOperation.updated_at,
+        };
+      } else {
+        nouvelleFile = [...existantes, entreeOperation];
+      }
+
+      ecrireFileAttenteArticlesLocale(nouvelleFile);
+
+      if (localSync && typeof localSync.ajouterFileAttente === 'function') {
+        try {
+          localSync.ajouterFileAttente(operation, 'articles_stock', {
+            id_article: artId,
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            ...champsMaj,
+          });
+        } catch (e) {}
+      }
+    },
+    [entrepriseId, moduleActuel, lireFileAttenteArticlesLocale, ecrireFileAttenteArticlesLocale]
+  );
 
   const chargerToutesLesPagesTable = async (construireRequetePage) => {
     const toutesLesLignes = [];
@@ -151,143 +268,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         localStorage.setItem(cleCacheMetaDocs, JSON.stringify(mapActuelle));
       }
     } catch (e) {}
-  };
-
-  const mettreAJourArticleEnCacheEtFile = (artId, champsMaj, operation = 'UPDATE') => {
-    if (!artId || !champsMaj || typeof champsMaj !== 'object') return;
-
-    const estHorsLigne = typeof navigator !== 'undefined' && navigator.onLine === false;
-
-    if (estHorsLigne && localSync && typeof localSync.ajouterFileAttente === 'function') {
-      localSync.ajouterFileAttente(operation, 'articles_stock', {
-        id_article: artId,
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        ...champsMaj,
-      });
-    }
-
-    setArticles((prevArticles) => {
-      const maj = (prevArticles || []).map((a) => {
-        if (String(a.id_article || a.id) === String(artId)) {
-          return {
-            ...a,
-            ...champsMaj,
-          };
-        }
-        return a;
-      });
-      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-        localSync.sauvegarderDonneesLocales(cleCacheArticles, maj);
-      }
-      return maj;
-    });
-  };
-
-  const mettreAJourStockArticleEnBaseEtCache = async (artId, nouveauStock) => {
-    const qteStock = Math.max(0, Number(nouveauStock || 0));
-    if (!artId) return;
-
-    const artExistant = articles.find((a) => String(a.id_article || a.id) === String(artId));
-    const champsStock = {};
-
-    if (artExistant && typeof artExistant === 'object') {
-      if ('Quantite_Stock' in artExistant) champsStock.Quantite_Stock = qteStock;
-      if ('quantite_stock' in artExistant) champsStock.quantite_stock = qteStock;
-    }
-
-    if (Object.keys(champsStock).length === 0) {
-      champsStock.Quantite_Stock = qteStock;
-      champsStock.quantite_stock = qteStock;
-    }
-
-    mettreAJourArticleEnCacheEtFile(artId, champsStock, 'UPDATE');
-
-    try {
-      const { error } = await supabase
-        .from('articles_stock')
-        .update(champsStock)
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
-        .or(`id.eq.${artId},id_article.eq.${artId}`);
-
-      if (error) {
-        if (localSync && typeof localSync.ajouterFileAttente === 'function') {
-          localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-            id_article: artId,
-            id_entreprise: entrepriseId,
-            module: moduleActuel,
-            ...champsStock,
-          });
-        } else {
-          console.warn('Mise à jour stock articles_stock :', error.message);
-        }
-      }
-    } catch (errStock) {
-      console.warn('Erreur mise à jour stock article :', errStock);
-      if (localSync && typeof localSync.ajouterFileAttente === 'function') {
-        localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-          id_article: artId,
-          id_entreprise: entrepriseId,
-          module: moduleActuel,
-          ...champsStock,
-        });
-      }
-    }
-  };
-
-  const mettreAJourPrixAchatArticleEnBaseEtCache = async (artId, nouveauPrixAchat) => {
-    const pu = Number(nouveauPrixAchat);
-    if (!artId || isNaN(pu) || pu <= 0) return;
-
-    const artExistant = articles.find((a) => String(a.id_article || a.id) === String(artId));
-    const champsPrix = {};
-
-    if (artExistant && typeof artExistant === 'object') {
-      if ('Prix_Achat' in artExistant) champsPrix.Prix_Achat = pu;
-      if ('prix_achat' in artExistant) champsPrix.prix_achat = pu;
-      if ('PA' in artExistant) champsPrix.PA = pu;
-      if ('pa' in artExistant) champsPrix.pa = pu;
-    }
-
-    if (Object.keys(champsPrix).length === 0) {
-      champsPrix.Prix_Achat = pu;
-      champsPrix.prix_achat = pu;
-    }
-
-    mettreAJourArticleEnCacheEtFile(artId, champsPrix, 'UPDATE');
-
-    try {
-      const { error } = await supabase
-        .from('articles_stock')
-        .update(champsPrix)
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
-        .or(`id.eq.${artId},id_article.eq.${artId}`);
-
-      if (error) {
-        if (localSync && typeof localSync.ajouterFileAttente === 'function') {
-          localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-            id_article: artId,
-            id_entreprise: entrepriseId,
-            module: moduleActuel,
-            ...champsPrix,
-          });
-        } else {
-          console.warn('Mise à jour prix achat articles_stock :', error.message);
-        }
-      }
-    } catch (errPrix) {
-      console.warn('Erreur mise à jour prix achat article :', errPrix);
-      if (localSync && typeof localSync.ajouterFileAttente === 'function') {
-        localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-          id_article: artId,
-          id_entreprise: entrepriseId,
-          module: moduleActuel,
-          ...champsPrix,
-        });
-      }
-    }
   };
 
   const obtenirDateLocaleDuJour = () => {
@@ -451,6 +431,140 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     }
     return [];
   });
+
+  const articlesRef = useRef(articles);
+  useEffect(() => {
+    articlesRef.current = articles;
+  }, [articles]);
+
+  const appliquerChampsArticleLocalement = useCallback(
+    (artId, champsMaj, mettreEnFile = true) => {
+      if (!artId || !champsMaj || typeof champsMaj !== 'object') return;
+
+      const listeCourante = Array.isArray(articlesRef.current) ? articlesRef.current : [];
+      const listeMaj = listeCourante.map((a) => {
+        if (String(a.id_article ?? a.id ?? '') === String(artId)) {
+          return {
+            ...a,
+            ...champsMaj,
+          };
+        }
+        return a;
+      });
+
+      articlesRef.current = listeMaj;
+      setArticles(listeMaj);
+
+      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+        localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMaj);
+      }
+
+      diffuserMiseAJourStockLocale(listeMaj);
+
+      if (mettreEnFile) {
+        enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
+      }
+    },
+    [
+      cleCacheArticles,
+      diffuserMiseAJourStockLocale,
+      enregistrerOperationArticleLocale,
+    ]
+  );
+
+  const envoyerChampsArticleServeur = useCallback(
+    async (artId, champsMaj) => {
+      if (!artId || !champsMaj || typeof champsMaj !== 'object') return false;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
+        return false;
+      }
+
+      try {
+        const { error } = await supabase
+          .from('articles_stock')
+          .update(champsMaj)
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel)
+          .or(`id.eq.${artId},id_article.eq.${artId}`);
+
+        if (error) {
+          enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
+          return false;
+        }
+
+        const fileRestante = lireFileAttenteArticlesLocale().filter(
+          (op) => String(op.id_article) !== String(artId)
+        );
+        ecrireFileAttenteArticlesLocale(fileRestante);
+        return true;
+      } catch (err) {
+        enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
+        return false;
+      }
+    },
+    [
+      entrepriseId,
+      moduleActuel,
+      enregistrerOperationArticleLocale,
+      lireFileAttenteArticlesLocale,
+      ecrireFileAttenteArticlesLocale,
+    ]
+  );
+
+  const mettreAJourStockArticleLocalEtServeur = useCallback(
+    async (artId, nouveauStock) => {
+      const qteStock = Math.max(0, Number(nouveauStock || 0));
+      if (!artId) return;
+
+      const artExistant = (articlesRef.current || []).find(
+        (a) => String(a.id_article ?? a.id ?? '') === String(artId)
+      );
+      const champsStock = {};
+
+      if (artExistant && typeof artExistant === 'object') {
+        if ('Quantite_Stock' in artExistant) champsStock.Quantite_Stock = qteStock;
+        if ('quantite_stock' in artExistant) champsStock.quantite_stock = qteStock;
+      }
+
+      if (Object.keys(champsStock).length === 0) {
+        champsStock.Quantite_Stock = qteStock;
+        champsStock.quantite_stock = qteStock;
+      }
+
+      appliquerChampsArticleLocalement(artId, champsStock, true);
+      await envoyerChampsArticleServeur(artId, champsStock);
+    },
+    [appliquerChampsArticleLocalement, envoyerChampsArticleServeur]
+  );
+
+  const mettreAJourPrixAchatArticleLocalEtServeur = useCallback(
+    async (artId, nouveauPrixAchat) => {
+      const pu = Number(nouveauPrixAchat);
+      if (!artId || isNaN(pu) || pu <= 0) return;
+
+      const artExistant = (articlesRef.current || []).find(
+        (a) => String(a.id_article ?? a.id ?? '') === String(artId)
+      );
+      const champsPrix = {};
+
+      if (artExistant && typeof artExistant === 'object') {
+        if ('Prix_Achat' in artExistant) champsPrix.Prix_Achat = pu;
+        if ('prix_achat' in artExistant) champsPrix.prix_achat = pu;
+        if ('PA' in artExistant) champsPrix.PA = pu;
+        if ('pa' in artExistant) champsPrix.pa = pu;
+      }
+
+      if (Object.keys(champsPrix).length === 0) {
+        champsPrix.Prix_Achat = pu;
+        champsPrix.prix_achat = pu;
+      }
+
+      appliquerChampsArticleLocalement(artId, champsPrix, true);
+      await envoyerChampsArticleServeur(artId, champsPrix);
+    },
+    [appliquerChampsArticleLocalement, envoyerChampsArticleServeur]
+  );
 
   const [depots, setDepots] = useState(() => {
     if (
@@ -744,6 +858,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const libererVerrouDoc = (numeroDocUnique) => {
     if (!numeroDocUnique) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const operateurActuel = obtenirNomOperateurConnecte();
     supabase
       .from('verrous_documents')
@@ -758,6 +873,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const acquerirVerrouDoc = async (numeroDocUnique) => {
     if (!numeroDocUnique) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
     try {
       const operateurActuel = obtenirNomOperateurConnecte();
 
@@ -798,7 +914,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   useEffect(() => {
     const gererFermetureFenetre = () => {
       const docActif = numeroDocOriginalRef.current;
-      if (docActif) {
+      if (docActif && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         const operateurActuel = obtenirNomOperateurConnecte();
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
         const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -878,230 +994,363 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const resteAVerserFacture = Math.max(0, montantTotalFacture - Number(montantPayeAchat || 0));
 
-  const chargerDonnees = async (silencieux = false) => {
-    const mouvementsLocaux =
-      localSync && typeof localSync.recupererDonneesLocales === 'function'
-        ? localSync.recupererDonneesLocales(cleCacheMouvements)
-        : [];
+  const chargerDonnees = useCallback(
+    async (silencieux = false) => {
+      const mouvementsLocaux =
+        localSync && typeof localSync.recupererDonneesLocales === 'function'
+          ? localSync.recupererDonneesLocales(cleCacheMouvements)
+          : [];
 
-    const articlesLocaux =
-      localSync && typeof localSync.recupererDonneesLocales === 'function'
-        ? localSync.recupererDonneesLocales(cleCacheArticles)
-        : [];
+      const articlesLocaux =
+        localSync && typeof localSync.recupererDonneesLocales === 'function'
+          ? localSync.recupererDonneesLocales(cleCacheArticles)
+          : [];
 
-    if (!silencieux && Array.isArray(articlesLocaux) && articlesLocaux.length > 0) {
-      setArticles(articlesLocaux);
-    }
+      if (Array.isArray(articlesLocaux) && articlesLocaux.length > 0) {
+        articlesRef.current = articlesLocaux;
+        if (!silencieux) setArticles(articlesLocaux);
+      }
 
-    if (!silencieux && mouvementsLocaux && mouvementsLocaux.length > 0) {
-      setMouvements(mouvementsLocaux);
-      setChargement(false);
-    } else if (!silencieux) {
-      setChargement(true);
-    }
+      if (!silencieux && mouvementsLocaux && mouvementsLocaux.length > 0) {
+        setMouvements(mouvementsLocaux);
+        setChargement(false);
+      } else if (!silencieux && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        setChargement(true);
+      }
 
-    try {
       const nomConnecteEffectif = obtenirNomOperateurConnecte();
+      setNomUtilisateurConnecte(nomConnecteEffectif);
+      setEnTeteDoc((prev) => ({
+        ...prev,
+        numeroDoc: prev.numeroDoc || genererNumeroDocSecurise(typeOperation),
+        operateur: nomConnecteEffectif,
+      }));
 
-      if (typeof window !== 'undefined') {
-        const utilisateurConnecteStr = localStorage.getItem('utilisateur_connecte');
-        if (utilisateurConnecteStr) {
-          try {
-            const userObj = JSON.parse(utilisateurConnecteStr);
-            const emailConnecte = (userObj.email || '').trim().toLowerCase();
-            setEmailConnecteUser(emailConnecte);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setChargement(false);
+        return;
+      }
 
-            const nomRoleUser = (userObj.nom_role || userObj.role || '').trim().toUpperCase();
-            setRoleNom(nomRoleUser);
+      try {
+        if (typeof window !== 'undefined') {
+          const utilisateurConnecteStr = localStorage.getItem('utilisateur_connecte');
+          if (utilisateurConnecteStr) {
+            try {
+              const userObj = JSON.parse(utilisateurConnecteStr);
+              const emailConnecte = (userObj.email || '').trim().toLowerCase();
+              setEmailConnecteUser(emailConnecte);
 
-            const estSuperAdminOuAdmin =
-              emailConnecte === EMAIL_COMPTE_MAITRE ||
-              nomRoleUser.includes('ADMINISTRATEUR') ||
-              nomRoleUser === 'ADMINISTRATEUR' ||
-              nomRoleUser.includes('ADMIN');
+              const nomRoleUser = (userObj.nom_role || userObj.role || '').trim().toUpperCase();
+              setRoleNom(nomRoleUser);
 
-            if (estSuperAdminOuAdmin) {
-              setPermissions({
-                peut_creer: true,
-                peut_modifier: true,
-                peut_supprimer: true,
-                peut_valider: true,
-              });
-            } else if (nomRoleUser) {
-              const { data: roleData } = await supabase
-                .from('roles')
-                .select('permissions')
-                .eq('id_entreprise', entrepriseId)
-                .eq('module', moduleActuel)
-                .ilike('nom_role', nomRoleUser)
-                .maybeSingle();
+              const estSuperAdminOuAdmin =
+                emailConnecte === EMAIL_COMPTE_MAITRE ||
+                nomRoleUser.includes('ADMINISTRATEUR') ||
+                nomRoleUser === 'ADMINISTRATEUR' ||
+                nomRoleUser.includes('ADMIN');
 
-              if (roleData && roleData.permissions) {
-                if (roleData.permissions._plein_acces) {
-                  setPermissions({
-                    peut_creer: true,
-                    peut_modifier: true,
-                    peut_supprimer: true,
-                    peut_valider: true,
-                  });
-                } else {
-                  const permsMod =
-                    roleData.permissions['mouvements_stock'] ||
-                    roleData.permissions[moduleActuel.toLowerCase()] ||
-                    {};
-                  setPermissions({
-                    peut_creer: !!permsMod.creation,
-                    peut_modifier: !!permsMod.modification,
-                    peut_supprimer: !!permsMod.suppression,
-                    peut_valider: !!permsMod.modification || !!permsMod.creation,
-                  });
+              if (estSuperAdminOuAdmin) {
+                setPermissions({
+                  peut_creer: true,
+                  peut_modifier: true,
+                  peut_supprimer: true,
+                  peut_valider: true,
+                });
+              } else if (nomRoleUser) {
+                const { data: roleData } = await supabase
+                  .from('roles')
+                  .select('permissions')
+                  .eq('id_entreprise', entrepriseId)
+                  .eq('module', moduleActuel)
+                  .ilike('nom_role', nomRoleUser)
+                  .maybeSingle();
+
+                if (roleData && roleData.permissions) {
+                  if (roleData.permissions._plein_acces) {
+                    setPermissions({
+                      peut_creer: true,
+                      peut_modifier: true,
+                      peut_supprimer: true,
+                      peut_valider: true,
+                    });
+                  } else {
+                    const permsMod =
+                      roleData.permissions['mouvements_stock'] ||
+                      roleData.permissions[moduleActuel.toLowerCase()] ||
+                      {};
+                    setPermissions({
+                      peut_creer: !!permsMod.creation,
+                      peut_modifier: !!permsMod.modification,
+                      peut_supprimer: !!permsMod.suppression,
+                      peut_valider: !!permsMod.modification || !!permsMod.creation,
+                    });
+                  }
                 }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          }
         }
-      }
 
-      setNomUtilisateurConnecte(nomConnecteEffectif);
-      setEnTeteDoc((prev) => ({ ...prev, operateur: nomConnecteEffectif }));
-
-      const { data: dataDepots } = await supabase
-        .from('depots_stock')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      const depotsList = Array.isArray(dataDepots) ? dataDepots : [];
-      setDepots(depotsList);
-      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-        localSync.sauvegarderDonneesLocales(cleCacheDepots, depotsList);
-      }
-
-      const { data: dataEmplacements } = await supabase
-        .from('emplacements_stock')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      const emplacementsList = Array.isArray(dataEmplacements) ? dataEmplacements : [];
-      setEmplacements(emplacementsList);
-      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-        localSync.sauvegarderDonneesLocales(cleCacheEmplacements, emplacementsList);
-      }
-
-      const { data: dataFournisseurs } = await supabase
-        .from('fournisseurs')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      const fournisseursList = Array.isArray(dataFournisseurs) ? dataFournisseurs : [];
-      setFournisseurs(fournisseursList);
-      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-        localSync.sauvegarderDonneesLocales(cleCacheFournisseurs, fournisseursList);
-      }
-
-      const { data: dataArticles } = await chargerToutesLesPagesTable((debut, fin) =>
-        supabase
-          .from('articles_stock')
+        const { data: dataDepots } = await supabase
+          .from('depots_stock')
           .select('*')
           .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .range(debut, fin)
-      );
-      if (Array.isArray(dataArticles)) {
-        setArticles(dataArticles);
+          .eq('module', moduleActuel);
+        const depotsList = Array.isArray(dataDepots) ? dataDepots : [];
+        setDepots(depotsList);
         if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-          localSync.sauvegarderDonneesLocales(cleCacheArticles, dataArticles);
+          localSync.sauvegarderDonneesLocales(cleCacheDepots, depotsList);
         }
-      }
 
-      const { data: dataFamilles } = await supabase
-        .from('familles_articles')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel);
-      setFamilles(Array.isArray(dataFamilles) ? dataFamilles : []);
+        const { data: dataEmplacements } = await supabase
+          .from('emplacements_stock')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel);
+        const emplacementsList = Array.isArray(dataEmplacements) ? dataEmplacements : [];
+        setEmplacements(emplacementsList);
+        if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+          localSync.sauvegarderDonneesLocales(cleCacheEmplacements, emplacementsList);
+        }
 
-      let mouvementsList = [];
-      const { data: dataMouvements, error: errMouv } = await chargerToutesLesPagesTable(
-        (debut, fin) =>
+        const { data: dataFournisseurs } = await supabase
+          .from('fournisseurs')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel);
+        const fournisseursList = Array.isArray(dataFournisseurs) ? dataFournisseurs : [];
+        setFournisseurs(fournisseursList);
+        if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+          localSync.sauvegarderDonneesLocales(cleCacheFournisseurs, fournisseursList);
+        }
+
+        const { data: dataArticles } = await chargerToutesLesPagesTable((debut, fin) =>
           supabase
-            .from('mouvements_stock')
+            .from('articles_stock')
             .select('*')
             .eq('id_entreprise', entrepriseId)
             .eq('module', moduleActuel)
-            .order('created_at', { ascending: false })
-            .order('id', { ascending: false })
             .range(debut, fin)
-      );
-
-      if (!errMouv && Array.isArray(dataMouvements)) {
-        mouvementsList = dataMouvements;
-      } else {
-        const { data: mouvementsRpc, error: rpcError } = await supabase.rpc(
-          'recuperer_mouvements_stock',
-          {
-            p_entreprise_id: entrepriseId,
-            p_module: moduleActuel,
-          }
         );
-        if (!rpcError && Array.isArray(mouvementsRpc)) {
-          mouvementsList = mouvementsRpc;
-        } else if (errMouv) {
-          throw errMouv;
+        if (Array.isArray(dataArticles)) {
+          const opsEnAttente = lireFileAttenteArticlesLocale();
+          const articlesFusionnes = dataArticles.map((artDistant) => {
+            const idArt = String(artDistant.id_article ?? artDistant.id ?? '');
+            const opLocale = opsEnAttente.find((op) => String(op.id_article) === idArt);
+            return opLocale ? { ...artDistant, ...opLocale.champs } : artDistant;
+          });
+          articlesRef.current = articlesFusionnes;
+          setArticles(articlesFusionnes);
+          if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+            localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesFusionnes);
+          }
         }
-      }
 
-      const mapPrixLocal = lireMapPrixAchatsDoc();
-      const mouvementsEnrichis = mouvementsList.map((m) => {
-        const numDoc = m.motif_remarque;
-        const artId = String(m.id_article);
-        const prixDocLocal =
-          numDoc && mapPrixLocal[String(numDoc)] && artId in mapPrixLocal[String(numDoc)]
-            ? Number(mapPrixLocal[String(numDoc)][artId])
-            : undefined;
+        const { data: dataFamilles } = await supabase
+          .from('familles_articles')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .eq('module', moduleActuel);
+        setFamilles(Array.isArray(dataFamilles) ? dataFamilles : []);
 
-        if (prixDocLocal !== undefined && !isNaN(prixDocLocal)) {
-          return {
-            ...m,
-            prix_unitaire: prixDocLocal,
-            montant_total: Number(m.quantite || 0) * prixDocLocal,
-          };
+        let mouvementsList = [];
+        const { data: dataMouvements, error: errMouv } = await chargerToutesLesPagesTable(
+          (debut, fin) =>
+            supabase
+              .from('mouvements_stock')
+              .select('*')
+              .eq('id_entreprise', entrepriseId)
+              .eq('module', moduleActuel)
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: false })
+              .range(debut, fin)
+        );
+
+        if (!errMouv && Array.isArray(dataMouvements)) {
+          mouvementsList = dataMouvements;
+        } else {
+          const { data: mouvementsRpc, error: rpcError } = await supabase.rpc(
+            'recuperer_mouvements_stock',
+            {
+              p_entreprise_id: entrepriseId,
+              p_module: moduleActuel,
+            }
+          );
+          if (!rpcError && Array.isArray(mouvementsRpc)) {
+            mouvementsList = mouvementsRpc;
+          } else if (errMouv) {
+            throw errMouv;
+          }
         }
-        return m;
-      });
 
-      setMouvements(mouvementsEnrichis);
-      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-        localSync.sauvegarderDonneesLocales(cleCacheMouvements, mouvementsEnrichis);
-      }
+        const mapPrixLocal = lireMapPrixAchatsDoc();
+        const mouvementsEnrichis = mouvementsList.map((m) => {
+          const numDoc = m.motif_remarque;
+          const artId = String(m.id_article);
+          const prixDocLocal =
+            numDoc && mapPrixLocal[String(numDoc)] && artId in mapPrixLocal[String(numDoc)]
+              ? Number(mapPrixLocal[String(numDoc)][artId])
+              : undefined;
 
-      if (!mouvementEnEditionId) {
-        setEnTeteDoc((prev) => ({
-          ...prev,
-          numeroDoc: genererNumeroDocSecurise(typeOperation),
-          operateur: nomConnecteEffectif,
-        }));
+          if (prixDocLocal !== undefined && !isNaN(prixDocLocal)) {
+            return {
+              ...m,
+              prix_unitaire: prixDocLocal,
+              montant_total: Number(m.quantite || 0) * prixDocLocal,
+            };
+          }
+          return m;
+        });
+
+        setMouvements(mouvementsEnrichis);
+        if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+          localSync.sauvegarderDonneesLocales(cleCacheMouvements, mouvementsEnrichis);
+        }
+
+        if (!mouvementEnEditionId) {
+          setEnTeteDoc((prev) => ({
+            ...prev,
+            numeroDoc: prev.numeroDoc || genererNumeroDocSecurise(typeOperation),
+            operateur: nomConnecteEffectif,
+          }));
+        }
+      } catch (err) {
+        console.warn('Synchronisation distante reportée (mode local actif) :', err.message);
+      } finally {
+        setChargement(false);
       }
-    } catch (err) {
-      console.error('Erreur :', err.message);
-    } finally {
-      setChargement(false);
+    },
+    [
+      entrepriseId,
+      moduleActuel,
+      cleCacheMouvements,
+      cleCacheArticles,
+      cleCacheDepots,
+      cleCacheEmplacements,
+      cleCacheFournisseurs,
+      mouvementEnEditionId,
+      typeOperation,
+      lireFileAttenteArticlesLocale,
+    ]
+  );
+
+  const synchroniserFileLocaleVersServeur = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
     }
-  };
+
+    setEnSynchronisationLocale(true);
+    try {
+      if (localSync && typeof localSync.synchroniserVersCloud === 'function') {
+        await localSync.synchroniserVersCloud(supabase);
+      }
+
+      const fileArticles = lireFileAttenteArticlesLocale();
+      if (fileArticles.length > 0) {
+        const restantes = [];
+        for (const op of fileArticles) {
+          try {
+            const { error } = await supabase
+              .from('articles_stock')
+              .update(op.champs)
+              .eq('id_entreprise', op.id_entreprise || entrepriseId)
+              .eq('module', op.module || moduleActuel)
+              .or(`id.eq.${op.id_article},id_article.eq.${op.id_article}`);
+
+            if (error) {
+              restantes.push(op);
+            }
+          } catch (e) {
+            restantes.push(op);
+          }
+        }
+        ecrireFileAttenteArticlesLocale(restantes);
+      }
+
+      await chargerDonnees(true);
+    } finally {
+      setEnSynchronisationLocale(false);
+    }
+  }, [
+    entrepriseId,
+    moduleActuel,
+    lireFileAttenteArticlesLocale,
+    ecrireFileAttenteArticlesLocale,
+    chargerDonnees,
+  ]);
 
   useEffect(() => {
     nettoyerFileAttenteSync();
     chargerDonnees();
-    if (localSync && typeof localSync.synchroniserVersCloud === 'function') {
-      localSync.synchroniserVersCloud(supabase);
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      synchroniserFileLocaleVersServeur();
     }
   }, [entrepriseId, moduleActuel]);
 
-  // Canal Supabase Realtime sur la table articles_stock + reprise hors ligne automatique
+  // Écoute réseau, onglet, BroadcastChannel et Supabase Realtime pour synchronisation temps réel locale & serveur
   useEffect(() => {
-    if (!entrepriseId || !moduleActuel) return;
+    const mettreAJourEtatReseau = () => {
+      const enLigne = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      setEstEnLigne(enLigne);
+      if (enLigne) {
+        synchroniserFileLocaleVersServeur();
+      }
+    };
+
+    const gererVisibiliteOnglet = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        setEstEnLigne(true);
+        synchroniserFileLocaleVersServeur();
+      }
+    };
+
+    const gererStorageExterne = (e) => {
+      if (!e || !e.key) return;
+      if (e.key === cleCacheArticles) {
+        const data =
+          localSync && typeof localSync.recupererDonneesLocales === 'function'
+            ? localSync.recupererDonneesLocales(cleCacheArticles)
+            : null;
+        if (Array.isArray(data)) {
+          articlesRef.current = data;
+          setArticles(data);
+        }
+      } else if (e.key === cleFileAttenteArticles) {
+        setOperationsArticlesEnAttente(lireFileAttenteArticlesLocale());
+      } else if (e.key === cleCacheMouvements) {
+        const dataM =
+          localSync && typeof localSync.recupererDonneesLocales === 'function'
+            ? localSync.recupererDonneesLocales(cleCacheMouvements)
+            : null;
+        if (Array.isArray(dataM)) {
+          setMouvements(dataM);
+        }
+      }
+    };
+
+    let canalBroadcast = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        canalBroadcast = new BroadcastChannel(nomCanalSyncLocale);
+        canalBroadcast.onmessage = (event) => {
+          const msg = event?.data;
+          if (!msg || msg.type !== 'ARTICLES_STOCK_UPDATED') return;
+          if (Array.isArray(msg.articles) && msg.articles.length > 0) {
+            articlesRef.current = msg.articles;
+            setArticles(msg.articles);
+            if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+              localSync.sauvegarderDonneesLocales(cleCacheArticles, msg.articles);
+            }
+          }
+        };
+      } catch (e) {}
+    }
 
     const nomCanalArticles = `articles-stock-realtime-${entrepriseId}-${moduleActuel}`;
-
     const canauxExistants =
       typeof supabase.getChannels === 'function' ? supabase.getChannels() : [];
     canauxExistants.forEach((ch) => {
@@ -1149,12 +1398,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               }
             } else if (eventType === 'UPDATE' && ligneNouvelle) {
               const idModifie = String(ligneNouvelle.id_article ?? ligneNouvelle.id ?? '');
+              const opEnAttente = lireFileAttenteArticlesLocale().find(
+                (op) => String(op.id_article) === idModifie
+              );
               listeMiseAJour = listeActuelle.map((a) => {
                 const idCourant = String(a.id_article ?? a.id ?? '');
                 if (idCourant === idModifie) {
                   return {
                     ...a,
                     ...ligneNouvelle,
+                    ...(opEnAttente ? opEnAttente.champs : {}),
                   };
                 }
                 return a;
@@ -1166,6 +1419,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               );
             }
 
+            articlesRef.current = listeMiseAJour;
             if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
               localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMiseAJour);
             }
@@ -1176,43 +1430,46 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       )
       .subscribe();
 
-    const gererRetourReseau = () => {
-      if (localSync && typeof localSync.synchroniserVersCloud === 'function') {
-        Promise.resolve(localSync.synchroniserVersCloud(supabase))
-          .then(() => chargerDonnees(true))
-          .catch(() => chargerDonnees(true));
-      } else {
-        chargerDonnees(true);
+    const intervalleSync = setInterval(() => {
+      const enLigne = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      setEstEnLigne(enLigne);
+      if (enLigne && lireFileAttenteArticlesLocale().length > 0) {
+        synchroniserFileLocaleVersServeur();
       }
-    };
+    }, 15000);
 
-    const gererVisibiliteOnglet = () => {
-      if (
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'visible' &&
-        (typeof navigator === 'undefined' || navigator.onLine !== false)
-      ) {
-        if (localSync && typeof localSync.synchroniserVersCloud === 'function') {
-          Promise.resolve(localSync.synchroniserVersCloud(supabase)).catch(() => {});
-        }
-      }
-    };
-
-    window.addEventListener('online', gererRetourReseau);
+    window.addEventListener('online', mettreAJourEtatReseau);
+    window.addEventListener('offline', mettreAJourEtatReseau);
+    window.addEventListener('storage', gererStorageExterne);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', gererVisibiliteOnglet);
     }
 
     return () => {
-      window.removeEventListener('online', gererRetourReseau);
+      clearInterval(intervalleSync);
+      window.removeEventListener('online', mettreAJourEtatReseau);
+      window.removeEventListener('offline', mettreAJourEtatReseau);
+      window.removeEventListener('storage', gererStorageExterne);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', gererVisibiliteOnglet);
+      }
+      if (canalBroadcast) {
+        canalBroadcast.close();
       }
       if (canalArticles) {
         supabase.removeChannel(canalArticles).catch(() => {});
       }
     };
-  }, [entrepriseId, moduleActuel, cleCacheArticles]);
+  }, [
+    entrepriseId,
+    moduleActuel,
+    cleCacheArticles,
+    cleCacheMouvements,
+    cleFileAttenteArticles,
+    nomCanalSyncLocale,
+    lireFileAttenteArticlesLocale,
+    synchroniserFileLocaleVersServeur,
+  ]);
 
   const basculerVersAchats = () => {
     if (enTrainDeSauvegarder) return;
@@ -1470,8 +1727,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     const depotCibleId = enTeteDoc.id_depot_source;
     if (!depotCibleId) {
-      const artObj = articles.find((a) => String(a.id_article || a.id) === String(articleId));
-      return parseInt(artObj?.Quantite_Stock || artObj?.quantite_stock || 0, 10);
+      const artObj = (articlesRef.current || []).find(
+        (a) => String(a.id_article ?? a.id ?? '') === String(articleId)
+      );
+      return parseInt(artObj?.Quantite_Stock ?? artObj?.quantite_stock ?? 0, 10) || 0;
     }
 
     let stockDepot = 0;
@@ -1976,37 +2235,72 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMaj);
             }
 
+            // Mise à jour locale immédiate des stocks des articles concernés
+            articlesConcernes.forEach((artId) => {
+              const nouveauStock = calculerStockGlobalArticle(artId, motifSuppr, listeMaj);
+              const artExistant = (articlesRef.current || []).find(
+                (a) => String(a.id_article ?? a.id ?? '') === String(artId)
+              );
+              const champsStock = {};
+              if (artExistant && typeof artExistant === 'object') {
+                if ('Quantite_Stock' in artExistant) champsStock.Quantite_Stock = nouveauStock;
+                if ('quantite_stock' in artExistant) champsStock.quantite_stock = nouveauStock;
+              }
+              if (Object.keys(champsStock).length === 0) {
+                champsStock.Quantite_Stock = nouveauStock;
+                champsStock.quantite_stock = nouveauStock;
+              }
+              appliquerChampsArticleLocalement(artId, champsStock, true);
+            });
+
             if (motifSuppr) {
               libererVerrouDoc(motifSuppr);
               nettoyerFileAttenteSync(motifSuppr);
               supprimerPrixAchatsDoc(motifSuppr);
               supprimerMetaDoc(motifSuppr);
-              const { error } = await supabase
-                .from('mouvements_stock')
-                .delete()
-                .eq('id_entreprise', entrepriseId)
-                .eq('module', moduleActuel)
-                .eq('motif_remarque', motifSuppr);
 
-              if (error) {
+              if (typeof navigator !== 'undefined' && navigator.onLine === false) {
                 if (localSync && typeof localSync.ajouterFileAttente === 'function') {
                   localSync.ajouterFileAttente('DELETE', 'mouvements_stock', {
                     motif_remarque: motifSuppr,
                   });
-                } else {
-                  throw error;
+                }
+              } else {
+                const { error } = await supabase
+                  .from('mouvements_stock')
+                  .delete()
+                  .eq('id_entreprise', entrepriseId)
+                  .eq('module', moduleActuel)
+                  .eq('motif_remarque', motifSuppr);
+
+                if (error) {
+                  if (localSync && typeof localSync.ajouterFileAttente === 'function') {
+                    localSync.ajouterFileAttente('DELETE', 'mouvements_stock', {
+                      motif_remarque: motifSuppr,
+                    });
+                  } else {
+                    throw error;
+                  }
                 }
               }
             }
 
-            await Promise.allSettled(
-              articlesConcernes.map((artId) => {
-                const nouveauStock = calculerStockGlobalArticle(artId, motifSuppr, listeMaj);
-                return mettreAJourStockArticleEnBaseEtCache(artId, nouveauStock);
-              })
-            );
+            if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+              await Promise.allSettled(
+                articlesConcernes.map((artId) => {
+                  const nouveauStock = calculerStockGlobalArticle(artId, motifSuppr, listeMaj);
+                  return mettreAJourStockArticleLocalEtServeur(artId, nouveauStock);
+                })
+              );
+            }
 
-            afficherMessage('Document supprimé avec succès.', 'succès', 'Suppression réussie');
+            afficherMessage(
+              estEnLigne
+                ? 'Document supprimé et stocks synchronisés.'
+                : 'Document supprimé localement et stocks mis à jour hors ligne (envoi au serveur dès le retour internet).',
+              'succès',
+              'Suppression réussie'
+            );
             setLignesPanier([]);
             setMouvementEnEditionId(null);
             setNumeroDocOriginal(null);
@@ -2030,7 +2324,9 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               operateur: obtenirNomOperateurConnecte(),
             }));
             setModeAffichage('LISTE_DOCS');
-            chargerDonnees(true);
+            if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+              chargerDonnees(true);
+            }
           } catch (err) {
             afficherMessage('Erreur : ' + err.message, 'erreur', 'Erreur système');
           } finally {
@@ -2069,6 +2365,40 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     fournisseurIdSnapshot,
     depotSourceIdSnapshot,
   }) => {
+    const estHorsLigne = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (estHorsLigne) {
+      if (localSync && typeof localSync.ajouterFileAttente === 'function') {
+        if (motifDocumentFinal) {
+          localSync.ajouterFileAttente('DELETE', 'mouvements_stock', {
+            motif_remarque: motifDocumentFinal,
+          });
+        }
+        payloads.forEach((p) => localSync.ajouterFileAttente('INSERT', 'mouvements_stock', p));
+      }
+
+      Object.keys(lignesUniquesMap).forEach((artId) => {
+        const nouveauStockGlobal = calculerStockGlobalArticle(
+          artId,
+          null,
+          listeMajOptimiste
+        );
+        const champsStock = {
+          Quantite_Stock: nouveauStockGlobal,
+          quantite_stock: nouveauStockGlobal,
+        };
+        if (ongletPrincipal === 'ACHATS' && estModeBoutique) {
+          const puSaisi = Number(lignesUniquesMap[artId]?.prix_unitaire || 0);
+          if (puSaisi > 0) {
+            champsStock.Prix_Achat = puSaisi;
+            champsStock.prix_achat = puSaisi;
+          }
+        }
+        enregistrerOperationArticleLocale(artId, champsStock, 'UPDATE');
+      });
+      return;
+    }
+
     try {
       if (motifDocumentFinal) {
         nettoyerFileAttenteSync(motifDocumentFinal);
@@ -2139,7 +2469,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         for (const [artId, dataLigne] of Object.entries(lignesUniquesMap)) {
           const puSaisi = Number(dataLigne.prix_unitaire || 0);
           if (puSaisi > 0) {
-            tachesSecondaires.push(mettreAJourPrixAchatArticleEnBaseEtCache(artId, puSaisi));
+            tachesSecondaires.push(mettreAJourPrixAchatArticleLocalEtServeur(artId, puSaisi));
           }
         }
       }
@@ -2150,7 +2480,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           null,
           listeMajOptimiste
         );
-        tachesSecondaires.push(mettreAJourStockArticleEnBaseEtCache(artId, nouveauStockGlobal));
+        tachesSecondaires.push(mettreAJourStockArticleLocalEtServeur(artId, nouveauStockGlobal));
       }
 
       if (ongletPrincipal === 'ACHATS' && estModeBoutique) {
@@ -2207,24 +2537,25 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       await Promise.allSettled(tachesSecondaires);
     } catch (errBg) {
-      console.warn('Synchronisation arrière-plan validation :', errBg);
+      console.warn('Synchronisation arrière-plan reportée en file locale :', errBg);
       if (localSync && typeof localSync.ajouterFileAttente === 'function') {
         payloads.forEach((p) => localSync.ajouterFileAttente('INSERT', 'mouvements_stock', p));
-        Object.keys(lignesUniquesMap).forEach((artId) => {
-          const nouveauStockGlobal = calculerStockGlobalArticle(
-            artId,
-            null,
-            listeMajOptimiste
-          );
-          localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-            id_article: artId,
-            id_entreprise: entrepriseId,
-            module: moduleActuel,
+      }
+      Object.keys(lignesUniquesMap).forEach((artId) => {
+        const nouveauStockGlobal = calculerStockGlobalArticle(
+          artId,
+          null,
+          listeMajOptimiste
+        );
+        enregistrerOperationArticleLocale(
+          artId,
+          {
             Quantite_Stock: nouveauStockGlobal,
             quantite_stock: nouveauStockGlobal,
-          });
-        });
-      }
+          },
+          'UPDATE'
+        );
+      });
     }
   };
 
@@ -2403,6 +2734,43 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMajOptimiste);
     }
 
+    // Propagation locale immédiate du stock (et prix d'achat si achat boutique) vers la liste articles
+    Object.entries(lignesUniquesMap).forEach(([artId, dataLigne]) => {
+      const nouveauStockGlobal = calculerStockGlobalArticle(
+        artId,
+        null,
+        listeMajOptimiste
+      );
+      const artExistant = (articlesRef.current || []).find(
+        (a) => String(a.id_article ?? a.id ?? '') === String(artId)
+      );
+      const champsMaj = {};
+      if (artExistant && typeof artExistant === 'object') {
+        if ('Quantite_Stock' in artExistant) champsMaj.Quantite_Stock = nouveauStockGlobal;
+        if ('quantite_stock' in artExistant) champsMaj.quantite_stock = nouveauStockGlobal;
+      }
+      if (!('Quantite_Stock' in champsMaj) && !('quantite_stock' in champsMaj)) {
+        champsMaj.Quantite_Stock = nouveauStockGlobal;
+        champsMaj.quantite_stock = nouveauStockGlobal;
+      }
+
+      const puSaisi = Number(dataLigne.prix_unitaire || 0);
+      if (ongletPrincipal === 'ACHATS' && estModeBoutique && puSaisi > 0) {
+        if (artExistant && typeof artExistant === 'object') {
+          if ('Prix_Achat' in artExistant) champsMaj.Prix_Achat = puSaisi;
+          if ('prix_achat' in artExistant) champsMaj.prix_achat = puSaisi;
+          if ('PA' in artExistant) champsMaj.PA = puSaisi;
+          if ('pa' in artExistant) champsMaj.pa = puSaisi;
+        }
+        if (!('Prix_Achat' in champsMaj) && !('prix_achat' in champsMaj)) {
+          champsMaj.Prix_Achat = puSaisi;
+          champsMaj.prix_achat = puSaisi;
+        }
+      }
+
+      appliquerChampsArticleLocalement(artId, champsMaj, true);
+    });
+
     libererVerrouDoc(motifDocumentFinal);
 
     const libelleDocValide =
@@ -2436,10 +2804,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setModeAffichage('LISTE_DOCS');
     setEnTrainDeSauvegarder(false);
 
+    const estHorsLigneActuel = typeof navigator !== 'undefined' && navigator.onLine === false;
+
     afficherMessage(
-      `Document (${libelleDocValide}) validé et enregistré instantanément par ${operateurActuel} !`,
+      estHorsLigneActuel
+        ? `Document (${libelleDocValide}) enregistré en mode hors ligne et stocks mis à jour localement. Envoi au serveur dès le retour de la connexion.`
+        : `Document (${libelleDocValide}) validé et enregistré instantanément par ${operateurActuel} !`,
       'succès',
-      'Validation confirmée'
+      estHorsLigneActuel ? 'Enregistré hors ligne' : 'Validation confirmée'
     );
 
     synchroniserValidationEnArrierePlan({
@@ -2680,7 +3052,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     const nouvellesLignes = Object.values(mapArticlesAgreges);
 
-    // Ouverture libre par tout utilisateur (y compris pour les documents à date antérieure)
     setOngletPrincipal(estAchat ? 'ACHATS' : 'MOUVEMENTS');
     setTypeOperation(typeDoc);
     setNumeroDocOriginal(numeroDocUnique);
@@ -2787,10 +3158,67 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       ? obtenirNomDepotParId(enTeteDoc.id_depot_source)
       : '');
 
+  const badgeSyncLocale = (
+    <div className="flex items-center gap-1.5 shrink-0">
+      <button
+        type="button"
+        onClick={() => synchroniserFileLocaleVersServeur()}
+        disabled={!estEnLigne || enSynchronisationLocale}
+        title="Synchroniser la file locale avec le serveur"
+        className={`px-2 py-1 rounded-lg font-black text-[10px] uppercase flex items-center gap-1 transition border ${
+          !estEnLigne
+            ? 'bg-amber-950/80 text-amber-300 border-amber-600/60 cursor-default'
+            : operationsArticlesEnAttente.length > 0
+              ? 'bg-sky-900/80 hover:bg-sky-800 text-sky-200 border-sky-500/60 cursor-pointer'
+              : 'bg-emerald-950/70 text-emerald-300 border-emerald-600/50 cursor-pointer'
+        }`}
+      >
+        <span>
+          {enSynchronisationLocale
+            ? '🔄'
+            : !estEnLigne
+              ? '📴'
+              : operationsArticlesEnAttente.length > 0
+                ? '⏳'
+                : '🟢'}
+        </span>
+        <span className="hidden sm:inline">
+          {enSynchronisationLocale
+            ? 'Sync...'
+            : !estEnLigne
+              ? 'Hors ligne'
+              : operationsArticlesEnAttente.length > 0
+                ? `${operationsArticlesEnAttente.length} en attente`
+                : 'Sync OK'}
+        </span>
+      </button>
+    </div>
+  );
+
   if (ongletPrincipal === null) {
     return (
       <div className="w-full max-w-4xl mx-auto flex flex-col justify-start space-y-4 font-sans text-xs p-3 sm:p-6 my-auto">
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm text-center space-y-1">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm text-center space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase text-slate-400">
+              {moduleActuel}
+            </span>
+            <span
+              className={`px-2.5 py-1 rounded-full font-black text-[10px] uppercase border ${
+                !estEnLigne
+                  ? 'bg-amber-50 text-amber-700 border-amber-300'
+                  : operationsArticlesEnAttente.length > 0
+                    ? 'bg-sky-50 text-sky-700 border-sky-300'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+              }`}
+            >
+              {!estEnLigne
+                ? '📴 Mode Hors Ligne (Local actif)'
+                : operationsArticlesEnAttente.length > 0
+                  ? `⏳ ${operationsArticlesEnAttente.length} MAJ stock en attente`
+                  : '🟢 Synchronisé en temps réel'}
+            </span>
+          </div>
           <h2 className="text-sm font-black uppercase text-slate-900 tracking-wider flex items-center justify-center gap-2">
             <span>📦</span> GESTION DU STOCK
           </h2>
@@ -2895,6 +3323,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           >
             {ongletPrincipal === 'ACHATS' ? 'ACHAT' : 'MOUV.'}
           </span>
+
+          {badgeSyncLocale}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

@@ -64,6 +64,73 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   const libelleDepotPartenaire = moduleActuel === 'LIVRAISON' ? 'Partenaire' : 'Dépôt';
 
   const cleCacheArticles = `articles_${entrepriseId}_${moduleActuel}`;
+  const cleFileAttenteArticlesStock = `file_attente_articles_stock_${entrepriseId}_${moduleActuel}`;
+  const nomCanalSyncArticles = `sync-stock-articles-${entrepriseId}-${moduleActuel}`;
+
+  const articlesRef = useRef(articles);
+  useEffect(() => {
+    articlesRef.current = articles;
+  }, [articles]);
+
+  const lireFileAttenteArticlesStock = useCallback(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(cleFileAttenteArticlesStock);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }, [cleFileAttenteArticlesStock]);
+
+  const ecrireFileAttenteArticlesStock = useCallback(
+    (liste) => {
+      if (typeof window === 'undefined') return;
+      try {
+        localStorage.setItem(
+          cleFileAttenteArticlesStock,
+          JSON.stringify(Array.isArray(liste) ? liste : [])
+        );
+      } catch {}
+    },
+    [cleFileAttenteArticlesStock]
+  );
+
+  const fusionnerArticlesAvecFileAttente = useCallback(
+    (listeArticles) => {
+      const file = lireFileAttenteArticlesStock();
+      if (!Array.isArray(listeArticles) || file.length === 0) return listeArticles || [];
+      return listeArticles.map((art) => {
+        const idArt = String(art.id_article ?? art.id ?? '');
+        const op = file.find((item) => String(item.id_article) === idArt);
+        return op && op.champs ? { ...art, ...op.champs } : art;
+      });
+    },
+    [lireFileAttenteArticlesStock]
+  );
+
+  const diffuserArticlesStockMisAJour = useCallback(
+    (listeArticles) => {
+      if (!Array.isArray(listeArticles)) return;
+      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+        localSync.sauvegarderDonneesLocales(cleCacheArticles, listeArticles, 1000, entrepriseId);
+      }
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel(nomCanalSyncArticles);
+          bc.postMessage({
+            type: 'ARTICLES_STOCK_UPDATED',
+            entrepriseId,
+            module: moduleActuel,
+            articles: listeArticles,
+            ts: Date.now(),
+          });
+          bc.close();
+        } catch {}
+      }
+    },
+    [cleCacheArticles, entrepriseId, moduleActuel, nomCanalSyncArticles]
+  );
 
   const [rechercheArticleInput, setRechercheArticleInput] = useState('');
   const [rechercheRapportInput, setRechercheRapportInput] = useState('');
@@ -525,7 +592,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       idEntreprise: entrepriseId,
     });
     if (articlesLocaux && articlesLocaux.length > 0) {
-      setArticles(articlesLocaux);
+      setArticles(fusionnerArticlesAvecFileAttente(articlesLocaux));
     }
 
     if (typeof window !== 'undefined' && !navigator.onLine) {
@@ -545,7 +612,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       );
 
       if (error) throw error;
-      const liste = data || [];
+      const liste = fusionnerArticlesAvecFileAttente(data || []);
 
       setArticles(liste);
       localSync.sauvegarderDonneesLocales(cleCacheArticles, liste, 1000, entrepriseId);
@@ -554,7 +621,52 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     } finally {
       setChargement(false);
     }
-  }, [cleCacheArticles, entrepriseId, moduleActuel]);
+  }, [cleCacheArticles, entrepriseId, moduleActuel, fusionnerArticlesAvecFileAttente]);
+
+  const viderFileAttenteArticlesStock = useCallback(async () => {
+    if (typeof window === 'undefined' || navigator.onLine === false) return;
+    const file = lireFileAttenteArticlesStock();
+    if (file.length === 0) return;
+
+    const restantes = [];
+    for (const op of file) {
+      try {
+        if (op.operation === 'DELETE') {
+          const { error } = await supabase
+            .from('articles_stock')
+            .delete()
+            .eq('id_entreprise', op.id_entreprise || entrepriseId)
+            .eq('module', op.module || moduleActuel)
+            .or(`id.eq.${op.id_article},id_article.eq.${op.id_article}`);
+          if (error) restantes.push(op);
+        } else if (op.operation === 'INSERT' && op.payload) {
+          const { error } = await supabase.from('articles_stock').insert([op.payload]);
+          if (error) restantes.push(op);
+        } else if (op.champs) {
+          const { error } = await supabase
+            .from('articles_stock')
+            .update(op.champs)
+            .eq('id_entreprise', op.id_entreprise || entrepriseId)
+            .eq('module', op.module || moduleActuel)
+            .or(`id.eq.${op.id_article},id_article.eq.${op.id_article}`);
+          if (error) restantes.push(op);
+        }
+      } catch {
+        restantes.push(op);
+      }
+    }
+
+    ecrireFileAttenteArticlesStock(restantes);
+    if (restantes.length < file.length) {
+      await chargerArticles();
+    }
+  }, [
+    entrepriseId,
+    moduleActuel,
+    lireFileAttenteArticlesStock,
+    ecrireFileAttenteArticlesStock,
+    chargerArticles,
+  ]);
 
   useEffect(() => {
     setPageActuelle(1);
@@ -562,9 +674,105 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     chargerArticles();
     if (typeof window !== 'undefined') {
       nettoyerFileAttenteSync();
+      viderFileAttenteArticlesStock();
       localSync.synchroniserVersCloud(supabase, { idEntreprise: entrepriseId });
     }
-  }, [entrepriseId, moduleActuel, chargerDonneesReference, chargerArticles]);
+  }, [
+    entrepriseId,
+    moduleActuel,
+    chargerDonneesReference,
+    chargerArticles,
+    viderFileAttenteArticlesStock,
+  ]);
+
+  // 📡 Écoute directe de cleCacheArticles, BroadcastChannel (ARTICLES_STOCK_UPDATED) et file d'attente locale
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let actif = true;
+
+    const appliquerArticlesDistants = (nouveauxArticles) => {
+      if (!actif || !Array.isArray(nouveauxArticles) || nouveauxArticles.length === 0) return;
+      const fusionnes = fusionnerArticlesAvecFileAttente(nouveauxArticles);
+      articlesRef.current = fusionnes;
+      setArticles(fusionnes);
+      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+        localSync.sauvegarderDonneesLocales(cleCacheArticles, fusionnes, 1000, entrepriseId);
+      }
+    };
+
+    let bc = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel(nomCanalSyncArticles);
+        bc.onmessage = (event) => {
+          if (event?.data?.type === 'ARTICLES_STOCK_UPDATED' && Array.isArray(event.data.articles)) {
+            appliquerArticlesDistants(event.data.articles);
+          }
+        };
+      } catch {}
+    }
+
+    const gererStorageExterne = (e) => {
+      if (!e || !e.key) return;
+      if (e.key === cleCacheArticles) {
+        const maj =
+          localSync && typeof localSync.recupererDonneesLocales === 'function'
+            ? localSync.recupererDonneesLocales(cleCacheArticles, {
+                ignorerExpiration: true,
+                idEntreprise: entrepriseId,
+              })
+            : null;
+        if (Array.isArray(maj)) {
+          appliquerArticlesDistants(maj);
+        } else if (e.newValue) {
+          try {
+            const parsed = JSON.parse(e.newValue);
+            const liste = Array.isArray(parsed)
+              ? parsed
+              : Array.isArray(parsed?.data)
+                ? parsed.data
+                : null;
+            if (liste) appliquerArticlesDistants(liste);
+          } catch {}
+        }
+      } else if (e.key === `dernier_sync_stock_${entrepriseId}_${moduleActuel}` && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed?.articles)) {
+            appliquerArticlesDistants(parsed.articles);
+          }
+        } catch {}
+      } else if (e.key === cleFileAttenteArticlesStock) {
+        const reFusion = fusionnerArticlesAvecFileAttente(articlesRef.current || []);
+        articlesRef.current = reFusion;
+        setArticles(reFusion);
+      }
+    };
+
+    const gererRetourConnexionQueue = () => {
+      if (!actif) return;
+      viderFileAttenteArticlesStock();
+    };
+
+    window.addEventListener('storage', gererStorageExterne);
+    window.addEventListener('online', gererRetourConnexionQueue);
+
+    return () => {
+      actif = false;
+      window.removeEventListener('storage', gererStorageExterne);
+      window.removeEventListener('online', gererRetourConnexionQueue);
+      if (bc) bc.close();
+    };
+  }, [
+    entrepriseId,
+    moduleActuel,
+    cleCacheArticles,
+    cleFileAttenteArticlesStock,
+    nomCanalSyncArticles,
+    fusionnerArticlesAvecFileAttente,
+    viderFileAttenteArticlesStock,
+  ]);
 
   // 🔄 Synchronisation temps réel (Supabase postgres_changes) + écoute de fin de synchro hors-ligne
   useEffect(() => {
@@ -825,6 +1033,26 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 },
                 { idEntreprise: entrepriseId }
               );
+              const fileActuelle = lireFileAttenteArticlesStock();
+              const idx = fileActuelle.findIndex((op) => String(op.id_article) === String(artId));
+              const opMaj = {
+                id_op: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                operation: 'UPDATE',
+                table: 'articles_stock',
+                id_article: String(artId),
+                id_entreprise: entrepriseId,
+                module: moduleActuel,
+                champs: {
+                  ...(idx !== -1 ? fileActuelle[idx].champs : {}),
+                  Photo: dataCloud.secure_url,
+                },
+                updated_at: new Date().toISOString(),
+              };
+              ecrireFileAttenteArticlesStock(
+                idx !== -1
+                  ? fileActuelle.map((item, i) => (i === idx ? opMaj : item))
+                  : [...fileActuelle, opMaj]
+              );
             }
 
             misesAJour[String(artId)] = {
@@ -839,7 +1067,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
         const listeMaj = Object.values(misesAJour);
         setArticles(listeMaj);
-        localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMaj, 1000, entrepriseId);
+        diffuserArticlesStockMisAJour(listeMaj);
         setMigrationEnCours(false);
 
         setEtatModale({
@@ -1033,7 +1261,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
       const articlesMaj = [...nouveauxLocaux, ...articles];
       setArticles(articlesMaj);
-      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj, 1000, entrepriseId);
+      diffuserArticlesStockMisAJour(articlesMaj);
 
       const totalImportes = payloadsAInserer.length;
       setAfficherModalImport(false);
@@ -1735,6 +1963,16 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         suivi_stock: nouveauArticle.suivi_stock ?? true,
       };
 
+      const artIdFinal = articleEnEdition
+        ? articleEnEdition.id_article || articleEnEdition.id
+        : 'local_' + Date.now();
+      const articleMajItem = { ...payloadArticle, id: artIdFinal, id_article: artIdFinal };
+      const articlesMaj = articleEnEdition
+        ? articles.map((a) =>
+            String(a.id_article || a.id) === String(artIdFinal) ? articleMajItem : a
+          )
+        : [articleMajItem, ...articles];
+
       if (articleEnEdition) {
         const targetId = articleEnEdition.id_article || articleEnEdition.id;
         const { error } = await supabase
@@ -1753,6 +1991,29 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             },
             { idEntreprise: entrepriseId }
           );
+          const fileActuelle = lireFileAttenteArticlesStock();
+          const idx = fileActuelle.findIndex((op) => String(op.id_article) === String(targetId));
+          const nouvelleOp = {
+            id_op: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            operation: 'UPDATE',
+            table: 'articles_stock',
+            id_article: String(targetId),
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            champs: { ...(idx !== -1 ? fileActuelle[idx].champs : {}), ...payloadArticle },
+            updated_at: new Date().toISOString(),
+          };
+          ecrireFileAttenteArticlesStock(
+            idx !== -1
+              ? fileActuelle.map((item, i) => (i === idx ? nouvelleOp : item))
+              : [...fileActuelle, nouvelleOp]
+          );
+        } else {
+          ecrireFileAttenteArticlesStock(
+            lireFileAttenteArticlesStock().filter(
+              (op) => String(op.id_article) !== String(targetId)
+            )
+          );
         }
       } else {
         payloadArticle.Quantite_Stock = 0;
@@ -1761,21 +2022,24 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           localSync.ajouterFileAttente('INSERT', 'articles_stock', payloadArticle, {
             idEntreprise: entrepriseId,
           });
+          const fileActuelle = lireFileAttenteArticlesStock();
+          const nouvelleOp = {
+            id_op: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            operation: 'INSERT',
+            table: 'articles_stock',
+            id_article: String(artIdFinal),
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            payload: { ...payloadArticle, Quantite_Stock: 0 },
+            champs: { ...payloadArticle, Quantite_Stock: 0 },
+            updated_at: new Date().toISOString(),
+          };
+          ecrireFileAttenteArticlesStock([...fileActuelle, nouvelleOp]);
         }
       }
 
-      const artIdFinal = articleEnEdition
-        ? articleEnEdition.id_article || articleEnEdition.id
-        : 'local_' + Date.now();
-      const articleMajItem = { ...payloadArticle, id: artIdFinal, id_article: artIdFinal };
-      const articlesMaj = articleEnEdition
-        ? articles.map((a) =>
-            String(a.id_article || a.id) === String(artIdFinal) ? articleMajItem : a
-          )
-        : [articleMajItem, ...articles];
-
       setArticles(articlesMaj);
-      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj, 1000, entrepriseId);
+      diffuserArticlesStockMisAJour(articlesMaj);
 
       annulerForm();
       setAfficherModalForm(false);
@@ -1903,13 +2167,34 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               { id: artId, id_entreprise: entrepriseId },
               { idEntreprise: entrepriseId }
             );
+            const fileActuelle = lireFileAttenteArticlesStock().filter(
+              (op) => String(op.id_article) !== String(artId)
+            );
+            ecrireFileAttenteArticlesStock([
+              ...fileActuelle,
+              {
+                id_op: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                operation: 'DELETE',
+                table: 'articles_stock',
+                id_article: String(artId),
+                id_entreprise: entrepriseId,
+                module: moduleActuel,
+                updated_at: new Date().toISOString(),
+              },
+            ]);
+          } else {
+            ecrireFileAttenteArticlesStock(
+              lireFileAttenteArticlesStock().filter(
+                (op) => String(op.id_article) !== String(artId)
+              )
+            );
           }
 
           const articlesMaj = articles.filter(
             (a) => String(a.id_article || a.id) !== String(artId)
           );
           setArticles(articlesMaj);
-          localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj, 1000, entrepriseId);
+          diffuserArticlesStockMisAJour(articlesMaj);
 
           annulerForm();
           setAfficherModalForm(false);

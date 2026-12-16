@@ -516,7 +516,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
   });
 
   return (
-    <div className="space-y-2.5 text-[11px] font-sans">
+    <div className="w-full space-y-2.5 text-[11px] font-sans">
       {/* Styles d'impression dédiés pour un rendu PDF propre et fidèle */}
       <style jsx global>{`
         @media print {
@@ -805,7 +805,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
         </div>
       )}
 
-      <div className="no-print space-y-2">
+      <div className="no-print w-full space-y-2">
         <div className="bg-white p-2 sm:p-2.5 rounded-xl border border-slate-200 flex flex-col sm:flex-row justify-between sm:items-center gap-2 text-[10px] font-black text-slate-800">
           <span className="whitespace-nowrap">Total zones : <strong>{grilleTarifs.length}</strong></span>
           <div className="w-full sm:w-auto sm:flex-1 sm:max-w-[300px]">
@@ -826,15 +826,15 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
             Aucune zone tarifaire trouvée.
           </div>
         ) : (
-          <div className="space-y-2">
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <table className="w-full text-left border-collapse">
+          <div className="w-full space-y-2">
+            <div className="w-full bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <table className="w-full table-fixed text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-800 uppercase text-[10px] font-black">
                     <th onClick={() => gererTri('nom_zone')} className="p-2.5 sm:p-3 cursor-pointer">
                       📍 Zone / Quartier {colonneTri === 'nom_zone' ? (ordreCroissant ? '▲' : '▼') : ''}
                     </th>
-                    <th onClick={() => gererTri('frais')} className="p-2.5 sm:p-3 cursor-pointer text-right whitespace-nowrap">
+                    <th onClick={() => gererTri('frais')} className="w-24 sm:w-32 p-2.5 sm:p-3 cursor-pointer text-right whitespace-nowrap">
                       💰 Frais {colonneTri === 'frais' ? (ordreCroissant ? '▲' : '▼') : ''}
                     </th>
                   </tr>
@@ -849,7 +849,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
                       <td className="p-2.5 sm:p-3 font-extrabold uppercase text-slate-900 break-words">
                         {tarif.nom_zone}
                       </td>
-                      <td className="p-2.5 sm:p-3 font-mono font-black text-emerald-700 text-right text-[11px] sm:text-xs whitespace-nowrap">
+                      <td className="w-24 sm:w-32 p-2.5 sm:p-3 font-mono font-black text-emerald-700 text-right text-[11px] sm:text-xs whitespace-nowrap">
                         {Number(tarif.frais || 0).toLocaleString('fr-FR')} F
                       </td>
                     </tr>
