@@ -1,12 +1,84 @@
-// Utilitaire pour la gestion du cache local, des timeouts réseau et du mode hors-ligne (4TS Suite Manager)
+// Utilitaire pour la gestion du cache local, des timeouts réseau et du mode hors-ligne
+// Multi-tenant (4TS Suite Manager) — résilient à la concurrence et aux coupures réseau
 
 const PREFIXE_CACHE = '4ts_local_cache_';
-const CLE_QUEUE = '4ts_offline_queue';
+const PREFIXE_QUEUE = '4ts_offline_queue_';
+const PREFIXE_QUEUE_ECHECS = '4ts_offline_queue_errors_';
+const PREFIXE_VERROU = '4ts_sync_lock_';
+
 const MAX_LIGNES_CACHE = 300;
 const DUREE_CACHE_MS = 10 * 60 * 1000; // 10 minutes par défaut
+const MAX_RETRIES = 5;
+const VERROU_TTL_MS = 60 * 1000; // Sécurité anti-blocage si un onglet se ferme brutalement
 
-let syncEnCours = false;
-let derniereSyncAt = 0;
+const memoSyncLocale = new Map();
+
+const normaliserEntrepriseId = (idEntreprise) => {
+  if (idEntreprise === null || idEntreprise === undefined || String(idEntreprise).trim() === '') {
+    return 'global';
+  }
+  return String(idEntreprise).trim();
+};
+
+const cleCache = (nomTable, idEntreprise = null) => {
+  const tenant = normaliserEntrepriseId(idEntreprise);
+  return `${PREFIXE_CACHE}${tenant}__${nomTable}`;
+};
+
+const cleQueue = (idEntreprise = null) => `${PREFIXE_QUEUE}${normaliserEntrepriseId(idEntreprise)}`;
+const cleQueueEchecs = (idEntreprise = null) =>
+  `${PREFIXE_QUEUE_ECHECS}${normaliserEntrepriseId(idEntreprise)}`;
+const cleVerrou = (idEntreprise = null) => `${PREFIXE_VERROU}${normaliserEntrepriseId(idEntreprise)}`;
+
+const genererOperationId = () =>
+  `op_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+const extraireEntrepriseDepuisPayload = (payload) => {
+  if (!payload) return null;
+  if (Array.isArray(payload)) {
+    const premierAvecTenant = payload.find((item) => item && item.id_entreprise);
+    return premierAvecTenant ? premierAvecTenant.id_entreprise : null;
+  }
+  if (typeof payload === 'object' && payload.id_entreprise) {
+    return payload.id_entreprise;
+  }
+  return null;
+};
+
+const acquérirVerrouDistribuéOnglets = (idEntreprise = null) => {
+  if (typeof window === 'undefined') return false;
+  const cle = cleVerrou(idEntreprise);
+  const maintenant = Date.now();
+  const token = `${maintenant}_${Math.random().toString(36).slice(2, 8)}`;
+
+  try {
+    const existantRaw = localStorage.getItem(cle);
+    if (existantRaw) {
+      const existant = JSON.parse(existantRaw);
+      if (existant && maintenant - (existant.ts || 0) < VERROU_TTL_MS) {
+        return null;
+      }
+    }
+    localStorage.setItem(cle, JSON.stringify({ ts: maintenant, token }));
+    const verif = JSON.parse(localStorage.getItem(cle) || 'null');
+    return verif?.token === token ? token : null;
+  } catch {
+    return null;
+  }
+};
+
+const libérerVerrouDistribuéOnglets = (idEntreprise = null, token = null) => {
+  if (typeof window === 'undefined' || !token) return;
+  const cle = cleVerrou(idEntreprise);
+  try {
+    const existant = JSON.parse(localStorage.getItem(cle) || 'null');
+    if (existant?.token === token) {
+      localStorage.removeItem(cle);
+    }
+  } catch {
+    // Ignorer les erreurs de nettoyage de verrou
+  }
+};
 
 export const localSync = {
   // Exécute une promesse réseau avec une limite de temps sans provoquer de rejet non géré
@@ -102,27 +174,30 @@ export const localSync = {
     return toutesLesLignes;
   },
 
-  // 1. Lire les données locales (supporte aussi bien un tableau d'items qu'un objet snapshot)
-  recupererDonneesLocales: (nomTable, { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false } = {}) => {
+  // 1. Lire les données locales isolées par entreprise (tableau ou objet snapshot)
+  recupererDonneesLocales: (
+    nomTable,
+    { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false, idEntreprise = null } = {}
+  ) => {
     if (typeof window === 'undefined') return [];
+    const estEnLigne = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
     try {
-      const raw = localStorage.getItem(PREFIXE_CACHE + nomTable);
+      const raw = localStorage.getItem(cleCache(nomTable, idEntreprise));
       if (!raw) return [];
 
       const parsed = JSON.parse(raw);
 
-      // Compatibilité avec l'ancien format (tableau direct)
       if (Array.isArray(parsed)) {
         return parsed;
       }
 
       if (!parsed || typeof parsed !== 'object') return [];
 
-      // Cas objet snapshot (ex: { ventes, articlesStock, caissesList, depotsList, ... })
       if ('snapshot' in parsed && parsed.snapshot && typeof parsed.snapshot === 'object') {
         const estExpire = Date.now() - (parsed.updatedAt || 0) > dureeMaxMs;
-        if (estExpire && !ignorerExpiration && navigator.onLine) {
-          return parsed.snapshot;
+        if (estExpire && !ignorerExpiration && estEnLigne) {
+          return {};
         }
         return parsed.snapshot;
       }
@@ -130,7 +205,7 @@ export const localSync = {
       if (!Array.isArray(parsed.items)) return [];
 
       const estExpire = Date.now() - (parsed.updatedAt || 0) > dureeMaxMs;
-      if (estExpire && !ignorerExpiration && navigator.onLine) {
+      if (estExpire && !ignorerExpiration && estEnLigne) {
         return [];
       }
 
@@ -142,10 +217,10 @@ export const localSync = {
   },
 
   // Vérifier rapidement si le cache d'une table est encore frais
-  estCacheFrais: (nomTable, dureeMaxMs = DUREE_CACHE_MS) => {
+  estCacheFrais: (nomTable, dureeMaxMs = DUREE_CACHE_MS, idEntreprise = null) => {
     if (typeof window === 'undefined') return false;
     try {
-      const raw = localStorage.getItem(PREFIXE_CACHE + nomTable);
+      const raw = localStorage.getItem(cleCache(nomTable, idEntreprise));
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (!parsed || Array.isArray(parsed) || !parsed.updatedAt) return false;
@@ -155,48 +230,55 @@ export const localSync = {
     }
   },
 
-  // 2. Enregistrer en local (tableau limité OU objet snapshot complet)
-  sauvegarderDonneesLocales: (nomTable, data, maxLignes = MAX_LIGNES_CACHE) => {
+  // 2. Enregistrer en local (tableau limité OU objet snapshot complet), isolé par entreprise
+  sauvegarderDonneesLocales: (
+    nomTable,
+    data,
+    maxLignes = MAX_LIGNES_CACHE,
+    idEntreprise = null
+  ) => {
     if (typeof window === 'undefined') return;
+    const cle = cleCache(nomTable, idEntreprise);
+
     try {
       if (Array.isArray(data)) {
         const enveloppe = {
           updatedAt: Date.now(),
           items: data.slice(-maxLignes),
         };
-        localStorage.setItem(PREFIXE_CACHE + nomTable, JSON.stringify(enveloppe));
+        localStorage.setItem(cle, JSON.stringify(enveloppe));
         return;
       }
 
       if (data && typeof data === 'object') {
         const snapshotLimite = { ...data };
-        Object.keys(snapshotLimite).forEach((cle) => {
-          if (Array.isArray(snapshotLimite[cle])) {
-            snapshotLimite[cle] = snapshotLimite[cle].slice(-maxLignes);
+        Object.keys(snapshotLimite).forEach((cleItem) => {
+          if (Array.isArray(snapshotLimite[cleItem])) {
+            snapshotLimite[cleItem] = snapshotLimite[cleItem].slice(-maxLignes);
           }
         });
         const enveloppeObjet = {
           updatedAt: Date.now(),
           snapshot: snapshotLimite,
         };
-        localStorage.setItem(PREFIXE_CACHE + nomTable, JSON.stringify(enveloppeObjet));
+        localStorage.setItem(cle, JSON.stringify(enveloppeObjet));
       }
     } catch (e) {
       try {
         if (Array.isArray(data)) {
           localStorage.setItem(
-            PREFIXE_CACHE + nomTable,
+            cle,
             JSON.stringify({ updatedAt: Date.now(), items: data.slice(-100) })
           );
         } else if (data && typeof data === 'object') {
           const snapshotReduit = { ...data };
-          Object.keys(snapshotReduit).forEach((cle) => {
-            if (Array.isArray(snapshotReduit[cle])) {
-              snapshotReduit[cle] = snapshotReduit[cle].slice(-100);
+          Object.keys(snapshotReduit).forEach((cleItem) => {
+            if (Array.isArray(snapshotReduit[cleItem])) {
+              snapshotReduit[cleItem] = snapshotReduit[cleItem].slice(-100);
             }
           });
           localStorage.setItem(
-            PREFIXE_CACHE + nomTable,
+            cle,
             JSON.stringify({ updatedAt: Date.now(), snapshot: snapshotReduit })
           );
         }
@@ -207,11 +289,11 @@ export const localSync = {
   },
 
   // Sauvegarder un objet (ex: profil utilisateur, entreprise) pour la connexion rapide / hors-ligne
-  sauvegarderObjetLocal: (cle, objet) => {
+  sauvegarderObjetLocal: (cle, objet, idEntreprise = null) => {
     if (typeof window === 'undefined' || !objet) return;
     try {
       localStorage.setItem(
-        PREFIXE_CACHE + cle,
+        cleCache(cle, idEntreprise),
         JSON.stringify({
           updatedAt: Date.now(),
           data: objet,
@@ -223,10 +305,15 @@ export const localSync = {
   },
 
   // Récupérer un objet local (avec repli automatique même si ancien sur réseau lent)
-  recupererObjetLocal: (cle, { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false } = {}) => {
+  recupererObjetLocal: (
+    cle,
+    { dureeMaxMs = DUREE_CACHE_MS, ignorerExpiration = false, idEntreprise = null } = {}
+  ) => {
     if (typeof window === 'undefined') return null;
+    const estEnLigne = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
     try {
-      const raw = localStorage.getItem(PREFIXE_CACHE + cle);
+      const raw = localStorage.getItem(cleCache(cle, idEntreprise));
       if (!raw) return null;
 
       const parsed = JSON.parse(raw);
@@ -234,7 +321,7 @@ export const localSync = {
 
       if ('data' in parsed && 'updatedAt' in parsed) {
         const estExpire = Date.now() - (parsed.updatedAt || 0) > dureeMaxMs;
-        if (estExpire && !ignorerExpiration && navigator.onLine) {
+        if (estExpire && !ignorerExpiration && estEnLigne) {
           return null;
         }
         return parsed.data;
@@ -247,50 +334,104 @@ export const localSync = {
     }
   },
 
-  // 3. Ajouter une opération à la file d'attente hors-ligne
-  ajouterFileAttente: (action, table, payload) => {
+  // 3. Ajouter une opération à la file d'attente hors-ligne (isolée par entreprise)
+  ajouterFileAttente: (action, table, payload, options = {}) => {
     if (typeof window === 'undefined') return;
+    const idEntreprise =
+      options?.idEntreprise || extraireEntrepriseDepuisPayload(payload) || null;
+    const cle = cleQueue(idEntreprise);
+
     try {
-      const queue = JSON.parse(localStorage.getItem(CLE_QUEUE) || '[]');
-      queue.push({ action, table, payload, timestamp: Date.now(), retries: 0 });
-      localStorage.setItem(CLE_QUEUE, JSON.stringify(queue));
+      const queue = JSON.parse(localStorage.getItem(cle) || '[]');
+      const nouvelleOp = {
+        operationId: genererOperationId(),
+        action,
+        table,
+        payload,
+        timestamp: Date.now(),
+        retries: 0,
+        nextRetryAt: 0,
+      };
+
+      // Évite d'empiler plusieurs UPSERT successifs sur le même enregistrement non synchronisé
+      const idCible =
+        payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.id : null;
+      if (action === 'UPSERT' && idCible) {
+        const idxExistant = queue.findIndex(
+          (op) => op.action === 'UPSERT' && op.table === table && op.payload?.id === idCible
+        );
+        if (idxExistant !== -1) {
+          queue[idxExistant] = {
+            ...queue[idxExistant],
+            payload: { ...queue[idxExistant].payload, ...payload },
+            timestamp: nouvelleOp.timestamp,
+          };
+          localStorage.setItem(cle, JSON.stringify(queue));
+          return;
+        }
+      }
+
+      queue.push(nouvelleOp);
+      localStorage.setItem(cle, JSON.stringify(queue));
     } catch (e) {
       console.error("Erreur file d'attente hors-ligne", e);
     }
   },
 
   // Compter le nombre d'opérations actuellement en attente de synchronisation
-  compterFileAttente: () => {
+  compterFileAttente: (idEntreprise = null) => {
     if (typeof window === 'undefined') return 0;
     try {
-      const queue = JSON.parse(localStorage.getItem(CLE_QUEUE) || '[]');
+      const queue = JSON.parse(localStorage.getItem(cleQueue(idEntreprise)) || '[]');
       return Array.isArray(queue) ? queue.length : 0;
-    } catch (e) {
+    } catch {
       return 0;
     }
   },
 
-  // 4. Synchroniser la file d'attente uniquement si nécessaire et avec anti-spam (cooldown)
-  synchroniserVersCloud: async (supabaseClient, { cooldownMs = 15000, timeoutMs = 10000 } = {}) => {
-    if (typeof window === 'undefined' || !navigator.onLine || !supabaseClient) return;
-    if (syncEnCours) return;
+  // 4. Synchroniser la file d'attente avec anti-spam, verrou multi-onglets, ordre chronologique et gestion des timeouts
+  synchroniserVersCloud: async (
+    supabaseClient,
+    { cooldownMs = 15000, timeoutMs = 10000, idEntreprise = null, onConflict = null } = {}
+  ) => {
+    if (typeof window === 'undefined' || !supabaseClient) return;
+    const estEnLigne = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!estEnLigne) return;
+
+    const tenantKey = normaliserEntrepriseId(idEntreprise);
+    const etatLocal = memoSyncLocale.get(tenantKey) || { syncEnCours: false, derniereSyncAt: 0 };
+    if (etatLocal.syncEnCours) return;
 
     const maintenant = Date.now();
-    if (cooldownMs > 0 && maintenant - derniereSyncAt < cooldownMs) return;
+    if (cooldownMs > 0 && maintenant - etatLocal.derniereSyncAt < cooldownMs) return;
+
+    const tokenVerrou = acquérirVerrouDistribuéOnglets(idEntreprise);
+    if (!tokenVerrou) return;
+
+    memoSyncLocale.set(tenantKey, {
+      syncEnCours: true,
+      derniereSyncAt: maintenant,
+    });
+
+    const cleQ = cleQueue(idEntreprise);
+    const cleErr = cleQueueEchecs(idEntreprise);
 
     try {
-      const queue = JSON.parse(localStorage.getItem(CLE_QUEUE) || '[]');
-      if (queue.length === 0) {
-        derniereSyncAt = maintenant;
+      const rawQueue = JSON.parse(localStorage.getItem(cleQ) || '[]');
+      if (!Array.isArray(rawQueue) || rawQueue.length === 0) {
         return;
       }
 
-      syncEnCours = true;
-      derniereSyncAt = maintenant;
+      // Tri chronologique strict pour préserver l'ordre réel des opérations (ex: mouvements, inventaires)
+      const queueTriee = [...rawQueue].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
       const nouvelleQueue = [];
+      const erreursIsoles = JSON.parse(localStorage.getItem(cleErr) || '[]');
 
-      const nettoyerPayload = (tableCourante, obj) => {
+      const estCleRelationTemporaire = (cle) =>
+        cle === 'id' || cle.startsWith('id_') || cle.endsWith('_id');
+
+      const nettoyerPayload = (tableCourante, obj, { conserverId = false } = {}) => {
         if (!obj || typeof obj !== 'object') return obj;
         const propre = { ...obj };
 
@@ -300,43 +441,66 @@ export const localSync = {
 
         Object.keys(propre).forEach((key) => {
           const val = propre[key];
-          if (val && (String(val).startsWith('local_') || String(val).startsWith('temp_'))) {
-            delete propre[key];
+          if (
+            val &&
+            estCleRelationTemporaire(key) &&
+            (String(val).startsWith('local_') || String(val).startsWith('temp_'))
+          ) {
+            if (!conserverId || key !== 'id') {
+              delete propre[key];
+            }
           }
         });
 
         return propre;
       };
 
-      for (const item of queue) {
+      for (const item of queueTriee) {
         const { table, action, payload } = item;
+
+        if (item.nextRetryAt && item.nextRetryAt > Date.now()) {
+          nouvelleQueue.push(item);
+          continue;
+        }
+
         const currentRetries = (item.retries || 0) + 1;
         let error = null;
+        let aExpire = false;
 
         try {
           if (action === 'DELETE') {
-            if (payload?.id && (String(payload.id).startsWith('local_') || String(payload.id).startsWith('temp_'))) {
+            if (
+              payload?.id &&
+              (String(payload.id).startsWith('local_') || String(payload.id).startsWith('temp_'))
+            ) {
               continue;
             }
-            const payloadPropre = nettoyerPayload(table, payload);
+            const payloadPropre = nettoyerPayload(table, payload, { conserverId: true });
             const res = await localSync.avecTimeout(
               supabaseClient.from(table).delete().match(payloadPropre),
               timeoutMs
             );
-            error = res.error;
+            aExpire = Boolean(res?.timeout);
+            error = res?.error || null;
           } else {
             const payloadFinal = Array.isArray(payload)
               ? payload.map((itemTab) => nettoyerPayload(table, itemTab))
               : nettoyerPayload(table, payload);
 
-            const res = await localSync.avecTimeout(
-              supabaseClient.from(table).upsert(payloadFinal),
-              timeoutMs
-            );
-            error = res.error;
+            const requeteUpsert = onConflict
+              ? supabaseClient.from(table).upsert(payloadFinal, { onConflict })
+              : supabaseClient.from(table).upsert(payloadFinal);
+
+            const res = await localSync.avecTimeout(requeteUpsert, timeoutMs);
+            aExpire = Boolean(res?.timeout);
+            error = res?.error || null;
           }
         } catch (errTimeout) {
           error = { message: errTimeout?.message || 'Timeout réseau', code: '57014' };
+        }
+
+        if (aExpire && !error) {
+          error = { message: 'Délai réseau dépassé (timeout)', code: '57014' };
         }
 
         if (error) {
@@ -348,40 +512,85 @@ export const localSync = {
 
           const estErreurSchema = errMessage.includes('schema cache') || error.code === 'PGRST204';
 
-          const estErreurTimeout =
+          const estErreurTemporaire =
+            aExpire ||
             errMessage.includes('timeout') ||
             errMessage.includes('Timeout') ||
             errMessage.includes('canceling statement') ||
+            errMessage.includes('deadlock') ||
+            errMessage.includes('connection') ||
             error.code === '57014' ||
-            error.code === '500';
+            error.code === '40P01' ||
+            error.code === '500' ||
+            error.code === '503';
 
           if (estErreurVerrouillage || estErreurSchema) {
             console.warn(`⚠️ Sync ignorée (${table}):`, errMessage);
-          } else if (estErreurTimeout && currentRetries >= 3) {
+            erreursIsoles.push({
+              ...item,
+              retries: currentRetries,
+              lastError: errMessage,
+              failedAt: Date.now(),
+            });
+          } else if (currentRetries >= MAX_RETRIES) {
             console.error(`❌ Abandon après ${currentRetries} tentatives (${table}):`, errMessage);
-          } else if (!estErreurTimeout || currentRetries < 3) {
-            nouvelleQueue.push({ ...item, retries: currentRetries });
+            erreursIsoles.push({
+              ...item,
+              retries: currentRetries,
+              lastError: errMessage,
+              failedAt: Date.now(),
+            });
+          } else if (estErreurTemporaire || currentRetries < MAX_RETRIES) {
+            const backoffMs = Math.min(30000, 1000 * 2 ** Math.min(currentRetries, 4));
+            nouvelleQueue.push({
+              ...item,
+              retries: currentRetries,
+              nextRetryAt: Date.now() + backoffMs,
+            });
           }
         }
       }
 
-      if (nouvelleQueue.length > 0) {
-        localStorage.setItem(CLE_QUEUE, JSON.stringify(nouvelleQueue));
-      } else {
-        localStorage.removeItem(CLE_QUEUE);
+      if (erreursIsoles.length > 0) {
+        localStorage.setItem(cleErr, JSON.stringify(erreursIsoles.slice(-100)));
       }
+
+      if (nouvelleQueue.length > 0) {
+        localStorage.setItem(cleQ, JSON.stringify(nouvelleQueue));
+      } else {
+        localStorage.removeItem(cleQ);
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('4ts:sync-complete', {
+          detail: {
+            idEntreprise: tenantKey,
+            restants: nouvelleQueue.length,
+            erreurs: erreursIsoles.length,
+          },
+        })
+      );
     } catch (e) {
       console.error('Erreur lors de la synchronisation globale :', e);
     } finally {
-      syncEnCours = false;
+      memoSyncLocale.set(tenantKey, {
+        syncEnCours: false,
+        derniereSyncAt: Date.now(),
+      });
+      libérerVerrouDistribuéOnglets(idEntreprise, tokenVerrou);
     }
   },
 
   // Forcer une synchronisation immédiate (ignore le cooldown anti-spam pour un clic manuel)
-  forcerSynchronisationVersCloud: async (supabaseClient, { timeoutMs = 10000 } = {}) => {
+  forcerSynchronisationVersCloud: async (
+    supabaseClient,
+    { timeoutMs = 10000, idEntreprise = null, onConflict = null } = {}
+  ) => {
     return localSync.synchroniserVersCloud(supabaseClient, {
       cooldownMs: 0,
       timeoutMs,
+      idEntreprise,
+      onConflict,
     });
   },
 };

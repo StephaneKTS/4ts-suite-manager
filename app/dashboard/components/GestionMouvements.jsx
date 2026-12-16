@@ -153,6 +153,89 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     } catch (e) {}
   };
 
+  const mettreAJourArticleEnCacheEtFile = (artId, champsMaj, operation = 'UPDATE') => {
+    if (!artId || !champsMaj || typeof champsMaj !== 'object') return;
+
+    const estHorsLigne = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (estHorsLigne && localSync && typeof localSync.ajouterFileAttente === 'function') {
+      localSync.ajouterFileAttente(operation, 'articles_stock', {
+        id_article: artId,
+        id_entreprise: entrepriseId,
+        module: moduleActuel,
+        ...champsMaj,
+      });
+    }
+
+    setArticles((prevArticles) => {
+      const maj = (prevArticles || []).map((a) => {
+        if (String(a.id_article || a.id) === String(artId)) {
+          return {
+            ...a,
+            ...champsMaj,
+          };
+        }
+        return a;
+      });
+      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+        localSync.sauvegarderDonneesLocales(cleCacheArticles, maj);
+      }
+      return maj;
+    });
+  };
+
+  const mettreAJourStockArticleEnBaseEtCache = async (artId, nouveauStock) => {
+    const qteStock = Math.max(0, Number(nouveauStock || 0));
+    if (!artId) return;
+
+    const artExistant = articles.find((a) => String(a.id_article || a.id) === String(artId));
+    const champsStock = {};
+
+    if (artExistant && typeof artExistant === 'object') {
+      if ('Quantite_Stock' in artExistant) champsStock.Quantite_Stock = qteStock;
+      if ('quantite_stock' in artExistant) champsStock.quantite_stock = qteStock;
+    }
+
+    if (Object.keys(champsStock).length === 0) {
+      champsStock.Quantite_Stock = qteStock;
+      champsStock.quantite_stock = qteStock;
+    }
+
+    mettreAJourArticleEnCacheEtFile(artId, champsStock, 'UPDATE');
+
+    try {
+      const { error } = await supabase
+        .from('articles_stock')
+        .update(champsStock)
+        .eq('id_entreprise', entrepriseId)
+        .eq('module', moduleActuel)
+        .or(`id.eq.${artId},id_article.eq.${artId}`);
+
+      if (error) {
+        if (localSync && typeof localSync.ajouterFileAttente === 'function') {
+          localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
+            id_article: artId,
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            ...champsStock,
+          });
+        } else {
+          console.warn('Mise à jour stock articles_stock :', error.message);
+        }
+      }
+    } catch (errStock) {
+      console.warn('Erreur mise à jour stock article :', errStock);
+      if (localSync && typeof localSync.ajouterFileAttente === 'function') {
+        localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
+          id_article: artId,
+          id_entreprise: entrepriseId,
+          module: moduleActuel,
+          ...champsStock,
+        });
+      }
+    }
+  };
+
   const mettreAJourPrixAchatArticleEnBaseEtCache = async (artId, nouveauPrixAchat) => {
     const pu = Number(nouveauPrixAchat);
     if (!artId || isNaN(pu) || pu <= 0) return;
@@ -172,21 +255,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       champsPrix.prix_achat = pu;
     }
 
-    setArticles((prevArticles) => {
-      const maj = (prevArticles || []).map((a) => {
-        if (String(a.id_article || a.id) === String(artId)) {
-          return {
-            ...a,
-            ...champsPrix,
-          };
-        }
-        return a;
-      });
-      if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
-        localSync.sauvegarderDonneesLocales(cleCacheArticles, maj);
-      }
-      return maj;
-    });
+    mettreAJourArticleEnCacheEtFile(artId, champsPrix, 'UPDATE');
 
     try {
       const { error } = await supabase
@@ -197,14 +266,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         .or(`id.eq.${artId},id_article.eq.${artId}`);
 
       if (error) {
-        if (
-          typeof navigator !== 'undefined' &&
-          !navigator.onLine &&
-          localSync &&
-          typeof localSync.ajouterFileAttente === 'function'
-        ) {
+        if (localSync && typeof localSync.ajouterFileAttente === 'function') {
           localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
             id_article: artId,
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
             ...champsPrix,
           });
         } else {
@@ -213,6 +279,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       }
     } catch (errPrix) {
       console.warn('Erreur mise à jour prix achat article :', errPrix);
+      if (localSync && typeof localSync.ajouterFileAttente === 'function') {
+        localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
+          id_article: artId,
+          id_entreprise: entrepriseId,
+          module: moduleActuel,
+          ...champsPrix,
+        });
+      }
     }
   };
 
@@ -810,6 +884,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         ? localSync.recupererDonneesLocales(cleCacheMouvements)
         : [];
 
+    const articlesLocaux =
+      localSync && typeof localSync.recupererDonneesLocales === 'function'
+        ? localSync.recupererDonneesLocales(cleCacheArticles)
+        : [];
+
+    if (!silencieux && Array.isArray(articlesLocaux) && articlesLocaux.length > 0) {
+      setArticles(articlesLocaux);
+    }
+
     if (!silencieux && mouvementsLocaux && mouvementsLocaux.length > 0) {
       setMouvements(mouvementsLocaux);
       setChargement(false);
@@ -1012,6 +1095,124 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       localSync.synchroniserVersCloud(supabase);
     }
   }, [entrepriseId, moduleActuel]);
+
+  // Canal Supabase Realtime sur la table articles_stock + reprise hors ligne automatique
+  useEffect(() => {
+    if (!entrepriseId || !moduleActuel) return;
+
+    const nomCanalArticles = `articles-stock-realtime-${entrepriseId}-${moduleActuel}`;
+
+    const canauxExistants =
+      typeof supabase.getChannels === 'function' ? supabase.getChannels() : [];
+    canauxExistants.forEach((ch) => {
+      if (ch && ch.topic === `realtime:${nomCanalArticles}`) {
+        supabase.removeChannel(ch).catch(() => {});
+      }
+    });
+
+    const canalArticles = supabase
+      .channel(nomCanalArticles)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'articles_stock',
+          filter: `id_entreprise=eq.${entrepriseId}`,
+        },
+        (payload) => {
+          const eventType = String(payload?.eventType || '').toUpperCase();
+          const ligneNouvelle = payload?.new || null;
+          const ligneAncienne = payload?.old || null;
+
+          const moduleLigne = String(
+            ligneNouvelle?.module || ligneAncienne?.module || moduleActuel
+          ).toUpperCase();
+          if (moduleLigne !== String(moduleActuel).toUpperCase()) return;
+
+          setArticles((prevArticles) => {
+            const listeActuelle = Array.isArray(prevArticles) ? [...prevArticles] : [];
+            let listeMiseAJour = listeActuelle;
+
+            if (eventType === 'INSERT' && ligneNouvelle) {
+              const idNouveau = String(ligneNouvelle.id_article ?? ligneNouvelle.id ?? '');
+              const idxExistant = listeActuelle.findIndex(
+                (a) => String(a.id_article ?? a.id ?? '') === idNouveau
+              );
+              if (idxExistant !== -1) {
+                listeMiseAJour[idxExistant] = {
+                  ...listeActuelle[idxExistant],
+                  ...ligneNouvelle,
+                };
+              } else {
+                listeMiseAJour = [ligneNouvelle, ...listeActuelle];
+              }
+            } else if (eventType === 'UPDATE' && ligneNouvelle) {
+              const idModifie = String(ligneNouvelle.id_article ?? ligneNouvelle.id ?? '');
+              listeMiseAJour = listeActuelle.map((a) => {
+                const idCourant = String(a.id_article ?? a.id ?? '');
+                if (idCourant === idModifie) {
+                  return {
+                    ...a,
+                    ...ligneNouvelle,
+                  };
+                }
+                return a;
+              });
+            } else if (eventType === 'DELETE' && ligneAncienne) {
+              const idSupprime = String(ligneAncienne.id_article ?? ligneAncienne.id ?? '');
+              listeMiseAJour = listeActuelle.filter(
+                (a) => String(a.id_article ?? a.id ?? '') !== idSupprime
+              );
+            }
+
+            if (localSync && typeof localSync.sauvegarderDonneesLocales === 'function') {
+              localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMiseAJour);
+            }
+
+            return listeMiseAJour;
+          });
+        }
+      )
+      .subscribe();
+
+    const gererRetourReseau = () => {
+      if (localSync && typeof localSync.synchroniserVersCloud === 'function') {
+        Promise.resolve(localSync.synchroniserVersCloud(supabase))
+          .then(() => chargerDonnees(true))
+          .catch(() => chargerDonnees(true));
+      } else {
+        chargerDonnees(true);
+      }
+    };
+
+    const gererVisibiliteOnglet = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        if (localSync && typeof localSync.synchroniserVersCloud === 'function') {
+          Promise.resolve(localSync.synchroniserVersCloud(supabase)).catch(() => {});
+        }
+      }
+    };
+
+    window.addEventListener('online', gererRetourReseau);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', gererVisibiliteOnglet);
+    }
+
+    return () => {
+      window.removeEventListener('online', gererRetourReseau);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', gererVisibiliteOnglet);
+      }
+      if (canalArticles) {
+        supabase.removeChannel(canalArticles).catch(() => {});
+      }
+    };
+  }, [entrepriseId, moduleActuel, cleCacheArticles]);
 
   const basculerVersAchats = () => {
     if (enTrainDeSauvegarder) return;
@@ -1801,15 +2002,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             await Promise.allSettled(
               articlesConcernes.map((artId) => {
                 const nouveauStock = calculerStockGlobalArticle(artId, motifSuppr, listeMaj);
-                return supabase
-                  .from('articles_stock')
-                  .update({
-                    Quantite_Stock: nouveauStock,
-                    quantite_stock: nouveauStock,
-                  })
-                  .eq('id_entreprise', entrepriseId)
-                  .eq('module', moduleActuel)
-                  .or(`id.eq.${artId},id_article.eq.${artId}`);
+                return mettreAJourStockArticleEnBaseEtCache(artId, nouveauStock);
               })
             );
 
@@ -1957,17 +2150,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           null,
           listeMajOptimiste
         );
-        tachesSecondaires.push(
-          supabase
-            .from('articles_stock')
-            .update({
-              Quantite_Stock: nouveauStockGlobal,
-              quantite_stock: nouveauStockGlobal,
-            })
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
-            .or(`id.eq.${artId},id_article.eq.${artId}`)
-        );
+        tachesSecondaires.push(mettreAJourStockArticleEnBaseEtCache(artId, nouveauStockGlobal));
       }
 
       if (ongletPrincipal === 'ACHATS' && estModeBoutique) {
@@ -2027,6 +2210,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       console.warn('Synchronisation arrière-plan validation :', errBg);
       if (localSync && typeof localSync.ajouterFileAttente === 'function') {
         payloads.forEach((p) => localSync.ajouterFileAttente('INSERT', 'mouvements_stock', p));
+        Object.keys(lignesUniquesMap).forEach((artId) => {
+          const nouveauStockGlobal = calculerStockGlobalArticle(
+            artId,
+            null,
+            listeMajOptimiste
+          );
+          localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
+            id_article: artId,
+            id_entreprise: entrepriseId,
+            module: moduleActuel,
+            Quantite_Stock: nouveauStockGlobal,
+            quantite_stock: nouveauStockGlobal,
+          });
+        });
       }
     }
   };

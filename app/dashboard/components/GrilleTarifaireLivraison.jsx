@@ -1,12 +1,14 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 
 export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) {
   const moduleActuel = 'LIVRAISON';
   const cleCacheLocal = `4ts_cache_grille_tarifaire_${entrepriseId}_${moduleActuel}`;
   const cleFileAttente = `4ts_sync_queue_grille_${entrepriseId}_${moduleActuel}`;
+
+  const apercuRef = useRef(null);
 
   // 1. CHARGEMENT INSTANTANÉ DEPUIS LE CACHE LOCAL (Priorité absolue)
   const [grilleTarifs, setGrilleTarifs] = useState(() => {
@@ -32,11 +34,13 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
   const [limiteTarifs, setLimiteTarifs] = useState(20);
   const [afficherForm, setAfficherForm] = useState(false);
   const [tarifEnEdition, setTarifEnEdition] = useState(null);
+  const [afficherApercuImpression, setAfficherApercuImpression] = useState(false);
 
   const [nomZone, setNomZone] = useState('');
   const [fraisZone, setFraisZone] = useState('');
 
   const [roleNom, setRoleNom] = useState('');
+  const [nomEntrepriseAffiche, setNomEntrepriseAffiche] = useState('ISMA LOGISTIQUE');
   const [permissions, setPermissions] = useState({
     lecture: true,
     creation: true,
@@ -49,15 +53,15 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
   const [rechercheInput, setRechercheInput] = useState('');
 
   const quartiersReference = [
-    'BASTOS', 'MENDONG', 'ODZA', 'OLEMBE', 'MELEN', 'BIYEM-ASSI', 'ETOUDI', 
+    'BASTOS', 'MENDONG', 'ODZA', 'OLEMBE', 'MELEN', 'BIYEM-ASSI', 'ETOUDI',
     'FOUDA', 'NGOA EKELE', 'MADAGASCAR', 'NKOABANG', 'NGOA-EKELLE', 'MVOG-MBI',
-    'AKWA', 'BONAMOUSSADI', 'DEIDO', 'MAKEPE', 'KOTTO', 'LOGPOM', 'NDOGBONG', 
-    'BONAPRISO', 'AKWA-NORD', 'BALI', 'NYOM', 'BEedi', 'BONABERI',
+    'AKWA', 'BONAMOUSSADI', 'DEIDO', 'MAKEPE', 'KOTTO', 'LOGPOM', 'NDOGBONG',
+    'BONAPRISO', 'AKWA-NORD', 'BALI', 'NYOM', 'BEEDI', 'BONABERI',
     'BOTA', 'MIMBANG', 'COMMERCE', 'ROND-POINT'
   ];
 
   const toutesLesSuggestions = Array.from(
-    new Set([...quartiersReference, ...grilleTarifs.map(t => t.nom_zone)])
+    new Set([...quartiersReference, ...grilleTarifs.map(t => t.nom_zone).filter(Boolean)])
   ).sort();
 
   const mettreAJourCacheLocal = (nouvelleListe) => {
@@ -156,6 +160,14 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
       if (utilisateurConnecteStr) {
         const userObj = JSON.parse(utilisateurConnecteStr);
         setRoleNom((userObj.nom_role || userObj.role || '').trim().toUpperCase());
+        const nomEnt =
+          userObj.nom_entreprise ||
+          userObj.entreprise_nom ||
+          userObj.entreprise ||
+          'ISMA LOGISTIQUE';
+        if (String(nomEnt).trim()) {
+          setNomEntrepriseAffiche(String(nomEnt).trim().toUpperCase());
+        }
       }
 
       // Tenter de vider la file d'attente avant de charger
@@ -226,7 +238,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
   };
 
   const tarifsFiltresEtTries = grilleTarifs
-    .filter((tarif) => 
+    .filter((tarif) =>
       (tarif.nom_zone || '').toUpperCase().includes(rechercheInput.toUpperCase())
     )
     .sort((a, b) => {
@@ -245,6 +257,138 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
     });
 
   const tarifsAffiches = tarifsFiltresEtTries.slice(0, limiteTarifs);
+
+  // Regroupement par montant des frais -> Zone 1, Zone 2, Zone 3, Zone 4, Zone 5...
+  const zonesRegroupeesPourImpression = useMemo(() => {
+    const baseListe = rechercheInput.trim() ? tarifsFiltresEtTries : grilleTarifs;
+    const groupesParMontant = new Map();
+
+    baseListe.forEach((item) => {
+      const montant = Number(item.frais || 0);
+      const zoneNom = String(item.nom_zone || '').trim().toUpperCase();
+      if (!zoneNom) return;
+
+      if (!groupesParMontant.has(montant)) {
+        groupesParMontant.set(montant, new Set());
+      }
+      groupesParMontant.get(montant).add(zoneNom);
+    });
+
+    const montantsTries = Array.from(groupesParMontant.keys()).sort((a, b) => a - b);
+
+    const palettesZone = [
+      {
+        badgeBg: 'bg-orange-500 text-white',
+        cardBorder: 'border-orange-300',
+        headerBg: 'from-orange-600 to-amber-500',
+        pillBg: 'bg-orange-50 text-orange-950 border-orange-200',
+      },
+      {
+        badgeBg: 'bg-slate-900 text-amber-300',
+        cardBorder: 'border-slate-300',
+        headerBg: 'from-slate-900 to-slate-800',
+        pillBg: 'bg-slate-50 text-slate-900 border-slate-200',
+      },
+      {
+        badgeBg: 'bg-emerald-600 text-white',
+        cardBorder: 'border-emerald-300',
+        headerBg: 'from-emerald-700 to-teal-600',
+        pillBg: 'bg-emerald-50 text-emerald-950 border-emerald-200',
+      },
+      {
+        badgeBg: 'bg-blue-700 text-white',
+        cardBorder: 'border-blue-300',
+        headerBg: 'from-blue-800 to-indigo-700',
+        pillBg: 'bg-blue-50 text-blue-950 border-blue-200',
+      },
+    ];
+
+    return montantsTries.map((montant, idx) => {
+      const quartiers = Array.from(groupesParMontant.get(montant)).sort((a, b) =>
+        a.localeCompare(b, 'fr')
+      );
+      return {
+        numeroZone: idx + 1,
+        titreZone: `ZONE ${idx + 1}`,
+        montant,
+        montantFormate: `${montant.toLocaleString('fr-FR')} FCFA`,
+        quartiers,
+        palette: palettesZone[idx % palettesZone.length],
+      };
+    });
+  }, [grilleTarifs, tarifsFiltresEtTries, rechercheInput]);
+
+  const ouvrirApercuImpression = () => {
+    setAfficherApercuImpression(true);
+  };
+
+  // Impression / Export PDF fidèle en ouvrant une fenêtre d'impression propre avec le visuel complet
+  const lancerImpressionPdf = () => {
+    if (typeof window === 'undefined') return;
+
+    const contenuVisuel = apercuRef.current?.innerHTML;
+    if (!contenuVisuel) {
+      window.print();
+      return;
+    }
+
+    const stylesFeuille = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+      .map((el) => el.outerHTML)
+      .join('\n');
+
+    const fenetreImpression = window.open('', '_blank', 'width=1024,height=800');
+    if (!fenetreImpression) {
+      window.print();
+      return;
+    }
+
+    fenetreImpression.document.open();
+    fenetreImpression.document.write(`
+      <!DOCTYPE html>
+      <html lang="fr">
+        <head>
+          <meta charset="utf-8" />
+          <title>Grille Tarifaire - ${nomEntrepriseAffiche}</title>
+          ${stylesFeuille}
+          <style>
+            * {
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+              color-adjust: exact !important;
+            }
+            html, body {
+              margin: 0;
+              padding: 12px;
+              background: #ffffff !important;
+              visibility: visible !important;
+              overflow: visible !important;
+            }
+            .no-print {
+              display: none !important;
+            }
+            .carte-zone-print {
+              break-inside: avoid;
+              page-break-inside: avoid;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="zone-impression-4ts bg-white rounded-2xl overflow-visible">
+            ${contenuVisuel}
+          </div>
+          <script>
+            window.addEventListener('load', function () {
+              setTimeout(function () {
+                window.focus();
+                window.print();
+              }, 350);
+            });
+          </script>
+        </body>
+      </html>
+    `);
+    fenetreImpression.document.close();
+  };
 
   const ouvrirFormAjout = () => {
     if (enTrainDeSauvegarder) return;
@@ -339,10 +483,34 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
     }
   };
 
+  const dateEditionFr = new Date().toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+
   return (
     <div className="space-y-3 text-[11px] font-sans">
-      
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs gap-2">
+      {/* Styles d'impression dédiés pour un rendu PDF propre et fidèle */}
+      <style jsx global>{`
+        @media print {
+          * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+            color-adjust: exact !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+          .carte-zone-print {
+            break-inside: avoid;
+            page-break-inside: avoid;
+          }
+        }
+      `}</style>
+
+      {/* Barre supérieure normale (masquée à l'impression) */}
+      <div className="no-print flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <h3 className="font-extrabold text-slate-900 uppercase text-xs flex items-center gap-1.5">
             <span>🗺️</span> GRILLE TARIFAIRE ({tarifsAffiches.length} / {tarifsFiltresEtTries.length})
@@ -364,20 +532,180 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
           )}
         </div>
 
-        {permissions.creation && (
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            disabled={enTrainDeSauvegarder}
-            onClick={ouvrirFormAjout}
-            className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-3 py-1.5 rounded-lg transition shadow-2xs text-xs"
+            onClick={ouvrirApercuImpression}
+            className="bg-slate-900 hover:bg-slate-800 text-amber-300 font-extrabold px-3 py-1.5 rounded-lg transition shadow-2xs text-xs flex items-center gap-1.5 border border-amber-400/40"
           >
-            + Ajouter une Zone
+            <span>🖨️</span>
+            <span>Imprimer / PDF</span>
           </button>
-        )}
+
+          {permissions.creation && (
+            <button
+              type="button"
+              disabled={enTrainDeSauvegarder}
+              onClick={ouvrirFormAjout}
+              className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-3 py-1.5 rounded-lg transition shadow-2xs text-xs"
+            >
+              + Ajouter une Zone
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* VISUEL PUBLICITAIRE D'IMPRESSION / EXPORT PDF PAR ZONES TARIFAIRES */}
+      {afficherApercuImpression && (
+        <div className="zone-impression-4ts bg-white border-2 border-slate-900 rounded-2xl overflow-hidden shadow-2xl">
+          {/* Barre d'actions d'aperçu (masquée à l'impression papier/PDF) */}
+          <div className="no-print bg-slate-900 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700">
+            <div className="flex items-center gap-2">
+              <span className="bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded text-[10px] uppercase">
+                Aperçu Partenaires & PDF
+              </span>
+              <span className="text-xs font-semibold text-slate-200">
+                Regroupement automatique par tarif (Zone 1, Zone 2, Zone 3, Zone 4...)
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={lancerImpressionPdf}
+                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-3.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5"
+              >
+                <span>📄</span>
+                <span>Enregistrer en PDF / Imprimer</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAfficherApercuImpression(false)}
+                className="bg-slate-700 hover:bg-slate-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition"
+              >
+                Fermer l'aperçu
+              </button>
+            </div>
+          </div>
+
+          {/* Contenu cloné exactement à l'impression / PDF */}
+          <div ref={apercuRef}>
+            {/* En-tête Visuel Publicitaire Entreprise */}
+            <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-orange-950 text-white p-5 sm:p-6 relative overflow-hidden border-b-4 border-orange-500">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 relative z-10">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 bg-orange-500/20 border border-orange-400/40 text-amber-300 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
+                    <span>🚀</span> Service Livraison Rapide & Fiable • Partenaires
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight uppercase text-white">
+                    {nomEntrepriseAffiche}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-amber-200 font-bold">
+                    GRILLE TARIFAIRE OFFICIELLE DE LIVRAISON PAR ZONES — VISUEL PARTENAIRES
+                  </p>
+                </div>
+
+                <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl p-3 text-left md:text-right min-w-[210px]">
+                  <div className="text-[10px] uppercase tracking-wider text-amber-300 font-extrabold">
+                    Tarifs clairs & transparents
+                  </div>
+                  <div className="text-lg font-black text-white mt-0.5">
+                    {zonesRegroupeesPourImpression.length} Zone{zonesRegroupeesPourImpression.length > 1 ? 's' : ''} Tarifaire{zonesRegroupeesPourImpression.length > 1 ? 's' : ''}
+                  </div>
+                  <div className="text-[11px] text-slate-200 font-semibold">
+                    {(rechercheInput.trim() ? tarifsFiltresEtTries : grilleTarifs).length} quartier(s) couvert(s) • {dateEditionFr}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bandeau résumé visuel des zones (Zone 1, Zone 2, Zone 3, Zone 4...) */}
+            <div className="p-4 sm:p-6 bg-slate-50 space-y-5">
+              {zonesRegroupeesPourImpression.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-500 font-bold text-xs">
+                  Aucune zone enregistrée pour générer la grille d'impression.
+                </div>
+              ) : (
+                <>
+                  {/* Cartes récapitulatives rapides par Zone */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {zonesRegroupeesPourImpression.map((z) => (
+                      <div
+                        key={`resume-${z.titreZone}-${z.montant}`}
+                        className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs flex flex-col justify-between"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-[10px] font-black px-2 py-0.5 rounded-md uppercase ${z.palette.badgeBg}`}>
+                            {z.titreZone}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500">
+                            {z.quartiers.length} quartier{z.quartiers.length > 1 ? 's' : ''}
+                          </span>
+                        </div>
+                        <div className="text-base sm:text-lg font-black text-slate-900 mt-2">
+                          {z.montantFormate}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Détail complet de chaque Zone avec tous ses quartiers */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {zonesRegroupeesPourImpression.map((z) => (
+                      <div
+                        key={`detail-${z.titreZone}-${z.montant}`}
+                        className={`carte-zone-print bg-white border-2 ${z.palette.cardBorder} rounded-2xl overflow-hidden shadow-xs flex flex-col`}
+                      >
+                        <div className={`bg-gradient-to-r ${z.palette.headerBg} text-white px-4 py-3 flex items-center justify-between`}>
+                          <div>
+                            <div className="text-[10px] uppercase tracking-widest font-extrabold text-white/80">
+                              Catégorie tarifaire
+                            </div>
+                            <div className="text-base font-black uppercase tracking-wide">
+                              {z.titreZone}
+                            </div>
+                          </div>
+                          <div className="bg-white text-slate-950 font-black px-3 py-1.5 rounded-xl text-sm shadow-xs">
+                            {z.montantFormate}
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 flex-1">
+                          <div className="text-[10px] font-black uppercase text-slate-500 mb-2">
+                            Quartiers inclus ({z.quartiers.length}) :
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {z.quartiers.map((quartier) => (
+                              <span
+                                key={`${z.titreZone}-${quartier}`}
+                                className={`border ${z.palette.pillBg} px-2.5 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-tight`}
+                              >
+                                📍 {quartier}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* Pied de page visuel publicitaire */}
+              <div className="bg-slate-900 text-white rounded-xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]">
+                <div className="font-bold text-amber-300 uppercase">
+                  {nomEntrepriseAffiche} • Livraison Express Partenaires
+                </div>
+                <div className="text-slate-300 font-medium">
+                  Document généré depuis 4TS Suite Manager — Tarif exprimé en Francs CFA (FCFA)
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {afficherForm && (
-        <div className="bg-slate-900 border-2 border-orange-500 p-3 rounded-2xl space-y-3 shadow-xl">
+        <div className="no-print bg-slate-900 border-2 border-orange-500 p-3 rounded-2xl space-y-3 shadow-xl">
           <form onSubmit={sauvegarderTarif} className="bg-white p-3 rounded-xl shadow-inner space-y-2.5">
             <div className="flex justify-between items-center border-b pb-1.5">
               <h4 className="font-extrabold text-slate-900 uppercase text-xs">
@@ -450,7 +778,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="no-print space-y-2">
         <div className="bg-white p-2.5 rounded-xl border border-slate-200 flex justify-between items-center gap-2 text-[10px] font-black text-slate-800">
           <span>Zones enregistrées : <strong>{grilleTarifs.length}</strong></span>
           <div className="w-full sm:w-auto flex-1 max-w-[300px]">
@@ -486,8 +814,8 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {tarifsAffiches.map((tarif) => (
-                    <tr 
-                      key={tarif.id || tarif.nom_zone} 
+                    <tr
+                      key={tarif.id || tarif.nom_zone}
                       onClick={() => ouvrirFormEdition(tarif)}
                       className="hover:bg-orange-50/60 cursor-pointer transition"
                     >

@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { usePermissions } from '@/lib/usePermissions';
 import { localSync } from '../../lib/localSync';
 
 const TAILLE_PAGE_SUPABASE = 1000;
 const MAX_PAGES_SUPABASE = 2000;
+const DUREE_FRAICHEUR_FLUX_MS = 2 * 60 * 1000;
 
 export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMode = false }) {
   const [articles, setArticles] = useState([]);
@@ -355,150 +356,181 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return null;
   };
 
-  const chargerDonneesReference = async () => {
-    const familleLocale = localSync.recupererDonneesLocales(
-      `familles_articles_${entrepriseId}_${moduleActuel}`
-    );
-    const depotsLocaux = localSync.recupererDonneesLocales(
-      `depots_stock_${entrepriseId}_${moduleActuel}`
-    );
-    const emplacementsLocaux = localSync.recupererDonneesLocales(
-      `emplacements_stock_${entrepriseId}_${moduleActuel}`
-    );
-    const mouvementsLocaux = localSync.recupererDonneesLocales(
-      `mouvements_stock_${entrepriseId}_${moduleActuel}`
-    );
-    const approvisionnementsLocaux = localSync.recupererDonneesLocales(
-      `approvisionnements_${entrepriseId}_${moduleActuel}`
-    );
-    const entrepriseLocale = localSync.recupererDonneesLocales(`entreprise_info_${entrepriseId}`);
+  const chargerDonneesReference = useCallback(
+    async ({ forcerReseau = false } = {}) => {
+      const cleFam = `familles_articles_${entrepriseId}_${moduleActuel}`;
+      const cleDep = `depots_stock_${entrepriseId}_${moduleActuel}`;
+      const cleEmp = `emplacements_stock_${entrepriseId}_${moduleActuel}`;
+      const cleMouv = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
+      const cleAppro = `approvisionnements_${entrepriseId}_${moduleActuel}`;
+      const cleEnt = `entreprise_info_${entrepriseId}`;
 
-    if (familleLocale && familleLocale.length > 0) {
-      setFamilles(familleLocale);
-      setNouveauArticle((prev) => ({
-        ...prev,
-        Famille: prev.Famille || familleLocale[0].id,
-        suivi_stock: prev.Famille
-          ? prev.suivi_stock
-          : (familleLocale[0].suivi_stock ?? true),
-      }));
-    }
-    if (depotsLocaux && depotsLocaux.length > 0) setDepots(depotsLocaux);
-    if (emplacementsLocaux) setEmplacements(emplacementsLocaux);
-    if (mouvementsLocaux) setMouvements(mouvementsLocaux);
-    if (approvisionnementsLocaux) setApprovisionnements(approvisionnementsLocaux);
-    if (entrepriseLocale) setInfosEntreprise(entrepriseLocale);
+      const familleLocale = localSync.recupererDonneesLocales(cleFam, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
+      const depotsLocaux = localSync.recupererDonneesLocales(cleDep, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
+      const emplacementsLocaux = localSync.recupererDonneesLocales(cleEmp, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
+      const mouvementsLocaux = localSync.recupererDonneesLocales(cleMouv, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
+      const approvisionnementsLocaux = localSync.recupererDonneesLocales(cleAppro, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
+      const entrepriseLocale = localSync.recupererDonneesLocales(cleEnt, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
 
-    if (typeof window !== 'undefined' && !navigator.onLine) {
-      return;
-    }
+      if (familleLocale && familleLocale.length > 0) {
+        setFamilles(familleLocale);
+        setNouveauArticle((prev) => ({
+          ...prev,
+          Famille: prev.Famille || familleLocale[0].id,
+          suivi_stock: prev.Famille
+            ? prev.suivi_stock
+            : (familleLocale[0].suivi_stock ?? true),
+        }));
+      }
+      if (depotsLocaux && depotsLocaux.length > 0) setDepots(depotsLocaux);
+      if (emplacementsLocaux) setEmplacements(emplacementsLocaux);
+      if (mouvementsLocaux) setMouvements(mouvementsLocaux);
+      if (approvisionnementsLocaux) setApprovisionnements(approvisionnementsLocaux);
+      if (entrepriseLocale) setInfosEntreprise(entrepriseLocale);
 
-    try {
-      const [dataEnt, resFam, resDep, resEmp, resMouv, resAppro] = await Promise.all([
-        recupererInfosEntrepriseSecurise(entrepriseId),
-        supabase
-          .from('familles_articles')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('depots_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel),
-        supabase
-          .from('emplacements_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel),
-        chargerToutesLesPagesSupabase((debut, fin) =>
-          supabase
-            .from('mouvements_stock')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
-            .order('created_at', { ascending: true })
-            .range(debut, fin)
-        ),
-        chargerToutesLesPagesSupabase((debut, fin) =>
-          supabase
-            .from('approvisionnements')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
-            .order('created_at', { ascending: true })
-            .range(debut, fin)
-        ),
-      ]);
-
-      if (dataEnt) {
-        setInfosEntreprise(dataEnt);
-        localSync.sauvegarderDonneesLocales(`entreprise_info_${entrepriseId}`, dataEnt);
+      if (typeof window !== 'undefined' && !navigator.onLine) {
+        return;
       }
 
-      if (!resFam.error) {
-        const listeFam = resFam.data || [];
-        setFamilles(listeFam);
-        localSync.sauvegarderDonneesLocales(
-          `familles_articles_${entrepriseId}_${moduleActuel}`,
-          listeFam
-        );
+      const fluxFrais =
+        !forcerReseau &&
+        typeof localSync.estCacheFrais === 'function' &&
+        localSync.estCacheFrais(cleMouv, DUREE_FRAICHEUR_FLUX_MS, entrepriseId) &&
+        localSync.estCacheFrais(cleAppro, DUREE_FRAICHEUR_FLUX_MS, entrepriseId) &&
+        Array.isArray(mouvementsLocaux) &&
+        mouvementsLocaux.length > 0;
 
-        if (listeFam.length > 0) {
-          setNouveauArticle((prev) => ({
-            ...prev,
-            Famille: prev.Famille || listeFam[0].id,
-            suivi_stock: prev.Famille ? prev.suivi_stock : (listeFam[0].suivi_stock ?? true),
-          }));
+      try {
+        const [dataEnt, resFam, resDep, resEmp, resMouv, resAppro] = await Promise.all([
+          recupererInfosEntrepriseSecurise(entrepriseId),
+          supabase
+            .from('familles_articles')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('depots_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel),
+          supabase
+            .from('emplacements_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel),
+          fluxFrais
+            ? Promise.resolve({ data: mouvementsLocaux, error: null, ignoreCacheWrite: true })
+            : chargerToutesLesPagesSupabase((debut, fin) =>
+                supabase
+                  .from('mouvements_stock')
+                  .select('*')
+                  .eq('id_entreprise', entrepriseId)
+                  .eq('module', moduleActuel)
+                  .order('created_at', { ascending: true })
+                  .range(debut, fin)
+              ),
+          fluxFrais
+            ? Promise.resolve({
+                data: approvisionnementsLocaux,
+                error: null,
+                ignoreCacheWrite: true,
+              })
+            : chargerToutesLesPagesSupabase((debut, fin) =>
+                supabase
+                  .from('approvisionnements')
+                  .select('*')
+                  .eq('id_entreprise', entrepriseId)
+                  .eq('module', moduleActuel)
+                  .order('created_at', { ascending: true })
+                  .range(debut, fin)
+              ),
+        ]);
+
+        if (dataEnt) {
+          setInfosEntreprise(dataEnt);
+          localSync.sauvegarderDonneesLocales(cleEnt, dataEnt, 300, entrepriseId);
         }
-      }
 
-      if (!resDep.error) {
-        const listeDepots = resDep.data || [];
-        setDepots(listeDepots);
-        localSync.sauvegarderDonneesLocales(
-          `depots_stock_${entrepriseId}_${moduleActuel}`,
-          listeDepots
-        );
-      }
+        if (!resFam.error) {
+          const listeFam = resFam.data || [];
+          setFamilles(listeFam);
+          localSync.sauvegarderDonneesLocales(cleFam, listeFam, 300, entrepriseId);
 
-      if (!resEmp.error) {
-        const listeEmp = resEmp.data || [];
-        setEmplacements(listeEmp);
-        localSync.sauvegarderDonneesLocales(
-          `emplacements_stock_${entrepriseId}_${moduleActuel}`,
-          listeEmp
-        );
-      }
+          if (listeFam.length > 0) {
+            setNouveauArticle((prev) => ({
+              ...prev,
+              Famille: prev.Famille || listeFam[0].id,
+              suivi_stock: prev.Famille ? prev.suivi_stock : (listeFam[0].suivi_stock ?? true),
+            }));
+          }
+        }
 
-      if (!resMouv.error) {
-        const listeMouv = resMouv.data || [];
-        setMouvements(listeMouv);
-        localSync.sauvegarderDonneesLocales(
-          `mouvements_stock_${entrepriseId}_${moduleActuel}`,
-          listeMouv
-        );
-      }
+        if (!resDep.error) {
+          const listeDepots = resDep.data || [];
+          setDepots(listeDepots);
+          localSync.sauvegarderDonneesLocales(cleDep, listeDepots, 300, entrepriseId);
+        }
 
-      if (!resAppro.error) {
-        const listeAppro = resAppro.data || [];
-        setApprovisionnements(listeAppro);
-        localSync.sauvegarderDonneesLocales(
-          `approvisionnements_${entrepriseId}_${moduleActuel}`,
-          listeAppro
-        );
-      }
-    } catch (err) {
-      console.warn('Mode hors-ligne ou échec réseau sur les références :', err.message);
-    }
-  };
+        if (!resEmp.error) {
+          const listeEmp = resEmp.data || [];
+          setEmplacements(listeEmp);
+          localSync.sauvegarderDonneesLocales(cleEmp, listeEmp, 300, entrepriseId);
+        }
 
-  const chargerArticles = async () => {
+        if (!resMouv.error) {
+          const listeMouv = resMouv.data || [];
+          setMouvements(listeMouv);
+          if (!resMouv.ignoreCacheWrite) {
+            localSync.sauvegarderDonneesLocales(cleMouv, listeMouv, 1000, entrepriseId);
+          }
+        }
+
+        if (!resAppro.error) {
+          const listeAppro = resAppro.data || [];
+          setApprovisionnements(listeAppro);
+          if (!resAppro.ignoreCacheWrite) {
+            localSync.sauvegarderDonneesLocales(cleAppro, listeAppro, 1000, entrepriseId);
+          }
+        }
+      } catch (err) {
+        console.warn('Mode hors-ligne ou échec réseau sur les références :', err.message);
+      }
+    },
+    [entrepriseId, moduleActuel]
+  );
+
+  const chargerArticles = useCallback(async () => {
     setChargement(true);
-    const articlesLocaux = localSync.recupererDonneesLocales(cleCacheArticles);
+    const articlesLocaux = localSync.recupererDonneesLocales(cleCacheArticles, {
+      ignorerExpiration: true,
+      idEntreprise: entrepriseId,
+    });
     if (articlesLocaux && articlesLocaux.length > 0) {
       setArticles(articlesLocaux);
+    }
+
+    if (typeof window !== 'undefined' && !navigator.onLine) {
+      setChargement(false);
+      return;
     }
 
     try {
@@ -516,13 +548,13 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const liste = data || [];
 
       setArticles(liste);
-      localSync.sauvegarderDonneesLocales(cleCacheArticles, liste);
+      localSync.sauvegarderDonneesLocales(cleCacheArticles, liste, 1000, entrepriseId);
     } catch (err) {
       console.warn('Mode hors-ligne ou échec réseau :', err.message);
     } finally {
       setChargement(false);
     }
-  };
+  }, [cleCacheArticles, entrepriseId, moduleActuel]);
 
   useEffect(() => {
     setPageActuelle(1);
@@ -530,9 +562,86 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     chargerArticles();
     if (typeof window !== 'undefined') {
       nettoyerFileAttenteSync();
-      localSync.synchroniserVersCloud(supabase);
+      localSync.synchroniserVersCloud(supabase, { idEntreprise: entrepriseId });
     }
-  }, [entrepriseId, moduleActuel]);
+  }, [entrepriseId, moduleActuel, chargerDonneesReference, chargerArticles]);
+
+  // 🔄 Synchronisation temps réel (Supabase postgres_changes) + écoute de fin de synchro hors-ligne
+  useEffect(() => {
+    if (typeof window === 'undefined' || !entrepriseId) return;
+
+    let actif = true;
+    let timerRealtime = null;
+
+    const rafraichirDepuisRealtime = () => {
+      if (!actif) return;
+      if (timerRealtime) clearTimeout(timerRealtime);
+      timerRealtime = setTimeout(() => {
+        if (!actif) return;
+        chargerArticles();
+        chargerDonneesReference({ forcerReseau: true });
+      }, 250);
+    };
+
+    const tablesSurveillees = [
+      'articles_stock',
+      'mouvements_stock',
+      'approvisionnements',
+      'familles_articles',
+      'depots_stock',
+      'emplacements_stock',
+    ];
+
+    const uidCanal =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().slice(0, 8)
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const canal = supabase.channel(`4ts-articles-${entrepriseId}-${moduleActuel}-${uidCanal}`);
+
+    for (const table of tablesSurveillees) {
+      canal.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table,
+          filter: `id_entreprise=eq.${entrepriseId}`,
+        },
+        rafraichirDepuisRealtime
+      );
+    }
+
+    canal.subscribe();
+
+    const gererSyncComplete = (event) => {
+      if (!actif) return;
+      const detailTenant = event?.detail?.idEntreprise;
+      if (!detailTenant || String(detailTenant) === String(entrepriseId)) {
+        chargerArticles();
+        chargerDonneesReference({ forcerReseau: true });
+      }
+    };
+
+    const gererRetourEnLigne = () => {
+      if (!actif) return;
+      localSync.synchroniserVersCloud(supabase, {
+        cooldownMs: 2000,
+        idEntreprise: entrepriseId,
+      });
+    };
+
+    window.addEventListener('4ts:sync-complete', gererSyncComplete);
+    window.addEventListener('online', gererRetourEnLigne);
+
+    return () => {
+      actif = false;
+      if (timerRealtime) clearTimeout(timerRealtime);
+      supabase.removeChannel(canal);
+      window.removeEventListener('4ts:sync-complete', gererSyncComplete);
+      window.removeEventListener('online', gererRetourEnLigne);
+    };
+  }, [entrepriseId, moduleActuel, chargerArticles, chargerDonneesReference]);
 
   // Remise à la page 1 dès que la recherche, un filtre, le tri ou la taille de page change
   useEffect(() => {
@@ -580,6 +689,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     document.body.appendChild(lien);
     lien.click();
     document.body.removeChild(lien);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setAfficherModalOptions(false);
   };
 
@@ -615,6 +725,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     document.body.appendChild(lien);
     lien.click();
     document.body.removeChild(lien);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setAfficherModalOptions(false);
   };
 
@@ -704,10 +815,16 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               .eq('id_entreprise', entrepriseId);
 
             if (errDb) {
-              localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-                id: artId,
-                Photo: dataCloud.secure_url,
-              });
+              localSync.ajouterFileAttente(
+                'UPDATE',
+                'articles_stock',
+                {
+                  id: artId,
+                  id_entreprise: entrepriseId,
+                  Photo: dataCloud.secure_url,
+                },
+                { idEntreprise: entrepriseId }
+              );
             }
 
             misesAJour[String(artId)] = {
@@ -722,7 +839,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
         const listeMaj = Object.values(misesAJour);
         setArticles(listeMaj);
-        localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMaj);
+        localSync.sauvegarderDonneesLocales(cleCacheArticles, listeMaj, 1000, entrepriseId);
         setMigrationEnCours(false);
 
         setEtatModale({
@@ -900,7 +1017,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         const { error } = await supabase.from('articles_stock').insert(lot);
         if (error) {
           echecCloud = true;
-          lot.forEach((art) => localSync.ajouterFileAttente('INSERT', 'articles_stock', art));
+          lot.forEach((art) =>
+            localSync.ajouterFileAttente('INSERT', 'articles_stock', art, {
+              idEntreprise: entrepriseId,
+            })
+          );
         }
       }
 
@@ -912,7 +1033,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
       const articlesMaj = [...nouveauxLocaux, ...articles];
       setArticles(articlesMaj);
-      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj);
+      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj, 1000, entrepriseId);
 
       const totalImportes = payloadsAInserer.length;
       setAfficherModalImport(false);
@@ -1018,7 +1139,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
     approvisionnementsParsed.forEach((app) => {
       const matchDepot =
-        dCible === 'TOUS' || String(app.id_depot_destination || app.id_depot || '') === String(dCible);
+        dCible === 'TOUS' ||
+        String(app.id_depot_destination || app.id_depot || '') === String(dCible);
       if (!matchDepot) return;
 
       app._parsedArticles.forEach((item) => {
@@ -1622,16 +1744,23 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           .eq('id_entreprise', entrepriseId);
 
         if (error) {
-          localSync.ajouterFileAttente('UPDATE', 'articles_stock', {
-            ...payloadArticle,
-            id: targetId,
-          });
+          localSync.ajouterFileAttente(
+            'UPDATE',
+            'articles_stock',
+            {
+              ...payloadArticle,
+              id: targetId,
+            },
+            { idEntreprise: entrepriseId }
+          );
         }
       } else {
         payloadArticle.Quantite_Stock = 0;
         const { error } = await supabase.from('articles_stock').insert([payloadArticle]);
         if (error) {
-          localSync.ajouterFileAttente('INSERT', 'articles_stock', payloadArticle);
+          localSync.ajouterFileAttente('INSERT', 'articles_stock', payloadArticle, {
+            idEntreprise: entrepriseId,
+          });
         }
       }
 
@@ -1646,7 +1775,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         : [articleMajItem, ...articles];
 
       setArticles(articlesMaj);
-      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj);
+      localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj, 1000, entrepriseId);
 
       annulerForm();
       setAfficherModalForm(false);
@@ -1768,16 +1897,23 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             .eq('id_entreprise', entrepriseId);
 
           if (error) {
-            localSync.ajouterFileAttente('DELETE', 'articles_stock', { id: artId });
+            localSync.ajouterFileAttente(
+              'DELETE',
+              'articles_stock',
+              { id: artId, id_entreprise: entrepriseId },
+              { idEntreprise: entrepriseId }
+            );
           }
 
-          const articlesMaj = articles.filter((a) => String(a.id_article || a.id) !== String(artId));
+          const articlesMaj = articles.filter(
+            (a) => String(a.id_article || a.id) !== String(artId)
+          );
           setArticles(articlesMaj);
-          localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj);
+          localSync.sauvegarderDonneesLocales(cleCacheArticles, articlesMaj, 1000, entrepriseId);
 
           annulerForm();
           setAfficherModalForm(false);
-          chargerArticles();
+          await chargerArticles();
 
           setEtatModale({
             ouverte: true,
@@ -2077,7 +2213,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     approvisionnementsParsed.forEach((app) => {
       const dateApp = (app.created_at || '').split('T')[0];
       const matchDepot =
-        dCible === 'TOUS' || String(app.id_depot_destination || app.id_depot || '') === String(dCible);
+        dCible === 'TOUS' ||
+        String(app.id_depot_destination || app.id_depot || '') === String(dCible);
       if (!matchDepot) return;
 
       app._parsedArticles.forEach((item) => {
@@ -2181,6 +2318,17 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
 
     const fenetreImpression = window.open('', '_blank', 'width=950,height=700');
+    if (!fenetreImpression) {
+      setEtatModale({
+        ouverte: true,
+        titre: 'Fenêtre bloquée',
+        message: 'Autorisez les fenêtres pop-up pour lancer l’impression.',
+        type: 'erreur',
+        onConfirmer: null,
+      });
+      return;
+    }
+
     fenetreImpression.document.write(`
       <html>
         <head>
