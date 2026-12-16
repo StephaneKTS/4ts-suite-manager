@@ -7,6 +7,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
   const moduleActuel = 'LIVRAISON';
   const cleCacheLocal = `4ts_cache_grille_tarifaire_${entrepriseId}_${moduleActuel}`;
   const cleFileAttente = `4ts_sync_queue_grille_${entrepriseId}_${moduleActuel}`;
+  const TAILLE_LOT_SUPABASE = 1000;
 
   const apercuRef = useRef(null);
 
@@ -151,6 +152,37 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
     }
   };
 
+  // Récupération paginée par blocs de 1000 lignes pour lever la limite par défaut de Supabase
+  const recupererTousLesTarifsPagines = async () => {
+    const toutesLesLignes = [];
+    let debut = 0;
+    let continuer = true;
+
+    while (continuer) {
+      const fin = debut + TAILLE_LOT_SUPABASE - 1;
+      const { data, error } = await supabase
+        .from('grille_tarifaire_livraison')
+        .select('*')
+        .eq('id_entreprise', entrepriseId)
+        .eq('module', moduleActuel)
+        .order('id', { ascending: true })
+        .range(debut, fin);
+
+      if (error) throw error;
+
+      const lot = data || [];
+      toutesLesLignes.push(...lot);
+
+      if (lot.length < TAILLE_LOT_SUPABASE) {
+        continuer = false;
+      } else {
+        debut += TAILLE_LOT_SUPABASE;
+      }
+    }
+
+    return toutesLesLignes;
+  };
+
   // 2. CHARGEMENT ET SYNCHRONISATION EN ARRIÈRE-PLAN
   const chargerTarifsEtPermissions = async () => {
     if (grilleTarifs.length === 0) setChargement(true);
@@ -180,17 +212,11 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
           p_module: moduleActuel
         });
 
-        if (rpcError) {
-          const { data, error } = await supabase
-            .from('grille_tarifaire_livraison')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel);
-
-          if (error) throw error;
-          return data || [];
+        // Si la RPC retourne exactement TAILLE_LOT_SUPABASE (1000) lignes ou échoue, utiliser la pagination .range()
+        if (rpcError || !Array.isArray(tarifsRpc) || tarifsRpc.length >= TAILLE_LOT_SUPABASE) {
+          return await recupererTousLesTarifsPagines();
         }
-        return tarifsRpc || [];
+        return tarifsRpc;
       };
 
       listeTarifs = await appelSupabase();
@@ -490,7 +516,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
   });
 
   return (
-    <div className="space-y-3 text-[11px] font-sans">
+    <div className="space-y-2.5 text-[11px] font-sans">
       {/* Styles d'impression dédiés pour un rendu PDF propre et fidèle */}
       <style jsx global>{`
         @media print {
@@ -509,34 +535,35 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
         }
       `}</style>
 
-      {/* Barre supérieure normale (masquée à l'impression) */}
-      <div className="no-print flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <h3 className="font-extrabold text-slate-900 uppercase text-xs flex items-center gap-1.5">
-            <span>🗺️</span> GRILLE TARIFAIRE ({tarifsAffiches.length} / {tarifsFiltresEtTries.length})
+      {/* Barre supérieure épurée et compacte sur mobile */}
+      <div className="no-print flex flex-col sm:flex-row sm:justify-between sm:items-center bg-white p-2 sm:p-2.5 rounded-xl border border-slate-200 shadow-2xs gap-2">
+        <div className="flex items-center justify-between sm:justify-start gap-1.5 flex-wrap min-w-0">
+          <h3 className="font-extrabold text-slate-900 uppercase text-[11px] sm:text-xs flex items-center gap-1 truncate">
+            <span>🗺️</span>
+            <span>GRILLE ({tarifsAffiches.length} / {tarifsFiltresEtTries.length})</span>
           </h3>
           {roleNom && (
-            <span className="text-[9px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold border border-slate-200">
-              Rôle : {roleNom}
+            <span className="text-[9px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded-full font-bold border border-slate-200">
+              {roleNom}
             </span>
           )}
           {modeHorsLigne && (
-            <span className="text-[9px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold border border-amber-300 animate-pulse">
-              ⚠️ Mode Hors-Ligne
+            <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full font-bold border border-amber-300 animate-pulse">
+              ⚠️ Hors-Ligne
             </span>
           )}
           {elementsEnAttente > 0 && (
-            <span className="text-[9px] bg-orange-100 text-orange-800 px-2 py-0.5 rounded-full font-bold border border-orange-300">
-              🔄 {elementsEnAttente} en attente de synchro
+            <span className="text-[9px] bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded-full font-bold border border-orange-300">
+              🔄 {elementsEnAttente}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={ouvrirApercuImpression}
-            className="bg-slate-900 hover:bg-slate-800 text-amber-300 font-extrabold px-3 py-1.5 rounded-lg transition shadow-2xs text-xs flex items-center gap-1.5 border border-amber-400/40"
+            className="bg-slate-900 hover:bg-slate-800 text-amber-300 font-extrabold px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg transition shadow-2xs text-[11px] sm:text-xs flex items-center justify-center gap-1 border border-amber-400/40 whitespace-nowrap"
           >
             <span>🖨️</span>
             <span>Imprimer / PDF</span>
@@ -547,9 +574,9 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
               type="button"
               disabled={enTrainDeSauvegarder}
               onClick={ouvrirFormAjout}
-              className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-3 py-1.5 rounded-lg transition shadow-2xs text-xs"
+              className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg transition shadow-2xs text-[11px] sm:text-xs flex items-center justify-center gap-1 whitespace-nowrap"
             >
-              + Ajouter une Zone
+              <span>+ Ajouter Zone</span>
             </button>
           )}
         </div>
@@ -558,31 +585,31 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
       {/* VISUEL PUBLICITAIRE D'IMPRESSION / EXPORT PDF PAR ZONES TARIFAIRES */}
       {afficherApercuImpression && (
         <div className="zone-impression-4ts bg-white border-2 border-slate-900 rounded-2xl overflow-hidden shadow-2xl">
-          {/* Barre d'actions d'aperçu (masquée à l'impression papier/PDF) */}
-          <div className="no-print bg-slate-900 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700">
-            <div className="flex items-center gap-2">
-              <span className="bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded text-[10px] uppercase">
-                Aperçu Partenaires & PDF
+          {/* Barre d'actions d'aperçu compacte et alignée sur mobile */}
+          <div className="no-print bg-slate-900 text-white px-3 py-2 sm:px-4 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-700">
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              <span className="bg-amber-400 text-slate-950 font-black px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] uppercase">
+                Aperçu PDF
               </span>
-              <span className="text-xs font-semibold text-slate-200">
-                Regroupement automatique par tarif (Zone 1, Zone 2, Zone 3, Zone 4...)
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-200 truncate">
+                Zones 1, 2, 3, 4... par tarif
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={lancerImpressionPdf}
-                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-3.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5"
+                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg text-[11px] sm:text-xs transition flex items-center justify-center gap-1 whitespace-nowrap"
               >
                 <span>📄</span>
-                <span>Enregistrer en PDF / Imprimer</span>
+                <span>PDF / Imprimer</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAfficherApercuImpression(false)}
-                className="bg-slate-700 hover:bg-slate-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition"
+                className="bg-slate-700 hover:bg-slate-600 text-white font-bold px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[11px] sm:text-xs transition flex items-center justify-center whitespace-nowrap"
               >
-                Fermer l'aperçu
+                Fermer
               </button>
             </div>
           </div>
@@ -590,58 +617,58 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
           {/* Contenu cloné exactement à l'impression / PDF */}
           <div ref={apercuRef}>
             {/* En-tête Visuel Publicitaire Entreprise */}
-            <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-orange-950 text-white p-5 sm:p-6 relative overflow-hidden border-b-4 border-orange-500">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 relative z-10">
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-2 bg-orange-500/20 border border-orange-400/40 text-amber-300 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider">
-                    <span>🚀</span> Service Livraison Rapide & Fiable • Partenaires
+            <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-orange-950 text-white p-4 sm:p-6 relative overflow-hidden border-b-4 border-orange-500">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 sm:gap-4 relative z-10">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 bg-orange-500/20 border border-orange-400/40 text-amber-300 px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider">
+                    <span>🚀</span> Livraison Rapide & Fiable • Partenaires
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight uppercase text-white">
+                  <h2 className="text-xl sm:text-3xl font-black tracking-tight uppercase text-white">
                     {nomEntrepriseAffiche}
                   </h2>
-                  <p className="text-xs sm:text-sm text-amber-200 font-bold">
-                    GRILLE TARIFAIRE OFFICIELLE DE LIVRAISON PAR ZONES — VISUEL PARTENAIRES
+                  <p className="text-[11px] sm:text-sm text-amber-200 font-bold">
+                    GRILLE TARIFAIRE OFFICIELLE DE LIVRAISON PAR ZONES
                   </p>
                 </div>
 
-                <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl p-3 text-left md:text-right min-w-[210px]">
-                  <div className="text-[10px] uppercase tracking-wider text-amber-300 font-extrabold">
+                <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl p-2.5 sm:p-3 text-left md:text-right">
+                  <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-amber-300 font-extrabold">
                     Tarifs clairs & transparents
                   </div>
-                  <div className="text-lg font-black text-white mt-0.5">
+                  <div className="text-base sm:text-lg font-black text-white mt-0.5">
                     {zonesRegroupeesPourImpression.length} Zone{zonesRegroupeesPourImpression.length > 1 ? 's' : ''} Tarifaire{zonesRegroupeesPourImpression.length > 1 ? 's' : ''}
                   </div>
-                  <div className="text-[11px] text-slate-200 font-semibold">
-                    {(rechercheInput.trim() ? tarifsFiltresEtTries : grilleTarifs).length} quartier(s) couvert(s) • {dateEditionFr}
+                  <div className="text-[10px] sm:text-[11px] text-slate-200 font-semibold">
+                    {(rechercheInput.trim() ? tarifsFiltresEtTries : grilleTarifs).length} quartier(s) • {dateEditionFr}
                   </div>
                 </div>
               </div>
             </div>
 
             {/* Bandeau résumé visuel des zones (Zone 1, Zone 2, Zone 3, Zone 4...) */}
-            <div className="p-4 sm:p-6 bg-slate-50 space-y-5">
+            <div className="p-3 sm:p-6 bg-slate-50 space-y-4 sm:space-y-5">
               {zonesRegroupeesPourImpression.length === 0 ? (
-                <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-500 font-bold text-xs">
+                <div className="bg-white border border-slate-200 rounded-xl p-6 text-center text-slate-500 font-bold text-xs">
                   Aucune zone enregistrée pour générer la grille d'impression.
                 </div>
               ) : (
                 <>
                   {/* Cartes récapitulatives rapides par Zone */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {zonesRegroupeesPourImpression.map((z) => (
                       <div
                         key={`resume-${z.titreZone}-${z.montant}`}
-                        className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs flex flex-col justify-between"
+                        className="bg-white border border-slate-200 rounded-xl p-2.5 sm:p-3 shadow-2xs flex flex-col justify-between"
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className={`text-[10px] font-black px-2 py-0.5 rounded-md uppercase ${z.palette.badgeBg}`}>
+                          <span className={`text-[9px] sm:text-[10px] font-black px-1.5 py-0.5 rounded-md uppercase ${z.palette.badgeBg}`}>
                             {z.titreZone}
                           </span>
-                          <span className="text-[10px] font-bold text-slate-500">
-                            {z.quartiers.length} quartier{z.quartiers.length > 1 ? 's' : ''}
+                          <span className="text-[9px] sm:text-[10px] font-bold text-slate-500">
+                            {z.quartiers.length} q.
                           </span>
                         </div>
-                        <div className="text-base sm:text-lg font-black text-slate-900 mt-2">
+                        <div className="text-sm sm:text-lg font-black text-slate-900 mt-1.5">
                           {z.montantFormate}
                         </div>
                       </div>
@@ -649,35 +676,35 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
                   </div>
 
                   {/* Détail complet de chaque Zone avec tous ses quartiers */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                     {zonesRegroupeesPourImpression.map((z) => (
                       <div
                         key={`detail-${z.titreZone}-${z.montant}`}
                         className={`carte-zone-print bg-white border-2 ${z.palette.cardBorder} rounded-2xl overflow-hidden shadow-xs flex flex-col`}
                       >
-                        <div className={`bg-gradient-to-r ${z.palette.headerBg} text-white px-4 py-3 flex items-center justify-between`}>
+                        <div className={`bg-gradient-to-r ${z.palette.headerBg} text-white px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2`}>
                           <div>
-                            <div className="text-[10px] uppercase tracking-widest font-extrabold text-white/80">
+                            <div className="text-[9px] sm:text-[10px] uppercase tracking-widest font-extrabold text-white/80">
                               Catégorie tarifaire
                             </div>
-                            <div className="text-base font-black uppercase tracking-wide">
+                            <div className="text-sm sm:text-base font-black uppercase tracking-wide">
                               {z.titreZone}
                             </div>
                           </div>
-                          <div className="bg-white text-slate-950 font-black px-3 py-1.5 rounded-xl text-sm shadow-xs">
+                          <div className="bg-white text-slate-950 font-black px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl text-xs sm:text-sm shadow-xs whitespace-nowrap">
                             {z.montantFormate}
                           </div>
                         </div>
 
-                        <div className="p-3.5 flex-1">
-                          <div className="text-[10px] font-black uppercase text-slate-500 mb-2">
+                        <div className="p-3 sm:p-3.5 flex-1">
+                          <div className="text-[9px] sm:text-[10px] font-black uppercase text-slate-500 mb-2">
                             Quartiers inclus ({z.quartiers.length}) :
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1 sm:gap-1.5">
                             {z.quartiers.map((quartier) => (
                               <span
                                 key={`${z.titreZone}-${quartier}`}
-                                className={`border ${z.palette.pillBg} px-2.5 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-tight`}
+                                className={`border ${z.palette.pillBg} px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-[11px] font-extrabold uppercase tracking-tight`}
                               >
                                 📍 {quartier}
                               </span>
@@ -691,12 +718,12 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
               )}
 
               {/* Pied de page visuel publicitaire */}
-              <div className="bg-slate-900 text-white rounded-xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]">
+              <div className="bg-slate-900 text-white rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-[10px] sm:text-[11px]">
                 <div className="font-bold text-amber-300 uppercase">
                   {nomEntrepriseAffiche} • Livraison Express Partenaires
                 </div>
-                <div className="text-slate-300 font-medium">
-                  Document généré depuis 4TS Suite Manager — Tarif exprimé en Francs CFA (FCFA)
+                <div className="text-slate-300 font-medium text-center sm:text-right">
+                  4TS Suite Manager — Tarifs en Francs CFA (FCFA)
                 </div>
               </div>
             </div>
@@ -705,25 +732,25 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
       )}
 
       {afficherForm && (
-        <div className="no-print bg-slate-900 border-2 border-orange-500 p-3 rounded-2xl space-y-3 shadow-xl">
-          <form onSubmit={sauvegarderTarif} className="bg-white p-3 rounded-xl shadow-inner space-y-2.5">
-            <div className="flex justify-between items-center border-b pb-1.5">
-              <h4 className="font-extrabold text-slate-900 uppercase text-xs">
-                {tarifEnEdition ? `Modifier la zone : ${tarifEnEdition.nom_zone}` : 'Nouvelle zone tarifaire'}
+        <div className="no-print bg-slate-900 border-2 border-orange-500 p-2.5 sm:p-3 rounded-2xl space-y-2.5 shadow-xl">
+          <form onSubmit={sauvegarderTarif} className="bg-white p-2.5 sm:p-3 rounded-xl shadow-inner space-y-2">
+            <div className="flex justify-between items-center border-b pb-1.5 gap-2">
+              <h4 className="font-extrabold text-slate-900 uppercase text-[11px] sm:text-xs truncate">
+                {tarifEnEdition ? `Modifier : ${tarifEnEdition.nom_zone}` : 'Nouvelle zone tarifaire'}
               </h4>
               {tarifEnEdition && (
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
                   onClick={supprimerTarifActuel}
-                  className="bg-red-50 hover:bg-red-100 text-red-600 font-bold px-2.5 py-1 rounded-lg text-[10px] transition"
+                  className="bg-red-50 hover:bg-red-100 text-red-600 font-bold px-2 py-1 rounded-lg text-[10px] transition shrink-0"
                 >
                   🗑️ Supprimer
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block font-black mb-0.5 text-[9px] text-slate-700 uppercase">Nom de la zone *</label>
                 <input
@@ -734,7 +761,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
                   value={nomZone}
                   onChange={(e) => setNomZone(e.target.value)}
                   placeholder="Tapez ou saisissez un quartier..."
-                  className="w-full bg-white border border-slate-300 rounded p-1.5 font-bold text-slate-900 text-xs uppercase"
+                  className="w-full bg-white border border-slate-300 rounded-lg p-1.5 font-bold text-slate-900 text-xs uppercase"
                 />
                 <datalist id="liste-quartiers-global">
                   {toutesLesSuggestions.map((quartier, index) => (
@@ -753,23 +780,23 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
                   value={fraisZone}
                   onChange={(e) => setFraisZone(e.target.value)}
                   placeholder="0"
-                  className="w-full bg-white border border-slate-300 rounded p-1.5 font-bold text-slate-900 text-xs"
+                  className="w-full bg-white border border-slate-300 rounded-lg p-1.5 font-bold text-slate-900 text-xs"
                 />
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-1.5 pt-1.5">
               <button
                 type="button"
                 onClick={() => setAfficherForm(false)}
-                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-xs"
+                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-2.5 py-1 rounded-lg text-[11px] sm:text-xs"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={enTrainDeSauvegarder}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-1.5 rounded-lg text-xs"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1 rounded-lg text-[11px] sm:text-xs"
               >
                 {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer'}
               </button>
@@ -779,14 +806,14 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
       )}
 
       <div className="no-print space-y-2">
-        <div className="bg-white p-2.5 rounded-xl border border-slate-200 flex justify-between items-center gap-2 text-[10px] font-black text-slate-800">
-          <span>Zones enregistrées : <strong>{grilleTarifs.length}</strong></span>
-          <div className="w-full sm:w-auto flex-1 max-w-[300px]">
+        <div className="bg-white p-2 sm:p-2.5 rounded-xl border border-slate-200 flex flex-col sm:flex-row justify-between sm:items-center gap-2 text-[10px] font-black text-slate-800">
+          <span className="whitespace-nowrap">Total zones : <strong>{grilleTarifs.length}</strong></span>
+          <div className="w-full sm:w-auto sm:flex-1 sm:max-w-[300px]">
             <input
               type="text"
               value={rechercheInput}
               onChange={(e) => setRechercheInput(e.target.value)}
-              placeholder="🔍 Rechercher une zone / quartier..."
+              placeholder="🔍 Rechercher un quartier..."
               className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-[11px] font-extrabold uppercase text-slate-900"
             />
           </div>
@@ -804,11 +831,11 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-800 uppercase text-[10px] font-black">
-                    <th onClick={() => gererTri('nom_zone')} className="p-3 cursor-pointer">
+                    <th onClick={() => gererTri('nom_zone')} className="p-2.5 sm:p-3 cursor-pointer">
                       📍 Zone / Quartier {colonneTri === 'nom_zone' ? (ordreCroissant ? '▲' : '▼') : ''}
                     </th>
-                    <th onClick={() => gererTri('frais')} className="p-3 cursor-pointer text-right">
-                      💰 Frais (CFA) {colonneTri === 'frais' ? (ordreCroissant ? '▲' : '▼') : ''}
+                    <th onClick={() => gererTri('frais')} className="p-2.5 sm:p-3 cursor-pointer text-right whitespace-nowrap">
+                      💰 Frais {colonneTri === 'frais' ? (ordreCroissant ? '▲' : '▼') : ''}
                     </th>
                   </tr>
                 </thead>
@@ -819,10 +846,10 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
                       onClick={() => ouvrirFormEdition(tarif)}
                       className="hover:bg-orange-50/60 cursor-pointer transition"
                     >
-                      <td className="p-3 font-extrabold uppercase text-slate-900">
+                      <td className="p-2.5 sm:p-3 font-extrabold uppercase text-slate-900 break-words">
                         {tarif.nom_zone}
                       </td>
-                      <td className="p-3 font-mono font-black text-emerald-700 text-right text-xs">
+                      <td className="p-2.5 sm:p-3 font-mono font-black text-emerald-700 text-right text-[11px] sm:text-xs whitespace-nowrap">
                         {Number(tarif.frais || 0).toLocaleString('fr-FR')} F
                       </td>
                     </tr>
@@ -835,7 +862,7 @@ export default function GrilleTarifaireLivraison({ entrepriseId = '4TS-TEST' }) 
               <button
                 type="button"
                 onClick={() => setLimiteTarifs(prev => prev + 20)}
-                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold px-4 py-2 rounded-xl text-xs w-full"
+                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-extrabold px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl text-[11px] sm:text-xs w-full"
               >
                 📥 Charger 20 zones de plus
               </button>
