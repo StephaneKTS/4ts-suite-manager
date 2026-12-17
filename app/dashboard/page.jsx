@@ -68,7 +68,8 @@ function lireSessionLocaleInitiale() {
   let userLocal = localStorage.getItem('utilisateurConnecte') || '';
   let emailLocal = localStorage.getItem('emailConnecte') || '';
   let roleLocal = localStorage.getItem('roleUtilisateur') || '';
-  let entLocal = localStorage.getItem('entrepriseId') || '';
+  let entLocal =
+    localStorage.getItem('entrepriseId') || localStorage.getItem('entreprise_id') || '';
   const modLocal = (
     localStorage.getItem('module_actif') ||
     localStorage.getItem('moduleActif') ||
@@ -661,6 +662,13 @@ function DashboardContent() {
   const estAdministrateurGlobal =
     estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise;
 
+  const entrepriseIdNotif =
+    entrepriseId ||
+    entrepriseIdParam ||
+    (typeof window !== 'undefined'
+      ? localStorage.getItem('entrepriseId') || localStorage.getItem('entreprise_id') || ''
+      : '');
+
   const {
     verifierPermission,
     verifierCreation,
@@ -1058,7 +1066,7 @@ function DashboardContent() {
           <div className="flex items-center [&_button]:!h-7 [&_button]:!min-h-0 [&_button]:!px-2.5 [&_button]:!py-0 [&_button]:!rounded-md [&_button]:!text-[10px] [&_button]:!flex [&_button]:!items-center [&_button]:!justify-center">
             <WidgetNotificationsUtilisateur
               isDarkMode={isDarkMode}
-              entrepriseId={entrepriseId}
+              entrepriseId={entrepriseIdNotif}
               moduleCourant={moduleCourant}
               emailConnecte={emailConnecte}
               estAdministrateur={estAdministrateurGlobal}
