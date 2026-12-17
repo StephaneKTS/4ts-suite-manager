@@ -77,6 +77,16 @@ function calculerSeuilAlerteJours(dureeMois, config = CONFIG_ALERTE_DEFAUT) {
   return Math.max(1, Math.round((mois / dernier.mois) * dernier.jours));
 }
 
+function formaterDateExpirationEntreprise(ent) {
+  if (!ent || !ent.created_at) return 'N/A';
+  const dateInsc = new Date(ent.created_at);
+  if (Number.isNaN(dateInsc.getTime())) return 'N/A';
+  const dureeMois = Math.max(1, Number(ent.duree_abonnement_mois) || 1);
+  const dateExp = new Date(dateInsc);
+  dateExp.setMonth(dateExp.getMonth() + dureeMois);
+  return dateExp.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
 export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const router = useRouter();
   const [modalActive, setModalActive] = useState(null);
@@ -837,6 +847,12 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
 
       if (error) throw error;
 
+      setListeEntreprises((prev) =>
+        prev.map((item) =>
+          (item.id_entreprise || item.id) === idEnt ? { ...item, ...donneesEdition } : item
+        )
+      );
+
       afficherMessageModal("Succès", "Les informations et les modules de l'entreprise ont été mis à jour avec succès !", "succes");
       setEntrepriseSelectionnee(null);
       setDonneesEdition(null);
@@ -1344,9 +1360,9 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       )}
 
       {modalActive === 'entreprises' && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className={`w-full max-w-3xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
-            <div className="flex justify-between items-center border-b pb-3 border-slate-300/40">
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4 animate-fadeIn">
+          <div className={`w-full max-w-5xl h-[94vh] rounded-2xl shadow-2xl border p-4 sm:p-5 flex flex-col space-y-3 overflow-hidden ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-3 border-slate-300/40 shrink-0">
               <h3 className={`font-black uppercase text-xs sm:text-sm ${titleColor}`}>
                 🏢 Liste globale des entreprises de l'écosystème ({listeEntreprises.length})
               </h3>
@@ -1356,27 +1372,28 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
             </div>
 
             {chargementEntreprises && listeEntreprises.length === 0 ? (
-              <div className={`py-12 text-center font-bold ${subTitleColor}`}>Chargement des entreprises...</div>
+              <div className={`flex-1 flex items-center justify-center text-center font-bold ${subTitleColor}`}>Chargement des entreprises...</div>
             ) : listeEntreprises.length === 0 ? (
-              <div className={`py-12 text-center font-bold ${subTitleColor}`}>Aucune entreprise enregistrée pour le moment.</div>
+              <div className={`flex-1 flex items-center justify-center text-center font-bold ${subTitleColor}`}>Aucune entreprise enregistrée pour le moment.</div>
             ) : (
-              <div className="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1">
                 {listeEntreprises.map((ent) => {
                   const idEnt = ent.id_entreprise || ent.id;
                   const nbConsommes = utilisateursParEntreprise[idEnt] || 0;
                   const limiteMax = Number(ent.limite_utilisateurs) || 1;
+                  const dateExpStr = formaterDateExpirationEntreprise(ent);
 
                   return (
                     <div 
                       key={idEnt}
-                      className={`p-3 rounded-xl border transition flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-300'}`}
+                      className={`p-3 rounded-xl border transition flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-300'}`}
                     >
-                      <div className="space-y-1 cursor-pointer flex-1" onClick={() => ouvrirDetailsEntreprise(ent)}>
+                      <div className="space-y-1 cursor-pointer flex-1 min-w-0" onClick={() => ouvrirDetailsEntreprise(ent)}>
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${isDarkMode ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-[#0d2347]/10 text-[#0d2347] border-[#0d2347]/30'}`}>
                             {idEnt}
                           </span>
-                          <h4 className="font-black uppercase text-xs tracking-wide">
+                          <h4 className="font-black uppercase text-xs tracking-wide truncate">
                             {ent.nom_entreprise || 'Nom non défini'}
                           </h4>
                         </div>
@@ -1386,33 +1403,42 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-300/40">
-                        <div className="text-right mr-2 hidden sm:block">
+                      <div className="flex items-center gap-3 w-full lg:w-auto justify-between lg:justify-end border-t lg:border-t-0 pt-2 lg:pt-0 border-slate-300/40 shrink-0">
+                        <div className="text-right hidden sm:block">
                           <span className={`text-[9px] block uppercase font-bold ${subTitleColor}`}>Licences / Users</span>
                           <span className="text-xs font-mono font-black text-emerald-500">
                             {nbConsommes} / {limiteMax} actifs
                           </span>
                         </div>
-                        
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEntrepriseCibleAcces(ent);
-                          }}
-                          className="bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-sm transition uppercase cursor-pointer flex items-center gap-1"
-                          title="Accéder directement à cette entreprise"
-                        >
-                          <span>🚀</span> Accéder
-                        </button>
 
-                        <button 
-                          type="button" 
-                          onClick={() => ouvrirDetailsEntreprise(ent)}
-                          className={`font-black text-[10px] px-3 py-1.5 rounded-lg shadow-sm transition uppercase cursor-pointer ${accentBtnBg}`}
-                        >
-                          Voir détails 🔍
-                        </button>
+                        <div className="text-right px-2.5 py-1 rounded-lg border border-slate-300/30 bg-slate-900/5 dark:bg-slate-800/60">
+                          <span className={`text-[9px] block uppercase font-bold ${subTitleColor}`}>Expiration</span>
+                          <span className="text-xs font-mono font-black text-amber-400">
+                            {dateExpStr}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEntrepriseCibleAcces(ent);
+                            }}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-sm transition uppercase cursor-pointer flex items-center gap-1"
+                            title="Accéder directement à cette entreprise"
+                          >
+                            <span>🚀</span> Accéder
+                          </button>
+
+                          <button 
+                            type="button" 
+                            onClick={() => ouvrirDetailsEntreprise(ent)}
+                            className={`font-black text-[10px] px-3 py-1.5 rounded-lg shadow-sm transition uppercase cursor-pointer ${accentBtnBg}`}
+                          >
+                            Voir détails 🔍
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );

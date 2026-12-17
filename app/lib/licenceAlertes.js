@@ -24,8 +24,9 @@ export function obtenirDateExpirationEffective(entreprise) {
     if (!Number.isNaN(d.getTime())) return d;
   }
   const base = entreprise.created_at ? new Date(entreprise.created_at) : new Date();
+  const baseValide = Number.isNaN(base.getTime()) ? new Date() : base;
   const mois = Number(entreprise.duree_abonnement_mois) || 1;
-  const dateCalc = new Date(base);
+  const dateCalc = new Date(baseValide);
   dateCalc.setMonth(dateCalc.getMonth() + mois);
   return dateCalc;
 }
@@ -43,11 +44,10 @@ export function calculerSeuilAlerteJours(dureeMois, config = CONFIG_ALERTE_DEFAU
   }
 
   const paliers = cfg.paliersJours || CONFIG_ALERTE_DEFAUT.paliersJours;
-  if (paliers[mois] != null) {
+  if (paliers[mois] != null && Number(paliers[mois]) > 0) {
     return Number(paliers[mois]);
   }
 
-  // Règle de trois entre les points d'ancrage (1->7j, 2->30j, 3->45j, 6->60j, 12->90j)
   const points = Object.keys(paliers)
     .map((k) => ({ mois: Number(k), jours: Number(paliers[k]) }))
     .filter((p) => p.mois > 0 && p.jours >= 0)
@@ -71,19 +71,59 @@ export function calculerSeuilAlerteJours(dureeMois, config = CONFIG_ALERTE_DEFAU
   return Math.max(1, Math.round((mois / dernier.mois) * dernier.jours));
 }
 
-export function evaluerEtatLicence(entreprise, config = CONFIG_ALERTE_DEFAUT) {
+function debutJourLocal(dateObj) {
+  return new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+}
+
+export function obtenirCleJourLocal(dateObj = new Date()) {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const jour = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${jour}`;
+}
+
+/**
+ * Calcule le nombre de jours calendaires restants entre aujourd'hui et la date d'expiration.
+ * Positif = jours restants avant expiration (ex: 7 -> J-7, 6 -> J-6, 0 -> J-0).
+ * Négatif = jours écoulés depuis l'expiration (ex: -1 -> expiré depuis 1 jour).
+ */
+export function calculerJoursRestantsCalendaires(dateExpiration, dateReference = new Date()) {
+  if (!dateExpiration) return null;
+  const expDate = dateExpiration instanceof Date ? dateExpiration : new Date(dateExpiration);
+  if (Number.isNaN(expDate.getTime())) return null;
+
+  const refDate = dateReference instanceof Date ? dateReference : new Date(dateReference);
+  const expMinuit = debutJourLocal(expDate);
+  const refMinuit = debutJourLocal(refDate);
+
+  return Math.round((expMinuit.getTime() - refMinuit.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+export function evaluerEtatLicence(entreprise, config = CONFIG_ALERTE_DEFAUT, dateReference = new Date()) {
   const dateExp = obtenirDateExpirationEffective(entreprise);
-  const maintenant = new Date();
-  const joursRestants = dateExp
-    ? Math.ceil((dateExp.getTime() - maintenant.getTime()) / (1000 * 60 * 60 * 24))
-    : 30;
+  const joursRestants = dateExp ? calculerJoursRestantsCalendaires(dateExp, dateReference) : 30;
 
   const dureeMois = Number(entreprise?.duree_abonnement_mois) || 1;
   const seuilJours = calculerSeuilAlerteJours(dureeMois, config);
   const statutBrut = String(entreprise?.statut_licence || 'ACTIF').toUpperCase();
 
-  const estExpiree = statutBrut.includes('EXPIRE') || (dateExp ? joursRestants < 0 : false);
-  const enAlerte = !estExpiree && joursRestants <= seuilJours;
+  const estExpiree =
+    statutBrut.includes('EXPIRE') || (joursRestants !== null ? joursRestants < 0 : false);
+
+  const enAlerte =
+    !estExpiree && joursRestants !== null && joursRestants >= 0 && joursRestants <= seuilJours;
+
+  let libelleJour = '';
+  if (joursRestants !== null) {
+    if (joursRestants > 0) {
+      libelleJour = `J-${joursRestants}`;
+    } else if (joursRestants === 0) {
+      libelleJour = 'J-0';
+    } else {
+      libelleJour = `EXPIRÉ (+${Math.abs(joursRestants)}j)`;
+    }
+  }
 
   return {
     dateExpiration: dateExp,
@@ -91,6 +131,7 @@ export function evaluerEtatLicence(entreprise, config = CONFIG_ALERTE_DEFAUT) {
     seuilJours,
     enAlerte,
     estExpiree,
+    libelleJour,
     statutBrut,
   };
 }
@@ -103,7 +144,9 @@ export async function chargerConfigAlerteLicence() {
       .eq('cle', CLE_CONFIG_ALERTE_LICENCE)
       .maybeSingle();
 
-    if (!data?.valeur) return CONFIG_ALERTE_DEFAUT;
+    if (!data?.valeur) {
+      return { ...CONFIG_ALERTE_DEFAUT, paliersJours: { ...CONFIG_ALERTE_DEFAUT.paliersJours } };
+    }
     const parsed = typeof data.valeur === 'string' ? JSON.parse(data.valeur) : data.valeur;
     return {
       ...CONFIG_ALERTE_DEFAUT,
@@ -115,7 +158,7 @@ export async function chargerConfigAlerteLicence() {
     };
   } catch (err) {
     console.error('Erreur chargement config alerte licence:', err);
-    return CONFIG_ALERTE_DEFAUT;
+    return { ...CONFIG_ALERTE_DEFAUT, paliersJours: { ...CONFIG_ALERTE_DEFAUT.paliersJours } };
   }
 }
 
@@ -127,7 +170,7 @@ export async function nettoyerQuotaUtilisateursEntreprise(entrepriseId, limiteMa
   const limite = Math.max(1, Number(limiteMax) || 1);
   const { data: users, error } = await supabase
     .from('utilisateurs')
-    .select('id, role, acces_application, created_at')
+    .select('id, role, nom_role, acces_application, created_at')
     .eq('id_entreprise', entrepriseId)
     .eq('acces_application', true)
     .order('created_at', { ascending: true });
@@ -137,10 +180,11 @@ export async function nettoyerQuotaUtilisateursEntreprise(entrepriseId, limiteMa
     return { desactives: 0, totalActifs: users?.length || 0, limite };
   }
 
-  // Priorité aux administrateurs, puis aux plus anciens
   const tries = [...users].sort((a, b) => {
-    const aAdmin = String(a.role || '').toUpperCase().includes('ADMIN') ? 0 : 1;
-    const bAdmin = String(b.role || '').toUpperCase().includes('ADMIN') ? 0 : 1;
+    const roleA = String(a.nom_role || a.role || '').toUpperCase();
+    const roleB = String(b.nom_role || b.role || '').toUpperCase();
+    const aAdmin = roleA.includes('ADMIN') ? 0 : 1;
+    const bAdmin = roleB.includes('ADMIN') ? 0 : 1;
     return aAdmin - bAdmin;
   });
 

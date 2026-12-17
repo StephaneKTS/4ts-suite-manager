@@ -1056,7 +1056,13 @@ function DashboardContent() {
           <BoutonMiseAJour />
 
           <div className="flex items-center [&_button]:!h-7 [&_button]:!min-h-0 [&_button]:!px-2.5 [&_button]:!py-0 [&_button]:!rounded-md [&_button]:!text-[10px] [&_button]:!flex [&_button]:!items-center [&_button]:!justify-center">
-            <WidgetNotificationsUtilisateur isDarkMode={isDarkMode} />
+            <WidgetNotificationsUtilisateur
+              isDarkMode={isDarkMode}
+              entrepriseId={entrepriseId}
+              moduleCourant={moduleCourant}
+              emailConnecte={emailConnecte}
+              estAdministrateur={estAdministrateurGlobal}
+            />
           </div>
 
           <button

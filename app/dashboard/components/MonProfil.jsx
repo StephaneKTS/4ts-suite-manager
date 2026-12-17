@@ -2,6 +2,10 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
+import {
+  obtenirDateExpirationEffective,
+  evaluerEtatLicence,
+} from '@/lib/licenceAlertes';
 import EspaceSouscription from './EspaceSouscription';
 
 const construireCleProfilLocal = (entrepriseId, identifiantRaw = '') => {
@@ -118,9 +122,11 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
 
           const cachedEntreprise = localStorage.getItem(`cache_entreprise_${idEffectif}`);
           let nomEnt = 'ISMA LOGISTIQUE';
+          let entObjCache = null;
           if (cachedEntreprise) {
             try {
-              nomEnt = JSON.parse(cachedEntreprise).nom_entreprise || 'ISMA LOGISTIQUE';
+              entObjCache = JSON.parse(cachedEntreprise);
+              nomEnt = entObjCache.nom_entreprise || 'ISMA LOGISTIQUE';
             } catch (e) {}
           }
 
@@ -136,6 +142,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
               'Employé'
             ).trim(),
             entrepriseNom: nomEnt,
+            entrepriseObj: entObjCache,
             avatar: sessionObj?.photo || '',
             modules: [moduleActifLocal],
           };
@@ -147,15 +154,18 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
           telephone: '',
           role: 'Employé',
           entrepriseNom: 'ISMA LOGISTIQUE',
+          entrepriseObj: null,
           avatar: '',
           modules: [moduleActifLocal],
         };
 
-  const [entreprise, setEntreprise] = useState({
-    nom_entreprise: profilCache.entrepriseNom,
-    id_entreprise: idEffectif,
-    espaces_souscrits: [moduleActifLocal],
-  });
+  const [entreprise, setEntreprise] = useState(
+    profilCache.entrepriseObj || {
+      nom_entreprise: profilCache.entrepriseNom,
+      id_entreprise: idEffectif,
+      espaces_souscrits: [moduleActifLocal],
+    }
+  );
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
@@ -234,7 +244,9 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
       let modulesUser = [moduleActifLocal];
 
       const rawEmailLocal =
-        typeof window !== 'undefined' ? String(localStorage.getItem('emailConnecte') || '').trim() : '';
+        typeof window !== 'undefined'
+          ? String(localStorage.getItem('emailConnecte') || '').trim()
+          : '';
       const emailCourant = (
         profilCache.email ||
         (rawEmailLocal.includes('@') ? rawEmailLocal : '') ||
@@ -339,7 +351,6 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
         ? String(utilisateurTrouve.email || '').trim().toLowerCase()
         : emailCourant;
 
-      // Priorité absolue au téléphone propre de l'utilisateur dans `utilisateurs`
       const telFinal = utilisateurTrouve
         ? String(utilisateurTrouve.telephone || '').trim()
         : String(telCourant || '').trim();
@@ -420,6 +431,16 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
           premierModuleAutorise
         ).toUpperCase()
       : premierModuleAutorise.toUpperCase();
+
+  const dateExpirationEffective = obtenirDateExpirationEffective(entreprise);
+  const etatLicence = evaluerEtatLicence(entreprise);
+  const dateExpirationFormatee = dateExpirationEffective
+    ? dateExpirationEffective.toLocaleDateString('fr-FR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      })
+    : 'Non définie';
 
   const afficherModaleNotification = (titre, message, type = 'succes') => {
     setModalesMessage({ ouverte: true, titre, message, type });
@@ -512,7 +533,6 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
 
   const executerDeconnexion = () => {
     if (typeof window !== 'undefined') {
-      // Préserve les caches hors ligne (4ts_auth_offline_vault_v1, 4ts_local_cache_*, 4ts_cache_profil_complet_*, 4ts_offline_queue)
       const clesSessionActive = [
         'utilisateurConnecte',
         'emailConnecte',
@@ -568,27 +588,38 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
   return (
     <div className={`max-w-2xl mx-auto space-y-3 font-sans text-xs pb-6 ${mainBg}`}>
       <div className={`${cardBg} rounded-2xl p-4 space-y-4 transition-colors`}>
-        {estAdminEntreprise && (
-          <div
-            className={`${innerCardBg} p-3 rounded-xl border flex items-center justify-between transition-colors`}
-          >
-            <div>
-              <span className={`block text-[9px] uppercase font-bold ${labelText}`}>
-                ESPACE ADMINISTRATION & ARCHIVES
-              </span>
-              <span className={`text-[8.5px] ${subTitleColor}`}>
-                Outils d&apos;administration de la plateforme.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setModeAction('super_admin')}
-              className={`py-1.5 px-3 rounded-xl font-black uppercase text-[9px] transition cursor-pointer ${accentBtnBg}`}
-            >
-              Ouvrir Super-Admin
-            </button>
+        <div
+          className={`${innerCardBg} p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors`}
+        >
+          <div className="min-w-0">
+            <span className={`block text-[9px] uppercase font-bold ${labelText}`}>
+              DATE D&apos;EXPIRATION DE LA LICENCE
+            </span>
+            <span className={`text-[8.5px] block truncate ${subTitleColor}`}>
+              Entreprise : {entreprise.nom_entreprise || profilCache.entrepriseNom} ({idEffectif})
+            </span>
           </div>
-        )}
+          <div className="text-right shrink-0">
+            <span className="block text-xs sm:text-sm font-black text-amber-400 font-mono">
+              {dateExpirationFormatee}
+            </span>
+            {etatLicence.libelleJour && (
+              <span
+                className={`inline-block text-[8.5px] font-black px-2 py-0.5 rounded uppercase ${
+                  etatLicence.estExpiree
+                    ? 'bg-rose-600/20 text-rose-400 border border-rose-500/40'
+                    : etatLicence.enAlerte
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                }`}
+              >
+                {etatLicence.estExpiree
+                  ? etatLicence.libelleJour
+                  : `${etatLicence.libelleJour} (${etatLicence.joursRestants}j restant${etatLicence.joursRestants > 1 ? 's' : ''})`}
+              </span>
+            )}
+          </div>
+        </div>
 
         <div
           className={`border-b pb-3 flex items-center space-x-2 ${isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}
