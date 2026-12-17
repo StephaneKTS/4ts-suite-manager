@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
+import { usePermissions } from '../../lib/usePermissions';
 
 const TAILLE_PAGE_SUPABASE = 1000;
 const MAX_PAGES_SECURITE = 2000;
@@ -637,17 +638,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const [roleNom, setRoleNom] = useState('');
   const [emailConnecteUser, setEmailConnecteUser] = useState('');
   const [nomUtilisateurConnecte, setNomUtilisateurConnecte] = useState(obtenirNomOperateurConnecte);
-  const [permissions, setPermissions] = useState({
-    peut_creer: true,
-    peut_modifier: true,
-    peut_supprimer: true,
-    peut_valider: true,
-  });
 
   const [limiteDocuments, setLimiteDocuments] = useState(20);
 
   const [ongletPrincipal, setOngletPrincipal] = useState(null);
-  const [modeAffichage, setModeAffichage] = useState('SAISIE');
+  const [modeAffichage, setModeAffichage] = useState('LISTE_DOCS');
   const [typeOperation, setTypeOperation] = useState('TRANSFERT');
 
   const [statutReglement, setStatutReglement] = useState('SOLDE');
@@ -713,15 +708,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     setModalMessage({ texte, type, titre });
   };
 
-  const gererChangementDateDoc = (nouvelleDate) => {
-    const dateDuJour = obtenirDateLocaleDuJour();
-    setEnTeteDoc((prev) => ({
-      ...prev,
-      dateDoc: nouvelleDate || dateDuJour,
-    }));
-  };
-
-  const estUtilisateurAdminActuel = () => {
+  const estUtilisateurAdminActuel = useCallback(() => {
     if (autorisationMaitreAccordee) return true;
 
     const emailEtat = (emailConnecteUser || '').trim().toLowerCase();
@@ -753,6 +740,110 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       roleEffectif.includes('ADMIN');
 
     return estCompteMaitre || estRoleAdminOuSuperAdmin;
+  }, [autorisationMaitreAccordee, emailConnecteUser, roleNom]);
+
+  const {
+    verifierPermission,
+    verifierCreation,
+    verifierModification,
+    verifierSuppression,
+    verifierDepotAutorise,
+  } = usePermissions(entrepriseId, nomUtilisateurConnecte, emailConnecteUser, moduleActuel);
+
+  const lirePermissionsStockage = useCallback(
+    (cleModule, action) => {
+      if (typeof window === 'undefined') return null;
+      try {
+        const raw = localStorage.getItem('permissions_utilisateur');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        if (parsed._plein_acces === true) return true;
+
+        const cibles =
+          cleModule === 'approvisionnements'
+            ? ['approvisionnements', 'mouvements_stock']
+            : ['mouvements_stock', 'approvisionnements'];
+
+        for (const cle of cibles) {
+          const bloc = parsed[cle];
+          if (bloc && typeof bloc === 'object' && action in bloc) {
+            return Boolean(bloc[action]);
+          }
+        }
+        return null;
+      } catch (e) {
+        return null;
+      }
+    },
+    []
+  );
+
+  const cleTableCourante = ongletPrincipal === 'ACHATS' ? 'approvisionnements' : 'mouvements_stock';
+  const estAdmin = estUtilisateurAdminActuel();
+
+  const peutLireTable = useMemo(() => {
+    if (estAdmin) return true;
+    const fromHook =
+      verifierPermission(cleTableCourante, false) ||
+      verifierPermission('mouvements_stock', false);
+    const fromStorage = lirePermissionsStockage(cleTableCourante, 'lecture');
+    if (fromStorage !== null) return Boolean(fromHook || fromStorage);
+    return Boolean(fromHook);
+  }, [estAdmin, verifierPermission, cleTableCourante, lirePermissionsStockage]);
+
+  const peutCreerTable = useMemo(() => {
+    if (estAdmin) return true;
+    if (!peutLireTable) return false;
+    const fromHook =
+      verifierCreation(cleTableCourante, false) ||
+      verifierCreation('mouvements_stock', false);
+    const fromStorage = lirePermissionsStockage(cleTableCourante, 'creation');
+    if (fromStorage === false) return false;
+    if (fromStorage === true) return true;
+    return Boolean(fromHook);
+  }, [estAdmin, peutLireTable, verifierCreation, cleTableCourante, lirePermissionsStockage]);
+
+  const peutModifierTable = useMemo(() => {
+    if (estAdmin) return true;
+    if (!peutLireTable) return false;
+    const fromHook =
+      verifierModification(cleTableCourante, false) ||
+      verifierModification('mouvements_stock', false);
+    const fromStorage = lirePermissionsStockage(cleTableCourante, 'modification');
+    if (fromStorage === false) return false;
+    if (fromStorage === true) return true;
+    return Boolean(fromHook);
+  }, [estAdmin, peutLireTable, verifierModification, cleTableCourante, lirePermissionsStockage]);
+
+  const peutSupprimerTable = useMemo(() => {
+    if (estAdmin) return true;
+    if (!peutLireTable) return false;
+    const fromHook =
+      verifierSuppression(cleTableCourante, false) ||
+      verifierSuppression('mouvements_stock', false);
+    const fromStorage = lirePermissionsStockage(cleTableCourante, 'suppression');
+    if (fromStorage === false) return false;
+    if (fromStorage === true) return true;
+    return Boolean(fromHook);
+  }, [estAdmin, peutLireTable, verifierSuppression, cleTableCourante, lirePermissionsStockage]);
+
+  const estLectureSeule =
+    peutLireTable && !peutCreerTable && !peutModifierTable && !peutSupprimerTable && !estAdmin;
+
+  const depotsFiltresAutorises = useMemo(() => {
+    if (!Array.isArray(depots)) return [];
+    return depots.filter((d) => verifierDepotAutorise(d.id, estAdmin));
+  }, [depots, verifierDepotAutorise, estAdmin]);
+
+  const gererChangementDateDoc = (nouvelleDate) => {
+    if (!peutModifierTable && mouvementEnEditionId) return;
+    if (!peutCreerTable && !mouvementEnEditionId) return;
+    const dateDuJour = obtenirDateLocaleDuJour();
+    setEnTeteDoc((prev) => ({
+      ...prev,
+      dateDoc: nouvelleDate || dateDuJour,
+    }));
   };
 
   const estDocumentExistantDateAnterieure = useMemo(() => {
@@ -853,12 +944,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       }
 
       setAutorisationMaitreAccordee(true);
-      setPermissions({
-        peut_creer: true,
-        peut_modifier: true,
-        peut_supprimer: true,
-        peut_valider: true,
-      });
       setModalAdminOverrideOuvert(false);
       setAdminPasswordSaisi('');
       setEnTrainDeSauvegarder(false);
@@ -1061,51 +1146,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
               const nomRoleUser = (userObj.nom_role || userObj.role || '').trim().toUpperCase();
               setRoleNom(nomRoleUser);
-
-              const estSuperAdminOuAdmin =
-                emailConnecte === EMAIL_COMPTE_MAITRE ||
-                nomRoleUser.includes('ADMINISTRATEUR') ||
-                nomRoleUser === 'ADMINISTRATEUR' ||
-                nomRoleUser.includes('ADMIN');
-
-              if (estSuperAdminOuAdmin) {
-                setPermissions({
-                  peut_creer: true,
-                  peut_modifier: true,
-                  peut_supprimer: true,
-                  peut_valider: true,
-                });
-              } else if (nomRoleUser) {
-                const { data: roleData } = await supabase
-                  .from('roles')
-                  .select('permissions')
-                  .eq('id_entreprise', entrepriseId)
-                  .eq('module', moduleActuel)
-                  .ilike('nom_role', nomRoleUser)
-                  .maybeSingle();
-
-                if (roleData && roleData.permissions) {
-                  if (roleData.permissions._plein_acces) {
-                    setPermissions({
-                      peut_creer: true,
-                      peut_modifier: true,
-                      peut_supprimer: true,
-                      peut_valider: true,
-                    });
-                  } else {
-                    const permsMod =
-                      roleData.permissions['mouvements_stock'] ||
-                      roleData.permissions[moduleActuel.toLowerCase()] ||
-                      {};
-                    setPermissions({
-                      peut_creer: !!permsMod.creation,
-                      peut_modifier: !!permsMod.modification,
-                      peut_supprimer: !!permsMod.suppression,
-                      peut_valider: !!permsMod.modification || !!permsMod.creation,
-                    });
-                  }
-                }
-              }
             } catch (e) {}
           }
         }
@@ -1310,7 +1350,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     }
   }, [entrepriseId, moduleActuel]);
 
-  // Écoute réseau, onglet, BroadcastChannel et Supabase Realtime pour synchronisation temps réel locale & serveur
   useEffect(() => {
     const mettreAJourEtatReseau = () => {
       const enLigne = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
@@ -1499,12 +1538,34 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const basculerVersAchats = () => {
     if (enTrainDeSauvegarder) return;
+    const autoriseAchats =
+      estAdmin ||
+      verifierPermission('approvisionnements', false) ||
+      verifierPermission('mouvements_stock', false) ||
+      lirePermissionsStockage('approvisionnements', 'lecture') === true ||
+      lirePermissionsStockage('mouvements_stock', 'lecture') === true;
+
+    if (!autoriseAchats) {
+      afficherMessage(
+        'Vous n’avez pas la permission d’accéder aux achats / approvisionnements.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
     if (numeroDocOriginal) {
       libererVerrouDoc(numeroDocOriginal);
     }
+
+    const peutCreerAchats =
+      estAdmin ||
+      verifierCreation('approvisionnements', false) ||
+      verifierCreation('mouvements_stock', false) ||
+      lirePermissionsStockage('approvisionnements', 'creation') === true;
+
     setOngletPrincipal('ACHATS');
     setTypeOperation('ENTREE');
-    setModeAffichage('SAISIE');
+    setModeAffichage(peutCreerAchats ? 'SAISIE' : 'LISTE_DOCS');
     setMouvementEnEditionId(null);
     setNumeroDocOriginal(null);
     setEtatInitialEdition(null);
@@ -1529,13 +1590,32 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const basculerVersMouvements = () => {
     if (enTrainDeSauvegarder) return;
+    const autoriseMouv =
+      estAdmin ||
+      verifierPermission('mouvements_stock', false) ||
+      lirePermissionsStockage('mouvements_stock', 'lecture') === true;
+
+    if (!autoriseMouv) {
+      afficherMessage(
+        'Vous n’avez pas la permission d’accéder aux mouvements de stock.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
     if (numeroDocOriginal) {
       libererVerrouDoc(numeroDocOriginal);
     }
+
+    const peutCreerMouv =
+      estAdmin ||
+      verifierCreation('mouvements_stock', false) ||
+      lirePermissionsStockage('mouvements_stock', 'creation') === true;
+
     setOngletPrincipal('MOUVEMENTS');
     const typeParDefaut = typeOperation === 'ENTREE' ? 'TRANSFERT' : typeOperation;
     setTypeOperation(typeParDefaut);
-    setModeAffichage('SAISIE');
+    setModeAffichage(peutCreerMouv ? 'SAISIE' : 'LISTE_DOCS');
     setMouvementEnEditionId(null);
     setNumeroDocOriginal(null);
     setEtatInitialEdition(null);
@@ -1555,6 +1635,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       operateur: obtenirNomOperateurConnecte(),
     }));
   };
+
+  useEffect(() => {
+    if (estLectureSeule && modeAffichage === 'SAISIE') {
+      setModeAffichage('LISTE_DOCS');
+    }
+  }, [estLectureSeule, modeAffichage]);
 
   const correspondAuDepot = (valeurDepotFlux, depotCibleId) => {
     if (!valeurDepotFlux || !depotCibleId) return false;
@@ -2048,6 +2134,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const selectionnerArticleEtFocusQte = (art) => {
     if (enTrainDeSauvegarder) return;
+    if (mouvementEnEditionId && !peutModifierTable) return;
+    if (!mouvementEnEditionId && !peutCreerTable) return;
     if (!verifierEnTeteRempli()) return;
 
     setArticleSelectionneTemp(art);
@@ -2066,6 +2154,22 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const modifierLignePanier = (ligne) => {
     if (enTrainDeSauvegarder) return;
+    if (mouvementEnEditionId && !peutModifierTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de modifier ce document.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
+    if (!mouvementEnEditionId && !peutCreerTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de modifier ces lignes.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
     const artObj =
       articles.find((a) => String(a.id_article || a.id) === String(ligne.id_article)) || {
         id_article: ligne.id_article,
@@ -2085,6 +2189,22 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const ajouterArticleAuPanier = () => {
     if (enTrainDeSauvegarder || enTrainDInsertion) return;
+    if (mouvementEnEditionId && !peutModifierTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de modifier un document existant.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
+    if (!mouvementEnEditionId && !peutCreerTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de créer un nouveau document.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
     if (!verifierEnTeteRempli()) return;
     if (!articleSelectionneTemp) {
       afficherMessage('Sélectionnez un article.', 'erreur', 'Article manquant');
@@ -2209,7 +2329,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const verifierDroitSuppressionEffectif = () => {
-    return estUtilisateurAdminActuel() || permissions.peut_supprimer;
+    return estAdmin || peutSupprimerTable;
   };
 
   const supprimerDocumentActuel = async () => {
@@ -2217,7 +2337,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     if (!verifierDroitSuppressionEffectif()) {
       afficherMessage(
-        'Action non autorisée : Seuls l’Administrateur et le Super Administrateur peuvent supprimer une opération.',
+        'Action non autorisée : vous n’avez pas la permission de supprimer cette opération.',
         'erreur',
         'Permission refusée'
       );
@@ -2365,7 +2485,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       });
     };
 
-    if (!estUtilisateurAdminActuel()) {
+    if (!estAdmin) {
       demanderValidationAdmin(actionSuppression);
       return;
     }
@@ -2562,7 +2682,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       await Promise.allSettled(tachesSecondaires);
 
-      // Nettoyage final des opérations synchronisées pour vider le compteur dès synchronisation effective
       const idsTraites = Object.keys(lignesUniquesMap).map((id) => String(id));
       const fileRestante = lireFileAttenteArticlesLocale().filter(
         (op) => !idsTraites.includes(String(op.id_article))
@@ -2592,6 +2711,25 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const executerValidationDocument = async () => {
+    if (mouvementEnEditionId && !peutModifierTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de modifier ce document.',
+        'erreur',
+        'Permission refusée'
+      );
+      setEnTrainDeSauvegarder(false);
+      return;
+    }
+    if (!mouvementEnEditionId && !peutCreerTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de créer un document.',
+        'erreur',
+        'Permission refusée'
+      );
+      setEnTrainDeSauvegarder(false);
+      return;
+    }
+
     if (!verifierEnTeteRempli() || lignesPanier.length === 0) {
       if (lignesPanier.length === 0)
         afficherMessage('Ajoutez des articles.', 'erreur', 'Panier vide');
@@ -2766,7 +2904,6 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       localSync.sauvegarderDonneesLocales(cleCacheMouvements, listeMajOptimiste);
     }
 
-    // Propagation locale immédiate du stock (et prix d'achat si achat boutique) vers la liste articles et les autres vues
     const idsArticlesModifies = [];
     let articlesCourantsMaj = Array.isArray(articlesRef.current) ? [...articlesRef.current] : [];
 
@@ -2883,6 +3020,22 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const validerDocumentMouvement = () => {
     if (enTrainDeSauvegarder) return;
+    if (mouvementEnEditionId && !peutModifierTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de modifier ce document.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
+    if (!mouvementEnEditionId && !peutCreerTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de valider un nouveau document.',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
     if (!verifierEnTeteRempli()) return;
     if (lignesPanier.length === 0) {
       afficherMessage('Ajoutez des articles.', 'erreur', 'Panier vide');
@@ -2907,7 +3060,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     if (
       mouvementEnEditionId &&
       estDocumentExistantDateAnterieure &&
-      !estUtilisateurAdminActuel()
+      !estAdmin
     ) {
       demanderValidationAdmin(lancerConfirmationEnregistrement);
       return;
@@ -2918,6 +3071,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const ouvrirDocumentDepuisListe = (numeroDocUnique) => {
     if (enTrainDeSauvegarder) return;
+
+    if (!peutModifierTable) {
+      afficherMessage(
+        'Vous n’avez pas la permission de modifier les documents enregistrés (accès en lecture seule).',
+        'erreur',
+        'Permission refusée'
+      );
+      return;
+    }
 
     const lignesAssociees = mouvements.filter((m) => m.motif_remarque === numeroDocUnique);
     if (lignesAssociees.length === 0) {
@@ -3224,6 +3386,19 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       </div>
     ) : null;
 
+  if (!peutLireTable) {
+    return (
+      <div className="w-full max-w-2xl mx-auto p-6 bg-white border border-rose-200 rounded-2xl shadow-sm text-center space-y-2 text-xs">
+        <div className="text-2xl">🔒</div>
+        <h3 className="font-black uppercase text-rose-700 text-sm">Accès refusé</h3>
+        <p className="text-slate-600 font-medium">
+          Votre profil ne dispose pas du droit de lecture sur la table{' '}
+          <strong className="uppercase">{cleTableCourante}</strong>.
+        </p>
+      </div>
+    );
+  }
+
   if (ongletPrincipal === null) {
     return (
       <div className="w-full max-w-4xl mx-auto flex flex-col justify-start space-y-4 font-sans text-xs p-3 sm:p-6 my-auto">
@@ -3347,50 +3522,52 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            disabled={enTrainDeSauvegarder}
-            onClick={() => {
-              if (enTrainDeSauvegarder) return;
-              if (numeroDocOriginal) {
-                libererVerrouDoc(numeroDocOriginal);
-              }
-              const typeCible =
-                ongletPrincipal === 'ACHATS'
-                  ? 'ENTREE'
-                  : typeOperation === 'ENTREE'
-                    ? 'TRANSFERT'
-                    : typeOperation;
-              setTypeOperation(typeCible);
-              setModeAffichage('SAISIE');
-              setMouvementEnEditionId(null);
-              setNumeroDocOriginal(null);
-              setEtatInitialEdition(null);
-              setLignesPanier([]);
-              setStatutReglement('SOLDE');
-              setMontantPayeAchat(0);
-              setEnTeteDoc((prev) => ({
-                ...prev,
-                dateDoc: obtenirDateLocaleDuJour(),
-                id_depot_source: '',
-                id_emplacement_source: '',
-                id_depot_destination: '',
-                id_emplacement_destination: '',
-                id_fournisseur: '',
-                referenceDoc: '',
-                numeroDoc: genererNumeroDocSecurise(typeCible),
-                numeroAffichage: '',
-                operateur: obtenirNomOperateurConnecte(),
-              }));
-            }}
-            className={`py-1.5 px-3 rounded-lg font-black transition text-[11px] uppercase cursor-pointer flex items-center gap-1 shrink-0 ${
-              modeAffichage === 'SAISIE'
-                ? 'bg-orange-600 hover:bg-orange-500 text-white shadow-md'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
-            }`}
-          >
-            <span>✏️</span> Saisie
-          </button>
+          {peutCreerTable && (
+            <button
+              type="button"
+              disabled={enTrainDeSauvegarder}
+              onClick={() => {
+                if (enTrainDeSauvegarder) return;
+                if (numeroDocOriginal) {
+                  libererVerrouDoc(numeroDocOriginal);
+                }
+                const typeCible =
+                  ongletPrincipal === 'ACHATS'
+                    ? 'ENTREE'
+                    : typeOperation === 'ENTREE'
+                      ? 'TRANSFERT'
+                      : typeOperation;
+                setTypeOperation(typeCible);
+                setModeAffichage('SAISIE');
+                setMouvementEnEditionId(null);
+                setNumeroDocOriginal(null);
+                setEtatInitialEdition(null);
+                setLignesPanier([]);
+                setStatutReglement('SOLDE');
+                setMontantPayeAchat(0);
+                setEnTeteDoc((prev) => ({
+                  ...prev,
+                  dateDoc: obtenirDateLocaleDuJour(),
+                  id_depot_source: '',
+                  id_emplacement_source: '',
+                  id_depot_destination: '',
+                  id_emplacement_destination: '',
+                  id_fournisseur: '',
+                  referenceDoc: '',
+                  numeroDoc: genererNumeroDocSecurise(typeCible),
+                  numeroAffichage: '',
+                  operateur: obtenirNomOperateurConnecte(),
+                }));
+              }}
+              className={`py-1.5 px-3 rounded-lg font-black transition text-[11px] uppercase flex items-center gap-1 shrink-0 ${
+                modeAffichage === 'SAISIE'
+                  ? 'bg-orange-600 hover:bg-orange-500 text-white shadow-md cursor-pointer'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 cursor-pointer'
+              }`}
+            >
+              <span>✏️</span> Saisie
+            </button>
+          )}
 
           <button
             type="button"
@@ -3416,16 +3593,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         </div>
       </div>
 
-      {modeAffichage === 'SAISIE' && (
+      {modeAffichage === 'SAISIE' && (peutCreerTable || (mouvementEnEditionId && peutModifierTable)) && (
         <div className="flex-1 flex flex-col space-y-2.5">
           {mouvementEnEditionId && estDocumentExistantDateAnterieure && (
             <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4 shrink-0">
               <span>
-                {!estUtilisateurAdminActuel()
+                {!estAdmin
                   ? '🔒 DOCUMENT À DATE ANTÉRIEURE — MOT DE PASSE SUPER ADMIN REQUIS POUR MODIFIER'
                   : '🔓 MODIFICATION DOCUMENT À DATE ANTÉRIEURE AUTORISÉE'}
               </span>
-              {!estUtilisateurAdminActuel() && (
+              {!estAdmin && (
                 <button
                   type="button"
                   onClick={() => demanderValidationAdmin(() => {})}
@@ -3911,7 +4088,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       )
                       .map((f) => {
                         const nomF = (f.nom_fournisseur || f.nom || '').trim().toUpperCase();
-                        const depotAssocie = depots.find(
+                        const depotAssocie = depotsFiltresAutorises.find(
                           (d) =>
                             (d.nom_depot || '').trim().toUpperCase() === nomF ||
                             String(d.id) === String(f.id_depot)
@@ -3971,7 +4148,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   />
                 </div>
                 <div className="max-h-[350px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
-                  {depots
+                  {depotsFiltresAutorises
                     .filter((d) => (d.nom_depot || '').toUpperCase().includes(rechercheModalPopup))
                     .map((dep) => (
                       <div
@@ -4027,7 +4204,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   />
                 </div>
                 <div className="max-h-[350px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
-                  {depots
+                  {depotsFiltresAutorises
                     .filter((d) => (d.nom_depot || '').toUpperCase().includes(rechercheModalPopup))
                     .map((dep) => (
                       <div
@@ -4380,14 +4557,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <th className="p-2.5 w-[15%] text-center">QTÉ</th>
                       <th className="p-2.5 w-[15%] text-right">P.U.</th>
                       <th className="p-2.5 w-[20%] text-right">TOTAL</th>
-                      <th className="p-2.5 w-[10%] text-center">ACT</th>
+                      {(!mouvementEnEditionId || peutModifierTable) && (
+                        <th className="p-2.5 w-[10%] text-center">ACT</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={!mouvementEnEditionId || peutModifierTable ? 6 : 5}
                           className="p-10 text-center text-slate-400 font-medium italic"
                         >
                           Aucun article ajouté.
@@ -4397,8 +4576,19 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       lignesPanier.map((ligne, index) => (
                         <tr
                           key={index}
-                          onClick={() => !enTrainDeSauvegarder && modifierLignePanier(ligne)}
-                          className="hover:bg-orange-50/70 cursor-pointer transition"
+                          onClick={() => {
+                            if (
+                              !enTrainDeSauvegarder &&
+                              (!mouvementEnEditionId || peutModifierTable)
+                            ) {
+                              modifierLignePanier(ligne);
+                            }
+                          }}
+                          className={`transition ${
+                            !mouvementEnEditionId || peutModifierTable
+                              ? 'hover:bg-orange-50/70 cursor-pointer'
+                              : ''
+                          }`}
                         >
                           <td className="p-2.5 text-center text-slate-500">{index + 1}</td>
                           <td className="p-2.5 font-black uppercase text-slate-900 truncate">
@@ -4413,18 +4603,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                           <td className="p-2.5 text-right font-mono font-black text-slate-900">
                             {Number(ligne.montant_total || 0).toLocaleString()}
                           </td>
-                          <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              disabled={enTrainDeSauvegarder}
-                              onClick={() =>
-                                setLignesPanier(lignesPanier.filter((_, i) => i !== index))
-                              }
-                              className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              🗑️
-                            </button>
-                          </td>
+                          {(!mouvementEnEditionId || peutModifierTable) && (
+                            <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                disabled={enTrainDeSauvegarder}
+                                onClick={() =>
+                                  setLignesPanier(lignesPanier.filter((_, i) => i !== index))
+                                }
+                                className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                🗑️
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
@@ -4437,14 +4629,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <th className="p-2.5 w-[10%] text-center">#</th>
                       <th className="p-2.5 w-[60%]">DÉSIGNATION</th>
                       <th className="p-2.5 w-[20%] text-center">QTÉ</th>
-                      <th className="p-2.5 w-[10%] text-center">ACT</th>
+                      {(!mouvementEnEditionId || peutModifierTable) && (
+                        <th className="p-2.5 w-[10%] text-center">ACT</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs font-bold text-slate-900">
                     {lignesPanier.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={4}
+                          colSpan={!mouvementEnEditionId || peutModifierTable ? 4 : 3}
                           className="p-10 text-center text-slate-400 font-medium italic"
                         >
                           Aucun article ajouté.
@@ -4454,8 +4648,19 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       lignesPanier.map((ligne, index) => (
                         <tr
                           key={index}
-                          onClick={() => !enTrainDeSauvegarder && modifierLignePanier(ligne)}
-                          className="hover:bg-orange-50/70 cursor-pointer transition"
+                          onClick={() => {
+                            if (
+                              !enTrainDeSauvegarder &&
+                              (!mouvementEnEditionId || peutModifierTable)
+                            ) {
+                              modifierLignePanier(ligne);
+                            }
+                          }}
+                          className={`transition ${
+                            !mouvementEnEditionId || peutModifierTable
+                              ? 'hover:bg-orange-50/70 cursor-pointer'
+                              : ''
+                          }`}
                         >
                           <td className="p-2.5 text-center text-slate-500">{index + 1}</td>
                           <td className="p-2.5 font-black uppercase text-slate-900 truncate">
@@ -4464,18 +4669,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                           <td className="p-2.5 text-center font-black text-emerald-600">
                             {ligne.quantite}
                           </td>
-                          <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              disabled={enTrainDeSauvegarder}
-                              onClick={() =>
-                                setLignesPanier(lignesPanier.filter((_, i) => i !== index))
-                              }
-                              className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              🗑️
-                            </button>
-                          </td>
+                          {(!mouvementEnEditionId || peutModifierTable) && (
+                            <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                disabled={enTrainDeSauvegarder}
+                                onClick={() =>
+                                  setLignesPanier(lignesPanier.filter((_, i) => i !== index))
+                                }
+                                className="p-1 bg-slate-100 hover:bg-rose-100 rounded-lg text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                🗑️
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
@@ -4603,14 +4810,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
             <div className="flex flex-nowrap justify-between items-center pt-1.5 gap-1.5 overflow-x-auto whitespace-nowrap text-[11px] shrink-0">
               <div className="shrink-0">
-                <button
-                  type="button"
-                  disabled={enTrainDeSauvegarder}
-                  onClick={supprimerDocumentActuel}
-                  className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 font-black px-2.5 py-1.5 rounded-lg text-[11px] uppercase transition shadow-2xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  Supprimer
-                </button>
+                {verifierDroitSuppressionEffectif() && (
+                  <button
+                    type="button"
+                    disabled={enTrainDeSauvegarder}
+                    onClick={supprimerDocumentActuel}
+                    className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 font-black px-2.5 py-1.5 rounded-lg text-[11px] uppercase transition shadow-2xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Supprimer
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2 font-extrabold text-slate-700 shrink-0 text-center">
@@ -4635,30 +4844,31 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   🖨️
                 </button>
 
-                <button
-                  type="button"
-                  onClick={validerDocumentMouvement}
-                  disabled={
-                    lignesPanier.length === 0 ||
-                    enTrainDeSauvegarder ||
-                    (mouvementEnEditionId && !documentModifie)
-                  }
-                  className={`font-black px-3 py-1.5 rounded-lg text-[11px] uppercase transition shadow-md cursor-pointer ${
-                    lignesPanier.length > 0 &&
-                    !enTrainDeSauvegarder &&
-                    (!mouvementEnEditionId || documentModifie)
-                      ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border border-slate-300'
-                      : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                  }`}
-                >
-                  {enTrainDeSauvegarder
-                    ? 'Enreg...'
-                    : mouvementEnEditionId
-                      ? documentModifie
+                {((mouvementEnEditionId && peutModifierTable) ||
+                  (!mouvementEnEditionId && peutCreerTable)) && (
+                  <button
+                    type="button"
+                    onClick={validerDocumentMouvement}
+                    disabled={
+                      lignesPanier.length === 0 ||
+                      enTrainDeSauvegarder ||
+                      (mouvementEnEditionId ? !documentModifie : false)
+                    }
+                    className={`font-black px-3 py-1.5 rounded-lg text-[11px] uppercase transition shadow-md cursor-pointer ${
+                      lignesPanier.length > 0 &&
+                      !enTrainDeSauvegarder &&
+                      (mouvementEnEditionId ? documentModifie : true)
+                        ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border border-slate-300'
+                        : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
+                    }`}
+                  >
+                    {enTrainDeSauvegarder
+                      ? 'Enreg...'
+                      : mouvementEnEditionId
                         ? '✅ Mettre à jour'
-                        : '🔒 Inchangé'
-                      : '✅ Valider'}
-                </button>
+                        : '✅ Valider'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -4798,8 +5008,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   documentsAffiches.map((doc, idx) => (
                     <tr
                       key={idx}
-                      onClick={() => ouvrirDocumentDepuisListe(doc.numeroDocBrut)}
-                      className="hover:bg-orange-50/70 cursor-pointer transition"
+                      onClick={() => {
+                        if (peutModifierTable) {
+                          ouvrirDocumentDepuisListe(doc.numeroDocBrut);
+                        }
+                      }}
+                      className={`transition ${
+                        peutModifierTable ? 'hover:bg-orange-50/70 cursor-pointer' : ''
+                      }`}
                     >
                       <td className="p-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">
                         {new Date(doc.date).toLocaleDateString('fr-FR')}
@@ -4890,7 +5106,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               >
                 Tous les {libelleTiers.toLowerCase()}s
               </div>
-              {depots
+              {depotsFiltresAutorises
                 .filter((d) => (d.nom_depot || '').toUpperCase().includes(rechercheFiltreModal))
                 .map((d) => (
                   <div

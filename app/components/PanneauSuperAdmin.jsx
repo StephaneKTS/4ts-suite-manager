@@ -7,6 +7,76 @@ import CentreNotificationSuperAdmin from './CentreNotificationSuperAdmin';
 
 const LISTE_MODULES_DISPONIBLES = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE', 'ELECTORAT'];
 
+const CLE_CONFIG_ALERTE_LICENCE = '4ts_config_alerte_licence';
+
+const CONFIG_ALERTE_DEFAUT = {
+  mode: 'regle_de_trois', // 'regle_de_trois' | 'jours_fixes'
+  joursFixesAlerte: 7,
+  paliersJours: {
+    1: 7,
+    2: 30,
+    3: 45,
+    6: 60,
+    12: 90
+  }
+};
+
+function normaliserConfigAlerte(raw) {
+  let parsed = raw;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (e) {
+      parsed = {};
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return { ...CONFIG_ALERTE_DEFAUT, paliersJours: { ...CONFIG_ALERTE_DEFAUT.paliersJours } };
+  return {
+    mode: parsed.mode === 'jours_fixes' ? 'jours_fixes' : 'regle_de_trois',
+    joursFixesAlerte: Math.max(1, Number(parsed.joursFixesAlerte) || 7),
+    paliersJours: {
+      ...CONFIG_ALERTE_DEFAUT.paliersJours,
+      ...(parsed.paliersJours || {})
+    }
+  };
+}
+
+function calculerSeuilAlerteJours(dureeMois, config = CONFIG_ALERTE_DEFAUT) {
+  const mois = Math.max(1, Number(dureeMois) || 1);
+  const cfg = normaliserConfigAlerte(config);
+
+  if (cfg.mode === 'jours_fixes') {
+    return Math.max(1, Number(cfg.joursFixesAlerte) || 7);
+  }
+
+  const paliers = cfg.paliersJours || CONFIG_ALERTE_DEFAUT.paliersJours;
+  if (paliers[mois] != null && Number(paliers[mois]) > 0) {
+    return Number(paliers[mois]);
+  }
+
+  const points = Object.keys(paliers)
+    .map((k) => ({ mois: Number(k), jours: Number(paliers[k]) }))
+    .filter((p) => p.mois > 0 && p.jours >= 0)
+    .sort((a, b) => a.mois - b.mois);
+
+  if (points.length === 0) return 7;
+  if (mois <= points[0].mois) {
+    return Math.max(1, Math.round((mois / points[0].mois) * points[0].jours));
+  }
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    if (mois >= p1.mois && mois <= p2.mois) {
+      const ratio = (mois - p1.mois) / (p2.mois - p1.mois);
+      return Math.max(1, Math.round(p1.jours + ratio * (p2.jours - p1.jours)));
+    }
+  }
+
+  const dernier = points[points.length - 1];
+  return Math.max(1, Math.round((mois / dernier.mois) * dernier.jours));
+}
+
 export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const router = useRouter();
   const [modalActive, setModalActive] = useState(null);
@@ -21,6 +91,23 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     }
     return false;
   });
+
+  // Compteur d'alerte d'expiration des licences (modifiable sans toucher à la BD)
+  const [configAlerte, setConfigAlerte] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const savedAlerte = localStorage.getItem(CLE_CONFIG_ALERTE_LICENCE);
+      if (savedAlerte) return normaliserConfigAlerte(savedAlerte);
+    }
+    return normaliserConfigAlerte(CONFIG_ALERTE_DEFAUT);
+  });
+  const [configAlerteInitialJson, setConfigAlerteInitialJson] = useState(() =>
+    JSON.stringify(
+      typeof window !== 'undefined' && localStorage.getItem(CLE_CONFIG_ALERTE_LICENCE)
+        ? normaliserConfigAlerte(localStorage.getItem(CLE_CONFIG_ALERTE_LICENCE))
+        : normaliserConfigAlerte(CONFIG_ALERTE_DEFAUT)
+    )
+  );
+  const [chargementConfigAlerte, setChargementConfigAlerte] = useState(false);
 
   const [chargementTarifs, setChargementTarifs] = useState(false);
 
@@ -65,6 +152,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const [rolesEntrepriseSelectionnee, setRolesEntrepriseSelectionnee] = useState([]);
   const [chargementUtilisateursEnt, setChargementUtilisateursEnt] = useState(false);
   const [modalPersonnelOuverte, setModalPersonnelOuverte] = useState(false);
+  const [nettoyageQuotaEnCours, setNettoyageQuotaEnCours] = useState(false);
 
   const [entrepriseSelectionnee, setEntrepriseSelectionnee] = useState(null);
   const [donneesEdition, setDonneesEdition] = useState(null);
@@ -131,8 +219,9 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   useEffect(() => {
     const chargerDonneesSuperAdmin = async () => {
       try {
-        const [configRes, tarifsRes, entreprisesRes, usersRes, modulesRes] = await Promise.all([
+        const [configRes, alerteRes, tarifsRes, entreprisesRes, usersRes, modulesRes] = await Promise.all([
           supabase.from('configuration_globale').select('valeur').eq('cle', '4ts_contournement_cinetpay').maybeSingle(),
+          supabase.from('configuration_globale').select('valeur').eq('cle', CLE_CONFIG_ALERTE_LICENCE).maybeSingle(),
           supabase.from('configuration_globale').select('valeur').eq('cle', '4ts_tarifs_plateforme').maybeSingle(),
           supabase.from('entreprises').select('*').order('created_at', { ascending: false }),
           supabase.from('utilisateurs').select('id_entreprise'),
@@ -148,6 +237,15 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
           setModeContournement(actif);
           if (typeof window !== 'undefined') {
             localStorage.setItem('4ts_contournement_cinetpay', String(actif));
+          }
+        }
+
+        if (alerteRes.data && alerteRes.data.valeur !== undefined && alerteRes.data.valeur !== null) {
+          const cfgNorm = normaliserConfigAlerte(alerteRes.data.valeur);
+          setConfigAlerte(cfgNorm);
+          setConfigAlerteInitialJson(JSON.stringify(cfgNorm));
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(CLE_CONFIG_ALERTE_LICENCE, JSON.stringify(cfgNorm));
           }
         }
 
@@ -268,6 +366,103 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       chargerTableauxSupabase();
     }
   }, [modalActive]);
+
+  const modificationsConfigAlerte = JSON.stringify(configAlerte) !== configAlerteInitialJson;
+
+  const enregistrerConfigAlerte = async () => {
+    if (!modificationsConfigAlerte) return;
+    setChargementConfigAlerte(true);
+    try {
+      const cfgPropre = normaliserConfigAlerte(configAlerte);
+      const { error } = await supabase
+        .from('configuration_globale')
+        .upsert([{ cle: CLE_CONFIG_ALERTE_LICENCE, valeur: cfgPropre }], { onConflict: 'cle' });
+
+      if (error) throw error;
+
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(CLE_CONFIG_ALERTE_LICENCE, JSON.stringify(cfgPropre));
+      }
+
+      setConfigAlerte(cfgPropre);
+      setConfigAlerteInitialJson(JSON.stringify(cfgPropre));
+      afficherMessageModal(
+        "Compteur d'alerte mis à jour",
+        "La règle d'alerte d'expiration des licences a été enregistrée sans toucher à la base des entreprises.",
+        "succes"
+      );
+    } catch (err) {
+      afficherMessageModal("Erreur", "Impossible d'enregistrer le compteur d'alerte : " + err.message, "erreur");
+    } finally {
+      setChargementConfigAlerte(false);
+    }
+  };
+
+  const reinitialiserPaliersAlerte = () => {
+    const defaut = normaliserConfigAlerte(CONFIG_ALERTE_DEFAUT);
+    setConfigAlerte(defaut);
+  };
+
+  const nettoyerQuotaUtilisateursEntreprise = async (idEnt, limiteMax) => {
+    if (!idEnt) return;
+    const limite = Math.max(1, Number(limiteMax) || 1);
+    setNettoyageQuotaEnCours(true);
+    try {
+      const { data: users, error } = await supabase
+        .from('utilisateurs')
+        .select('id, role, nom_role, acces, acces_application, statut, created_at')
+        .eq('id_entreprise', idEnt)
+        .order('created_at', { ascending: true });
+
+      if (error) throw error;
+
+      const actifs = (users || []).filter(
+        (u) => u.acces !== false && u.acces_application !== false && u.statut !== 'bloque'
+      );
+
+      if (actifs.length <= limite) {
+        afficherMessageModal(
+          "Quota respecté",
+          `Aucun dépassement détecté (${actifs.length} actif(s) pour une limite de ${limite}). Aucun compte n'a été modifié.`,
+          "succes"
+        );
+        return;
+      }
+
+      const tries = [...actifs].sort((a, b) => {
+        const roleA = String(a.nom_role || a.role || '').toUpperCase();
+        const roleB = String(b.nom_role || b.role || '').toUpperCase();
+        const estAdminA = roleA.includes('ADMIN') ? 0 : 1;
+        const estAdminB = roleB.includes('ADMIN') ? 0 : 1;
+        return estAdminA - estAdminB;
+      });
+
+      const aDesactiver = tries.slice(limite).map((u) => u.id);
+
+      const { error: errUpdate } = await supabase
+        .from('utilisateurs')
+        .update({ acces: false, acces_application: false })
+        .in('id', aDesactiver);
+
+      if (errUpdate) throw errUpdate;
+
+      setUtilisateursEntrepriseSelectionnee((prev) =>
+        prev.map((u) =>
+          aDesactiver.includes(u.id) ? { ...u, acces: false, acces_application: false } : u
+        )
+      );
+
+      afficherMessageModal(
+        "Quota nettoyé",
+        `${aDesactiver.length} utilisateur(s) excédentaire(s) ont été désactivés (conservés en base) pour respecter la limite de ${limite} licence(s).`,
+        "succes"
+      );
+    } catch (err) {
+      afficherMessageModal("Erreur", "Impossible de nettoyer le quota : " + err.message, "erreur");
+    } finally {
+      setNettoyageQuotaEnCours(false);
+    }
+  };
 
   const chargerTableauxSupabase = async () => {
     setChargementTableaux(true);
@@ -794,6 +989,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const nbConsommesEdition = idEntEdition ? (utilisateursParEntreprise[idEntEdition] || 0) : 0;
   const limiteMaxEdition = donneesEdition ? (Number(donneesEdition.limite_utilisateurs) || 1) : 1;
   const licencesRestantesEdition = Math.max(0, limiteMaxEdition - nbConsommesEdition);
+  const quotaDepasseEdition = nbConsommesEdition > limiteMaxEdition;
 
   let dateInscriptionFormatted = 'N/A';
   let dateExpirationFormatted = 'N/A';
@@ -888,7 +1084,119 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         <button onClick={() => { setModalActive('tableaux'); setSousVueTableau('creer'); }} className={menuButtonClass}>
           <span>📋</span> Tableaux Dynamiques
         </button>
+        <button onClick={() => setModalActive('compteur_alerte')} className={menuButtonClass}>
+          <span>⏱️</span> Compteur Licences
+        </button>
       </div>
+
+      {modalActive === 'compteur_alerte' && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className={`w-full max-w-2xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
+            <div className="flex justify-between items-center border-b pb-3 border-slate-300/40 gap-2">
+              <div>
+                <h3 className={`font-black uppercase text-xs sm:text-sm flex items-center gap-1.5 ${titleColor}`}>
+                  <span>⏱️</span> COMPTEUR D'ALERTE D'EXPIRATION DES LICENCES
+                </h3>
+                <p className={`text-[10px] mt-0.5 font-medium ${subTitleColor}`}>
+                  Règle de trois active : 1M → {calculerSeuilAlerteJours(1, configAlerte)}j · 2M → {calculerSeuilAlerteJours(2, configAlerte)}j · 3M → {calculerSeuilAlerteJours(3, configAlerte)}j · 6M → {calculerSeuilAlerteJours(6, configAlerte)}j · 12M → {calculerSeuilAlerteJours(12, configAlerte)}j
+                </p>
+              </div>
+              <button onClick={() => setModalActive(null)} className={`font-bold px-3 py-1 rounded-lg text-xs cursor-pointer shrink-0 ${secondaryBtnBg}`}>
+                Fermer ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className={`p-2.5 rounded-xl border ${innerCardBg}`}>
+                <label className={`block text-[9px] uppercase font-bold mb-1 ${subTitleColor}`}>Mode de calcul</label>
+                <select
+                  value={configAlerte.mode}
+                  onChange={(e) => setConfigAlerte({ ...configAlerte, mode: e.target.value })}
+                  className={`w-full border rounded-lg p-1.5 text-xs ${inputBg}`}
+                >
+                  <option value="regle_de_trois">Règle de trois (par durée)</option>
+                  <option value="jours_fixes">Compteur fixe (jours avant fin)</option>
+                </select>
+              </div>
+
+              {configAlerte.mode === 'jours_fixes' ? (
+                <div className={`p-2.5 rounded-xl border sm:col-span-2 ${innerCardBg}`}>
+                  <label className={`block text-[9px] uppercase font-bold mb-1 ${subTitleColor}`}>
+                    Déclencher l'alerte à partir de combien de jours restants ?
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    value={configAlerte.joursFixesAlerte}
+                    onChange={(e) =>
+                      setConfigAlerte({
+                        ...configAlerte,
+                        joursFixesAlerte: e.target.value === '' ? '' : Math.max(1, Number(e.target.value))
+                      })
+                    }
+                    className={`w-full border rounded-lg p-1.5 text-xs ${inputBg}`}
+                  />
+                </div>
+              ) : (
+                <div className={`p-2.5 rounded-xl border sm:col-span-2 ${innerCardBg}`}>
+                  <label className={`block text-[9px] uppercase font-bold mb-1.5 ${subTitleColor}`}>
+                    Ajustement rapide des paliers (en jours avant expiration)
+                  </label>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {[
+                      { mois: 1, label: '1 Mois' },
+                      { mois: 2, label: '2 Mois' },
+                      { mois: 3, label: '3 Mois' },
+                      { mois: 6, label: '6 Mois' },
+                      { mois: 12, label: '1 An' }
+                    ].map((p) => (
+                      <div key={p.mois} className="text-center">
+                        <span className="block text-[8.5px] font-bold mb-0.5">{p.label}</span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          value={configAlerte.paliersJours?.[p.mois] ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value === '' ? '' : Math.max(1, Number(e.target.value));
+                            setConfigAlerte({
+                              ...configAlerte,
+                              paliersJours: {
+                                ...configAlerte.paliersJours,
+                                [p.mois]: val
+                              }
+                            });
+                          }}
+                          className={`w-full border rounded p-1 text-[11px] text-center ${inputBg}`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-300/40">
+              <button
+                type="button"
+                onClick={reinitialiserPaliersAlerte}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase cursor-pointer ${secondaryBtnBg}`}
+              >
+                Réinitialiser paliers
+              </button>
+              <button
+                type="button"
+                disabled={!modificationsConfigAlerte || chargementConfigAlerte}
+                onClick={enregistrerConfigAlerte}
+                className={`px-4 py-1.5 rounded-xl text-[10px] font-black uppercase cursor-pointer ${
+                  modificationsConfigAlerte ? accentBtnBg : 'bg-slate-400 text-slate-700 cursor-not-allowed'
+                }`}
+              >
+                {chargementConfigAlerte ? 'Enregistrement...' : 'Enregistrer compteur 💾'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalActive === 'paiements' && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
@@ -1859,6 +2167,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
               <div className="flex flex-wrap items-center gap-4 font-medium">
                 <span>Inscription : <strong className="font-bold">{dateInscriptionFormatted}</strong></span>
                 <span>⏳ Expiration : <strong className="text-emerald-500 font-bold">{dateExpirationFormatted}</strong></span>
+                <span>🔔 Alerte : <strong className="text-amber-500 font-bold">{calculerSeuilAlerteJours(donneesEdition.duree_abonnement_mois || 1, configAlerte)}j avant</strong></span>
               </div>
             </div>
 
@@ -1889,9 +2198,19 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
             </div>
 
             <div className={`p-4 rounded-xl border space-y-3 ${innerCardBg}`}>
-              <div className="flex justify-between items-center border-b pb-2">
+              <div className="flex justify-between items-center border-b pb-2 gap-2">
                 <h4 className={`font-black uppercase text-xs ${titleColor}`}>📊 Suivi des Licences</h4>
                 <div className="flex items-center gap-1.5">
+                  {quotaDepasseEdition && (
+                    <button
+                      type="button"
+                      disabled={nettoyageQuotaEnCours}
+                      onClick={() => nettoyerQuotaUtilisateursEntreprise(idEntEdition, limiteMaxEdition)}
+                      className="bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 rounded text-[10px] font-black uppercase cursor-pointer"
+                    >
+                      {nettoyageQuotaEnCours ? 'Nettoyage...' : '🧹 Nettoyer excédent'}
+                    </button>
+                  )}
                   <button type="button" onClick={() => modifierLicences(-1)} className="bg-slate-700 text-white px-2 py-0.5 rounded text-xs">-</button>
                   <button type="button" onClick={() => modifierLicences(1)} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-xs">+</button>
                 </div>
@@ -1904,7 +2223,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                 </div>
                 <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
                   <span className="text-[9px] uppercase block text-slate-400">Consommées</span>
-                  <span className="text-sm font-black font-mono text-emerald-500">{nbConsommesEdition}</span>
+                  <span className={`text-sm font-black font-mono ${quotaDepasseEdition ? 'text-rose-500' : 'text-emerald-500'}`}>{nbConsommesEdition}</span>
                 </div>
                 <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
                   <span className="text-[9px] uppercase block text-slate-400">Restantes</span>

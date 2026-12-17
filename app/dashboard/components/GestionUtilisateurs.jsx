@@ -823,6 +823,46 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     chargerDonnees();
   }, [entrepriseId, moduleActuel]);
 
+  // Écoute des mises à jour externes (ex: nettoyage de quota depuis le Super Admin) sans casser l'existant
+  useEffect(() => {
+    if (typeof window === 'undefined' || !entrepriseId) return;
+
+    const handlePersonnelUpdated = (event) => {
+      const detail = event?.detail;
+      if (detail?.entrepriseId && String(detail.entrepriseId) !== String(entrepriseId)) {
+        return;
+      }
+      chargerDonnees();
+    };
+
+    const handleStorageChange = (e) => {
+      if (e.key === `4ts_personnel_sync_${entrepriseId}` && e.newValue) {
+        chargerDonnees();
+      }
+    };
+
+    let bc = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(`4ts_personnel_channel_${entrepriseId}`);
+        bc.onmessage = () => chargerDonnees();
+      }
+    } catch (e) {}
+
+    window.addEventListener('4ts_personnel_updated', handlePersonnelUpdated);
+    window.addEventListener('storage', handleStorageChange);
+
+    return () => {
+      window.removeEventListener('4ts_personnel_updated', handlePersonnelUpdated);
+      window.removeEventListener('storage', handleStorageChange);
+      if (bc) {
+        try {
+          bc.close();
+        } catch (e) {}
+      }
+    };
+  }, [entrepriseId, moduleActuel]);
+
   const gererSaisieTelephone = (e) => {
     const chiffres = e.target.value.replace(/[^0-9]/g, '');
     setNouveauUser({ ...nouveauUser, telephone: chiffres });
@@ -1050,6 +1090,18 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const mdpNettoye = String(nouveauUser.mot_de_passe || '').trim();
 
     if (nouveauUser.acces_application) {
+      const avaitDejaLicence = Boolean(userEnEdition?.acces_application);
+      if (!avaitDejaLicence && nbLicencesUtilisees >= limiteLicenceMax) {
+        setEtatModale({
+          ouverte: true,
+          titre: 'Limite de licences atteinte',
+          message: `Votre entreprise a atteint sa limite de ${limiteLicenceMax} licence(s) (${nbLicencesUtilisees}/${limiteLicenceMax} utilisée(s)). Décochez "Accès application" pour un profil terrain ou augmentez votre limite de licences dans l'espace de souscription.`,
+          type: 'erreur',
+          onConfirmer: null,
+        });
+        return;
+      }
+
       if (!emailNettoye && chiffresPur.length === 0) {
         setEtatModale({
           ouverte: true,
@@ -1188,7 +1240,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       : (nouveauUser.nom_role || 'EMPLOYE').trim().toUpperCase();
     const isRoleAdmin = nomRoleFinal === 'ADMINISTRATEUR';
 
-    const aDroitAppli = Boolean(nouveauUser.acces_application);
+    const depassementQuotaNouvelAcces =
+      Boolean(nouveauUser.acces_application) &&
+      !Boolean(userEnEdition?.acces_application) &&
+      nbLicencesUtilisees >= limiteLicenceMax;
+    const aDroitAppli = Boolean(nouveauUser.acces_application) && !depassementQuotaNouvelAcces;
+
     const permissionsEffectives = isRoleAdmin
       ? { _plein_acces: true }
       : construirePermissionsFusionnees(selectedRoleObj, nouveauUser.permissions);
@@ -1381,7 +1438,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         } catch (e) {}
       }
 
-      // Mise à jour immédiate du cache et de l'état local pour un affichage instantané
       const userNormalise = {
         ...savedUser,
         created_at: savedUser.created_at || userEnEdition?.created_at || new Date().toISOString(),
