@@ -4,100 +4,28 @@ import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
-const COLONNES_PAR_DEFAUT = ['PAGE', 'COLONNE 1', 'COLONNE 2', 'COLONNE 3'];
-
-const normaliserMajuscules = (val) => String(val ?? '').toUpperCase();
-
-const extraireRetranscriptionExistante = (pv) => {
-  if (!pv) {
-    return {
-      colonnes: [...COLONNES_PAR_DEFAUT],
-      lignes: [],
-    };
-  }
-
-  const existante = pv.retranscription_pv;
-  if (existante && Array.isArray(existante.lignes)) {
-    const cols =
-      Array.isArray(existante.colonnes) && existante.colonnes.length > 0
-        ? existante.colonnes.map((c) => normaliserMajuscules(c).trim()).filter(Boolean)
-        : [...COLONNES_PAR_DEFAUT];
-
-    return {
-      colonnes: cols,
-      lignes: existante.lignes.map((ligne, idx) => {
-        const cellules = {};
-        cols.forEach((col) => {
-          cellules[col] = normaliserMajuscules(ligne.cellules?.[col] ?? '');
-        });
-        return {
-          id: ligne.id || `ligne_${idx + 1}`,
-          source_page: ligne.source_page || null,
-          cellules,
-        };
-      }),
-    };
-  }
-
-  return {
-    colonnes: [...COLONNES_PAR_DEFAUT],
-    lignes: [],
-  };
-};
-
-// Découpe une ligne OCR brute en colonnes selon les séparateurs tabulaires / grands espaces
-const decouperLigneEnColonnes = (ligneTexte, nombreColonnes) => {
-  const propre = normaliserMajuscules(ligneTexte).trim();
-  if (!propre) return [];
-
-  let segments = propre
-    .split(/\s{2,}|\t+|\s+[|¦]\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  if (segments.length === 1 && nombreColonnes > 1) {
-    const mots = propre.split(/\s+/).filter(Boolean);
-    if (mots.length >= 2) {
-      const derniereValeur = mots[mots.length - 1];
-      const resteTexte = mots.slice(0, -1).join(' ');
-      segments = [resteTexte, derniereValeur];
-    }
-  }
-
-  return segments;
-};
-
 export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
-  const [typeScrutinActif, setTypeScrutinActif] = useState('LEGISLATIVES');
+
+  const [scrutins, setScrutins] = useState([]);
+  const [typeScrutinActif, setTypeScrutinActif] = useState('');
 
   const [bureaux, setBureaux] = useState([]);
   const [pvResultats, setPvResultats] = useState([]);
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
 
-  // Filtres géographiques synchronisés
   const [filtreRegionQg, setFiltreRegionQg] = useState('');
   const [filtreDepartementQg, setFiltreDepartementQg] = useState('');
   const [filtreArrondissementQg, setFiltreArrondissementQg] = useState('');
   const [filtreCommuneQg, setFiltreCommuneQg] = useState('');
   const [filtreStatutQg, setFiltreStatutQg] = useState('');
 
-  // États pour la gestion des modales de filtres
   const [modaleFiltreActive, setModaleFiltreActive] = useState(null);
 
   const [pvEnAudit, setPvEnAudit] = useState(null);
   const [motifContestationInput, setMotifContestationInput] = useState('');
 
-  // États de lecture PDF + retranscription normalisée en MAJUSCULES
-  const [colonnesManuscrit, setColonnesManuscrit] = useState([...COLONNES_PAR_DEFAUT]);
-  const [lignesRetranscrites, setLignesRetranscrites] = useState([]);
-  const [nouvelleColonneNom, setNouvelleColonneNom] = useState('');
-  const [lecturePdfEnCours, setLecturePdfEnCours] = useState(false);
-  const [progressionLecturePdf, setProgressionLecturePdf] = useState('');
-  const [sauvegardeRetranscription, setSauvegardeRetranscription] = useState(false);
-
-  // ALIGNEMENT STRICT DE L'ID ENTREPRISE AVEC SaisieTerrainScanPv
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -122,9 +50,17 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
     }
   }, [propEntrepriseId]);
 
-  // CHARGEMENT SÉCURISÉ AVEC SYNCHRONISATION CLOUD PRIORITAIRE
   const chargerDonneesQg = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+
+    const scrutinsLocaux = localSync.recupererDonneesLocales(`electorat_scrutins_${currentEntId}`) || [];
+    const actifsLocaux = scrutinsLocaux.filter((s) => s.est_actif !== false);
+    if (actifsLocaux.length > 0) {
+      setScrutins(actifsLocaux);
+      setTypeScrutinActif((prev) =>
+        actifsLocaux.some((s) => s.code_scrutin === prev) ? prev : actifsLocaux[0].code_scrutin
+      );
+    }
 
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`) || [];
     const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
@@ -133,14 +69,29 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
     if (pvLocaux.length > 0) setPvResultats(pvLocaux);
 
     try {
-      const [resBv, resPv] = await Promise.all([
+      const [resScrutins, resBv, resPv] = await Promise.all([
+        supabase
+          .from('electorat_scrutins')
+          .select('*')
+          .eq('id_entreprise', currentEntId)
+          .eq('est_actif', true)
+          .order('created_at', { ascending: false }),
         supabase.from('electorat_bureaux_vote').select('*').eq('id_entreprise', currentEntId),
         supabase
           .from('electorat_pv_resultats')
           .select('*')
           .eq('id_entreprise', currentEntId)
-          .order('created_at', { ascending: false }),
+          .order('created_at', { ascending: false })
       ]);
+
+      if (resScrutins.data) {
+        setScrutins(resScrutins.data);
+        localSync.sauvegarderDonneesLocales(`electorat_scrutins_${currentEntId}`, resScrutins.data);
+        setTypeScrutinActif((prev) => {
+          if (resScrutins.data.some((s) => s.code_scrutin === prev)) return prev;
+          return resScrutins.data[0]?.code_scrutin || '';
+        });
+      }
 
       if (resBv.data) {
         setBureaux(resBv.data);
@@ -182,343 +133,17 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
     }
   }, [entrepriseId]);
 
+  const scrutinCourant = scrutins.find((s) => s.code_scrutin === typeScrutinActif) || null;
+  const labelScrutinActif = scrutinCourant ? scrutinCourant.nom_scrutin : 'AUCUN SCRUTIN';
+
   const ouvrirAuditPv = (pv) => {
     setPvEnAudit(pv);
     setMotifContestationInput(pv.motif_contestation || '');
-    const init = extraireRetranscriptionExistante(pv);
-    setColonnesManuscrit(init.colonnes);
-    setLignesRetranscrites(init.lignes);
-    setNouvelleColonneNom('');
-    setProgressionLecturePdf('');
   };
 
   const fermerAuditPv = () => {
     setPvEnAudit(null);
     setMotifContestationInput('');
-    setNouvelleColonneNom('');
-    setProgressionLecturePdf('');
-  };
-
-  // Lit réellement le fichier PDF scanné (texte + rendu canvas + OCR en MAJUSCULES)
-  const lireEtExtrairePdfScanne = async () => {
-    if (!pvEnAudit?.url_pv_pdf) {
-      setNotificationMsg({
-        type: 'erreur',
-        texte: 'Aucun fichier PDF scanné n’est rattaché à ce PV.',
-      });
-      return;
-    }
-
-    setLecturePdfEnCours(true);
-    setProgressionLecturePdf('Chargement du PDF scanné...');
-
-    try {
-      const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
-      if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
-      }
-
-      const reponse = await fetch(pvEnAudit.url_pv_pdf);
-      if (!reponse.ok) {
-        throw new Error(`Impossible de télécharger le PDF (${reponse.status})`);
-      }
-      const arrayBuffer = await reponse.arrayBuffer();
-      const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-      const pdfDoc = await loadingTask.promise;
-
-      const { createWorker } = await import('tesseract.js');
-      const worker = await createWorker('fra+eng');
-
-      const lignesExtraites = [];
-      let maxColsDetectees = Math.max(2, colonnesManuscrit.length - 1);
-
-      for (let numPage = 1; numPage <= pdfDoc.numPages; numPage += 1) {
-        setProgressionLecturePdf(`Lecture de la page ${numPage} / ${pdfDoc.numPages}...`);
-        const page = await pdfDoc.getPage(numPage);
-
-        // 1. Extraction texte natif s'il existe
-        const textContent = await page.getTextContent();
-        const texteNatif = (textContent.items || [])
-          .map((item) => item.str || '')
-          .join(' ')
-          .trim();
-
-        // 2. Rendu haute résolution sur canvas pour lecture OCR du manuscrit
-        const viewport = page.getViewport({ scale: 2.0 });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(viewport.width);
-        canvas.height = Math.round(viewport.height);
-        const ctx = canvas.getContext('2d');
-        await page.render({ canvasContext: ctx, viewport }).promise;
-
-        const { data: ocrData } = await worker.recognize(canvas);
-        const texteOcr = normaliserMajuscules(ocrData?.text || texteNatif || '');
-
-        const lignesBrutes = texteOcr
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-
-        lignesBrutes.forEach((ligneStr, idxLigne) => {
-          const segments = decouperLigneEnColonnes(ligneStr, maxColsDetectees);
-          if (segments.length === 0) return;
-          if (segments.length > maxColsDetectees) {
-            maxColsDetectees = segments.length;
-          }
-          lignesExtraites.push({
-            id: `pdf_p${numPage}_l${idxLigne + 1}_${Date.now()}`,
-            source_page: numPage,
-            raw_segments: segments,
-          });
-        });
-      }
-
-      await worker.terminate();
-
-      const colsCibles =
-        colonnesManuscrit.length > 0 && colonnesManuscrit[0] === 'PAGE'
-          ? colonnesManuscrit.length - 1 >= maxColsDetectees
-            ? colonnesManuscrit
-            : [
-                'PAGE',
-                ...Array.from({ length: maxColsDetectees }, (_, i) => `COLONNE ${i + 1}`),
-              ]
-          : colonnesManuscrit.length >= maxColsDetectees
-          ? colonnesManuscrit
-          : Array.from({ length: maxColsDetectees }, (_, i) => `COLONNE ${i + 1}`);
-
-      const aColonnePage = colsCibles[0] === 'PAGE';
-      const colsDonnees = aColonnePage ? colsCibles.slice(1) : colsCibles;
-
-      const lignesFormatees = lignesExtraites.map((item) => {
-        const cellules = {};
-        if (aColonnePage) {
-          cellules.PAGE = `PAGE ${item.source_page}`;
-        }
-        colsDonnees.forEach((col, idx) => {
-          cellules[col] = normaliserMajuscules(item.raw_segments[idx] ?? '');
-        });
-        return {
-          id: item.id,
-          source_page: item.source_page,
-          cellules,
-        };
-      });
-
-      setColonnesManuscrit(colsCibles);
-      setLignesRetranscrites(lignesFormatees);
-      setProgressionLecturePdf('');
-      setNotificationMsg({
-        type: 'succes',
-        texte: `✅ PDF lu (${pdfDoc.numPages} page(s)) : ${lignesFormatees.length} ligne(s) extraite(s) en MAJUSCULES. Vérifiez et ajustez si nécessaire avant d'enregistrer.`,
-      });
-    } catch (err) {
-      setProgressionLecturePdf('');
-      setNotificationMsg({
-        type: 'erreur',
-        texte: `Erreur lors de la lecture du PDF scanné : ${err.message}`,
-      });
-    } finally {
-      setLecturePdfEnCours(false);
-    }
-  };
-
-  const ajouterColonneManuscrit = () => {
-    const nomCol = normaliserMajuscules(nouvelleColonneNom).trim();
-    if (!nomCol) return;
-    if (colonnesManuscrit.includes(nomCol)) {
-      setNotificationMsg({ type: 'erreur', texte: `La colonne "${nomCol}" existe déjà dans le tableau.` });
-      return;
-    }
-    const colsMaj = [...colonnesManuscrit, nomCol];
-    setColonnesManuscrit(colsMaj);
-    setLignesRetranscrites((prev) =>
-      prev.map((l) => ({
-        ...l,
-        cellules: {
-          ...l.cellules,
-          [nomCol]: '',
-        },
-      }))
-    );
-    setNouvelleColonneNom('');
-  };
-
-  const renommerColonneManuscrit = (indexCol, nouveauNom) => {
-    const nomMaj = normaliserMajuscules(nouveauNom);
-    const ancienNom = colonnesManuscrit[indexCol];
-    if (!ancienNom) return;
-
-    const colsMaj = colonnesManuscrit.map((c, idx) => (idx === indexCol ? nomMaj : c));
-    setColonnesManuscrit(colsMaj);
-
-    setLignesRetranscrites((prev) =>
-      prev.map((l) => {
-        const nextCellules = {};
-        colsMaj.forEach((col, idx) => {
-          if (idx === indexCol) {
-            nextCellules[col] = normaliserMajuscules(l.cellules?.[ancienNom] ?? '');
-          } else {
-            nextCellules[col] = normaliserMajuscules(l.cellules?.[col] ?? '');
-          }
-        });
-        return { ...l, cellules: nextCellules };
-      })
-    );
-  };
-
-  const supprimerColonneManuscrit = (colNom) => {
-    if (colonnesManuscrit.length <= 1) return;
-    const colsMaj = colonnesManuscrit.filter((c) => c !== colNom);
-    setColonnesManuscrit(colsMaj);
-    setLignesRetranscrites((prev) =>
-      prev.map((l) => {
-        const nextCellules = {};
-        colsMaj.forEach((c) => {
-          nextCellules[c] = normaliserMajuscules(l.cellules?.[c] ?? '');
-        });
-        return { ...l, cellules: nextCellules };
-      })
-    );
-  };
-
-  const ajouterLigneRetranscription = () => {
-    const cellulesVides = {};
-    colonnesManuscrit.forEach((col) => {
-      cellulesVides[col] = '';
-    });
-    setLignesRetranscrites((prev) => [
-      ...prev,
-      {
-        id: `ligne_${Date.now()}_${prev.length + 1}`,
-        source_page: null,
-        cellules: cellulesVides,
-      },
-    ]);
-  };
-
-  const modifierCelluleRetranscription = (ligneId, colNom, valeur) => {
-    const valMaj = normaliserMajuscules(valeur);
-    setLignesRetranscrites((prev) =>
-      prev.map((l) =>
-        l.id === ligneId
-          ? {
-              ...l,
-              cellules: {
-                ...l.cellules,
-                [colNom]: valMaj,
-              },
-            }
-          : l
-      )
-    );
-  };
-
-  const supprimerLigneRetranscription = (ligneId) => {
-    setLignesRetranscrites((prev) => prev.filter((l) => l.id !== ligneId));
-  };
-
-  const enregistrerRetranscriptionPv = async () => {
-    if (!pvEnAudit || sauvegardeRetranscription) return;
-    setSauvegardeRetranscription(true);
-    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-
-    const colonnesPropres = colonnesManuscrit
-      .map((c) => normaliserMajuscules(c).trim())
-      .filter(Boolean);
-    const colsFinales = colonnesPropres.length > 0 ? colonnesPropres : [...COLONNES_PAR_DEFAUT];
-
-    const lignesPropres = lignesRetranscrites.map((ligne, idx) => {
-      const cellulesFinales = {};
-      colsFinales.forEach((col) => {
-        cellulesFinales[col] = normaliserMajuscules(ligne.cellules?.[col] ?? '').trim();
-      });
-      return {
-        id: ligne.id || `ligne_${idx + 1}`,
-        source_page: ligne.source_page || null,
-        source_pv_id: pvEnAudit.id,
-        url_pv_pdf: pvEnAudit.url_pv_pdf || null,
-        nom_fichier_pdf: pvEnAudit.nom_fichier_pdf || null,
-        cellules: cellulesFinales,
-      };
-    });
-
-    const objetRetranscription = {
-      pv_id: pvEnAudit.id,
-      id_entreprise: currentEntId,
-      id_bureau: pvEnAudit.id_bureau,
-      type_scrutin: pvEnAudit.type_scrutin,
-      url_pv_pdf: pvEnAudit.url_pv_pdf || null,
-      nom_fichier_pdf: pvEnAudit.nom_fichier_pdf || null,
-      colonnes: colsFinales,
-      lignes: lignesPropres,
-      mise_a_jour_le: new Date().toISOString(),
-    };
-
-    try {
-      const payloadPv = {
-        retranscription_pv: objetRetranscription,
-        url_pv_pdf: pvEnAudit.url_pv_pdf || null,
-        nom_fichier_pdf: pvEnAudit.nom_fichier_pdf || null,
-      };
-
-      const { error: errPv } = await supabase
-        .from('electorat_pv_resultats')
-        .update(payloadPv)
-        .eq('id', pvEnAudit.id);
-
-      if (!String(pvEnAudit.id).startsWith('local_')) {
-        const { error: errTable } = await supabase
-          .from('electorat_pv_retranscriptions')
-          .upsert(
-            {
-              id_entreprise: currentEntId,
-              pv_id: pvEnAudit.id,
-              id_bureau: pvEnAudit.id_bureau,
-              type_scrutin: pvEnAudit.type_scrutin,
-              url_pv_pdf: pvEnAudit.url_pv_pdf || null,
-              nom_fichier_pdf: pvEnAudit.nom_fichier_pdf || null,
-              colonnes_manuscrit: colsFinales,
-              lignes: lignesPropres,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'pv_id' }
-          );
-        if (errTable && errTable.code !== '42P01') {
-          console.warn('Info table retranscription :', errTable.message);
-        }
-      }
-
-      if (errPv) {
-        localSync.ajouterFileAttente(
-          'UPSERT',
-          'electorat_pv_resultats',
-          { id: pvEnAudit.id, id_entreprise: currentEntId, ...payloadPv },
-          { idEntreprise: currentEntId }
-        );
-      }
-
-      const pvMisAJour = { ...pvEnAudit, ...payloadPv };
-      setPvEnAudit(pvMisAJour);
-      setColonnesManuscrit(colsFinales);
-      setLignesRetranscrites(lignesPropres);
-
-      const listeMaj = pvResultats.map((item) => (item.id === pvEnAudit.id ? pvMisAJour : item));
-      setPvResultats(listeMaj);
-      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, listeMaj);
-
-      setNotificationMsg({
-        type: 'succes',
-        texte: '✅ Retranscription du PDF enregistrée en MAJUSCULES et rattachée au fichier source.',
-      });
-    } catch (err) {
-      setNotificationMsg({
-        type: 'erreur',
-        texte: 'Erreur lors de l’enregistrement de la retranscription : ' + err.message,
-      });
-    } finally {
-      setSauvegardeRetranscription(false);
-    }
   };
 
   const changerStatutPvQg = async (pvObj, nouveauStatut) => {
@@ -530,7 +155,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
       const majPayload = {
         statut_validation: nouveauStatut,
         motif_contestation: nouveauStatut === 'CONTESTE' ? motifContestationInput.trim() : null,
-        date_validation_qg: new Date().toISOString(),
+        date_validation_qg: new Date().toISOString()
       };
       const { error } = await supabase
         .from('electorat_pv_resultats')
@@ -553,7 +178,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
       fermerAuditPv();
       setNotificationMsg({
         type: 'succes',
-        texte: nouveauStatut === 'VALIDE' ? '✅ PV validé avec succès.' : '🚨 PV contesté.',
+        texte: nouveauStatut === 'VALIDE' ? '✅ PV validé avec succès.' : '🚨 PV contesté.'
       });
     } catch (err) {
       setNotificationMsg({ type: 'erreur', texte: 'Erreur QG : ' + err.message });
@@ -562,7 +187,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
     }
   };
 
-  // Listes dynamiques basées sur les bureaux
   const regionsUniques = Array.from(new Set(bureaux.map((b) => b.region).filter(Boolean))).sort();
   const departementsUniques = Array.from(
     new Set(
@@ -601,20 +225,22 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   const statutsPossibles = [
     { id: 'EN_ATTENTE', libelle: '⏳ EN ATTENTE' },
     { id: 'VALIDE', libelle: '✅ VALIDÉS' },
-    { id: 'CONTESTE', libelle: '🚨 CONTESTÉS' },
+    { id: 'CONTESTE', libelle: '🚨 CONTESTÉS' }
   ];
 
-  const pvScrutinFiltres = pvResultats.filter((pv) => {
-    if (pv.type_scrutin !== typeScrutinActif) return false;
-    const bv = bureaux.find((b) => String(b.id) === String(pv.id_bureau));
-    if (!bv) return true;
-    if (filtreRegionQg && bv.region !== filtreRegionQg) return false;
-    if (filtreDepartementQg && bv.departement !== filtreDepartementQg) return false;
-    if (filtreArrondissementQg && bv.arrondissement !== filtreArrondissementQg) return false;
-    if (filtreCommuneQg && bv.commune !== filtreCommuneQg) return false;
-    if (filtreStatutQg && pv.statut_validation !== filtreStatutQg) return false;
-    return true;
-  });
+  const pvScrutinFiltres = !typeScrutinActif
+    ? []
+    : pvResultats.filter((pv) => {
+        if (pv.type_scrutin !== typeScrutinActif) return false;
+        const bv = bureaux.find((b) => String(b.id) === String(pv.id_bureau));
+        if (!bv) return true;
+        if (filtreRegionQg && bv.region !== filtreRegionQg) return false;
+        if (filtreDepartementQg && bv.departement !== filtreDepartementQg) return false;
+        if (filtreArrondissementQg && bv.arrondissement !== filtreArrondissementQg) return false;
+        if (filtreCommuneQg && bv.commune !== filtreCommuneQg) return false;
+        if (filtreStatutQg && pv.statut_validation !== filtreStatutQg) return false;
+        return true;
+      });
 
   const bureauxFiltresCount = bureaux.filter((b) => {
     if (filtreRegionQg && b.region !== filtreRegionQg) return false;
@@ -645,7 +271,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
           nom_parti: d.nom_parti,
           couleur: d.couleur || '#334155',
           est_parti_client: Boolean(d.est_parti_client),
-          voix: 0,
+          voix: 0
         };
       }
       compilationPartis[cle].voix += Number(d.voix || 0);
@@ -660,7 +286,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
 
   return (
     <div className="space-y-4 text-xs font-sans text-slate-900">
-      {/* EN-TÊTE DE LA WAR ROOM */}
       <div className="bg-white px-4 py-3.5 rounded-xl border border-slate-300 shadow-md flex flex-wrap justify-between items-center gap-3">
         <div className="flex items-center gap-2.5">
           <span className="text-xl">🏛️</span>
@@ -682,54 +307,39 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
           >
             🔄 Actualiser
           </button>
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300">
-            <button
-              type="button"
-              onClick={() => setTypeScrutinActif('LEGISLATIVES')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
-                typeScrutinActif === 'LEGISLATIVES'
-                  ? 'bg-red-600 text-white shadow-sm'
-                  : 'text-slate-700 hover:text-black'
-              }`}
-            >
-              Législatives
-            </button>
-            <button
-              type="button"
-              onClick={() => setTypeScrutinActif('MUNICIPALES')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
-                typeScrutinActif === 'MUNICIPALES'
-                  ? 'bg-red-600 text-white shadow-sm'
-                  : 'text-slate-700 hover:text-black'
-              }`}
-            >
-              Municipales
-            </button>
-            <button
-              type="button"
-              onClick={() => setTypeScrutinActif('NATIONALES')}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
-                typeScrutinActif === 'NATIONALES'
-                  ? 'bg-red-600 text-white shadow-sm'
-                  : 'text-slate-700 hover:text-black'
-              }`}
-            >
-              Nationales
-            </button>
-          </div>
+
+          {scrutins.length > 0 ? (
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300 gap-1 overflow-x-auto max-w-full">
+              {scrutins.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setTypeScrutinActif(s.code_scrutin)}
+                  className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer whitespace-nowrap ${
+                    typeScrutinActif === s.code_scrutin
+                      ? 'bg-red-600 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-black'
+                  }`}
+                >
+                  {s.nom_scrutin}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="bg-amber-50 text-amber-800 border border-amber-300 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase">
+              Aucun scrutin actif
+            </span>
+          )}
         </div>
       </div>
 
-      {/* FILTRAGE GÉOGRAPHIQUE SYNCHRONISÉ & STATUT */}
       <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
         <span className="block font-black uppercase text-xs text-slate-800 border-b border-slate-200 pb-2">
           🗺️ Filtres géographiques &amp; Statut des PV
         </span>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <div>
-            <label className="block font-black mb-1 text-[9.5px] text-red-600 uppercase">
-              Région
-            </label>
+            <label className="block font-black mb-1 text-[9.5px] text-red-600 uppercase">Région</label>
             <button
               type="button"
               onClick={() => setModaleFiltreActive('REGION')}
@@ -771,9 +381,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
           </div>
 
           <div>
-            <label className="block font-black mb-1 text-[9.5px] text-red-600 uppercase">
-              Commune
-            </label>
+            <label className="block font-black mb-1 text-[9.5px] text-red-600 uppercase">Commune</label>
             <button
               type="button"
               onClick={() => setModaleFiltreActive('COMMUNE')}
@@ -808,7 +416,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         </div>
       </div>
 
-      {/* MODALES DE SÉLECTION DES FILTRES */}
       {modaleFiltreActive && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-sm overflow-hidden flex flex-col max-h-[80vh]">
@@ -958,7 +565,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         </div>
       )}
 
-      {/* CHIFFRES CLÉS / STATISTIQUES GLOBALES */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
         <div className="bg-white p-3 rounded-xl border border-slate-300 shadow-sm">
           <span className="block text-[9px] font-black text-slate-600 uppercase">
@@ -992,11 +598,10 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         </div>
       </div>
 
-      {/* COMPILATION CENTRALE */}
       <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
         <div className="border-b border-slate-200 pb-2.5 flex justify-between items-center">
           <span className="font-black text-slate-900 uppercase text-xs">
-            📊 COMPILATION CENTRALE ({typeScrutinActif})
+            📊 COMPILATION CENTRALE ({labelScrutinActif})
           </span>
           <span className="text-[10px] text-slate-600 font-bold">
             Total voix : {totalExprimesCompiles.toLocaleString('fr-FR')}
@@ -1045,7 +650,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
                       className="h-full rounded-full transition-all duration-300"
                       style={{
                         width: `${Math.min(100, parseFloat(pct))}%`,
-                        backgroundColor: p.est_parti_client ? '#d97706' : '#2563eb',
+                        backgroundColor: p.est_parti_client ? '#d97706' : '#2563eb'
                       }}
                     />
                   </div>
@@ -1056,7 +661,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         )}
       </div>
 
-      {/* REMONTÉES PAR BUREAU DE VOTE */}
       <div className="bg-white rounded-xl border border-slate-300 overflow-hidden shadow-xl">
         <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
           <span className="font-black text-slate-900 uppercase text-xs">
@@ -1129,7 +733,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         )}
       </div>
 
-      {/* MODALE D'AUDIT, VALIDATION & RETRANSCRIPTION DU PV */}
       {pvEnAudit && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-5xl max-h-[92vh] overflow-hidden flex flex-col">
@@ -1153,8 +756,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto flex-1 space-y-5">
-              {/* BLOC SUPÉRIEUR : 1. CHIFFRES CLÉS SAISIS & 2. FICHIER PDF ORIGINAL SCANNÉ */}
+            <div className="p-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-3">
                   <span className="block font-black text-slate-800 uppercase text-[10px] border-b border-slate-200 pb-1.5">
@@ -1206,7 +808,10 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
                       <tbody className="divide-y divide-slate-100">
                         {(Array.isArray(pvEnAudit.detail_voix) ? pvEnAudit.detail_voix : []).map(
                           (d, i) => (
-                            <tr key={i} className={d.est_parti_client ? 'bg-amber-50 font-black' : ''}>
+                            <tr
+                              key={i}
+                              className={d.est_parti_client ? 'bg-amber-50 font-black' : ''}
+                            >
                               <td className="p-2.5 uppercase text-slate-900">
                                 {d.sigle} — {d.nom_parti}
                               </td>
@@ -1266,170 +871,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
                   )}
                 </div>
               </div>
-
-              {/* BLOC INFÉRIEUR : 3. LECTURE & RETRANSCRIPTION FIDÈLE DU PDF SCANNÉ (MAJUSCULES) */}
-              <div className="border-t-2 border-slate-300 pt-4 space-y-3">
-                <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-100 px-3.5 py-2.5 rounded-xl border border-slate-300">
-                  <div>
-                    <h5 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                      <span>✍️</span> 3. RETRANSCRIPTION DU PDF SCANNÉ (MAJUSCULES UNIQUEMENT)
-                    </h5>
-                    <p className="text-[10px] text-slate-600 mt-0.5">
-                      Lecture et retranscription du contenu écrit sur le PDF • Fichier source rattaché :{' '}
-                      <strong className="text-slate-900 uppercase">
-                        {pvEnAudit.nom_fichier_pdf ||
-                          (pvEnAudit.url_pv_pdf ? 'PDF SCANNÉ JOINT' : `PV #${pvEnAudit.id}`)}
-                      </strong>
-                      {pvEnAudit.url_pv_pdf && (
-                        <>
-                          {' '}
-                          •{' '}
-                          <a
-                            href={pvEnAudit.url_pv_pdf}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-blue-600 underline font-bold"
-                          >
-                            Ouvrir le PDF d’origine
-                          </a>
-                        </>
-                      )}
-                    </p>
-                    {progressionLecturePdf && (
-                      <p className="text-[10px] font-black text-blue-700 mt-1">
-                        ⏳ {progressionLecturePdf}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      disabled={lecturePdfEnCours || !pvEnAudit.url_pv_pdf}
-                      onClick={lireEtExtrairePdfScanne}
-                      className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer shadow-2xs"
-                    >
-                      {lecturePdfEnCours ? 'Lecture PDF...' : '🔍 Lire le PDF scanné'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={ajouterLigneRetranscription}
-                      className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer shadow-2xs"
-                    >
-                      + Ajouter ligne
-                    </button>
-                    <button
-                      type="button"
-                      disabled={sauvegardeRetranscription}
-                      onClick={enregistrerRetranscriptionPv}
-                      className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-black px-3.5 py-1.5 rounded-lg text-[10px] uppercase transition cursor-pointer shadow-xs"
-                    >
-                      {sauvegardeRetranscription
-                        ? 'Enregistrement...'
-                        : '💾 Enregistrer la retranscription'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Gestion des colonnes exactes du manuscrit */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-black text-slate-700 uppercase">
-                    Colonnes du document :
-                  </span>
-                  <input
-                    type="text"
-                    value={nouvelleColonneNom}
-                    onChange={(e) => setNouvelleColonneNom(normaliserMajuscules(e.target.value))}
-                    placeholder="NOM DE COLONNE (EX: N°, NOMS, MONTANT)..."
-                    className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase text-slate-900 w-64 focus:outline-none focus:border-blue-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={ajouterColonneManuscrit}
-                    className="bg-slate-800 hover:bg-slate-700 text-white font-black px-2.5 py-1 rounded-lg text-[10px] uppercase transition cursor-pointer"
-                  >
-                    + Colonne
-                  </button>
-                </div>
-
-                <div className="border border-slate-300 rounded-xl overflow-x-auto bg-white shadow-xs">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-900 text-white uppercase text-[9.5px] font-black">
-                        <th className="p-2 w-10 text-center">#</th>
-                        {colonnesManuscrit.map((col, idxCol) => (
-                          <th key={`${col}_${idxCol}`} className="p-2 min-w-[140px]">
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="text"
-                                value={col}
-                                onChange={(e) => renommerColonneManuscrit(idxCol, e.target.value)}
-                                className="w-full bg-slate-800 text-white border border-slate-700 rounded px-2 py-1 text-[10px] font-black uppercase focus:outline-none focus:border-amber-400"
-                              />
-                              {colonnesManuscrit.length > 1 && (
-                                <button
-                                  type="button"
-                                  title="Supprimer cette colonne"
-                                  onClick={() => supprimerColonneManuscrit(col)}
-                                  className="text-slate-400 hover:text-red-400 px-1 font-bold cursor-pointer"
-                                >
-                                  ✕
-                                </button>
-                              )}
-                            </div>
-                          </th>
-                        ))}
-                        <th className="p-2 w-12 text-center">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {lignesRetranscrites.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={colonnesManuscrit.length + 2}
-                            className="p-5 text-center text-slate-500 font-bold text-[11px]"
-                          >
-                            Cliquez sur « 🔍 Lire le PDF scanné » pour extraire le texte du PDF
-                            joint ou sur « + Ajouter ligne » pour saisir ce qui est écrit sur le
-                            document en MAJUSCULES.
-                          </td>
-                        </tr>
-                      ) : (
-                        lignesRetranscrites.map((ligne, idxLigne) => (
-                          <tr key={ligne.id} className="hover:bg-slate-50">
-                            <td className="p-2 text-center font-mono font-bold text-slate-500">
-                              {idxLigne + 1}
-                            </td>
-                            {colonnesManuscrit.map((col, idxCol) => (
-                              <td key={`${ligne.id}_${col}_${idxCol}`} className="p-1.5">
-                                <input
-                                  type="text"
-                                  value={normaliserMajuscules(ligne.cellules?.[col] ?? '')}
-                                  onChange={(e) =>
-                                    modifierCelluleRetranscription(ligne.id, col, e.target.value)
-                                  }
-                                  placeholder={`${col} (MAJUSCULES)`}
-                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold uppercase text-slate-900 focus:outline-none focus:border-blue-600"
-                                />
-                              </td>
-                            ))}
-                            <td className="p-1.5 text-center">
-                              <button
-                                type="button"
-                                title="Supprimer la ligne"
-                                onClick={() => supprimerLigneRetranscription(ligne.id)}
-                                className="text-red-600 hover:bg-red-50 px-2 py-1 rounded font-black text-xs cursor-pointer"
-                              >
-                                🗑️
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             </div>
 
             <div className="bg-slate-100 p-3.5 border-t border-slate-200 flex gap-2.5">
@@ -1454,7 +895,6 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
         </div>
       )}
 
-      {/* MODALE DE NOTIFICATION */}
       {notificationMsg && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-sm p-5 text-center space-y-4">

@@ -4927,7 +4927,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                     <option value="LIVRÉ">LIVRÉ</option>
                     <option value="EN ATTENTE">EN ATTENTE</option>
                     <option value="ANNULÉ">ANNULÉ</option>
-                    <option value="RETOUR">RETOUR</option>
+                    <option value="REPORTE">REPORTE</option>
                   </select>
                 </div>
               </div>
@@ -5013,7 +5013,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
                       badgeStyle = 'bg-emerald-100 text-emerald-800 border-emerald-200';
                     } else if (statutNorm === 'ANNULE') {
                       badgeStyle = 'bg-red-100 text-red-800 border-red-200 animate-clignote-rouge';
-                    } else if (statutNorm === 'RETOUR') {
+                    } else if (statutNorm === 'REPORTE') {
                       badgeStyle = 'bg-blue-100 text-blue-800 border-blue-200 animate-clignote-bleu';
                     }
 
@@ -5172,10 +5172,10 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               </button>
               <button
                 type="button"
-                onClick={() => changerStatutRapide(commandePourModaleStatut, 'RETOUR')}
+                onClick={() => changerStatutRapide(commandePourModaleStatut, 'REPORTE')}
                 className="bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-black py-2 rounded-xl text-[9px] uppercase transition shadow-2xs animate-clignote-bleu"
               >
-                ↩ RETOUR
+                ↩ REPORTE
               </button>
             </div>
 
@@ -5528,10 +5528,10 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
               </button>
               <button
                 type="button"
-                onClick={() => { setStatutCommandeSaisi('RETOUR'); setModalStatutCreationOuverte(false); }}
+                onClick={() => { setStatutCommandeSaisi('REPORTE'); setModalStatutCreationOuverte(false); }}
                 className="bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-black py-2 rounded-xl text-[9px] uppercase transition shadow-2xs"
               >
-                ↩ RETOUR
+                ↩ REPORTE
               </button>
             </div>
             <button

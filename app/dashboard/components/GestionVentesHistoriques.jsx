@@ -364,9 +364,19 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
     return [];
   });
-  const [mouvements, setMouvements] = useState(() =>
-    Array.isArray(initialCache?.mouvements) ? initialCache.mouvements : []
-  );
+  const [mouvements, setMouvements] = useState(() => {
+    if (Array.isArray(initialCache?.mouvements) && initialCache.mouvements.length > 0) {
+      return initialCache.mouvements;
+    }
+    if (typeof window !== 'undefined') {
+      const mod = obtenirModuleActuelClient();
+      const mvtCache = localSync.recupererDonneesLocales(`4ts_cache_mouvements_${entrepriseId}_${mod}`, {
+        ignorerExpiration: true,
+      });
+      return Array.isArray(mvtCache) ? mvtCache : [];
+    }
+    return [];
+  });
   const [approvisionnements, setApprovisionnements] = useState(() =>
     Array.isArray(initialCache?.approvisionnements) ? initialCache.approvisionnements : []
   );
@@ -792,6 +802,148 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     return str;
   };
 
+  const correspondAuDepot = (valeurDepotFlux, depotCibleId) => {
+    if (!valeurDepotFlux || !depotCibleId) return false;
+    if (String(valeurDepotFlux) === String(depotCibleId)) return true;
+    const depotObj = depotsList.find((d) => String(d.id || d.ID) === String(depotCibleId));
+    if (depotObj && (depotObj.nom_depot || depotObj.nom || depotObj.libelle)) {
+      const nomDepotCible = depotObj.nom_depot || depotObj.nom || depotObj.libelle;
+      if (String(valeurDepotFlux).trim().toUpperCase() === String(nomDepotCible).trim().toUpperCase()) return true;
+    }
+    return false;
+  };
+
+  const obtenirTousLesFluxArticle = (articleId, listeMouvementsRef = mouvements, listeApproRef = approvisionnements) => {
+    let flux = [];
+    (listeMouvementsRef || [])
+      .filter((m) => String(m.id_article) === String(articleId))
+      .forEach((m) => {
+        flux.push({
+          date: m.created_at || '',
+          depot_source: m.id_depot_source,
+          depot_destination: m.id_depot_destination,
+          quantite: parseInt(m.quantite || 0),
+          type: (m.type_mouvement || '').toUpperCase(),
+        });
+      });
+    (listeApproRef || []).forEach((app) => {
+      let articlesAppro = [];
+      if (app.details_articles) {
+        if (typeof app.details_articles === 'string') {
+          try {
+            articlesAppro = JSON.parse(app.details_articles);
+          } catch (e) {}
+        } else if (Array.isArray(app.details_articles)) {
+          articlesAppro = app.details_articles;
+        }
+      }
+      articlesAppro.forEach((ligne) => {
+        if (String(ligne.id_article || ligne.article_id) === String(articleId)) {
+          flux.push({
+            date: app.created_at || '',
+            depot_source: app.id_depot_destination,
+            depot_destination: null,
+            quantite: parseInt(ligne.quantite || 0),
+            type: 'APPROVISIONNEMENT',
+          });
+        }
+      });
+    });
+    flux.sort((a, b) => new Date(a.date) - new Date(b.date));
+    return flux;
+  };
+
+  const getStockReelArticle = (article, listeMouvementsRef = mouvements, listeApproRef = approvisionnements) => {
+    const articleId = String(article.id_article || article.id);
+    const depotCibleId = depotId;
+    if (!depotCibleId) {
+      return Number(article.Quantite_Stock ?? article.stock_actuel ?? 0);
+    }
+    let stockDepot = 0;
+    const fluxArticle = obtenirTousLesFluxArticle(articleId, listeMouvementsRef, listeApproRef);
+    fluxArticle.forEach((m) => {
+      const matchDepotSource = correspondAuDepot(m.depot_source, depotCibleId);
+      const matchDepotDest = correspondAuDepot(m.depot_destination, depotCibleId);
+      const qte = m.quantite;
+      const typeMvt = m.type;
+      if (typeMvt === 'INVENTAIRE' && matchDepotSource) {
+        stockDepot = qte;
+        return;
+      }
+      if (typeMvt === 'TRANSFERT') {
+        if (matchDepotDest) stockDepot += qte;
+        if (matchDepotSource) stockDepot -= qte;
+        return;
+      }
+      if (
+        typeMvt.includes('ENTREE') ||
+        typeMvt.includes('ACHAT') ||
+        typeMvt.includes('APPROVISIONNEMENT') ||
+        typeMvt.includes('FACTURE')
+      ) {
+        if (matchDepotSource || matchDepotDest) stockDepot += qte;
+      } else if (typeMvt.includes('SORTIE') || typeMvt.includes('VENTE') || typeMvt.includes('AVARIES')) {
+        if (matchDepotSource) stockDepot -= qte;
+      } else {
+        if (matchDepotSource || matchDepotDest) stockDepot += qte;
+      }
+    });
+    return Math.max(0, stockDepot);
+  };
+
+  const articleEstSuiviEnStock = (article, listeFamillesRef = famillesArticles) => {
+    if (article.suivi_stock !== undefined && article.suivi_stock !== null) {
+      return Boolean(article.suivi_stock);
+    }
+    const idFamilleArt = String(article.Famille || article.famille || '');
+    const familleAssociee = (listeFamillesRef || []).find((f) => String(f.id) === idFamilleArt);
+    if (familleAssociee && familleAssociee.suivi_stock !== undefined) {
+      return Boolean(familleAssociee.suivi_stock);
+    }
+    return true;
+  };
+
+  const synchroniserArticlesEtStockPartage = (
+    listeArticlesRef,
+    listeMouvementsRef,
+    listeApproRef,
+    listeFamillesRef
+  ) => {
+    if (typeof window === 'undefined' || !Array.isArray(listeArticlesRef)) return listeArticlesRef;
+    const articlesMaj = listeArticlesRef.map((art) => {
+      if (!articleEstSuiviEnStock(art, listeFamillesRef)) return art;
+      const stockCalcule = getStockReelArticle(art, listeMouvementsRef, listeApproRef);
+      return {
+        ...art,
+        Quantite_Stock: stockCalcule,
+        stock_actuel: stockCalcule,
+      };
+    });
+
+    try {
+      localSync.sauvegarderDonneesLocales(
+        `4ts_cache_articles_${entrepriseId}_${moduleActuel}`,
+        articlesMaj
+      );
+      localSync.sauvegarderDonneesLocales(
+        `4ts_cache_mouvements_${entrepriseId}_${moduleActuel}`,
+        Array.isArray(listeMouvementsRef) ? listeMouvementsRef : []
+      );
+      window.dispatchEvent(
+        new CustomEvent('4ts_rafraichir_articles', {
+          detail: { entrepriseId, module: moduleActuel, articles: articlesMaj, mouvements: listeMouvementsRef },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('4ts_rafraichir_stock', {
+          detail: { entrepriseId, module: moduleActuel, articles: articlesMaj, mouvements: listeMouvementsRef },
+        })
+      );
+    } catch (_) {}
+
+    return articlesMaj;
+  };
+
   const chargerCacheLocal = () => {
     if (typeof window === 'undefined') return false;
     try {
@@ -809,6 +961,10 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
       const articlesSecours = localSync.recupererDonneesLocales(
         `4ts_cache_articles_${entrepriseId}_${moduleActuel}`,
+        { ignorerExpiration: true }
+      );
+      const mouvementsSecours = localSync.recupererDonneesLocales(
+        `4ts_cache_mouvements_${entrepriseId}_${moduleActuel}`,
         { ignorerExpiration: true }
       );
       const caissesSecours = localSync.recupererDonneesLocales(
@@ -833,7 +989,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         Array.isArray(cacheBrut?.depotsList) && cacheBrut.depotsList.length > 0
           ? cacheBrut.depotsList
           : depotsSecours;
-      const mouvementsCache = Array.isArray(cacheBrut?.mouvements) ? cacheBrut.mouvements : [];
+      const mouvementsCache =
+        Array.isArray(cacheBrut?.mouvements) && cacheBrut.mouvements.length > 0
+          ? cacheBrut.mouvements
+          : Array.isArray(mouvementsSecours)
+            ? mouvementsSecours
+            : [];
       const approCache = Array.isArray(cacheBrut?.approvisionnements) ? cacheBrut.approvisionnements : [];
 
       if (cacheBrut || articlesCache.length > 0 || caissesCache.length > 0 || depotsCache.length > 0) {
@@ -903,6 +1064,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         localSync.sauvegarderDonneesLocales(
           `4ts_cache_articles_${entrepriseId}_${moduleActuel}`,
           snapshotComplet.articlesStock
+        );
+      }
+      if (Array.isArray(snapshotComplet.mouvements)) {
+        localSync.sauvegarderDonneesLocales(
+          `4ts_cache_mouvements_${entrepriseId}_${moduleActuel}`,
+          snapshotComplet.mouvements
         );
       }
       if (Array.isArray(snapshotComplet.caissesList) && snapshotComplet.caissesList.length > 0) {
@@ -1311,11 +1478,31 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       chargerDonneesEtPermissions({ afficherIndicateur: false });
     };
 
+    const gererMiseAJourArticlesStock = (evt) => {
+      const detail = evt?.detail;
+      if (Array.isArray(detail?.articles) && detail.articles.length > 0) {
+        setArticlesStock(detail.articles);
+      } else {
+        const mod = obtenirModuleActuelClient();
+        const artLocal = localSync.recupererDonneesLocales(`4ts_cache_articles_${entrepriseId}_${mod}`, {
+          ignorerExpiration: true,
+        });
+        if (Array.isArray(artLocal) && artLocal.length > 0) {
+          setArticlesStock(artLocal);
+        }
+      }
+      if (Array.isArray(detail?.mouvements)) {
+        setMouvements(detail.mouvements);
+      }
+    };
+
     window.addEventListener('online', gererRetourEnLigne);
     document.addEventListener('visibilitychange', gererVisibiliteOnglet);
     window.addEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
     window.addEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
     window.addEventListener('4ts_personnel_updated', gererRafraichissementExterne);
+    window.addEventListener('4ts_rafraichir_articles', gererMiseAJourArticlesStock);
+    window.addEventListener('4ts_rafraichir_stock', gererMiseAJourArticlesStock);
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       localSync
@@ -1331,6 +1518,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
         window.removeEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
         window.removeEventListener('4ts_personnel_updated', gererRafraichissementExterne);
+        window.removeEventListener('4ts_rafraichir_articles', gererMiseAJourArticlesStock);
+        window.removeEventListener('4ts_rafraichir_stock', gererMiseAJourArticlesStock);
       };
     }
 
@@ -1387,6 +1576,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       window.removeEventListener('4ts_rafraichir_ventes', gererRafraichissementExterne);
       window.removeEventListener('4ts_rafraichir_tarifs', gererRafraichissementExterne);
       window.removeEventListener('4ts_personnel_updated', gererRafraichissementExterne);
+      window.removeEventListener('4ts_rafraichir_articles', gererMiseAJourArticlesStock);
+      window.removeEventListener('4ts_rafraichir_stock', gererMiseAJourArticlesStock);
       supabase.removeChannel(canalRealtime);
     };
   }, [entrepriseId, moduleActuel]);
@@ -1579,76 +1770,6 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     setDepotId(idDepotSel);
     setDepotNomSelectionne(nomDepotSel);
     setAfficherModalDepot(false);
-  };
-
-  const correspondAuDepot = (valeurDepotFlux, depotCibleId) => {
-    if (!valeurDepotFlux || !depotCibleId) return false;
-    if (String(valeurDepotFlux) === String(depotCibleId)) return true;
-    const depotObj = depotsList.find((d) => String(d.id || d.ID) === String(depotCibleId));
-    if (depotObj && (depotObj.nom_depot || depotObj.nom || depotObj.libelle)) {
-      const nomDepotCible = depotObj.nom_depot || depotObj.nom || depotObj.libelle;
-      if (String(valeurDepotFlux).trim().toUpperCase() === String(nomDepotCible).trim().toUpperCase()) return true;
-    }
-    return false;
-  };
-
-  const obtenirTousLesFluxArticle = (articleId) => {
-    let flux = [];
-    mouvements.filter((m) => String(m.id_article) === String(articleId)).forEach((m) => {
-      flux.push({ date: m.created_at || '', depot_source: m.id_depot_source, depot_destination: m.id_depot_destination, quantite: parseInt(m.quantite || 0), type: (m.type_mouvement || '').toUpperCase() });
-    });
-    approvisionnements.forEach((app) => {
-      let articlesAppro = [];
-      if (app.details_articles) {
-        if (typeof app.details_articles === 'string') { try { articlesAppro = JSON.parse(app.details_articles); } catch (e) {} }
-        else if (Array.isArray(app.details_articles)) { articlesAppro = app.details_articles; }
-      }
-      articlesAppro.forEach((ligne) => {
-        if (String(ligne.id_article || ligne.article_id) === String(articleId)) {
-          flux.push({ date: app.created_at || '', depot_source: app.id_depot_destination, depot_destination: null, quantite: parseInt(ligne.quantite || 0), type: 'APPROVISIONNEMENT' });
-        }
-      });
-    });
-    flux.sort((a, b) => new Date(a.date) - new Date(b.date));
-    return flux;
-  };
-
-  const getStockReelArticle = (article) => {
-    const articleId = String(article.id_article || article.id);
-    const depotCibleId = depotId;
-    if (!depotCibleId) {
-      return Number(article.Quantite_Stock ?? article.stock_actuel ?? 0);
-    }
-    let stockDepot = 0;
-    const fluxArticle = obtenirTousLesFluxArticle(articleId);
-    fluxArticle.forEach((m) => {
-      const matchDepotSource = correspondAuDepot(m.depot_source, depotCibleId);
-      const matchDepotDest = correspondAuDepot(m.depot_destination, depotCibleId);
-      const qte = m.quantite;
-      const typeMvt = m.type;
-      if (typeMvt === 'INVENTAIRE' && matchDepotSource) { stockDepot = qte; return; }
-      if (typeMvt === 'TRANSFERT') { if (matchDepotDest) stockDepot += qte; if (matchDepotSource) stockDepot -= qte; return; }
-      if (typeMvt.includes('ENTREE') || typeMvt.includes('ACHAT') || typeMvt.includes('APPROVISIONNEMENT') || typeMvt.includes('FACTURE')) {
-        if (matchDepotSource || matchDepotDest) stockDepot += qte;
-      } else if (typeMvt.includes('SORTIE') || typeMvt.includes('VENTE') || typeMvt.includes('AVARIES')) {
-        if (matchDepotSource) stockDepot -= qte;
-      } else {
-        if (matchDepotSource || matchDepotDest) stockDepot += qte;
-      }
-    });
-    return Math.max(0, stockDepot);
-  };
-
-  const articleEstSuiviEnStock = (article) => {
-    if (article.suivi_stock !== undefined && article.suivi_stock !== null) {
-      return Boolean(article.suivi_stock);
-    }
-    const idFamilleArt = String(article.Famille || article.famille || '');
-    const familleAssociee = famillesArticles.find(f => String(f.id) === idFamilleArt);
-    if (familleAssociee && familleAssociee.suivi_stock !== undefined) {
-      return Boolean(familleAssociee.suivi_stock);
-    }
-    return true;
   };
 
   const annulerVenteEnCours = () => {
@@ -2045,7 +2166,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             id_depot_destination: null,
             id_article: parseInt(item.id),
             quantite: item.quantite,
-            motif_remarque: `VENTE TICKET ${numeroTicketSecurise} (${nomClientFacture}) - ${typeReglementVente}`
+            motif_remarque: `VENTE TICKET ${numeroTicketSecurise} (${nomClientFacture}) - ${typeReglementVente}`,
+            created_at: dateHeureCreation
           };
 
           const { data: mvtIns, error: errMvt } = await executerRequeteSecurisee(
@@ -2058,7 +2180,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             nouveauxMouvementsCrees.push({
               ...payloadMouvement,
               id: `local_mvt_${Date.now()}_${item.id}`,
-              created_at: new Date().toISOString()
+              created_at: dateHeureCreation
             });
           } else if (mvtIns) {
             nouveauxMouvementsCrees.push(mvtIns);
@@ -2071,14 +2193,22 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           ? [...nouveauxMouvementsCrees, ...mouvements]
           : mouvements;
 
+      const articlesMajStock = synchroniserArticlesEtStockPartage(
+        articlesStock,
+        mouvementsMaj,
+        approvisionnements,
+        famillesArticles
+      );
+
       setMouvements(mouvementsMaj);
+      setArticlesStock(articlesMajStock);
 
       const ventesAvecNouveauTicket = fusionnerParId(ventes, [ticketValideFinal]);
       setVentes(ventesAvecNouveauTicket);
       setVentesHistoriques(prev => fusionnerParId(prev, [ticketValideFinal]));
       sauvegarderCacheLocal({
         ventes: ventesAvecNouveauTicket,
-        articlesStock,
+        articlesStock: articlesMajStock,
         tarifsCaissesList,
         famillesArticles,
         clientsList,
@@ -2144,7 +2274,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           const listeMaj = fusionnerParId(prev, [mergedTicket]);
           sauvegarderCacheLocal({
             ventes: listeMaj,
-            articlesStock,
+            articlesStock: articlesMajStock,
             tarifsCaissesList,
             famillesArticles,
             clientsList,
@@ -2392,23 +2522,32 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           const premiereSortie = sortiesExistantes[0];
 
           if (qteApres <= 0) {
-            await executerRequeteSecurisee(
+            const { error: errDelSortie } = await executerRequeteSecurisee(
               supabase.from('mouvements_stock').delete().eq('id', premiereSortie.id),
               null
             );
+            if (errDelSortie) {
+              localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { id: premiereSortie.id });
+            }
             idsMouvementsSupprimes.add(String(premiereSortie.id));
           } else {
-            await executerRequeteSecurisee(
+            const { error: errUpdSortie } = await executerRequeteSecurisee(
               supabase.from('mouvements_stock').update({ quantite: qteApres }).eq('id', premiereSortie.id),
               null
             );
+            if (errUpdSortie) {
+              localSync.ajouterFileAttente('UPDATE', 'mouvements_stock', { id: premiereSortie.id, quantite: qteApres });
+            }
           }
 
           for (let i = 1; i < sortiesExistantes.length; i++) {
-            await executerRequeteSecurisee(
+            const { error: errDelExtra } = await executerRequeteSecurisee(
               supabase.from('mouvements_stock').delete().eq('id', sortiesExistantes[i].id),
               null
             );
+            if (errDelExtra) {
+              localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { id: sortiesExistantes[i].id });
+            }
             idsMouvementsSupprimes.add(String(sortiesExistantes[i].id));
           }
         } else if (qteApres > 0) {
@@ -2421,6 +2560,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             id_article: idArticleVal,
             quantite: qteApres,
             motif_remarque: motifStandard,
+            created_at: ticketEnEdition.created_at || new Date().toISOString(),
           };
 
           const { data: mvtIns, error: errMvt } = await executerRequeteSecurisee(
@@ -2433,7 +2573,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             nouveauxMouvementsStock.push({
               ...payloadSortie,
               id: `local_mvt_${Date.now()}_${idArtStr}`,
-              created_at: new Date().toISOString(),
+              created_at: ticketEnEdition.created_at || new Date().toISOString(),
             });
           } else if (mvtIns) {
             nouveauxMouvementsStock.push(mvtIns);
@@ -2498,13 +2638,21 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           ? [...nouveauxMouvementsStock, ...mouvementsFiltres]
           : mouvementsFiltres;
 
+      const articlesMajStock = synchroniserArticlesEtStockPartage(
+        articlesStock,
+        mouvementsMaj,
+        approvisionnements,
+        famillesArticles
+      );
+
       setMouvements(mouvementsMaj);
+      setArticlesStock(articlesMajStock);
 
       setVentes((prev) => {
         const listeMaj = prev.map((v) => (v.id === ticketEnEdition.id ? ticketMisAJour : v));
         sauvegarderCacheLocal({
           ventes: listeMaj,
-          articlesStock,
+          articlesStock: articlesMajStock,
           tarifsCaissesList,
           famillesArticles,
           clientsList,
@@ -2624,7 +2772,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
           actualiserCompteurSync();
           setModalAlerteMessage(`Facture #${formaterNumeroTicket(ticket.numero_ticket)} réglée avec succès !`);
-          await chargerDonneesEtPermissions({ afficherIndicateur: false });
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            await chargerDonneesEtPermissions({ afficherIndicateur: false });
+          }
         } catch (err) {
           setModalAlerteMessage("Erreur lors du règlement : " + err.message);
         } finally {
@@ -2748,9 +2898,31 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         setMouvements(mouvementsMaj);
       }
 
+      const articlesMajStock = synchroniserArticlesEtStockPartage(
+        articlesStock,
+        mouvementsMaj,
+        approvisionnements,
+        famillesArticles
+      );
+      setArticlesStock(articlesMajStock);
+
       setVentes(prev => {
         const listeMaj = prev.filter(v => String(v.id) !== String(ticketCible.id));
-        sauvegarderCacheLocal({ ventes: listeMaj, articlesStock, tarifsCaissesList, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements: mouvementsMaj, approvisionnements, utilisateursList, cloturesList, comptesList });
+        sauvegarderCacheLocal({
+          ventes: listeMaj,
+          articlesStock: articlesMajStock,
+          tarifsCaissesList,
+          famillesArticles,
+          clientsList,
+          categoriesList,
+          caissesList,
+          depotsList,
+          mouvements: mouvementsMaj,
+          approvisionnements,
+          utilisateursList,
+          cloturesList,
+          comptesList
+        });
         return listeMaj;
       });
       setVentesHistoriques(prev => prev.filter(v => String(v.id) !== String(ticketCible.id)));
@@ -2760,7 +2932,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setAfficherModalAuthSuppression(false);
       setTicketSelectionne(null);
       setTicketEnCoursDeSuppression(null);
-      await chargerDonneesEtPermissions({ afficherIndicateur: false });
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        await chargerDonneesEtPermissions({ afficherIndicateur: false });
+      }
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la suppression : ' + err.message);
     } finally {
@@ -3171,7 +3345,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setClotureCaissierId('');
       setClotureCaissierNomSelectionne('-- Choisir un caissier --');
 
-      await chargerDonneesEtPermissions({ afficherIndicateur: false });
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        await chargerDonneesEtPermissions({ afficherIndicateur: false });
+      }
     } catch (err) {
       setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
     } finally {
@@ -4879,35 +5055,192 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 onChange={(e) => setRechercheClotureCaissierInput(e.target.value.toUpperCase())}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="RECHERCHER UN CAISSIER..."
+                placeholder="RECHERCHER UN CAISSIER (NOM OU EMAIL)..."
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-extrabold uppercase text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {caissiersClotureDisponibles.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucun caissier trouvé.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun utilisateur / caissier trouvé.</p>
                 ) : (
                   caissiersClotureDisponibles.map((u) => {
-                    const nomU = (u.nom_complet || u.email || 'UTILISATEUR').toUpperCase();
+                    const nomCompletU = (u.nom_complet || u.email || 'CAISSIER').toUpperCase();
+                    const roleU = u.nom_role || u.role || 'Caissier';
                     return (
                       <div
                         key={u.id}
                         onClick={() => {
                           if (enTrainDeSauvegarder) return;
-                          setClotureCaissierId(nomU);
-                          setClotureCaissierNomSelectionne(nomU);
+                          setClotureCaissierId(nomCompletU);
+                          setClotureCaissierNomSelectionne(nomCompletU);
                           setAfficherModalClotureCaissier(false);
                         }}
                         className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomU}</p>
-                          <p className="text-[9.5px] text-slate-500">{u.email || ''}</p>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomCompletU}</p>
+                          <span className="text-[8.5px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md font-bold">{roleU}</span>
                         </div>
                         <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
                     );
                   })
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {afficherModalVersementCloture && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>💸 VERSEMENT DE LA RECETTE DE CAISSE</span>
+              <button onClick={() => setAfficherModalVersementCloture(false)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <form onSubmit={validerClotureCaisseEtVerser} className="p-4 space-y-3">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5 text-[10px]">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Période :</span>
+                  <span className="font-bold text-slate-900">{clotureDateDebut} au {clotureDateFin}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Caissier :</span>
+                  <span className="font-extrabold uppercase text-slate-900">{clotureCaissierId}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold">Montant Attendu :</span>
+                  <span className="font-mono font-bold text-blue-700">{montantAttenduCloture.toLocaleString('fr-FR')} CFA</span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-1.5">
+                  <span className="text-slate-900 font-black">Montant Versé :</span>
+                  <span className="font-mono font-black text-emerald-700 text-xs">
+                    {(montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture).toLocaleString('fr-FR')} CFA
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Caisse de destination (Caisse Principale) *</label>
+                <div
+                  onClick={() => !enTrainDeSauvegarder && setAfficherModalDestVersement(true)}
+                  className="w-full bg-slate-50 hover:bg-orange-50/40 border border-slate-300 rounded-lg p-2 text-xs font-extrabold text-slate-900 cursor-pointer flex justify-between items-center"
+                >
+                  <span className="truncate">{caisseDestinationNomSelectionnee}</span>
+                  <span className="text-[10px] text-slate-400">🔍</span>
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => setAfficherModalVersementCloture(false)}
+                  className="flex-1 bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-bold py-2 rounded-xl text-xs transition"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={enTrainDeSauvegarder}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-xs transition shadow-xs"
+                >
+                  {enTrainDeSauvegarder ? 'Traitement...' : 'Confirmer le Versement'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {afficherModalDestVersement && (
+        <div
+          onClick={() => setAfficherModalDestVersement(false)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🏦 SÉLECTIONNER LA CAISSE DE DESTINATION ({caissesPrincipalesVersementList.length})</span>
+              <button type="button" onClick={() => setAfficherModalDestVersement(false)} className="text-slate-300 hover:text-white cursor-pointer">✕</button>
+            </div>
+            <div className="p-4 space-y-2 overflow-y-auto">
+              {caissesPrincipalesVersementList.length === 0 ? (
+                <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse principale trouvée.</p>
+              ) : (
+                caissesPrincipalesVersementList.map((c) => {
+                  const nomC = c.nom_caisse || c.code_caisse || 'Caisse Principale';
+                  const codeC = c.code_caisse ? `[${c.code_caisse}] ` : '';
+                  return (
+                    <div
+                      key={c.id}
+                      onClick={() => {
+                        if (enTrainDeSauvegarder) return;
+                        setCaisseDestinationVersementId(c.id);
+                        setCaisseDestinationNomSelectionnee(`${codeC}${nomC}`);
+                        setAfficherModalDestVersement(false);
+                      }}
+                      className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                    >
+                      <div>
+                        <p className="font-extrabold uppercase text-slate-900 text-xs">{codeC}{nomC}</p>
+                        <span className="text-[8.5px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md font-bold">{c.nature || 'CAISSE PRINCIPALE'}</span>
+                      </div>
+                      <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {clotureDetailSelectionnee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>📋 DÉTAILS DE CLÔTURE : {clotureDetailSelectionnee.date_debut} au {clotureDetailSelectionnee.date_fin}</span>
+              <button onClick={() => setClotureDetailSelectionnee(null)} className="text-slate-300 hover:text-white">✕</button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto text-[10px]">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-2 gap-2">
+                <div><strong className="text-slate-500 uppercase text-[8.5px]">Caissier :</strong> <p className="font-extrabold uppercase text-slate-900">{clotureDetailSelectionnee.caissier || caissierNomActuel}</p></div>
+                <div><strong className="text-slate-500 uppercase text-[8.5px]">Montant Versé :</strong> <p className="font-mono font-black text-emerald-700">{Number(clotureDetailSelectionnee.montant_reel_verse || clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</p></div>
+                <div><strong className="text-slate-500 uppercase text-[8.5px]">Montant Attendu :</strong> <p className="font-mono font-bold text-blue-700">{Number(clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</p></div>
+                <div><strong className="text-slate-500 uppercase text-[8.5px]">Écart :</strong> <p className="font-mono font-bold text-slate-900">{Number(clotureDetailSelectionnee.ecart_caisse || 0).toLocaleString('fr-FR')} CFA</p></div>
+              </div>
+
+              <div>
+                <h4 className="font-extrabold text-slate-700 uppercase text-[9px] mb-1.5">Tickets inclus dans cette clôture ({clotureDetailSelectionnee.details_tickets?.length || 0}) :</h4>
+                {clotureDetailSelectionnee.details_tickets && clotureDetailSelectionnee.details_tickets.length > 0 ? (
+                  <table className="w-full text-left border border-slate-200 rounded-xl overflow-hidden text-[9px]">
+                    <thead className="bg-slate-100 text-slate-700 font-black">
+                      <tr>
+                        <th className="p-2">N° Ticket</th>
+                        <th className="p-2">Client</th>
+                        <th className="p-2 text-right">Montant Versé</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {clotureDetailSelectionnee.details_tickets.map((t, i) => (
+                        <tr key={i}>
+                          <td className="p-2 font-mono font-bold text-orange-600">{formaterNumeroTicket(t.numero_ticket)}</td>
+                          <td className="p-2 font-extrabold uppercase text-slate-800">{t.nom_client || 'CLIENTS DIVERS'}</td>
+                          <td className="p-2 text-right font-mono font-bold text-emerald-700">{Number(t.montant_regle || t.total_montant || 0).toLocaleString('fr-FR')} CFA</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p className="text-slate-400 italic">Détails des tickets non enregistrés pour cette ancienne clôture.</p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 text-right">
+                <button onClick={() => setClotureDetailSelectionnee(null)} className="bg-slate-900 text-white font-bold px-4 py-1.5 rounded-xl text-xs hover:bg-slate-800">Fermer</button>
               </div>
             </div>
           </div>
@@ -4921,24 +5254,20 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               <span>💳 MODE DE PAIEMENT</span>
               <button onClick={() => setAfficherModalPaiement(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-1.5">
-              {[
-                { id: 'ESPECES', label: 'Espèces', icon: '💵' },
-                { id: 'MOBILE_MONEY', label: 'Mobile Money', icon: '📱' },
-                { id: 'CARTE', label: 'Carte Bancaire', icon: '💳' }
-              ].map((mode) => (
+            <div className="p-3 space-y-1.5 text-xs">
+              {['ESPECES', 'MOBILE_MONEY', 'CARTE'].map((mode) => (
                 <div
-                  key={mode.id}
+                  key={mode}
                   onClick={() => {
-                    setModePaiementTicket(mode.id);
+                    setModePaiementTicket(mode);
                     setAfficherModalPaiement(false);
                   }}
-                  className={`p-3 rounded-xl border flex items-center justify-between cursor-pointer transition font-bold text-xs ${
-                    modePaiementTicket === mode.id ? 'bg-orange-50 border-orange-500 text-orange-700 shadow-2xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-800'
+                  className={`p-3 rounded-xl font-bold cursor-pointer flex justify-between items-center transition ${
+                    modePaiementTicket === mode ? 'bg-orange-50 border border-orange-300 text-orange-800' : 'bg-slate-50 hover:bg-slate-100 text-slate-800'
                   }`}
                 >
-                  <span className="flex items-center gap-2"><span>{mode.icon}</span> {mode.label}</span>
-                  {modePaiementTicket === mode.id && <span className="text-orange-600 font-black">✓</span>}
+                  <span>{mode === 'ESPECES' ? 'Espèces' : mode === 'MOBILE_MONEY' ? 'Mobile Money' : 'Carte'}</span>
+                  {modePaiementTicket === mode && <span className="text-orange-600 font-black">✓</span>}
                 </div>
               ))}
             </div>
@@ -4950,30 +5279,27 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
           <div className="bg-white w-full max-w-xs rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🧾 TYPE DE RÈGLEMENT</span>
+              <span>💰 TYPE DE RÈGLEMENT</span>
               <button onClick={() => setAfficherModalReglement(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-1.5">
+            <div className="p-3 space-y-1.5 text-xs">
               {[
-                { id: 'COMPTANT', label: 'Paiement Comptant', desc: 'Règlement total immédiat' },
-                { id: 'CREDIT', label: 'Vente 100% Crédit', desc: 'Aucun versement immédiat' },
-                { id: 'AVANCE', label: 'Vente avec Avance', desc: 'Versement partiel & reste à crédit' }
-              ].map((reg) => (
+                { val: 'COMPTANT', label: 'Comptant (Payé)' },
+                { val: 'AVANCE', label: 'Avance (Acompte)' },
+                { val: 'CREDIT', label: 'Crédit (Impayé)' },
+              ].map((opt) => (
                 <div
-                  key={reg.id}
+                  key={opt.val}
                   onClick={() => {
-                    setTypeReglementVente(reg.id);
+                    setTypeReglementVente(opt.val);
                     setAfficherModalReglement(false);
                   }}
-                  className={`p-3 rounded-xl border flex flex-col cursor-pointer transition ${
-                    typeReglementVente === reg.id ? 'bg-orange-50 border-orange-500 text-orange-700 shadow-2xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-800'
+                  className={`p-3 rounded-xl font-bold cursor-pointer flex justify-between items-center transition ${
+                    typeReglementVente === opt.val ? 'bg-orange-50 border border-orange-300 text-orange-800' : 'bg-slate-50 hover:bg-slate-100 text-slate-800'
                   }`}
                 >
-                  <div className="flex justify-between items-center font-black text-xs">
-                    <span>{reg.label}</span>
-                    {typeReglementVente === reg.id && <span className="text-orange-600 font-black">✓</span>}
-                  </div>
-                  <span className="text-[9px] text-slate-500 mt-0.5">{reg.desc}</span>
+                  <span>{opt.label}</span>
+                  {typeReglementVente === opt.val && <span className="text-orange-600 font-black">✓</span>}
                 </div>
               ))}
             </div>
@@ -4982,29 +5308,37 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalCaisse && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div
+          onClick={() => setAfficherModalCaisse(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>💰 SÉLECTIONNER UNE CAISSE AUTORISÉE</span>
-              <button onClick={() => setAfficherModalCaisse(false)} className="text-slate-300 hover:text-white">✕</button>
+              <span>💼 SÉLECTIONNER UNE CAISSE ({caissesFiltrees.length})</span>
+              <button type="button" onClick={() => setAfficherModalCaisse(false)} className="text-slate-300 hover:text-white cursor-pointer">✕</button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
+                disabled={enTrainDeSauvegarder}
                 value={rechercheCaisseInput}
                 onChange={(e) => setRechercheCaisseInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="Rechercher par nom de caisse..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
+                placeholder="Rechercher une caisse..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-bold text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {caissesFiltrees.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucune caisse autorisée disponible.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">
+                    Aucune caisse trouvée ou aucune caisse autorisée pour ce compte.
+                  </p>
                 ) : (
                   caissesFiltrees.map((c) => {
-                    const estDefautUser = caisseDefautUserId && String(c.id) === String(caisseDefautUserId);
                     return (
                       <div
                         key={c.id}
@@ -5012,15 +5346,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                         className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <div className="flex items-center gap-1.5">
-                            <p className="font-extrabold uppercase text-slate-900 text-xs">{c.nom_caisse}</p>
-                            {estDefautUser && (
-                              <span className="text-[8px] bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded font-black">
-                                DÉFAUT
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[9.5px] text-slate-500">Code : {c.code_caisse || 'C01'}</p>
+                          <p className="font-bold uppercase text-slate-900 text-xs">{c.nom_caisse}</p>
                         </div>
                         <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
@@ -5034,40 +5360,48 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalCaissier && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div
+          onClick={() => setAfficherModalCaissier(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>👤 SÉLECTIONNER UN CAISSIER</span>
-              <button onClick={() => setAfficherModalCaissier(false)} className="text-slate-300 hover:text-white">✕</button>
+              <span>👤 SÉLECTIONNER UN CAISSIER ({caissiersFiltres.length})</span>
+              <button type="button" onClick={() => setAfficherModalCaissier(false)} className="text-slate-300 hover:text-white cursor-pointer">✕</button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
+                disabled={enTrainDeSauvegarder || !peutChangerDeCaissier}
                 value={rechercheCaissierInput}
                 onChange={(e) => setRechercheCaissierInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="Rechercher par nom ou email..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
+                placeholder="Rechercher un caissier..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-bold text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {caissiersFiltres.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucun utilisateur trouvé.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun utilisateur / caissier trouvé.</p>
                 ) : (
-                  caissiersFiltres.map((u) => (
-                    <div
-                      key={u.id}
-                      onClick={() => selectionnerCaissierModale(u)}
-                      className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
-                    >
-                      <div>
-                        <p className="font-extrabold uppercase text-slate-900 text-xs">{u.nom_complet || u.email}</p>
-                        <p className="text-[9.5px] text-slate-500">{u.email}</p>
+                  caissiersFiltres.map((u) => {
+                    return (
+                      <div
+                        key={u.id}
+                        onClick={() => selectionnerCaissierModale(u)}
+                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                      >
+                        <div>
+                          <p className="font-bold uppercase text-slate-900 text-xs">{u.nom_complet || u.email}</p>
+                        </div>
+                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
-                      <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -5076,52 +5410,59 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalDepot && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div
+          onClick={() => setAfficherModalDepot(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🏬 SÉLECTIONNER UN DÉPÔT AUTORISÉ</span>
-              <button onClick={() => setAfficherModalDepot(false)} className="text-slate-300 hover:text-white">✕</button>
+              <span>🏪 SÉLECTIONNER UN DÉPÔT ({depotsFiltres.length})</span>
+              <button type="button" onClick={() => setAfficherModalDepot(false)} className="text-slate-300 hover:text-white cursor-pointer">✕</button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
+                disabled={enTrainDeSauvegarder || aUnSeulDepotAutorise}
                 value={rechercheDepotInput}
                 onChange={(e) => setRechercheDepotInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="Rechercher par nom de dépôt..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
+                placeholder="Rechercher un dépôt..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-bold text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {depotsFiltres.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucun dépôt autorisé disponible.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">Aucun dépôt trouvé pour ce compte.</p>
                 ) : (
                   depotsFiltres.map((d) => {
-                    const idD = getDepotIdVal(d);
-                    const nomD = getDepotNomVal(d);
-                    const estParDefaut =
-                      (depotDefautUserId && idD === String(depotDefautUserId)) ||
+                    const idDepotItem = getDepotIdVal(d);
+                    const nomDepotItem = getDepotNomVal(d);
+                    const estDepotDefaut =
+                      (depotDefautUserId && idDepotItem === String(depotDefautUserId)) ||
                       d.est_depot_par_defaut === true ||
                       d.Est_Depot_Par_Defaut === true;
+
                     return (
                       <div
-                        key={idD}
+                        key={idDepotItem || nomDepotItem}
                         onClick={() => selectionnerDepotModale(d)}
-                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                        className={`p-3 border rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs ${
+                          estDepotDefaut
+                            ? 'bg-amber-50/70 hover:bg-orange-50 border-amber-300'
+                            : 'bg-slate-50 hover:bg-orange-50 border-slate-200'
+                        }`}
                       >
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <p className="font-extrabold uppercase text-slate-900 text-xs">{nomD}</p>
-                            {estParDefaut && (
-                              <span className="text-[8px] bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded font-black">
-                                DÉFAUT
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[9.5px] text-slate-500">
-                            {estParDefaut ? 'Dépôt de vente / par défaut' : 'Dépôt autorisé'}
-                          </p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-bold uppercase text-slate-900 text-xs">{nomDepotItem}</p>
+                          {estDepotDefaut && (
+                            <span className="text-[8px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                              Par défaut
+                            </span>
+                          )}
                         </div>
                         <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
@@ -5135,38 +5476,44 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalClient && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div
+          onClick={() => setAfficherModalClient(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>👥 {moduleActuel === 'LIVRAISON' ? 'SÉLECTIONNER UN LIVREUR' : 'SÉLECTIONNER UN CLIENT'}</span>
-              <button onClick={() => setAfficherModalClient(false)} className="text-slate-300 hover:text-white">✕</button>
+              <span>{moduleActuel === 'LIVRAISON' ? `🚚 SÉLECTIONNER UN LIVREUR (${clientsFiltres.length})` : `👤 SÉLECTIONNER UN CLIENT (${clientsFiltres.length})`}</span>
+              <button type="button" onClick={() => setAfficherModalClient(false)} className="text-slate-300 hover:text-white cursor-pointer">✕</button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
+                disabled={enTrainDeSauvegarder}
                 value={rechercheClientInput}
                 onChange={(e) => setRechercheClientInput(e.target.value)}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder={moduleActuel === 'LIVRAISON' ? 'Rechercher un livreur...' : 'Rechercher un client...'}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
+                placeholder={moduleActuel === 'LIVRAISON' ? "Rechercher un livreur..." : "Rechercher un client..."}
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-bold text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {clientsFiltres.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucun résultat trouvé.</p>
+                  <p className="text-center text-slate-400 py-6 text-xs">{moduleActuel === 'LIVRAISON' ? 'Aucun livreur trouvé.' : 'Aucun client trouvé.'}</p>
                 ) : (
-                  clientsFiltres.map((c) => {
-                    const nomExact = (c.nom_client || c.nom || c.libelle || c.raison_sociale || 'CLIENTS DIVERS').toUpperCase();
+                  clientsFiltres.map((client) => {
+                    const nomClient = (client.nom_client || client.nom || client.libelle || (moduleActuel === 'LIVRAISON' ? 'LIVREURS DIVERS' : 'CLIENTS DIVERS')).toUpperCase();
                     return (
                       <div
-                        key={c.id}
-                        onClick={() => selectionnerClient(c)}
+                        key={client.id}
+                        onClick={() => selectionnerClient(client)}
                         className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
                       >
                         <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomExact}</p>
-                          <p className="text-[9.5px] text-slate-500">Tél : {c.telephone || c.contact || '-'}</p>
+                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomClient}</p>
                         </div>
                         <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
                       </div>
@@ -5180,22 +5527,44 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalArticle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div
+          onClick={() => {
+            setAfficherModalArticle(false);
+            setLimiteArticlesModal(20);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>📦 RECHERCHER UN ARTICLE ({articlesFiltres.length})</span>
-              <button onClick={() => setAfficherModalArticle(false)} className="text-slate-300 hover:text-white">✕</button>
+              <span>🛒 SÉLECTIONNER UN ARTICLE ({articlesFiltresModalAffiches.length} / {articlesFiltres.length})</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAfficherModalArticle(false);
+                  setLimiteArticlesModal(20);
+                }}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               <input
                 type="text"
                 autoFocus
+                disabled={enTrainDeSauvegarder}
                 value={rechercheArticleInput}
-                onChange={(e) => setSearchArticleInput(e.target.value)}
+                onChange={(e) => {
+                  setSearchArticleInput(e.target.value);
+                  setLimiteArticlesModal(20);
+                }}
                 onFocus={selectionnerToutLeContenu}
                 onClick={selectionnerToutLeContenu}
-                placeholder="Rechercher par désignation..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900 shadow-inner"
+                placeholder="Rechercher un article par désignation..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none font-bold text-slate-900 placeholder:text-slate-400 shadow-inner"
               />
               <div className="space-y-1.5 pt-1">
                 {articlesFiltresModalAffiches.length === 0 ? (
@@ -5205,6 +5574,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     const artId = art.id_article || art.id;
                     const artDes = (art.Designation || art.nom || '').toUpperCase();
                     const artPrix = getPrixArticlePourCaisse(art, caisseId);
+
                     const estSuivi = articleEstSuiviEnStock(art);
                     const artStock = estSuivi ? getStockReelArticle(art) : 999999;
                     const estEpuise = estSuivi && artStock <= 0;
@@ -5212,73 +5582,79 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     return (
                       <div
                         key={artId}
-                        onClick={() => !estEpuise && ajouterAuPanier(art)}
+                        onClick={() => {
+                          if (!enTrainDeSauvegarder && !estEpuise) {
+                            ajouterAuPanier(art);
+                            setLimiteArticlesModal(20);
+                          }
+                        }}
                         className={`p-3 border rounded-xl flex justify-between items-center transition shadow-2xs ${
                           estEpuise ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200' : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
                         }`}
                       >
-                        <div className="max-w-[70%]">
-                          <p className={`font-extrabold uppercase text-xs break-words ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                        <div className="pr-2 flex-1">
+                          <p className={`font-black text-xs leading-tight ${estEpuise ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
                             {artDes}
                           </p>
-                          <p className={`text-[9.5px] font-mono ${estEpuise ? 'text-rose-500 font-bold' : 'text-slate-500'}`}>
-                            {estSuivi ? `Stock dépôt : ${artStock} ${estEpuise ? '(Épuisé)' : ''}` : 'Stock libre'}
+                          <p className={`text-[10px] font-mono font-bold mt-1 ${estEpuise ? 'text-rose-500' : 'text-slate-600'}`}>
+                            {estSuivi ? `QTE : ${artStock} ${estEpuise ? '(Épuisé)' : ''}` : <span className="text-slate-400 italic">Libre</span>}
                           </p>
                         </div>
-                        <span className={`font-black font-mono text-xs whitespace-nowrap ${estEpuise ? 'text-slate-400' : 'text-emerald-700'}`}>
+                        <span className={`font-black font-mono text-xs px-2.5 py-1 rounded-lg whitespace-nowrap ${
+                          estEpuise ? 'text-slate-400 bg-slate-200' : 'text-emerald-700 bg-emerald-100'
+                        }`}>
                           {artPrix.toLocaleString('fr-FR')} F
                         </span>
                       </div>
                     );
                   })
                 )}
+              </div>
 
-                {limiteArticlesModal < articlesFiltres.length && (
+              {limiteArticlesModal < articlesFiltres.length && (
+                <div className="pt-2">
                   <button
                     type="button"
+                    disabled={enTrainDeSauvegarder}
                     onClick={() => setLimiteArticlesModal(prev => prev + 20)}
-                    className="w-full mt-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold py-2 rounded-xl text-[10px] border border-slate-300 transition"
+                    className="w-full bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-extrabold py-2 rounded-xl text-[10px] transition shadow-xs border border-slate-300"
                   >
                     📥 Charger 20 articles de plus ({articlesFiltres.length - limiteArticlesModal} restants)
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
       {afficherModalAttente && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>📂 RAPPELER UN TICKET EN ATTENTE ({ticketsEnAttente.length})</span>
+              <span>📂 TICKETS EN ATTENTE ({ticketsEnAttente.length})</span>
               <button onClick={() => setAfficherModalAttente(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-4 space-y-2 overflow-y-auto">
+            <div className="p-4 space-y-2 overflow-y-auto text-xs">
               {ticketsEnAttente.length === 0 ? (
-                <p className="text-center text-slate-400 py-6 text-xs">Aucun ticket mis en attente.</p>
+                <p className="text-center text-slate-400 py-6">Aucun ticket mis en attente pour le moment.</p>
               ) : (
                 ticketsEnAttente.map((t) => {
-                  const totalT = t.panier.reduce((acc, i) => acc + i.quantite * Number(i.prix_unitaire || 0), 0);
+                  const totalTicket = t.panier.reduce((acc, i) => acc + i.quantite * Number(i.prix_unitaire || 0), 0);
                   return (
-                    <div
-                      key={t.idAttente}
-                      className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center transition shadow-2xs"
-                    >
+                    <div key={t.idAttente} className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center transition shadow-2xs">
                       <div>
-                        <p className="font-black text-slate-900 text-xs">{t.numeroTicket} - {t.client}</p>
-                        <p className="text-[9.5px] text-slate-500">Heure : {t.date} • {t.panier.length} art.</p>
+                        <p className="font-bold text-slate-900">Ticket #{formaterNumeroTicket(t.numeroTicket)} - <span className="font-extrabold uppercase">{t.client}</span></p>
+                        <p className="text-[10px] text-slate-500">{t.panier.length} article(s) • Mis en attente à {t.date}</p>
+                        <p className="font-mono font-black text-emerald-700 text-[11px] mt-0.5">{totalTicket.toLocaleString('fr-FR')} F</p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-emerald-700 text-xs">{totalT.toLocaleString('fr-FR')} F</span>
-                        <button
-                          onClick={() => rappelerTicket(t)}
-                          className="bg-orange-600 hover:bg-orange-500 text-white font-bold px-2.5 py-1 rounded-lg text-[10px]"
-                        >
-                          Rappeler
-                        </button>
-                      </div>
+                      <button
+                        disabled={enTrainDeSauvegarder}
+                        onClick={() => rappelerTicket(t)}
+                        className="bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] shadow-2xs"
+                      >
+                        Rappeler
+                      </button>
                     </div>
                   );
                 })
@@ -5289,69 +5665,56 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {afficherModalSuccesTicket && ticketDernierValide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-emerald-700 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🎉 VENTE ENREGISTRÉE !</span>
-              <button onClick={() => setAfficherModalSuccesTicket(false)} className="text-emerald-100 hover:text-white">✕</button>
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>✅ VENTE ENREGISTRÉE : TICKET #{formaterNumeroTicket(ticketDernierValide.numero_ticket)}</span>
+              <button onClick={() => setAfficherModalSuccesTicket(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-4 space-y-3 text-center">
-              <div className="bg-amber-50 border border-amber-200 rounded-xl py-2 px-3">
-                <span className="block text-[9px] font-black uppercase tracking-wider text-slate-500">
-                  Numéro de ticket
-                </span>
-                <p className="text-2xl sm:text-3xl font-black font-mono text-orange-600 leading-tight mt-0.5">
-                  #{formaterNumeroTicket(ticketDernierValide.numero_ticket)}
-                </p>
+            <div className="p-4 space-y-3 text-[10px]">
+              <div className="bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-xl p-2.5 flex justify-between items-center font-bold">
+                <span>Montant net :</span>
+                <span className="font-mono font-black text-xs">{Number(ticketDernierValide.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
               </div>
-              <p className="text-xs text-slate-700 font-bold">
-                Montant total : <span className="font-mono font-black text-emerald-700">{Number(ticketDernierValide.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
-              </p>
 
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1.5 text-left">
-                <span className="text-[8.5px] font-black text-slate-500 uppercase block">Format d'impression souhaité :</span>
-                <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                <span className="font-bold text-slate-700 text-[9.5px]">Format d'impression :</span>
+                <div className="flex gap-1">
                   <button
                     type="button"
                     onClick={() => changerFormatImpression('TICKET_80')}
-                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
-                      formatImpression === 'TICKET_80'
-                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black transition ${
+                      formatImpression === 'TICKET_80' ? 'bg-orange-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    🧾 Ticket Thermique (80mm)
+                    🧾 Ticket 80mm
                   </button>
                   <button
                     type="button"
                     onClick={() => changerFormatImpression('A4')}
-                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
-                      formatImpression === 'A4'
-                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black transition ${
+                      formatImpression === 'A4' ? 'bg-orange-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    📄 Facture Standard (A4)
+                    📄 Format A4
                   </button>
                 </div>
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex gap-2 pt-2 border-t border-slate-100">
                 <button
-                  onClick={() => {
-                    setTicketSelectionne(ticketDernierValide);
-                    setAfficherModalSuccesTicket(false);
-                    setTimeout(() => declencherImpressionSecurisee(), 200);
-                  }}
-                  className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl text-xs transition shadow-2xs"
+                  type="button"
+                  onClick={declencherImpressionSecurisee}
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
                   🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
                 </button>
                 <button
+                  type="button"
                   onClick={() => setAfficherModalSuccesTicket(false)}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs transition shadow-2xs"
+                  className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
-                  Continuer
+                  Terminer
                 </button>
               </div>
             </div>
@@ -5360,140 +5723,116 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       )}
 
       {ticketSelectionne && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🧾 DÉTAILS DU TICKET #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
+              <span className="flex items-center gap-1.5">
+                <span>🧾 TICKET #{formaterNumeroTicket(ticketSelectionne.numero_ticket)}</span>
+                {estTicketDejaCloture(ticketSelectionne) && (
+                  <span className="bg-amber-400/20 text-amber-300 border border-amber-400/40 px-1.5 py-0.5 rounded text-[8.5px] font-black">
+                    🔒 CLÔTURÉ
+                  </span>
+                )}
+              </span>
               <button onClick={() => setTicketSelectionne(null)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-4 space-y-3 overflow-y-auto text-[11px]">
-              <div className="space-y-1 border-b border-slate-100 pb-2">
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Date :</span>
-                  <span className="font-mono font-bold text-slate-900">{ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleString('fr-FR') : '-'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">{moduleActuel === 'LIVRAISON' ? 'Livreur :' : 'Client :'}</span>
-                  <span className="font-extrabold uppercase text-slate-900">{ticketSelectionne.nom_client || (moduleActuel === 'LIVRAISON' ? 'LIVREURS DIVERS' : 'CLIENTS DIVERS')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Caissier :</span>
-                  <span className="font-extrabold uppercase text-slate-800">{ticketSelectionne.caissier || caissierNomActuel}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Règlement :</span>
-                  <span className="font-bold text-orange-600">{ticketSelectionne.type_reglement || 'COMPTANT'} ({ticketSelectionne.mode_paiement || 'ESPECES'})</span>
-                </div>
+            <div className="p-4 space-y-3 overflow-y-auto text-[10px]">
+              <div className="flex justify-between font-bold text-slate-500">
+                <span>Date : {ticketSelectionne.created_at ? new Date(ticketSelectionne.created_at).toLocaleString('fr-FR') : '-'}</span>
+                <span>Paiement : {ticketSelectionne.mode_paiement}</span>
+              </div>
+              <div className="flex justify-between font-bold text-slate-700">
+                <span>{moduleActuel === 'LIVRAISON' ? 'Livreur' : 'Client'} : <strong className="uppercase text-slate-900">{ticketSelectionne.nom_client || (moduleActuel === 'LIVRAISON' ? 'LIVREURS DIVERS' : 'CLIENTS DIVERS')}</strong></span>
+                <span>Caissier : <strong className="uppercase text-slate-900">{ticketSelectionne.caissier || caissierNomActuel}</strong></span>
               </div>
 
-              <div className="space-y-1.5 divide-y divide-slate-100">
-                <p className="text-[10px] font-black uppercase text-slate-500">Articles achetés :</p>
-                {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => {
-                  const qte = Number(item.quantite || 1);
-                  const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
-                  const pt = qte * pv;
-                  return (
-                    <div key={idx} className="pt-1 flex justify-between items-center text-[10px]">
-                      <div>
-                        <span className="font-extrabold uppercase text-slate-900">{item.designation}</span>
-                        <span className="text-slate-500 font-bold ml-1">x{qte} ({pv.toLocaleString('fr-FR')} F)</span>
-                      </div>
-                      <span className="font-mono font-black text-emerald-700">{pt.toLocaleString('fr-FR')} F</span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="border-t border-slate-200 pt-2 space-y-1 text-xs">
-                <div className="flex justify-between font-black text-sm text-slate-900">
-                  <span>TOTAL :</span>
-                  <span className="text-emerald-700 font-mono">{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
-                </div>
-                {Number(ticketSelectionne.montant_regle) < Number(ticketSelectionne.total_montant) && (
-                  <>
-                    <div className="flex justify-between text-[11px] font-bold text-slate-700">
-                      <span>Montant réglé :</span>
-                      <span className="font-mono">{Number(ticketSelectionne.montant_regle || 0).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                    <div className="flex justify-between text-[11px] font-black text-rose-600">
-                      <span>Reste dû :</span>
-                      <span className="font-mono">{Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle || 0)).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1.5 text-left">
-                <span className="text-[8.5px] font-black text-slate-500 uppercase block">Format d'impression :</span>
-                <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                <span className="font-bold text-slate-700 text-[9.5px]">Format d'impression :</span>
+                <div className="flex gap-1">
                   <button
                     type="button"
                     onClick={() => changerFormatImpression('TICKET_80')}
-                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
-                      formatImpression === 'TICKET_80'
-                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black transition ${
+                      formatImpression === 'TICKET_80' ? 'bg-orange-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    🧾 Ticket (80mm)
+                    🧾 Ticket 80mm
                   </button>
                   <button
                     type="button"
                     onClick={() => changerFormatImpression('A4')}
-                    className={`py-1.5 px-2 rounded-lg text-[9.5px] font-extrabold border transition ${
-                      formatImpression === 'A4'
-                        ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black transition ${
+                      formatImpression === 'A4' ? 'bg-orange-600 text-white shadow-2xs' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    📄 Facture (A4)
+                    📄 Format A4
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2 pt-2">
-                {Math.max(0, Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0)) > 0 && (
+              <div className="border-t border-b border-slate-200 py-2 space-y-1.5">
+                {Array.isArray(ticketSelectionne.details_articles) && ticketSelectionne.details_articles.map((item, idx) => (
+                  <div key={idx} className="flex justify-between font-bold text-slate-800">
+                    <span>{item.quantite} x <span className="uppercase">{item.designation}</span></span>
+                    <span className="font-mono text-slate-900">{(item.quantite * Number(item.prix_unitaire || item.prix_vente || item.prix || 0)).toLocaleString('fr-FR')} F</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-between font-bold text-slate-700">
+                <span>Montant Total :</span>
+                <span className="font-mono">{Number(ticketSelectionne.total_montant || 0).toLocaleString('fr-FR')} F</span>
+              </div>
+              <div className="flex justify-between font-bold text-slate-700">
+                <span>Montant Versé :</span>
+                <span className="font-mono text-emerald-700">{Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0).toLocaleString('fr-FR')} F</span>
+              </div>
+              {Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0) > 0 && (
+                <div className="flex justify-between font-black text-rose-600">
+                  <span>Reste à payer :</span>
+                  <span className="font-mono">{(Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0)).toLocaleString('fr-FR')} F</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={enTrainDeSauvegarder}
+                  onClick={declencherImpressionSecurisee}
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-bold py-1.5 rounded-xl text-[10px] transition shadow-xs"
+                >
+                  🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
+                </button>
+
+                {!estTicketDejaCloture(ticketSelectionne) && (
+                  <button
+                    type="button"
+                    disabled={enTrainDeSauvegarder}
+                    onClick={() => ouvrirModificationTicket(ticketSelectionne)}
+                    className="flex-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold py-1.5 rounded-xl text-[10px] transition shadow-xs"
+                  >
+                    ✏️ Modifier
+                  </button>
+                )}
+
+                {Number(ticketSelectionne.total_montant || 0) - Number(ticketSelectionne.montant_regle ?? ticketSelectionne.total_montant ?? 0) > 0 && (
                   <button
                     type="button"
                     disabled={enTrainDeSauvegarder}
                     onClick={() => declencherReglementFacture(ticketSelectionne)}
-                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[11px] transition shadow-xs flex items-center justify-center gap-1"
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black py-1.5 rounded-xl text-[10px] transition shadow-xs"
                   >
-                    💰 Régler et encaisser
+                    💰 Régler
                   </button>
                 )}
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => declencherImpressionSecurisee()}
-                    className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[10.5px] transition shadow-2xs"
-                  >
-                    🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
-                  </button>
-
-                  {!estTicketDejaCloture(ticketSelectionne) && (
-                    <button
-                      type="button"
-                      disabled={enTrainDeSauvegarder}
-                      onClick={() => ouvrirModificationTicket(ticketSelectionne)}
-                      className="bg-amber-600 hover:bg-amber-500 text-white font-black px-3 py-2 rounded-xl text-[10.5px] transition shadow-2xs"
-                    >
-                      ✏️ Modifier
-                    </button>
-                  )}
-
-                  {!estTicketDejaCloture(ticketSelectionne) && (
-                    <button
-                      type="button"
-                      disabled={enTrainDeSauvegarder}
-                      onClick={() => declencherSuppressionTicket(ticketSelectionne)}
-                      className="bg-rose-600 hover:bg-rose-500 text-white font-black px-3 py-2 rounded-xl text-[10.5px] transition shadow-2xs"
-                    >
-                      🗑️ Supprimer
-                    </button>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  disabled={enTrainDeSauvegarder}
+                  onClick={() => declencherSuppressionTicket(ticketSelectionne)}
+                  className="flex-1 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold py-1.5 rounded-xl text-[10px] transition shadow-xs"
+                >
+                  🗑️ Supprimer
+                </button>
               </div>
             </div>
           </div>
@@ -5519,21 +5858,15 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               </button>
             </div>
 
-            <form onSubmit={sauvegarderModificationTicket} className="p-4 space-y-3 overflow-y-auto text-[11px] flex-1">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex flex-wrap justify-between gap-2 text-[10px]">
-                <div>
-                  <span className="text-slate-500 font-bold">Client : </span>
-                  <strong className="uppercase text-slate-900">{ticketEnEdition.nom_client || 'CLIENTS DIVERS'}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 font-bold">Caissier : </span>
-                  <strong className="uppercase text-slate-800">{ticketEnEdition.caissier || caissierNomActuel}</strong>
-                </div>
+            <form onSubmit={sauvegarderModificationTicket} className="p-4 space-y-3 overflow-y-auto text-[10px]">
+              <div className="flex justify-between items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200 font-bold text-slate-700">
+                <span>Client : <strong className="uppercase text-slate-900">{ticketEnEdition.nom_client || 'CLIENTS DIVERS'}</strong></span>
+                <span>Caissier : <strong className="uppercase text-slate-900">{ticketEnEdition.caissier || caissierNomActuel}</strong></span>
               </div>
 
               <div className="flex justify-between items-center">
-                <span className="font-black uppercase text-slate-700 text-[10px]">
-                  Articles du ticket ({articlesEditionTicket.length})
+                <span className="font-extrabold text-slate-700 uppercase text-[9.5px]">
+                  Articles du ticket ({articlesEditionTicket.length}) :
                 </span>
                 <button
                   type="button"
@@ -5542,93 +5875,135 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     setRechercheArticleEditionInput('');
                     setAfficherModalAjoutArticleEdition(true);
                   }}
-                  className="bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 rounded-lg text-[10px] transition shadow-2xs"
+                  className="bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-black px-2.5 py-1 rounded-lg text-[9.5px] shadow-2xs"
                 >
-                  + Ajouter un article
+                  ➕ Ajouter un article
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
-                {articlesEditionTicket.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucun article sur ce ticket.</p>
-                ) : (
-                  articlesEditionTicket.map((ligne, idx) => {
-                    const qteLigne = Number(ligne.quantite || 1);
-                    const pvLigne = Number(ligne.prix_unitaire || 0);
-                    const totalLigne = qteLigne * pvLigne;
+              {afficherModalAjoutArticleEdition && (
+                <div className="bg-orange-50/70 border border-orange-200 rounded-xl p-2.5 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="font-black text-[9px] text-orange-900 uppercase">Choisir un article à ajouter :</span>
+                    <button
+                      type="button"
+                      onClick={() => setAfficherModalAjoutArticleEdition(false)}
+                      className="text-[9px] font-bold text-slate-600 hover:text-slate-900"
+                    >
+                      Fermer
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={rechercheArticleEditionInput}
+                    onChange={(e) => setRechercheArticleEditionInput(e.target.value)}
+                    onFocus={selectionnerToutLeContenu}
+                    onClick={selectionnerToutLeContenu}
+                    placeholder="Rechercher un article..."
+                    className="w-full bg-white border border-orange-300 rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-slate-900"
+                  />
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {articlesFiltresEdition.slice(0, 15).map((art) => {
+                      const artId = art.id_article ?? art.id;
+                      const artNom = (art.Designation || art.nom || '').toUpperCase();
+                      const prixArt = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
+                      const suivi = articleEstSuiviEnStock(art);
+                      const stockArt = suivi ? getStockReelArticle(art) : 999999;
+                      const epuiseArt = suivi && stockArt <= 0;
 
-                    return (
-                      <div
-                        key={`${ligne.id}_${idx}`}
-                        className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2"
-                      >
-                        <div className="flex justify-between items-start gap-2">
-                          <span className="font-extrabold uppercase text-slate-900 text-[10.5px] leading-tight">
-                            {ligne.designation}
+                      return (
+                        <div
+                          key={artId}
+                          onClick={() => {
+                            if (!epuiseArt) {
+                              ajouterArticleDepuisModaleEdition(art);
+                            }
+                          }}
+                          className={`p-2 border rounded-lg flex justify-between items-center transition ${
+                            epuiseArt
+                              ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
+                              : 'bg-white hover:bg-orange-100/70 border-orange-100 cursor-pointer'
+                          }`}
+                        >
+                          <div>
+                            <p className={`font-bold text-[10px] ${epuiseArt ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                              {artNom}
+                            </p>
+                            <span className={`text-[8.5px] font-mono font-bold ${epuiseArt ? 'text-rose-500' : 'text-slate-600'}`}>
+                              {suivi ? `Stock : ${stockArt}${epuiseArt ? ' (Épuisé)' : ''}` : 'Stock libre'}
+                            </span>
+                          </div>
+                          <span className={`font-mono font-black text-[10px] ${epuiseArt ? 'text-slate-400' : 'text-emerald-700'}`}>
+                            {prixArt.toLocaleString('fr-FR')} F
                           </span>
-                          <button
-                            type="button"
-                            disabled={enTrainDeSauvegarder}
-                            onClick={() => supprimerLigneEditionTicket(idx)}
-                            className="bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold px-2 py-0.5 rounded-md text-[9.5px] shrink-0"
-                          >
-                            Retirer
-                          </button>
                         </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                        <div className="grid grid-cols-3 gap-2 items-end">
-                          <div>
-                            <label className="block text-[8.5px] font-bold text-slate-500 uppercase mb-0.5">
-                              Quantité
-                            </label>
-                            <input
-                              type="number"
-                              min="1"
-                              disabled={enTrainDeSauvegarder}
-                              value={qteLigne}
-                              onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
-                              onFocus={selectionnerToutLeContenu}
-                              onClick={selectionnerToutLeContenu}
-                              className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-xs text-slate-900"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[8.5px] font-bold text-slate-500 uppercase mb-0.5">
-                              Prix Unitaire (F)
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              disabled={enTrainDeSauvegarder}
-                              value={pvLigne}
-                              onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
-                              onFocus={selectionnerToutLeContenu}
-                              onClick={selectionnerToutLeContenu}
-                              className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-xs text-slate-900"
-                            />
-                          </div>
-
-                          <div className="text-right">
-                            <span className="block text-[8.5px] font-bold text-slate-500 uppercase mb-0.5">
-                              Sous-total
-                            </span>
-                            <span className="font-mono font-black text-emerald-700 text-xs">
-                              {totalLigne.toLocaleString('fr-FR')} F
-                            </span>
-                          </div>
+              <div className="space-y-1.5 border border-slate-200 rounded-xl p-2 bg-slate-50/50">
+                {articlesEditionTicket.length === 0 ? (
+                  <p className="text-center text-slate-400 py-4">Aucun article dans ce ticket.</p>
+                ) : (
+                  articlesEditionTicket.map((ligne, idx) => (
+                    <div key={`${ligne.id}_${idx}`} className="bg-white border border-slate-200 rounded-xl p-2 space-y-1.5 shadow-2xs">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="font-extrabold uppercase text-slate-900 text-[10px] truncate">{ligne.designation}</span>
+                        <button
+                          type="button"
+                          disabled={enTrainDeSauvegarder || articlesEditionTicket.length <= 1}
+                          onClick={() => supprimerLigneEditionTicket(idx)}
+                          className="text-rose-600 hover:text-rose-700 disabled:opacity-30 font-bold text-[9.5px]"
+                          title="Supprimer la ligne"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 items-center">
+                        <div>
+                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Qté</label>
+                          <input
+                            type="number"
+                            min="1"
+                            disabled={enTrainDeSauvegarder}
+                            value={ligne.quantite}
+                            onChange={(e) => modifierLigneEditionTicket(idx, 'quantite', e.target.value)}
+                            onFocus={selectionnerToutLeContenu}
+                            onClick={selectionnerToutLeContenu}
+                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Prix Unit. (F)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            disabled={enTrainDeSauvegarder}
+                            value={ligne.prix_unitaire}
+                            onChange={(e) => modifierLigneEditionTicket(idx, 'prix_unitaire', e.target.value)}
+                            onFocus={selectionnerToutLeContenu}
+                            onClick={selectionnerToutLeContenu}
+                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-900"
+                          />
+                        </div>
+                        <div className="text-right">
+                          <label className="block text-[8px] font-bold text-slate-500 uppercase">Sous-total</label>
+                          <span className="font-mono font-black text-emerald-700 text-[10.5px] block pt-1">
+                            {(Number(ligne.quantite || 0) * Number(ligne.prix_unitaire || 0)).toLocaleString('fr-FR')} F
+                          </span>
                         </div>
                       </div>
-                    );
-                  })
+                    </div>
+                  ))
                 )}
               </div>
 
-              <div className="border-t border-slate-200 pt-2.5 flex justify-between items-center">
-                <span className="font-black uppercase text-slate-700 text-xs">Nouveau Total :</span>
-                <span className="font-mono font-black text-emerald-700 text-sm">
-                  {totalEditionCalcule.toLocaleString('fr-FR')} CFA
-                </span>
+              <div className="bg-slate-900 text-white p-2.5 rounded-xl flex justify-between items-center font-black">
+                <span className="text-[9.5px] uppercase text-slate-300">Nouveau Total Ticket :</span>
+                <span className="font-mono text-xs text-emerald-400">{totalEditionCalcule.toLocaleString('fr-FR')} CFA</span>
               </div>
 
               <div className="flex gap-2 pt-2 border-t border-slate-100">
@@ -5640,14 +6015,14 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                     setArticlesEditionTicket([]);
                     setAfficherModalAjoutArticleEdition(false);
                   }}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
+                  className="flex-1 bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
                   disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  className="flex-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
                 >
                   {enTrainDeSauvegarder ? 'Enregistrement...' : 'Enregistrer les modifications'}
                 </button>
@@ -5657,279 +6032,61 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         </div>
       )}
 
-      {afficherModalAjoutArticleEdition && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200 animate-in fade-in zoom-in duration-200">
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>📦 AJOUTER UN ARTICLE AU TICKET</span>
-              <button
-                type="button"
-                onClick={() => setAfficherModalAjoutArticleEdition(false)}
-                className="text-slate-300 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-3 space-y-2.5 overflow-y-auto">
-              <input
-                type="text"
-                autoFocus
-                value={rechercheArticleEditionInput}
-                onChange={(e) => setRechercheArticleEditionInput(e.target.value)}
-                onFocus={selectionnerToutLeContenu}
-                onClick={selectionnerToutLeContenu}
-                placeholder="Rechercher un article..."
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none text-slate-900"
-              />
-              <div className="space-y-1.5">
-                {articlesFiltresEdition.length === 0 ? (
-                  <p className="text-center text-slate-400 py-6 text-xs">Aucun article trouvé.</p>
-                ) : (
-                  articlesFiltresEdition.slice(0, 30).map((art) => {
-                    const artId = art.id_article ?? art.id;
-                    const des = (art.Designation || art.nom || 'ARTICLE').toUpperCase();
-                    const prix = getPrixArticlePourCaisse(art, ticketEnEdition?.id_caisse || caisseId);
-                    const estSuivi = articleEstSuiviEnStock(art);
-                    const stockDispo = estSuivi ? getStockReelArticle(art) : 999999;
-                    const estEpuise = estSuivi && stockDispo <= 0;
-
-                    return (
-                      <div
-                        key={artId}
-                        onClick={() => !estEpuise && ajouterArticleDepuisModaleEdition(art)}
-                        className={`p-2.5 border rounded-xl flex justify-between items-center transition ${
-                          estEpuise
-                            ? 'bg-slate-100 opacity-60 cursor-not-allowed border-slate-200'
-                            : 'bg-slate-50 hover:bg-orange-50 border-slate-200 cursor-pointer'
-                        }`}
-                      >
-                        <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-xs">{des}</p>
-                          <p className="text-[9.5px] font-mono text-slate-500">
-                            {estSuivi ? `Stock : ${stockDispo}` : 'Stock libre'}
-                          </p>
-                        </div>
-                        <span className="font-mono font-black text-emerald-700 text-xs">
-                          {Number(prix || 0).toLocaleString('fr-FR')} F
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {afficherModalAuthSuppression && ticketEnCoursDeSuppression && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-rose-700 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🔐 AUTORISATION SUPERVISEUR / ADMIN</span>
-              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-rose-100 hover:text-white">✕</button>
+            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+              <span>🔐 AUTORISATION SUPPRESSION TICKET</span>
+              <button onClick={() => setAfficherModalAuthSuppression(false)} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3 text-[11px]">
-              <p className="text-[10.5px] text-slate-700 font-bold">
-                La suppression du ticket <strong className="font-mono text-rose-700">#{formaterNumeroTicket(ticketEnCoursDeSuppression.numero_ticket)}</strong> requiert l’authentification d’un administrateur ou superviseur.
+            <form onSubmit={verifierEtExecuterSuppressionAdmin} className="p-4 space-y-3">
+              <p className="text-[10px] text-slate-700 font-bold">
+                La suppression du ticket <strong className="text-orange-600 font-mono">#{formaterNumeroTicket(ticketEnCoursDeSuppression.numero_ticket)}</strong> nécessite les identifiants d'un <strong>Administrateur</strong> ou <strong>Superviseur</strong>.
               </p>
 
               <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Email Superviseur / Admin :</label>
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Email Superviseur / Admin *</label>
                 <input
                   type="email"
                   required
                   autoFocus
                   value={adminEmailAuth}
                   onChange={(e) => setAdminEmailAuth(e.target.value)}
-                  onFocus={selectionnerToutLeContenu}
-                  onClick={selectionnerToutLeContenu}
-                  placeholder="admin@entreprise.com"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900"
+                  placeholder="admin@exemple.com"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-bold"
                 />
               </div>
 
               <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Mot de passe :</label>
+                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Mot de passe *</label>
                 <input
                   type="password"
                   required
                   value={adminPasswordAuth}
                   onChange={(e) => setAdminPasswordAuth(e.target.value)}
-                  onFocus={selectionnerToutLeContenu}
-                  onClick={selectionnerToutLeContenu}
                   placeholder="••••••••"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-bold"
                 />
               </div>
 
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <div className="flex gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
+                  disabled={enTrainDeSauvegarder}
                   onClick={() => setAfficherModalAuthSuppression(false)}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
+                  className="flex-1 bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-bold py-2 rounded-xl text-xs transition"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
                   disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
+                  className="flex-1 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-black py-2 rounded-xl text-xs transition shadow-xs"
                 >
                   {enTrainDeSauvegarder ? 'Vérification...' : 'Confirmer la suppression'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {afficherModalVersementCloture && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200">
-            <div className="p-3 bg-emerald-700 text-white flex justify-between items-center text-[11px] font-black">
-              <span>💸 VERSEMENT DE CLÔTURE DE CAISSE</span>
-              <button onClick={() => setAfficherModalVersementCloture(false)} className="text-emerald-100 hover:text-white">✕</button>
-            </div>
-            <form onSubmit={validerClotureCaisseEtVerser} className="p-4 space-y-3 text-[11px]">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1">
-                <div className="flex justify-between font-bold text-[10px]">
-                  <span className="text-slate-500">Caissier :</span>
-                  <span className="uppercase text-slate-900">{clotureCaissierId}</span>
-                </div>
-                <div className="flex justify-between font-bold text-[10px]">
-                  <span className="text-slate-500">Montant attendu :</span>
-                  <span className="font-mono text-blue-700">{montantAttenduCloture.toLocaleString('fr-FR')} CFA</span>
-                </div>
-                <div className="flex justify-between font-black text-xs text-slate-900 pt-1 border-t border-slate-200">
-                  <span>Montant à verser :</span>
-                  <span className="font-mono text-emerald-700">{montantReelClotureNum.toLocaleString('fr-FR')} CFA</span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[9px] font-black text-slate-700 uppercase mb-1">Caisse de destination (Caisse Principale) *</label>
-                <div
-                  onClick={() => !enTrainDeSauvegarder && setAfficherModalDestVersement(true)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-extrabold text-slate-900 cursor-pointer flex justify-between items-center"
-                >
-                  <span className="truncate">{caisseDestinationNomSelectionnee}</span>
-                  <span className="text-[10px] text-slate-400">🔍</span>
-                </div>
-              </div>
-
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setAfficherModalVersementCloture(false)}
-                  className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl text-[10px] transition"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={enTrainDeSauvegarder}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition shadow-xs"
-                >
-                  {enTrainDeSauvegarder ? 'Versement...' : 'Confirmer & Verser'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {afficherModalDestVersement && (
-        <div
-          onClick={() => setAfficherModalDestVersement(false)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] border border-slate-200 animate-in fade-in zoom-in duration-200"
-          >
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>🏦 SÉLECTIONNER LA CAISSE DE DESTINATION</span>
-              <button type="button" onClick={() => setAfficherModalDestVersement(false)} className="text-slate-300 hover:text-white">✕</button>
-            </div>
-            <div className="p-3 space-y-1.5 overflow-y-auto">
-              {caissesPrincipalesVersementList.map((c) => (
-                <div
-                  key={c.id}
-                  onClick={() => {
-                    setCaisseDestinationVersementId(c.id);
-                    setCaisseDestinationNomSelectionnee(c.nom_caisse || c.code_caisse || 'Caisse Principale');
-                    setAfficherModalDestVersement(false);
-                  }}
-                  className="p-3 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
-                >
-                  <div>
-                    <p className="font-extrabold uppercase text-slate-900 text-xs">{c.nom_caisse || c.code_caisse}</p>
-                    <p className="text-[9px] text-slate-500">{c.nature || 'CAISSE PRINCIPALE'}</p>
-                  </div>
-                  <span className="font-bold text-emerald-700 text-xs bg-emerald-100 px-2.5 py-1 rounded-lg">Choisir</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {clotureDetailSelectionnee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200">
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>📋 DÉTAILS DE CLÔTURE : {clotureDetailSelectionnee.code_cloture}</span>
-              <button onClick={() => setClotureDetailSelectionnee(null)} className="text-slate-300 hover:text-white">✕</button>
-            </div>
-            <div className="p-4 space-y-3 overflow-y-auto text-[11px]">
-              <div className="space-y-1 border-b border-slate-100 pb-2">
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Période :</span>
-                  <span className="font-bold text-slate-900">{clotureDetailSelectionnee.date_debut} au {clotureDetailSelectionnee.date_fin}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Caissier :</span>
-                  <span className="font-extrabold uppercase text-slate-900">{clotureDetailSelectionnee.caissier || caissierNomActuel}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Montant Attendu :</span>
-                  <span className="font-mono font-bold text-blue-700">{Number(clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Montant Versé :</span>
-                  <span className="font-mono font-black text-emerald-700">{Number(clotureDetailSelectionnee.montant_reel_verse || clotureDetailSelectionnee.montant_attendu || 0).toLocaleString('fr-FR')} CFA</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Écart :</span>
-                  <span className={`font-mono font-bold ${Number(clotureDetailSelectionnee.ecart_caisse || 0) < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                    {Number(clotureDetailSelectionnee.ecart_caisse || 0).toLocaleString('fr-FR')} CFA
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 divide-y divide-slate-100">
-                <p className="text-[10px] font-black uppercase text-slate-500">Tickets inclus ({clotureDetailSelectionnee.details_tickets?.length || 0}) :</p>
-                {Array.isArray(clotureDetailSelectionnee.details_tickets) && clotureDetailSelectionnee.details_tickets.map((t, idx) => (
-                  <div key={idx} className="pt-1 flex justify-between items-center text-[10px]">
-                    <div>
-                      <span className="font-mono font-bold text-orange-600 mr-1.5">#{formaterNumeroTicket(t.numero_ticket)}</span>
-                      <span className="font-bold text-slate-800">{t.nom_client || 'CLIENTS DIVERS'}</span>
-                    </div>
-                    <span className="font-mono font-black text-emerald-700">{Number(t.montant_regle ?? t.total_montant ?? 0).toLocaleString('fr-FR')} F</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-2">
-                <button
-                  onClick={() => setClotureDetailSelectionnee(null)}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-xs transition"
-                >
-                  Fermer
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}

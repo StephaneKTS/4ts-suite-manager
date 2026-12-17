@@ -44,6 +44,7 @@ import GestionTontineEmprunts from './components/GestionTontineEmprunts';
 import GestionElections from './components/GestionElections';
 
 // ✅ INTÉGRATION DES COMPOSANTS DU MODULE ELECTORAT & CARTOGRAPHIE
+import GestionScrutinsElectoraux from './components/GestionScrutinsElectoraux';
 import SaisieTerrainScanPv from './components/SaisieTerrainScanPv';
 import WarRoomQgCompilation from './components/WarRoomQgCompilation';
 import GestionBureauxVote from './components/GestionBureauxVote';
@@ -662,6 +663,12 @@ function DashboardContent() {
   const estAdministrateurGlobal =
     estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise;
 
+  useEffect(() => {
+    if (estModeElectorat && ongletNavigation === 'rapports') {
+      setOngletNavigation('accueil');
+    }
+  }, [estModeElectorat, ongletNavigation]);
+
   const entrepriseIdNotif =
     entrepriseId ||
     entrepriseIdParam ||
@@ -721,6 +728,9 @@ function DashboardContent() {
       return <GestionElections entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
     }
 
+    if (moduleActif === 'electorat_scrutins') {
+      return <GestionScrutinsElectoraux entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
     if (moduleActif === 'electorat_terrain') {
       return <SaisieTerrainScanPv entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
     }
@@ -1122,7 +1132,7 @@ function DashboardContent() {
           <div className="w-full flex-1">
             <MenuExplorer entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
           </div>
-        ) : ongletNavigation === 'rapports' && !moduleActif ? (
+        ) : ongletNavigation === 'rapports' && !moduleActif && !estModeElectorat ? (
           <div className="space-y-2.5 w-full">
             <h2
               className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
@@ -1470,28 +1480,38 @@ function DashboardContent() {
           <div className="space-y-2.5 w-full">
             <h2
               className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
-                isDarkMode ? 'text-amber-400' : 'text-slate-600'
+                isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'
               }`}
             >
               ACCUEIL - MODULE ELECTORAT (SURVEILLANCE DES SCRUTINS)
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 w-full">
               <div
+                onClick={() => setModuleActif('electorat_scrutins')}
+                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
+              >
+                <span className="text-3xl group-hover:scale-110 transition">🗳️</span>
+                <span className="font-bold text-xs leading-tight">
+                  Organisation des Élections
+                </span>
+              </div>
+
+              <div
                 onClick={() => setModuleActif('electorat_terrain')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group border-2 border-amber-500/50`}
+                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
               >
                 <span className="text-3xl group-hover:scale-110 transition">📱</span>
-                <span className="font-black text-xs leading-tight text-amber-500">
+                <span className="font-bold text-xs leading-tight">
                   Saisie Terrain & Scan PV
                 </span>
               </div>
 
               <div
                 onClick={() => setModuleActif('electorat_qg')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group border-2 border-amber-500/50`}
+                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
               >
                 <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
-                <span className="font-black text-xs leading-tight text-amber-500">
+                <span className="font-bold text-xs leading-tight">
                   War Room QG & Compilation
                 </span>
               </div>
@@ -1514,10 +1534,10 @@ function DashboardContent() {
 
               <div
                 onClick={() => setModuleActif('electorat_cartographie')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group border-2 border-amber-500/50`}
+                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
               >
                 <span className="text-3xl group-hover:scale-110 transition">🗺️</span>
-                <span className="font-black text-xs leading-tight text-amber-500">
+                <span className="font-bold text-xs leading-tight">
                   Cartographie Cameroun
                 </span>
               </div>
@@ -1770,15 +1790,15 @@ function DashboardContent() {
                 ? 'text-cyan-400 font-extrabold scale-105'
                 : 'text-blue-600 font-extrabold scale-105'
               : isDarkMode
-              ? 'text-cyan-200/60 hover:text-slate-100'
-              : 'text-slate-500 hover:text-slate-900'
+                ? 'text-cyan-200/60 hover:text-slate-100'
+                : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <span className="text-lg">🏠</span>
           <span className="text-[10px]">Accueil</span>
         </button>
 
-        {!estModeTontine && (
+        {!estModeTontine && !estModeElectorat && (
           <button
             onClick={() => {
               setOngletNavigation('rapports');
@@ -1790,8 +1810,8 @@ function DashboardContent() {
                   ? 'text-cyan-400 font-extrabold scale-105'
                   : 'text-blue-600 font-extrabold scale-105'
                 : isDarkMode
-                ? 'text-cyan-200/60 hover:text-slate-100'
-                : 'text-slate-500 hover:text-slate-900'
+                  ? 'text-cyan-200/60 hover:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             <span className="text-lg">📊</span>
@@ -1810,8 +1830,8 @@ function DashboardContent() {
                 ? 'text-cyan-400 font-extrabold scale-105'
                 : 'text-blue-600 font-extrabold scale-105'
               : isDarkMode
-              ? 'text-cyan-200/60 hover:text-slate-100'
-              : 'text-slate-500 hover:text-slate-900'
+                ? 'text-cyan-200/60 hover:text-slate-100'
+                : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <span className="text-lg">🧭</span>
@@ -1829,8 +1849,8 @@ function DashboardContent() {
                 ? 'text-cyan-400 font-extrabold scale-105'
                 : 'text-blue-600 font-extrabold scale-105'
               : isDarkMode
-              ? 'text-cyan-200/60 hover:text-slate-100'
-              : 'text-slate-500 hover:text-slate-900'
+                ? 'text-cyan-200/60 hover:text-slate-100'
+                : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <span className="text-lg">👤</span>
