@@ -9,6 +9,8 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const [moduleSelectionne, setModuleSelectionne] = useState(null);
   const [modalAnnonceOuvert, setModalAnnonceOuvert] = useState(false);
   const [annonceEnEdition, setAnnonceEnEdition] = useState(null);
+  const [menuOptionsAnnonceOuvert, setMenuOptionsAnnonceOuvert] = useState(false);
+  const [suppressionEnCours, setSuppressionEnCours] = useState(false);
   const [modalCguOuvert, setModalCguOuvert] = useState(false);
   const [modalAdminReseauxOuvert, setModalAdminReseauxOuvert] = useState(false);
   const [modalChatbotOuvert, setModalChatbotOuvert] = useState(false);
@@ -216,17 +218,75 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     if (typeof window !== 'undefined') {
       const emailLocal = localStorage.getItem('emailConnecte');
       if (emailLocal) setEmailConnecte(emailLocal);
+
       const entLocal =
         localStorage.getItem('entrepriseId') ||
         localStorage.getItem('id_entreprise') ||
         entrepriseId;
       if (entLocal) setEntrepriseActiveId(entLocal);
+
+      let roleDetecte = '';
+      const roleDirect =
+        localStorage.getItem('roleConnecte') ||
+        localStorage.getItem('role_connecte') ||
+        localStorage.getItem('nom_role') ||
+        '';
+      if (roleDirect) {
+        roleDetecte = String(roleDirect).trim().toUpperCase();
+      }
+
+      const rawUser = localStorage.getItem('utilisateur_connecte');
+      if (rawUser) {
+        try {
+          const parsedUser = JSON.parse(rawUser);
+          const roleObj = String(parsedUser?.nom_role || parsedUser?.role || '')
+            .trim()
+            .toUpperCase();
+          if (roleObj) roleDetecte = roleObj;
+          if (!emailLocal && parsedUser?.email) {
+            setEmailConnecte(String(parsedUser.email));
+          }
+        } catch (e) {}
+      }
+
+      setRoleUtilisateurConnecte(roleDetecte);
     }
   }, [entrepriseId]);
 
-  // Vérification stricte et robuste du Super Administrateur avec votre e-mail exact
-  const emailActuel = emailConnecte.toLowerCase().trim();
-  const estSuperAdmin = emailActuel === 'stephs7352@gmail.com' || roleUtilisateurConnecte === 'ADMINISTRATEUR';
+  useEffect(() => {
+    let actif = true;
+    async function verifierRoleUtilisateurBase() {
+      const emailNorm = String(emailConnecte || '').trim().toLowerCase();
+      if (!emailNorm || emailNorm === 'stephs7352@gmail.com' || !entrepriseActiveId) return;
+
+      try {
+        const { data, error } = await supabase
+          .from('utilisateurs')
+          .select('nom_role, role')
+          .eq('id_entreprise', entrepriseActiveId)
+          .ilike('email', emailNorm)
+          .maybeSingle();
+
+        if (!actif || error || !data) return;
+        const roleBase = String(data.nom_role || data.role || '').trim().toUpperCase();
+        if (roleBase) {
+          setRoleUtilisateurConnecte((prev) => prev || roleBase);
+        }
+      } catch (e) {}
+    }
+
+    verifierRoleUtilisateurBase();
+    return () => {
+      actif = false;
+    };
+  }, [emailConnecte, entrepriseActiveId]);
+
+  // Vérification stricte et robuste du Super Administrateur et du rôle ADMINISTRATEUR
+  const emailActuel = String(emailConnecte || '').toLowerCase().trim();
+  const roleActuelNorm = String(roleUtilisateurConnecte || '').toUpperCase().trim();
+  const estSuperAdmin = emailActuel === 'stephs7352@gmail.com';
+  const estAdministrateurRole = roleActuelNorm === 'ADMINISTRATEUR';
+  const peutGererAnnonces = estSuperAdmin || estAdministrateurRole;
 
   const [liensReseauxSociaux, setLiensReseauxSociaux] = useState({
     facebook: 'https://www.facebook.com',
@@ -356,12 +416,21 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   };
 
   const ouvrirCreationAnnonce = () => {
+    setMenuOptionsAnnonceOuvert(false);
     reinitialiserFormulaireAnnonce();
     setModalAnnonceOuvert(true);
   };
 
   const ouvrirModificationAnnonce = (annonce) => {
-    if (!annonce || !annonce.entreprise_id || String(annonce.entreprise_id).trim() !== String(entrepriseActiveId || '').trim()) {
+    setMenuOptionsAnnonceOuvert(false);
+    if (!annonce) return;
+
+    const estProprietaire = Boolean(
+      annonce.entreprise_id &&
+      String(annonce.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
+    );
+
+    if (!estSuperAdmin && !estProprietaire) {
       setModalAlerteMessage({
         titre: 'MODIFICATION NON AUTORISÉE',
         texte: '🔒 Vous ne pouvez modifier que les annonces publiées par votre propre entreprise.',
@@ -380,6 +449,70 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     setDureeOption('24');
     setVisuelPreview(annonce.visuel || null);
     setModalAnnonceOuvert(true);
+  };
+
+  const supprimerAnnonceProprietaire = async (annonce) => {
+    setMenuOptionsAnnonceOuvert(false);
+    if (!annonce || !annonce.id) return;
+
+    const estProprietaire = Boolean(
+      annonce.entreprise_id &&
+      String(annonce.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
+    );
+
+    if (!estSuperAdmin && !estProprietaire) {
+      setModalAlerteMessage({
+        titre: 'SUPPRESSION NON AUTORISÉE',
+        texte: '🔒 Vous ne pouvez supprimer que les annonces publiées par votre propre entreprise.',
+        succes: false
+      });
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      const confirme = window.confirm("Voulez-vous vraiment supprimer définitivement cette annonce ?");
+      if (!confirme) return;
+    }
+
+    setSuppressionEnCours(true);
+    try {
+      let requeteDelete = supabase.from('bannieres').delete().eq('id', annonce.id);
+      if (!estSuperAdmin && annonce.entreprise_id) {
+        requeteDelete = requeteDelete.eq('entreprise_id', annonce.entreprise_id);
+      }
+
+      const { error } = await requeteDelete;
+
+      if (error) {
+        console.warn("Détail erreur Supabase (delete):", error);
+        throw error;
+      }
+
+      await chargerBannièresSupabase();
+
+      setModalAlerteMessage({
+        titre: 'ANNONCE SUPPRIMÉE',
+        texte: '🗑️ Votre annonce a bien été supprimée.',
+        succes: true
+      });
+    } catch (err) {
+      console.warn("Erreur suppression annonce", err);
+      const estRls =
+        (typeof err?.message === 'string' && err.message.toLowerCase().includes('row-level security')) ||
+        err?.code === '42501';
+
+      const detailMessage = estRls
+        ? "Accès refusé par la sécurité Supabase (RLS) sur la table « bannieres » pour la suppression."
+        : err?.message || "Impossible de supprimer l'annonce pour le moment.";
+
+      setModalAlerteMessage({
+        titre: 'ERREUR DE SUPPRESSION',
+        texte: `⚠️ ${detailMessage}`,
+        succes: false
+      });
+    } finally {
+      setSuppressionEnCours(false);
+    }
   };
 
   const calculerTarifAnnonce = () => {
@@ -461,12 +594,16 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   }, []);
 
   useEffect(() => {
-    if (estEnPause || bannières.length <= 1) return;
+    if (estEnPause || menuOptionsAnnonceOuvert || bannières.length <= 1) return;
     const interval = setInterval(() => {
       setBanniereIndex((prev) => (prev + 1) % bannières.length);
     }, 4000);
     return () => clearInterval(interval);
-  }, [bannières.length, estEnPause]);
+  }, [bannières.length, estEnPause, menuOptionsAnnonceOuvert]);
+
+  useEffect(() => {
+    setMenuOptionsAnnonceOuvert(false);
+  }, [banniereIndex]);
 
   const handleTouchStart = (e) => {
     setEstEnPause(true);
@@ -503,10 +640,13 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     }
 
     const estModification = Boolean(annonceEnEdition && annonceEnEdition.id);
-    if (
-      estModification &&
-      String(annonceEnEdition.entreprise_id || '').trim() !== String(entrepriseActiveId || '').trim()
-    ) {
+    const estProprietaireEdition = Boolean(
+      annonceEnEdition &&
+      annonceEnEdition.entreprise_id &&
+      String(annonceEnEdition.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
+    );
+
+    if (estModification && !estSuperAdmin && !estProprietaireEdition) {
       setModalAlerteMessage({
         titre: 'ACCÈS REFUSÉ',
         texte: '🔒 Cette annonce appartient à une autre entreprise : modification interdite.',
@@ -531,12 +671,16 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
           expire_at: expireAt
         };
 
-        const { data: updatedData, error } = await supabase
+        let requeteUpdate = supabase
           .from('bannieres')
           .update(miseAJourAnnonceDB)
-          .eq('id', annonceEnEdition.id)
-          .eq('entreprise_id', entrepriseActiveId)
-          .select();
+          .eq('id', annonceEnEdition.id);
+
+        if (!estSuperAdmin && annonceEnEdition.entreprise_id) {
+          requeteUpdate = requeteUpdate.eq('entreprise_id', annonceEnEdition.entreprise_id);
+        }
+
+        const { data: updatedData, error } = await requeteUpdate.select();
 
         if (error) {
           console.warn("Détail erreur Supabase (update):", error);
@@ -674,11 +818,17 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   ];
 
   const banniereActuelle = bannières[banniereIndex] || bannières[0];
-  const estProprietaireAnnonce = Boolean(
+  const estAnnonceEntreprise = Boolean(
     banniereActuelle &&
     banniereActuelle.type === 'ANNONCE_PERSO' &&
-    banniereActuelle.entreprise_id &&
+    banniereActuelle.entreprise_id
+  );
+  const estProprietaireAnnonce = Boolean(
+    estAnnonceEntreprise &&
     String(banniereActuelle.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
+  );
+  const peutAfficherBoutonOptionAnnonce = Boolean(
+    estAnnonceEntreprise && peutGererAnnonces && (estSuperAdmin || estProprietaireAnnonce)
   );
 
   return (
@@ -754,9 +904,49 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
         <div className="relative z-10 flex flex-col justify-between h-full w-full overflow-hidden">
           <div className="flex justify-between items-center gap-2 shrink-0">
-            <span className="bg-red-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider shadow-md truncate">
-              {banniereActuelle?.badge || 'INFO'} {estEnPause && '⏸️'}
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="bg-red-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider shadow-md truncate">
+                {banniereActuelle?.badge || 'INFO'} {(estEnPause || menuOptionsAnnonceOuvert) && '⏸️'}
+              </span>
+
+              {peutAfficherBoutonOptionAnnonce && (
+                <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    disabled={suppressionEnCours}
+                    onClick={() => {
+                      setEstEnPause(true);
+                      setMenuOptionsAnnonceOuvert((prev) => !prev);
+                    }}
+                    className="bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-400/50 font-black px-2.5 py-1 rounded-full text-[9px] uppercase shadow-md transition flex items-center gap-1"
+                  >
+                    <span>⋮</span>
+                    <span>{suppressionEnCours ? 'Suppression...' : 'Options'}</span>
+                  </button>
+
+                  {menuOptionsAnnonceOuvert && (
+                    <div className="absolute left-0 mt-1.5 w-44 bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200 py-1 z-30 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => ouvrirModificationAnnonce(banniereActuelle)}
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50 text-slate-900 flex items-center gap-2 transition"
+                      >
+                        <span>✏️</span>
+                        <span>Modifier l'annonce</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => supprimerAnnonceProprietaire(banniereActuelle)}
+                        className="w-full text-left px-3 py-2 hover:bg-red-50 text-red-600 flex items-center gap-2 border-t border-slate-100 transition"
+                      >
+                        <span>🗑️</span>
+                        <span>Supprimer l'annonce</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div className="flex gap-1.5 shrink-0">
               {bannières.map((_, idx) => (
@@ -798,7 +988,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
           <div className="pt-1 flex items-center justify-between gap-2 shrink-0">
             <span className="text-[9px] text-slate-300 font-bold italic truncate">💡 Glissez vers la gauche/droite ou maintenez pour faire pause.</span>
             <div className="flex items-center gap-2 shrink-0">
-              {estProprietaireAnnonce && (
+              {peutAfficherBoutonOptionAnnonce && (
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); ouvrirModificationAnnonce(banniereActuelle); }}
@@ -807,7 +997,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                   ✏️ Modifier l'annonce
                 </button>
               )}
-              {estSuperAdmin && (
+              {peutGererAnnonces && (
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); ouvrirCreationAnnonce(); }}
