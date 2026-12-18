@@ -5,6 +5,8 @@ import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
 const UNITES_DISPONIBLES = ['UNITE', 'KG', 'G', 'L', 'ML', 'BOUTEILLE', 'SACHET', 'PIECE'];
+const TAILLE_PAGE_SUPABASE = 1000;
+const TAILLE_LOT_IN = 200;
 
 const estErreurTableManquante = (err) => {
   const msg = String(err?.message || err || '').toLowerCase();
@@ -16,6 +18,26 @@ const estErreurTableManquante = (err) => {
     msg.includes('could not find the table') ||
     msg.includes('does not exist')
   );
+};
+
+const fetchAllSupabaseRows = async (buildQuery, pageSize = TAILLE_PAGE_SUPABASE) => {
+  const allRows = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) {
+      return { data: allRows, error };
+    }
+    const batch = Array.isArray(data) ? data : [];
+    allRows.push(...batch);
+    if (batch.length < pageSize) {
+      break;
+    }
+    from += pageSize;
+  }
+
+  return { data: allRows, error: null };
 };
 
 const formaterQuantiteMouvement = (val) => {
@@ -193,6 +215,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [ingredientSelectionneId, setIngredientSelectionneId] = useState('');
   const [quantiteIngredientSaisie, setQuantiteIngredientSaisie] = useState(1);
   const [uniteIngredientSaisie, setUniteIngredientSaisie] = useState('UNITE');
+  const [ingredientEnEditionCle, setIngredientEnEditionCle] = useState(null);
   const [ingredientsFiche, setIngredientsFiche] = useState([]);
   const [snapshotNomenclatureInitial, setSnapshotNomenclatureInitial] = useState(null);
 
@@ -222,6 +245,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setIngredientSelectionneId('');
     setQuantiteIngredientSaisie(1);
     setUniteIngredientSaisie('UNITE');
+    setIngredientEnEditionCle(null);
     setIngredientsFiche([]);
     setSnapshotNomenclatureInitial(
       JSON.stringify({
@@ -242,6 +266,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setOnglet('FICHES');
     setVueNomenclature('LISTE');
     setModaleNomenclatureOuverte(false);
+    setIngredientEnEditionCle(null);
   };
 
   const ouvrirModale = (typeModale) => {
@@ -636,39 +661,51 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       if (rolesLoc && typeof rolesLoc === 'object') setRolesArticlesMap(rolesLoc);
 
       const results = await Promise.allSettled([
-        supabase
-          .from('articles_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel),
-        supabase
-          .from('depots_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel),
-        supabase
-          .from('familles_articles')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel),
-        supabase
-          .from('mouvements_stock')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('fiches_production')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('productions')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .order('created_at', { ascending: false }),
+        fetchAllSupabaseRows(() =>
+          supabase
+            .from('articles_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+        ),
+        fetchAllSupabaseRows(() =>
+          supabase
+            .from('depots_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+        ),
+        fetchAllSupabaseRows(() =>
+          supabase
+            .from('familles_articles')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+        ),
+        fetchAllSupabaseRows(() =>
+          supabase
+            .from('mouvements_stock')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false })
+        ),
+        fetchAllSupabaseRows(() =>
+          supabase
+            .from('fiches_production')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false })
+        ),
+        fetchAllSupabaseRows(() =>
+          supabase
+            .from('productions')
+            .select('*')
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .order('created_at', { ascending: false })
+        ),
       ]);
 
       const extraireRes = (res, fallback) => {
@@ -781,10 +818,20 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       );
 
       if (tousIdsFiches.length > 0) {
-        const { data: lignesData, error: errLignes } = await supabase
-          .from('lignes_fiche_production')
-          .select('*')
-          .in('id_fiche', tousIdsFiches);
+        const lignesData = [];
+        let errLignes = null;
+
+        for (let i = 0; i < tousIdsFiches.length; i += TAILLE_LOT_IN) {
+          const chunkIds = tousIdsFiches.slice(i, i + TAILLE_LOT_IN);
+          const resChunk = await fetchAllSupabaseRows(() =>
+            supabase.from('lignes_fiche_production').select('*').in('id_fiche', chunkIds)
+          );
+          if (resChunk.error) {
+            errLignes = resChunk.error;
+            break;
+          }
+          lignesData.push(...resChunk.data);
+        }
 
         if (!errLignes && Array.isArray(lignesData)) {
           const remoteByFiche = {};
@@ -868,13 +915,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         },
         async () => {
           try {
-            const { data } = await supabase
-              .from('mouvements_stock')
-              .select('*')
-              .eq('id_entreprise', entrepriseId)
-              .eq('module', moduleActuel)
-              .order('created_at', { ascending: false });
-            if (Array.isArray(data)) {
+            const { data, error } = await fetchAllSupabaseRows(() =>
+              supabase
+                .from('mouvements_stock')
+                .select('*')
+                .eq('id_entreprise', entrepriseId)
+                .eq('module', moduleActuel)
+                .order('created_at', { ascending: false })
+            );
+            if (!error && Array.isArray(data)) {
               setMouvements(data);
               ecrireStorageSecurise(cleCacheMouvements, data);
               localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, data);
@@ -891,9 +940,9 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   }, [estBoutique, entrepriseId, moduleActuel, cleCacheMouvements]);
 
   const libelleRole = (role) => {
-    if (role === 'PRODUCTION') return 'À produire';
-    if (role === 'INGREDIENT') return 'Ingrédient';
-    if (role === 'MIXTE') return 'Mixte';
+    if (role === 'PRODUCTION') return 'Produits';
+    if (role === 'INGREDIENT') return 'Ingrédients';
+    if (role === 'MIXTE') return 'Mix';
     return 'Négoce';
   };
 
@@ -952,6 +1001,10 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setQuantiteBaseFiche(baseVal);
     setChargesAdditionnellesFiche(chargesVal);
     setIngredientsFiche(lignesMappees);
+    setIngredientEnEditionCle(null);
+    setIngredientSelectionneId('');
+    setQuantiteIngredientSaisie(1);
+    setUniteIngredientSaisie('UNITE');
     setSnapshotNomenclatureInitial(
       JSON.stringify({
         ficheEnEditionId: String(fiche.id),
@@ -966,6 +1019,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setOnglet('FICHES');
     setVueNomenclature('NOUVEAU');
     setModaleNomenclatureOuverte(true);
+  };
+
+  const chargerLigneIngredientDansZoneSaisie = (ing) => {
+    const idIng = normaliserCleArticle(ing.id_article_ingredient);
+    setIngredientEnEditionCle(idIng);
+    setIngredientSelectionneId(idIng);
+    setQuantiteIngredientSaisie(Number(ing.quantite_ingredient || 1));
+    setUniteIngredientSaisie(ing.unite || 'UNITE');
+    setFeedback(null);
   };
 
   const estModifieFormulaireNomenclature = useMemo(() => {
@@ -1021,6 +1083,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         setFicheEnEditionId(null);
         setProduitFicheId('');
         setIngredientsFiche([]);
+        setIngredientEnEditionCle(null);
       }
       setFicheActionModaleId(null);
       setAfficherDetailsDansModale(false);
@@ -1065,6 +1128,31 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
     setFeedback(null);
     setIngredientsFiche((prev) => {
+      if (ingredientEnEditionCle) {
+        const idxEdition = prev.findIndex(
+          (x) => normaliserCleArticle(x.id_article_ingredient) === ingredientEnEditionCle
+        );
+        if (idxEdition !== -1) {
+          const copy = [...prev];
+          const ligneRemplacee = {
+            ...copy[idxEdition],
+            id_article_ingredient: idIng,
+            designation: getDesignation(art),
+            quantite_ingredient: qte,
+            unite: uniteIngredientSaisie,
+            prix_achat: getPrixAchat(art),
+          };
+          copy[idxEdition] = ligneRemplacee;
+          if (ingredientEnEditionCle !== idIng) {
+            return copy.filter(
+              (x, i) =>
+                i === idxEdition || normaliserCleArticle(x.id_article_ingredient) !== idIng
+            );
+          }
+          return copy;
+        }
+      }
+
       const idx = prev.findIndex((x) => normaliserCleArticle(x.id_article_ingredient) === idIng);
       if (idx !== -1) {
         const copy = [...prev];
@@ -1088,6 +1176,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         },
       ];
     });
+    setIngredientEnEditionCle(null);
     setQuantiteIngredientSaisie(1);
   };
 
@@ -1187,6 +1276,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       setQuantiteBaseFiche(1);
       setChargesAdditionnellesFiche(0);
       setIngredientsFiche([]);
+      setIngredientEnEditionCle(null);
       setSnapshotNomenclatureInitial(null);
       setModaleNomenclatureOuverte(false);
       setVueNomenclature('LISTE');
@@ -1446,28 +1536,38 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const ficheActionLignes = ficheActionObj ? getLignesPourFiche(ficheActionObj) : [];
   const rechercheNorm = rechercheModale.trim().toLowerCase();
 
+  const libelleArticleChoisie = ficheChoisieObj
+    ? produitFicheChoisieObj
+      ? getDesignation(produitFicheChoisieObj)
+      : `#${ficheChoisieObj.id_article_produit}`
+    : 'Choisir';
+  const libelleDepotSource = depotMPObj ? getNomDepot(depotMPObj) : 'Choisir';
+  const libelleDepotDest = depotDestObj ? getNomDepot(depotDestObj) : 'Choisir';
+
   return (
-    <div ref={conteneurRef} className="space-y-3 text-xs text-slate-900 max-w-6xl mx-auto p-2 sm:p-4">
-      {/* Header épuré */}
-      <header className="bg-slate-950 text-white px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 border border-slate-800">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-base shrink-0">🏭</span>
-          <h1 className="font-black uppercase tracking-tight text-xs sm:text-sm truncate">
-            Production
-          </h1>
-          <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 text-[10px] font-bold">
+    <div ref={conteneurRef} className="space-y-2.5 text-xs text-slate-900 w-full max-w-6xl mx-auto px-1.5 py-2 sm:p-4">
+      {/* Header sur 2 lignes : titre en haut, boutons alignés dessous */}
+      <header className="bg-slate-950 text-white p-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm sm:text-base shrink-0">🏭</span>
+            <h1 className="font-black uppercase tracking-tight text-xs sm:text-sm truncate">
+              Production
+            </h1>
+          </div>
+          <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 text-[9px] sm:text-[10px] font-bold shrink-0">
             {moduleActuel}
           </span>
         </div>
 
-        <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <nav className="grid grid-cols-4 gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => setOnglet('LANCER')}
-            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
+            className={`px-1.5 py-1.5 sm:px-3 sm:py-2 rounded-xl font-black text-[9px] sm:text-[11px] uppercase text-center truncate cursor-pointer transition ${
               onglet === 'LANCER'
                 ? 'bg-orange-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
             Lancer
@@ -1476,22 +1576,22 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           <button
             type="button"
             onClick={ouvrirListeNomenclatures}
-            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
+            className={`px-1.5 py-1.5 sm:px-3 sm:py-2 rounded-xl font-black text-[9px] sm:text-[11px] uppercase text-center truncate cursor-pointer transition ${
               onglet === 'FICHES'
                 ? 'bg-orange-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
-            Nomenclatures ({fiches.length})
+            Nomenclatures
           </button>
 
           <button
             type="button"
             onClick={() => setOnglet('ROLES_ARTICLES')}
-            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
+            className={`px-1.5 py-1.5 sm:px-3 sm:py-2 rounded-xl font-black text-[9px] sm:text-[11px] uppercase text-center truncate cursor-pointer transition ${
               onglet === 'ROLES_ARTICLES'
                 ? 'bg-orange-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
             Articles
@@ -1500,13 +1600,13 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           <button
             type="button"
             onClick={() => setOnglet('HISTORIQUE')}
-            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
+            className={`px-1.5 py-1.5 sm:px-3 sm:py-2 rounded-xl font-black text-[9px] sm:text-[11px] uppercase text-center truncate cursor-pointer transition ${
               onglet === 'HISTORIQUE'
                 ? 'bg-orange-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
-            Historique ({productionsHist.length})
+            Historique
           </button>
         </nav>
       </header>
@@ -1514,7 +1614,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       {/* Feedback discret */}
       {feedback && (
         <div
-          className={`px-3.5 py-2 rounded-xl border font-semibold flex items-center justify-between gap-2 ${
+          className={`px-3 py-2 rounded-xl border font-semibold flex items-center justify-between gap-2 text-[11px] ${
             feedback.type === 'succes'
               ? 'bg-emerald-50 text-emerald-950 border-emerald-200'
               : feedback.type === 'info'
@@ -1539,41 +1639,34 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* ONGLET LANCER */}
+      {/* ONGLET LANCER : 1re ligne Date + Article + Quantité | 2e ligne Dépôt source + Dépôt destination + Référence */}
       {onglet === 'LANCER' && (
         <form
           onSubmit={executerProduction}
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs"
+          className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xs"
         >
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* Ligne 1 : Date + Article + Quantité */}
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
+            <div className="min-w-0">
+              <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
+                Date
+              </label>
+              <input
+                type="date"
+                value={dateProduction}
+                onFocus={selectionnerToutAuClic}
+                onChange={(e) => setDateProduction(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-semibold text-slate-900 text-[10px] sm:text-xs"
+              />
+            </div>
             <FieldButton
               label="Article"
-              value={
-                ficheChoisieObj
-                  ? produitFicheChoisieObj
-                    ? getDesignation(produitFicheChoisieObj)
-                    : `#${ficheChoisieObj.id_article_produit}`
-                  : 'Choisir'
-              }
+              value={libelleArticleChoisie}
               onClick={() => ouvrirModale('FICHE_PROD')}
+              compact
             />
-            <FieldButton
-              label="Dépôt source"
-              value={depotMPObj ? getNomDepot(depotMPObj) : 'Choisir'}
-              onClick={() => ouvrirModale('DEPOT_MP')}
-              tone="orange"
-            />
-            <FieldButton
-              label="Dépôt destination"
-              value={depotDestObj ? getNomDepot(depotDestObj) : 'Choisir'}
-              onClick={() => ouvrirModale('DEPOT_DEST')}
-              tone="emerald"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+            <div className="min-w-0">
+              <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
                 Quantité
               </label>
               <input
@@ -1583,23 +1676,29 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 value={quantiteAProduire}
                 onFocus={selectionnerToutAuClic}
                 onChange={(e) => setQuantiteAProduire(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-black text-slate-900 text-[10px] sm:text-xs"
               />
             </div>
-            <div>
-              <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
-                Date
-              </label>
-              <input
-                type="date"
-                value={dateProduction}
-                onFocus={selectionnerToutAuClic}
-                onChange={(e) => setDateProduction(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+          </div>
+
+          {/* Ligne 2 : Dépôt source + Dépôt destination + Référence */}
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
+            <FieldButton
+              label="Dépôt source"
+              value={libelleDepotSource}
+              onClick={() => ouvrirModale('DEPOT_MP')}
+              tone="orange"
+              compact
+            />
+            <FieldButton
+              label="Dépôt destination"
+              value={libelleDepotDest}
+              onClick={() => ouvrirModale('DEPOT_DEST')}
+              tone="emerald"
+              compact
+            />
+            <div className="min-w-0">
+              <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
                 Référence
               </label>
               <input
@@ -1608,7 +1707,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 onFocus={selectionnerToutAuClic}
                 onChange={(e) => setMotifProduction(e.target.value)}
                 placeholder="Optionnel"
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold uppercase text-slate-900"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-semibold uppercase text-slate-900 text-[10px] sm:text-xs"
               />
             </div>
           </div>
@@ -1619,29 +1718,29 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-900 text-white text-[10px] uppercase">
                     <tr>
-                      <th className="px-3 py-2">Ingrédient</th>
-                      <th className="px-3 py-2 text-right">Requis</th>
-                      <th className="px-3 py-2 text-right">Stock</th>
-                      <th className="px-3 py-2 text-right">Reste</th>
-                      <th className="px-3 py-2 text-right">Coût</th>
+                      <th className="px-2.5 py-2">Ingrédient</th>
+                      <th className="px-2.5 py-2 text-right">Requis</th>
+                      <th className="px-2.5 py-2 text-right">Stock</th>
+                      <th className="px-2.5 py-2 text-right">Reste</th>
+                      <th className="px-2.5 py-2 text-right">Coût</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-semibold">
                     {simulationProduction.lignes.map((l) => (
                       <tr key={l.id_article_ingredient}>
-                        <td className="px-3 py-2 uppercase whitespace-nowrap">{l.designation}</td>
-                        <td className="px-3 py-2 text-right font-mono text-orange-700">
+                        <td className="px-2.5 py-2 uppercase whitespace-nowrap">{l.designation}</td>
+                        <td className="px-2.5 py-2 text-right font-mono text-orange-700">
                           {l.qteNecessaire} {l.unite}
                         </td>
                         <td
-                          className={`px-3 py-2 text-right font-mono ${
+                          className={`px-2.5 py-2 text-right font-mono ${
                             l.suffisant ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
                           {l.stockDispoMP}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono">{l.stockApresDestockage}</td>
-                        <td className="px-3 py-2 text-right font-mono">
+                        <td className="px-2.5 py-2 text-right font-mono">{l.stockApresDestockage}</td>
+                        <td className="px-2.5 py-2 text-right font-mono">
                           {Math.round(l.coutLigne).toLocaleString()}
                         </td>
                       </tr>
@@ -1650,8 +1749,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 </table>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
-                <div className="flex flex-wrap gap-x-5 gap-y-1 font-bold">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 font-bold text-[11px]">
                   <span>
                     Total :{' '}
                     <strong className="font-mono">
@@ -1689,17 +1788,17 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       {/* ONGLET NOMENCLATURES : Liste par défaut + bouton Nouveau / Liste (sans colonne Actions) */}
       {onglet === 'FICHES' && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-black uppercase text-xs sm:text-sm text-slate-900">
+        <section className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-black uppercase text-[11px] sm:text-sm text-slate-900 truncate">
               Nomenclatures enregistrées
             </h2>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={ouvrirListeNomenclatures}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase cursor-pointer transition ${
+                className={`px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black uppercase cursor-pointer transition ${
                   vueNomenclature === 'LISTE'
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -1710,7 +1809,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               <button
                 type="button"
                 onClick={ouvrirModaleNouvelleNomenclature}
-                className="px-3.5 py-1.5 rounded-xl text-[11px] font-black uppercase cursor-pointer bg-orange-600 hover:bg-orange-700 text-white transition"
+                className="px-3 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black uppercase cursor-pointer bg-orange-600 hover:bg-orange-700 text-white transition whitespace-nowrap"
               >
                 + Nouveau
               </button>
@@ -1718,7 +1817,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           </div>
 
           {fiches.length === 0 ? (
-            <div className="border border-dashed border-slate-200 rounded-xl py-8 text-center text-slate-400 italic">
+            <div className="border border-dashed border-slate-200 rounded-xl py-8 px-3 text-center text-slate-400 italic text-[11px] sm:text-xs">
               Aucune nomenclature. Cliquez sur <strong>+ Nouveau</strong> pour en créer une.
             </div>
           ) : (
@@ -1737,13 +1836,13 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                         setFicheActionModaleId(f.id);
                         setAfficherDetailsDansModale(false);
                       }}
-                      className="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3 active:bg-slate-50 cursor-pointer"
+                      className="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2 active:bg-slate-50 cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="font-black uppercase text-slate-900 truncate">
+                        <div className="font-black uppercase text-slate-900 truncate text-[11px]">
                           {art ? getDesignation(art) : `#${f.id_article_produit}`}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
+                        <div className="text-[10px] text-slate-500 font-semibold mt-0.5 truncate">
                           Base {f.quantite_base} · {nbIng} ing. ·{' '}
                           <span className="font-mono text-emerald-700 font-bold">
                             {Math.round(Number(f.cout_unitaire_estime || 0)).toLocaleString()} FCFA
@@ -1801,51 +1900,50 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </section>
       )}
 
-      {/* ONGLET ARTICLES */}
+      {/* ONGLET ARTICLES : 5 filtres équilibrés sur 1 ligne + recherche sur 2e ligne */}
       {onglet === 'ROLES_ARTICLES' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { key: 'TOUS', label: 'Tous' },
-                { key: 'PRODUCTION', label: 'À produire' },
-                { key: 'INGREDIENT', label: 'Ingrédients' },
-                { key: 'MIXTE', label: 'Mixtes' },
-                { key: 'NEGOCE', label: 'Négoce' },
-              ].map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  onClick={() => setFiltreRoleVue(f.key)}
-                  className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase cursor-pointer ${
-                    filtreRoleVue === f.key
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-            <input
-              type="text"
-              value={rechercheArticleRole}
-              onFocus={selectionnerToutAuClic}
-              onChange={(e) => setRechercheArticleRole(e.target.value)}
-              placeholder="Rechercher…"
-              className="w-full sm:w-56 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-semibold"
-            />
+        <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-2.5 shadow-xs">
+          <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
+            {[
+              { key: 'TOUS', label: 'Tous' },
+              { key: 'PRODUCTION', label: 'Produits' },
+              { key: 'INGREDIENT', label: 'Ingrédients' },
+              { key: 'MIXTE', label: 'Mix' },
+              { key: 'NEGOCE', label: 'Négoce' },
+            ].map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setFiltreRoleVue(f.key)}
+                className={`px-1 py-1.5 sm:px-2.5 sm:py-2 rounded-xl text-[9px] sm:text-[10px] font-black uppercase text-center truncate cursor-pointer transition ${
+                  filtreRoleVue === f.key
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
 
+          <input
+            type="text"
+            value={rechercheArticleRole}
+            onFocus={selectionnerToutAuClic}
+            onChange={(e) => setRechercheArticleRole(e.target.value)}
+            placeholder="Rechercher…"
+            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold text-xs"
+          />
+
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-900 text-white text-[10px] uppercase">
+            <table className="w-full text-left text-[11px] sm:text-xs">
+              <thead className="bg-slate-900 text-white text-[9px] sm:text-[10px] uppercase">
                 <tr>
-                  <th className="px-3 py-2">Article</th>
-                  <th className="px-3 py-2 text-center">Stock</th>
-                  <th className="px-3 py-2 text-center">Rôle</th>
+                  <th className="px-2.5 py-2">Article</th>
+                  <th className="px-2 py-2 text-center">Stock</th>
+                  <th className="px-2 py-2 text-center">Rôle</th>
                   {afficherColonneActionArticles && (
-                    <th className="px-3 py-2 text-right">Action</th>
+                    <th className="px-2.5 py-2 text-right">Action</th>
                   )}
                 </tr>
               </thead>
@@ -1886,6 +1984,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                           setFicheEnEditionId(null);
                           setProduitFicheId(id);
                           setIngredientsFiche([]);
+                          setIngredientEnEditionCle(null);
                           setSnapshotNomenclatureInitial(
                             JSON.stringify({
                               ficheEnEditionId: null,
@@ -1911,15 +2010,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       {/* ONGLET HISTORIQUE */}
       {onglet === 'HISTORIQUE' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 overflow-x-auto shadow-xs">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-900 text-white text-[10px] uppercase">
+        <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 overflow-x-auto shadow-xs">
+          <table className="w-full text-left text-[11px] sm:text-xs">
+            <thead className="bg-slate-900 text-white text-[9px] sm:text-[10px] uppercase">
               <tr>
-                <th className="px-3 py-2">N°</th>
-                <th className="px-3 py-2">Date</th>
-                <th className="px-3 py-2">Article</th>
-                <th className="px-3 py-2 text-right">Qté</th>
-                <th className="px-3 py-2 text-right">Coût U.</th>
+                <th className="px-2.5 py-2">N°</th>
+                <th className="px-2.5 py-2">Date</th>
+                <th className="px-2.5 py-2">Article</th>
+                <th className="px-2.5 py-2 text-right">Qté</th>
+                <th className="px-2.5 py-2 text-right">Coût U.</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-semibold">
@@ -1936,19 +2035,19 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   );
                   return (
                     <tr key={p.id}>
-                      <td className="px-3 py-2 font-mono text-orange-700">{p.numero_prod}</td>
-                      <td className="px-3 py-2 font-mono">
+                      <td className="px-2.5 py-2 font-mono text-orange-700 whitespace-nowrap">{p.numero_prod}</td>
+                      <td className="px-2.5 py-2 font-mono whitespace-nowrap">
                         {p.date_production
                           ? new Date(p.date_production).toLocaleDateString('fr-FR')
                           : '-'}
                       </td>
-                      <td className="px-3 py-2 uppercase">
+                      <td className="px-2.5 py-2 uppercase whitespace-nowrap">
                         {art ? getDesignation(art) : `#${p.id_article_produit}`}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono text-emerald-700">
+                      <td className="px-2.5 py-2 text-right font-mono text-emerald-700 whitespace-nowrap">
                         +{p.quantite_produite}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono">
+                      <td className="px-2.5 py-2 text-right font-mono whitespace-nowrap">
                         {Math.round(Number(p.cout_unitaire_reel || 0)).toLocaleString()}
                       </td>
                     </tr>
@@ -1962,12 +2061,12 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       {/* MODALE NOUVELLE / MODIFIER NOMENCLATURE */}
       {modaleNomenclatureOuverte && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-2.5 sm:p-4">
           <form
             onSubmit={enregistrerFicheProduction}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl p-3.5 sm:p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
               <h3 className="font-black uppercase text-xs sm:text-sm text-slate-900">
                 {ficheEnEditionId ? 'Modifier la nomenclature' : 'Nouvelle nomenclature'}
               </h3>
@@ -1976,6 +2075,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 onClick={() => {
                   setModaleNomenclatureOuverte(false);
                   setVueNomenclature('LISTE');
+                  setIngredientEnEditionCle(null);
                 }}
                 className="text-slate-400 hover:text-slate-900 font-black px-2 py-1 rounded-lg cursor-pointer"
               >
@@ -1983,14 +2083,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Ligne 1 : Article + Base + Charges sur la même ligne */}
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
               <FieldButton
                 label="Article *"
                 value={produitFicheSaisieObj ? getDesignation(produitFicheSaisieObj) : 'Choisir'}
                 onClick={() => ouvrirModale('PRODUIT_FICHE')}
+                compact
               />
-              <div>
-                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+              <div className="min-w-0">
+                <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
                   Base *
                 </label>
                 <input
@@ -2000,11 +2102,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   value={quantiteBaseFiche}
                   onFocus={selectionnerToutAuClic}
                   onChange={(e) => setQuantiteBaseFiche(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-black text-slate-900 text-[10px] sm:text-xs"
                 />
               </div>
-              <div>
-                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+              <div className="min-w-0">
+                <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
                   Charges (FCFA)
                 </label>
                 <input
@@ -2014,28 +2116,28 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   value={chargesAdditionnellesFiche}
                   onFocus={selectionnerToutAuClic}
                   onChange={(e) => setChargesAdditionnellesFiche(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-black text-slate-900 text-[10px] sm:text-xs"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-              <div className="sm:col-span-6">
-                <FieldButton
-                  label="Ingrédient"
-                  value={
-                    ingredientSaisieObj
-                      ? `${getDesignation(ingredientSaisieObj)} · ${getPrixAchat(
-                          ingredientSaisieObj
-                        ).toLocaleString()}`
-                      : 'Choisir'
-                  }
-                  onClick={() => ouvrirModale('INGREDIENT_FICHE')}
-                  surface="white"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+            {/* Ligne 2 : Ingrédient + Qté + Unité + + Ajouter sur la même ligne */}
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_88px_118px_auto] gap-2 items-end bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 sm:p-3">
+              <FieldButton
+                label="Ingrédient"
+                value={
+                  ingredientSaisieObj
+                    ? `${getDesignation(ingredientSaisieObj)} · ${getPrixAchat(
+                        ingredientSaisieObj
+                      ).toLocaleString()}`
+                    : 'Choisir'
+                }
+                onClick={() => ouvrirModale('INGREDIENT_FICHE')}
+                surface="white"
+                compact
+              />
+              <div className="min-w-0">
+                <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
                   Qté
                 </label>
                 <input
@@ -2045,39 +2147,36 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   value={quantiteIngredientSaisie}
                   onFocus={selectionnerToutAuClic}
                   onChange={(e) => setQuantiteIngredientSaisie(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 font-black text-center"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-2 py-2 font-black text-center text-[10px] sm:text-xs"
                 />
               </div>
-              <div className="sm:col-span-2">
-                <FieldButton
-                  label="Unité"
-                  value={uniteIngredientSaisie}
-                  onClick={() => ouvrirModale('UNITE_FICHE')}
-                  surface="white"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={ajouterIngredientALaFiche}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-3 rounded-xl uppercase cursor-pointer whitespace-nowrap"
-                >
-                  + Ajouter
-                </button>
-              </div>
+              <FieldButton
+                label="Unité"
+                value={uniteIngredientSaisie}
+                onClick={() => ouvrirModale('UNITE_FICHE')}
+                surface="white"
+                compact
+              />
+              <button
+                type="button"
+                onClick={ajouterIngredientALaFiche}
+                className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-3.5 rounded-xl uppercase cursor-pointer whitespace-nowrap text-[10px] sm:text-xs"
+              >
+                + Ajouter
+              </button>
             </div>
 
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-900 text-white text-[10px] uppercase">
                   <tr>
-                    <th className="px-3 py-2 w-10 text-center">#</th>
-                    <th className="px-3 py-2">Ingrédient</th>
-                    <th className="px-3 py-2 text-center">Qté</th>
-                    <th className="px-3 py-2 text-center">Unité</th>
-                    <th className="px-3 py-2 text-right">PA</th>
-                    <th className="px-3 py-2 text-right">Total</th>
-                    <th className="px-3 py-2 w-10"></th>
+                    <th className="px-2.5 py-2 w-8 text-center">#</th>
+                    <th className="px-2.5 py-2">Ingrédient</th>
+                    <th className="px-2.5 py-2 text-center">Qté</th>
+                    <th className="px-2.5 py-2 text-center">Unité</th>
+                    <th className="px-2.5 py-2 text-right">PA</th>
+                    <th className="px-2.5 py-2 text-right">Total</th>
+                    <th className="px-2 py-2 w-8"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-semibold">
@@ -2089,32 +2188,44 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                     </tr>
                   ) : (
                     ingredientsFiche.map((ing, idx) => {
-                      const art = articles.find(
-                        (a) => getIdArticle(a) === normaliserCleArticle(ing.id_article_ingredient)
-                      );
+                      const cleIng = normaliserCleArticle(ing.id_article_ingredient);
+                      const art = articles.find((a) => getIdArticle(a) === cleIng);
                       const pu = art ? getPrixAchat(art) : Number(ing.prix_achat || 0);
+                      const estLigneSelectionnee = ingredientEnEditionCle === cleIng;
                       return (
-                        <tr key={ing.id_article_ingredient} className="hover:bg-slate-50/70">
-                          <td className="px-3 py-2 text-center text-slate-400">{idx + 1}</td>
-                          <td className="px-3 py-2 uppercase whitespace-nowrap">{ing.designation}</td>
-                          <td className="px-3 py-2 text-center font-mono">{ing.quantite_ingredient}</td>
-                          <td className="px-3 py-2 text-center text-slate-500">{ing.unite}</td>
-                          <td className="px-3 py-2 text-right font-mono">{pu.toLocaleString()}</td>
-                          <td className="px-3 py-2 text-right font-mono">
+                        <tr
+                          key={cleIng}
+                          onClick={() => chargerLigneIngredientDansZoneSaisie(ing)}
+                          className={`cursor-pointer transition ${
+                            estLigneSelectionnee
+                              ? 'bg-orange-50/90 ring-1 ring-inset ring-orange-200'
+                              : 'hover:bg-slate-50/70'
+                          }`}
+                        >
+                          <td className="px-2.5 py-2 text-center text-slate-400">{idx + 1}</td>
+                          <td className="px-2.5 py-2 uppercase whitespace-nowrap">{ing.designation}</td>
+                          <td className="px-2.5 py-2 text-center font-mono">{ing.quantite_ingredient}</td>
+                          <td className="px-2.5 py-2 text-center text-slate-500">{ing.unite}</td>
+                          <td className="px-2.5 py-2 text-right font-mono">{pu.toLocaleString()}</td>
+                          <td className="px-2.5 py-2 text-right font-mono">
                             {Math.round(Number(ing.quantite_ingredient || 0) * pu).toLocaleString()}
                           </td>
-                          <td className="px-3 py-2 text-center">
+                          <td
+                            className="px-2 py-2 text-center"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
                                 setIngredientsFiche((prev) =>
                                   prev.filter(
-                                    (x) =>
-                                      normaliserCleArticle(x.id_article_ingredient) !==
-                                      normaliserCleArticle(ing.id_article_ingredient)
+                                    (x) => normaliserCleArticle(x.id_article_ingredient) !== cleIng
                                   )
-                                )
-                              }
+                                );
+                                if (ingredientEnEditionCle === cleIng) {
+                                  setIngredientEnEditionCle(null);
+                                }
+                              }}
                               className="text-slate-400 hover:text-rose-600 cursor-pointer"
                               aria-label="Retirer"
                             >
@@ -2129,8 +2240,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </table>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-              <div className="font-bold text-slate-700">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <div className="font-bold text-slate-700 text-[11px] sm:text-xs">
                 Coût / unité ({quantiteBaseFiche || 1}) :{' '}
                 <span className="font-mono text-emerald-700 font-black">
                   {Math.round(resumeFicheSaisie.coutUnitaire).toLocaleString()} FCFA
@@ -2142,6 +2253,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   onClick={() => {
                     setModaleNomenclatureOuverte(false);
                     setVueNomenclature('LISTE');
+                    setIngredientEnEditionCle(null);
                   }}
                   className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-black px-4 py-2.5 rounded-xl uppercase cursor-pointer"
                 >
@@ -2411,7 +2523,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   );
 }
 
-function FieldButton({ label, value, onClick, tone = 'default', surface = 'slate' }) {
+function FieldButton({ label, value, onClick, tone = 'default', surface = 'slate', compact = false }) {
   const toneClass =
     tone === 'orange'
       ? 'border-orange-200 bg-orange-50/50 text-orange-950'
@@ -2422,15 +2534,23 @@ function FieldButton({ label, value, onClick, tone = 'default', surface = 'slate
           : 'border-slate-200 bg-slate-50 text-slate-900';
 
   return (
-    <div className="w-full">
-      <span className="block text-[10px] font-black uppercase text-slate-500 mb-1">{label}</span>
+    <div className="w-full min-w-0">
+      <span
+        className={`block font-black uppercase text-slate-500 mb-1 truncate ${
+          compact ? 'text-[8px] sm:text-[10px]' : 'text-[10px]'
+        }`}
+      >
+        {label}
+      </span>
       <button
         type="button"
         onClick={onClick}
-        className={`w-full border rounded-xl px-3 py-2 font-bold text-left flex items-center justify-between gap-2 cursor-pointer hover:brightness-98 ${toneClass}`}
+        className={`w-full border rounded-xl font-bold text-left flex items-center justify-between gap-1 cursor-pointer hover:brightness-98 ${
+          compact ? 'px-2 sm:px-3 py-2 text-[10px] sm:text-xs' : 'px-3 py-2 text-xs'
+        } ${toneClass}`}
       >
         <span className="truncate">{value}</span>
-        <span className="text-slate-400 text-[11px] shrink-0">▾</span>
+        <span className="text-slate-400 text-[10px] shrink-0">▾</span>
       </button>
     </div>
   );
@@ -2460,23 +2580,23 @@ function ArticleRoleRow({
       <tr className="hover:bg-slate-50/70">
         <td
           onClick={onToggleOuvert}
-          className={`px-3 py-2 uppercase font-bold whitespace-nowrap ${
+          className={`px-2.5 py-2 uppercase font-bold whitespace-nowrap ${
             peutAfficherIngredients ? 'cursor-pointer' : ''
           }`}
         >
           {peutAfficherIngredients && (
-            <span className="text-slate-400 mr-1.5 text-[10px]">{estOuvert ? '▾' : '▸'}</span>
+            <span className="text-slate-400 mr-1 text-[10px]">{estOuvert ? '▾' : '▸'}</span>
           )}
           {getDesignation(art)}
         </td>
-        <td className="px-3 py-2 text-center font-mono text-emerald-700">{stockReel}</td>
-        <td className="px-3 py-2 text-center whitespace-nowrap">
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-100 text-slate-800">
+        <td className="px-2 py-2 text-center font-mono text-emerald-700">{stockReel}</td>
+        <td className="px-2 py-2 text-center whitespace-nowrap">
+          <span className="px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase bg-slate-100 text-slate-800">
             {libelleRole(role)}
           </span>
         </td>
         {afficherAction && (
-          <td className="px-3 py-2 text-right whitespace-nowrap">
+          <td className="px-2.5 py-2 text-right whitespace-nowrap">
             <div className="inline-flex items-center gap-1">
               {['PRODUCTION', 'INGREDIENT', 'MIXTE', 'NEGOCE'].map((r) => {
                 const estActif = role === r;
@@ -2486,7 +2606,7 @@ function ArticleRoleRow({
                     type="button"
                     disabled={estActif}
                     onClick={() => onDefinirRole(r)}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-black transition ${
+                    className={`px-2 py-1 rounded-lg text-[9px] sm:text-[10px] font-black transition ${
                       estActif
                         ? 'bg-slate-900 text-white opacity-75 cursor-not-allowed'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
@@ -2502,7 +2622,7 @@ function ArticleRoleRow({
       </tr>
       {estOuvert && (
         <tr className="bg-slate-50/80">
-          <td colSpan={colSpanTotal} className="px-4 py-3">
+          <td colSpan={colSpanTotal} className="px-3.5 py-3">
             <div className="flex items-center justify-between gap-2 mb-2">
               <span className="text-[11px] font-black uppercase text-slate-700">
                 Ingrédients ({lignesLiees.length})
