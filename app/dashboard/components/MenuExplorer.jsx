@@ -10,14 +10,16 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const [modalAnnonceOuvert, setModalAnnonceOuvert] = useState(false);
   const [annonceEnEdition, setAnnonceEnEdition] = useState(null);
   const [menuOptionsAnnonceOuvert, setMenuOptionsAnnonceOuvert] = useState(false);
+  const [enregistrementEnCours, setEnregistrementEnCours] = useState(false);
   const [suppressionEnCours, setSuppressionEnCours] = useState(false);
   const [modalCguOuvert, setModalCguOuvert] = useState(false);
   const [modalAdminReseauxOuvert, setModalAdminReseauxOuvert] = useState(false);
   const [modalChatbotOuvert, setModalChatbotOuvert] = useState(false);
   const [estEnPause, setEstEnPause] = useState(false);
 
-  // --- ÉTATS POUR LA JOLIE MODALE DE NOTIFICATION ---
+  // --- ÉTATS POUR LA JOLIE MODALE DE NOTIFICATION ET CONFIRMATION ---
   const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
+  const [modalConfirmationSuppression, setModalConfirmationSuppression] = useState(null);
 
   // --- ÉTATS POUR LE GLISSER / SWIPE DES ANNONCES ---
   const touchStartX = useRef(0);
@@ -320,7 +322,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         console.warn("Chargement distant des liens réseaux indisponible, utilisation du cache local.");
       }
 
-      // Secours localStorage
       if (typeof window !== 'undefined') {
         const liensSauves = localStorage.getItem(`4ts_reseaux_sociaux_officiels_${entrepriseActiveId}`) || localStorage.getItem('4ts_reseaux_sociaux_officiels');
         if (liensSauves) {
@@ -360,15 +361,22 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       telephone: telInput.trim()
     };
 
+    // Mise à jour instantanée de l'UI et du cache local
     setLiensReseauxSociaux(nouveauxLiens);
+    setModalAdminReseauxOuvert(false);
 
-    // Sauvegarde persistante locale (Secours immédiat)
     if (typeof window !== 'undefined') {
       localStorage.setItem(`4ts_reseaux_sociaux_officiels_${entrepriseActiveId}`, JSON.stringify(nouveauxLiens));
       localStorage.setItem('4ts_reseaux_sociaux_officiels', JSON.stringify(nouveauxLiens));
     }
 
-    // Sauvegarde solide dans la base de données Supabase
+    setModalAlerteMessage({
+      titre: "SUCCÈS DE LA SYNCHRONISATION",
+      texte: "✅ Paramètres et contacts mis à jour instantanément et enregistrés !",
+      succes: true
+    });
+
+    // Synchronisation arrière-plan vers Supabase
     try {
       const { error } = await supabase
         .from('entreprises')
@@ -376,26 +384,19 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         .eq('id_entreprise', entrepriseActiveId);
 
       if (error) throw error;
-
-      setModalAlerteMessage({
-        titre: "SUCCÈS DE LA SYNCHRONISATION",
-        texte: "✅ Paramètres et contacts figés et mis à jour avec succès dans la base de données !",
-        succes: true
-      });
     } catch (err) {
       console.warn("Erreur sauvegarde Supabase liens :", err);
       setModalAlerteMessage({
         titre: "AVERTISSEMENT DE STOCKAGE",
-        texte: "⚠️ Vos liens ont été enregistrés localement sur cet appareil. Pour permettre une synchronisation distante permanente sur tous vos appareils, exécutez la commande SQL d'ajout de la colonne 'liens_reseaux' dans votre table entreprises sur Supabase.",
+        texte: "⚠️ Vos liens sont actifs localement sur cet appareil. Vérifiez la colonne 'liens_reseaux' ou les droits RLS sur la table entreprises dans Supabase pour la synchronisation distante.",
         succes: false
       });
     }
-
-    setModalAdminReseauxOuvert(false);
   };
 
   const [titreAnnonce, setTitreAnnonce] = useState('');
   const [descAnnonce, setDescAnnonce] = useState('');
+  const [badgeAnnonce, setBadgeAnnonce] = useState('PROMO OFFICIELLE');
   const [whatsappAnnonce, setWhatsappAnnonce] = useState('');
   const [facebookAnnonce, setFacebookAnnonce] = useState('');
   const [tiktokAnnonce, setTiktokAnnonce] = useState('');
@@ -407,6 +408,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     setAnnonceEnEdition(null);
     setTitreAnnonce('');
     setDescAnnonce('');
+    setBadgeAnnonce('PROMO OFFICIELLE');
     setWhatsappAnnonce('');
     setFacebookAnnonce('');
     setTiktokAnnonce('');
@@ -418,6 +420,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const ouvrirCreationAnnonce = () => {
     setMenuOptionsAnnonceOuvert(false);
     reinitialiserFormulaireAnnonce();
+    setBadgeAnnonce('ANNONCE SPONSORISÉE');
     setModalAnnonceOuvert(true);
   };
 
@@ -442,6 +445,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     setAnnonceEnEdition(annonce);
     setTitreAnnonce(annonce.titre || '');
     setDescAnnonce(annonce.description || '');
+    setBadgeAnnonce(annonce.badge || 'PROMO OFFICIELLE');
     setWhatsappAnnonce(annonce.whatsapp || '');
     setFacebookAnnonce(annonce.facebook || '');
     setTiktokAnnonce(annonce.tiktok || '');
@@ -451,52 +455,53 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     setModalAnnonceOuvert(true);
   };
 
-  const supprimerAnnonceProprietaire = async (annonce) => {
-    setMenuOptionsAnnonceOuvert(false);
+  const executerSuppressionAnnonce = async (annonce) => {
     if (!annonce || !annonce.id) return;
 
-    const estProprietaire = Boolean(
-      annonce.entreprise_id &&
-      String(annonce.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
-    );
+    const anciennesBannieres = [...bannières];
+    const ancienIndex = banniereIndex;
 
-    if (!estSuperAdmin && !estProprietaire) {
-      setModalAlerteMessage({
-        titre: 'SUPPRESSION NON AUTORISÉE',
-        texte: '🔒 Vous ne pouvez supprimer que les annonces publiées par votre propre entreprise.',
-        succes: false
-      });
-      return;
-    }
-
-    if (typeof window !== 'undefined') {
-      const confirme = window.confirm("Voulez-vous vraiment supprimer définitivement cette annonce ?");
-      if (!confirme) return;
-    }
-
+    // Suppression optimiste instantanée à l'écran
     setSuppressionEnCours(true);
+    setBannières((prev) => {
+      const restantes = prev.filter((item) => String(item.id) !== String(annonce.id));
+      if (restantes.length === 0) {
+        setBanniereIndex(0);
+        return [banniereParDefaut];
+      }
+      setBanniereIndex((idxActuel) => Math.min(idxActuel, restantes.length - 1));
+      return restantes;
+    });
+
+    setModalAlerteMessage({
+      titre: 'ANNONCE SUPPRIMÉE',
+      texte: '🗑️ Votre annonce a été supprimée.',
+      succes: true
+    });
+
     try {
       let requeteDelete = supabase.from('bannieres').delete().eq('id', annonce.id);
       if (!estSuperAdmin && annonce.entreprise_id) {
         requeteDelete = requeteDelete.eq('entreprise_id', annonce.entreprise_id);
       }
 
-      const { error } = await requeteDelete;
+      const { data: deletedRows, error } = await requeteDelete.select();
 
       if (error) {
-        console.warn("Détail erreur Supabase (delete):", error);
         throw error;
       }
 
-      await chargerBannièresSupabase();
-
-      setModalAlerteMessage({
-        titre: 'ANNONCE SUPPRIMÉE',
-        texte: '🗑️ Votre annonce a bien été supprimée.',
-        succes: true
-      });
+      if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+        throw new Error(
+          "Aucune ligne supprimée dans Supabase (vérifiez les droits d'accès RLS sur DELETE de la table « bannieres »)."
+        );
+      }
     } catch (err) {
       console.warn("Erreur suppression annonce", err);
+      // Restauration de l'état si la base a refusé
+      setBannières(anciennesBannieres);
+      setBanniereIndex(ancienIndex);
+
       const estRls =
         (typeof err?.message === 'string' && err.message.toLowerCase().includes('row-level security')) ||
         err?.code === '42501';
@@ -515,6 +520,31 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     }
   };
 
+  const supprimerAnnonceProprietaire = (annonce) => {
+    setMenuOptionsAnnonceOuvert(false);
+    if (!annonce || !annonce.id) return;
+
+    const estProprietaire = Boolean(
+      annonce.entreprise_id &&
+      String(annonce.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
+    );
+
+    if (!estSuperAdmin && !estProprietaire) {
+      setModalAlerteMessage({
+        titre: 'SUPPRESSION NON AUTORISÉE',
+        texte: '🔒 Vous ne pouvez supprimer que les annonces publiées par votre propre entreprise.',
+        succes: false
+      });
+      return;
+    }
+
+    setEstEnPause(true);
+    setModalConfirmationSuppression({
+      annonce,
+      titre: annonce.titre || 'Cette annonce'
+    });
+  };
+
   const calculerTarifAnnonce = () => {
     const heures = parseInt(dureeOption);
     let tarifBaseParJour = 300;
@@ -531,7 +561,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const infoTarif = calculerTarifAnnonce();
 
   const gererChangementVisuel = (e) => {
-    const fichier = e.target.files[0];
+    const fichier = e.target.files?.[0];
     if (fichier) {
       const lecteur = new FileReader();
       lecteur.onloadend = () => setVisuelPreview(lecteur.result);
@@ -561,7 +591,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
       if (error) {
         console.warn("Erreur chargement Supabase", error);
-        return { ok: false, error };
+        return { ok: false, error, items: [] };
       }
 
       const maintenant = Date.now();
@@ -572,20 +602,20 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       if (annoncesActives.length > 0) {
         setBannières(annoncesActives);
         if (annoncePrioritaireId) {
-          const indexTrouve = annoncesActives.findIndex((b) => b.id === annoncePrioritaireId);
+          const indexTrouve = annoncesActives.findIndex((b) => String(b.id) === String(annoncePrioritaireId));
           setBanniereIndex(indexTrouve >= 0 ? indexTrouve : 0);
         } else {
-          setBanniereIndex(0);
+          setBanniereIndex((prev) => Math.min(prev, annoncesActives.length - 1));
         }
       } else {
         setBannières([banniereParDefaut]);
         setBanniereIndex(0);
       }
 
-      return { ok: true, count: annoncesActives.length };
+      return { ok: true, count: annoncesActives.length, items: annoncesActives };
     } catch (err) {
       console.warn("Erreur chargement Supabase", err);
-      return { ok: false, error: err };
+      return { ok: false, error: err, items: [] };
     }
   };
 
@@ -594,12 +624,12 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   }, []);
 
   useEffect(() => {
-    if (estEnPause || menuOptionsAnnonceOuvert || bannières.length <= 1) return;
+    if (estEnPause || menuOptionsAnnonceOuvert || modalConfirmationSuppression || modalAnnonceOuvert || bannières.length <= 1) return;
     const interval = setInterval(() => {
       setBanniereIndex((prev) => (prev + 1) % bannières.length);
     }, 4000);
     return () => clearInterval(interval);
-  }, [bannières.length, estEnPause, menuOptionsAnnonceOuvert]);
+  }, [bannières.length, estEnPause, menuOptionsAnnonceOuvert, modalConfirmationSuppression, modalAnnonceOuvert]);
 
   useEffect(() => {
     setMenuOptionsAnnonceOuvert(false);
@@ -630,7 +660,12 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
   const soumettreAnnonce = async (e) => {
     e.preventDefault();
-    if (!titreAnnonce || !descAnnonce) {
+    if (enregistrementEnCours) return;
+
+    const titreNet = titreAnnonce.trim().toUpperCase();
+    const descNet = descAnnonce.trim();
+
+    if (!titreNet || !descNet) {
       setModalAlerteMessage({
         titre: 'CHAMPS REQUIS',
         texte: 'Veuillez remplir au moins le titre et la description de l’annonce.',
@@ -655,26 +690,58 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       return;
     }
 
-    const expirationMS = parseInt(dureeOption) * 3600 * 1000;
+    const expirationMS = parseInt(dureeOption, 10) * 3600 * 1000;
     const expireAt = Date.now() + expirationMS;
+    const anciennesBannieres = [...bannières];
+    const ancienIndex = banniereIndex;
+
+    setEnregistrementEnCours(true);
 
     try {
       if (estModification) {
+        // Conserver expire_at existant s'il est défini sur l'annonce en base
+        const expireAtMisAJour = annonceEnEdition.expire_at ?? expireAt;
+
         const miseAJourAnnonceDB = {
-          titre: titreAnnonce,
-          description: descAnnonce,
+          titre: titreNet,
+          description: descNet,
+          badge: (badgeAnnonce || annonceEnEdition.badge || 'PROMO OFFICIELLE').trim(),
           visuel: visuelPreview || null,
-          whatsapp: whatsappAnnonce || null,
-          facebook: facebookAnnonce || null,
-          tiktok: tiktokAnnonce || null,
-          youtube: youtubeAnnonce || null,
-          expire_at: expireAt
+          whatsapp: whatsappAnnonce.trim() || null,
+          facebook: facebookAnnonce.trim() || null,
+          tiktok: tiktokAnnonce.trim() || null,
+          youtube: youtubeAnnonce.trim() || null,
+          expire_at: expireAtMisAJour,
+          is_active: true
         };
+
+        // Mise à jour optimiste instantanée à l'écran et fermeture immédiate de la modale
+        setBannières((prev) =>
+          prev.map((item) =>
+            String(item.id) === String(annonceEnEdition.id)
+              ? { ...item, ...miseAJourAnnonceDB }
+              : item
+          )
+        );
+        const indexCible = bannières.findIndex((item) => String(item.id) === String(annonceEnEdition.id));
+        if (indexCible >= 0) {
+          setBanniereIndex(indexCible);
+        }
+
+        const idCible = annonceEnEdition.id;
+        setModalAnnonceOuvert(false);
+        reinitialiserFormulaireAnnonce();
+
+        setModalAlerteMessage({
+          titre: 'ANNONCE MODIFIÉE AVEC SUCCÈS',
+          texte: '✅ Votre annonce a été mise à jour instantanément.',
+          succes: true
+        });
 
         let requeteUpdate = supabase
           .from('bannieres')
           .update(miseAJourAnnonceDB)
-          .eq('id', annonceEnEdition.id);
+          .eq('id', idCible);
 
         if (!estSuperAdmin && annonceEnEdition.entreprise_id) {
           requeteUpdate = requeteUpdate.eq('entreprise_id', annonceEnEdition.entreprise_id);
@@ -683,41 +750,51 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         const { data: updatedData, error } = await requeteUpdate.select();
 
         if (error) {
-          console.warn("Détail erreur Supabase (update):", error);
           throw error;
         }
 
-        const annonceModifiee = Array.isArray(updatedData) && updatedData.length > 0
-          ? updatedData[0]
-          : { ...annonceEnEdition, ...miseAJourAnnonceDB };
+        if (Array.isArray(updatedData) && updatedData.length > 0) {
+          const ligneConfirmee = updatedData[0];
+          setBannières((prev) =>
+            prev.map((item) =>
+              String(item.id) === String(idCible) ? { ...item, ...ligneConfirmee } : item
+            )
+          );
+        }
 
-        setModalAnnonceOuvert(false);
-        reinitialiserFormulaireAnnonce();
-        await chargerBannièresSupabase(annonceModifiee.id);
-
-        setModalAlerteMessage({
-          titre: 'ANNONCE MODIFIÉE AVEC SUCCÈS',
-          texte: '✅ Votre annonce a été mise à jour avec succès.',
-          succes: true
-        });
         return;
       }
 
       const nouvelleAnnonceDB = {
         type: 'ANNONCE_PERSO',
         entreprise_id: entrepriseActiveId,
-        titre: titreAnnonce,
-        description: descAnnonce,
-        badge: 'ANNONCE SPONSORISÉE',
+        titre: titreNet,
+        description: descNet,
+        badge: (badgeAnnonce || 'ANNONCE SPONSORISÉE').trim(),
         couleur: 'from-amber-950 via-slate-900 to-red-950',
         visuel: visuelPreview || null,
-        whatsapp: whatsappAnnonce || null,
-        facebook: facebookAnnonce || null,
-        tiktok: tiktokAnnonce || null,
-        youtube: youtubeAnnonce || null,
+        whatsapp: whatsappAnnonce.trim() || null,
+        facebook: facebookAnnonce.trim() || null,
+        tiktok: tiktokAnnonce.trim() || null,
+        youtube: youtubeAnnonce.trim() || null,
         expire_at: expireAt,
         is_active: true
       };
+
+      const tempId = `temp-${Date.now()}`;
+      const annonceTemporaire = { id: tempId, ...nouvelleAnnonceDB };
+
+      // Affichage immédiat et fermeture instantanée de la modale
+      setBannières((prev) => [annonceTemporaire, ...prev]);
+      setBanniereIndex(0);
+      setModalAnnonceOuvert(false);
+      reinitialiserFormulaireAnnonce();
+
+      setModalAlerteMessage({
+        titre: 'ANNONCE DIFFUSÉE AVEC SUCCÈS',
+        texte: `✅ Annonce publiée instantanément ! Montant réglé : ${infoTarif.totalFinal} XAF.`,
+        succes: true
+      });
 
       const { data: insertedData, error } = await supabase
         .from('bannieres')
@@ -725,37 +802,20 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         .select();
 
       if (error) {
-        console.warn("Détail erreur Supabase:", error);
         throw error;
       }
 
       const annonceInseree = Array.isArray(insertedData) ? insertedData[0] : insertedData;
-
-      setModalAnnonceOuvert(false);
-      reinitialiserFormulaireAnnonce();
-
-      const resultatRechargement = await chargerBannièresSupabase(annonceInseree?.id || null);
-
-      if (!resultatRechargement?.ok) {
-        if (annonceInseree) {
-          setBannières((prev) => [annonceInseree, ...prev]);
-          setBanniereIndex(0);
-        }
-        setModalAlerteMessage({
-          titre: 'ANNONCE ENREGISTRÉE (LECTURE À VÉRIFIER)',
-          texte: `✅ Annonce enregistrée (montant : ${infoTarif.totalFinal} XAF), mais le rechargement automatique a rencontré un souci : ${resultatRechargement?.error?.message || 'Vérifiez la politique SELECT sur la table bannieres'}.`,
-          succes: false
-        });
-        return;
+      if (annonceInseree && annonceInseree.id) {
+        setBannières((prev) =>
+          prev.map((item) => (item.id === tempId ? annonceInseree : item))
+        );
       }
-
-      setModalAlerteMessage({
-        titre: 'ANNONCE DIFFUSÉE AVEC SUCCÈS',
-        texte: `✅ Annonce publiée et affichée dans la bannière ! Montant réglé : ${infoTarif.totalFinal} XAF.`,
-        succes: true
-      });
     } catch (err) {
       console.warn("Erreur enregistrement annonce", err);
+      setBannières(anciennesBannieres);
+      setBanniereIndex(ancienIndex);
+
       const estRls =
         (typeof err?.message === 'string' && err.message.toLowerCase().includes('row-level security')) ||
         err?.code === '42501';
@@ -779,6 +839,8 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         texte: `⚠️ Impossible d'enregistrer l'annonce : ${detailMessage}`,
         succes: false
       });
+    } finally {
+      setEnregistrementEnCours(false);
     }
   };
 
@@ -818,6 +880,9 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   ];
 
   const banniereActuelle = bannières[banniereIndex] || bannières[0];
+  const estBanniereParDefaut = Boolean(
+    banniereActuelle && banniereActuelle.id === 'default-ecosysteme'
+  );
   const estAnnonceEntreprise = Boolean(
     banniereActuelle &&
     banniereActuelle.type === 'ANNONCE_PERSO' &&
@@ -828,7 +893,9 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     String(banniereActuelle.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
   );
   const peutAfficherBoutonOptionAnnonce = Boolean(
-    estAnnonceEntreprise && peutGererAnnonces && (estSuperAdmin || estProprietaireAnnonce)
+    banniereActuelle &&
+    !estBanniereParDefaut &&
+    (estSuperAdmin || (peutGererAnnonces && estProprietaireAnnonce))
   );
 
   return (
@@ -893,7 +960,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         <div className={`absolute inset-0 w-full h-full bg-gradient-to-r ${banniereActuelle?.couleur || 'from-slate-900 via-red-950 to-slate-950'} opacity-90 transition-all duration-700`}></div>
 
         {banniereActuelle?.visuel && (
-          <div className="absolute inset-0 w-full h-full z-0 opacity-30 pointer-events-none overflow-hidden">
+          <div className="absolute inset-0 w-full h-full z-0 opacity-35 pointer-events-none overflow-hidden">
             <img
               src={banniereActuelle.visuel}
               alt="Visuel Annonce"
@@ -906,7 +973,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
           <div className="flex justify-between items-center gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="bg-red-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider shadow-md truncate">
-                {banniereActuelle?.badge || 'INFO'} {(estEnPause || menuOptionsAnnonceOuvert) && '⏸️'}
+                {banniereActuelle?.badge || 'INFO'} {(estEnPause || menuOptionsAnnonceOuvert || modalConfirmationSuppression) && '⏸️'}
               </span>
 
               {peutAfficherBoutonOptionAnnonce && (
@@ -987,26 +1054,15 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
           <div className="pt-1 flex items-center justify-between gap-2 shrink-0">
             <span className="text-[9px] text-slate-300 font-bold italic truncate">💡 Glissez vers la gauche/droite ou maintenez pour faire pause.</span>
-            <div className="flex items-center gap-2 shrink-0">
-              {peutAfficherBoutonOptionAnnonce && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); ouvrirModificationAnnonce(banniereActuelle); }}
-                  className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black px-3.5 py-1.5 rounded-xl text-[10px] uppercase shadow-lg transition shrink-0"
-                >
-                  ✏️ Modifier l'annonce
-                </button>
-              )}
-              {peutGererAnnonces && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); ouvrirCreationAnnonce(); }}
-                  className="bg-white hover:bg-slate-100 text-slate-950 font-black px-4 py-1.5 rounded-xl text-[10px] uppercase shadow-lg transition shrink-0"
-                >
-                  ✨ Diffuser mon annonce
-                </button>
-              )}
-            </div>
+            {peutGererAnnonces && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); ouvrirCreationAnnonce(); }}
+                className="bg-white hover:bg-slate-100 text-slate-950 font-black px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[9px] sm:text-[10px] uppercase shadow-lg transition shrink-0 whitespace-nowrap"
+              >
+                ✨ Diffuser mon annonce
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1138,7 +1194,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
                 <span>📢</span> {annonceEnEdition ? "MODIFIER L'ANNONCE PUBLICITAIRE" : "CRÉER ET DIFFUSER UNE ANNONCE PUBLICITAIRE"}
               </h4>
-              <button onClick={() => { setModalAnnonceOuvert(false); reinitialiserFormulaireAnnonce(); }} className="text-slate-400 font-bold">✕</button>
+              <button type="button" onClick={() => { setModalAnnonceOuvert(false); reinitialiserFormulaireAnnonce(); }} className="text-slate-400 font-bold">✕</button>
             </div>
 
             <form onSubmit={soumettreAnnonce} className="space-y-3 text-[10px] overflow-y-auto pr-1">
@@ -1151,6 +1207,17 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                   placeholder="EX: PROMO EXCEPTIONNELLE..."
                   required
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-[10px]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Badge de l'annonce</label>
+                <input
+                  type="text"
+                  value={badgeAnnonce}
+                  onChange={(e) => setBadgeAnnonce(e.target.value.toUpperCase())}
+                  placeholder="EX: PROMO OFFICIELLE"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 uppercase text-[10px]"
                 />
               </div>
 
@@ -1185,7 +1252,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label className="block font-bold text-slate-700">Visuel de l'annonce (Photo)</label>
                 <input
                   type="file"
@@ -1193,6 +1260,18 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                   onChange={gererChangementVisuel}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-1.5 text-[9px] font-bold text-slate-900 file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-[9px] file:font-black file:bg-slate-800 file:text-white"
                 />
+                {visuelPreview && (
+                  <div className="flex items-center justify-between bg-slate-100 border border-slate-200 rounded-xl p-2 gap-2">
+                    <img src={visuelPreview} alt="Aperçu visuel" className="h-12 w-20 object-cover rounded-lg shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => setVisuelPreview(null)}
+                      className="text-red-600 hover:underline font-bold text-[9px] shrink-0"
+                    >
+                      Retirer le visuel
+                    </button>
+                  </div>
+                )}
               </div>
 
               {!annonceEnEdition && (
@@ -1218,8 +1297,16 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
               <div className="pt-2 flex justify-end gap-2">
                 <button type="button" onClick={() => { setModalAnnonceOuvert(false); reinitialiserFormulaireAnnonce(); }} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl font-bold">Annuler</button>
-                <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-4 py-2 rounded-xl text-[10px] uppercase shadow-md">
-                  {annonceEnEdition ? '💾 Enregistrer les modifications' : '🚀 Payer et Diffuser'}
+                <button
+                  type="submit"
+                  disabled={enregistrementEnCours}
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black px-4 py-2 rounded-xl text-[10px] uppercase shadow-md transition"
+                >
+                  {enregistrementEnCours
+                    ? '⚡ Enregistrement...'
+                    : annonceEnEdition
+                      ? '💾 Enregistrer les modifications'
+                      : '🚀 Payer et Diffuser'}
                 </button>
               </div>
             </form>
@@ -1648,6 +1735,57 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 <button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white font-black px-4 py-2 rounded-xl uppercase shadow-md">Enregistrer & Figer</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= JOLIE MODALE DE CONFIRMATION DE SUPPRESSION ================= */}
+      {modalConfirmationSuppression && (
+        <div className="fixed inset-0 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in zoom-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+              <div className="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center text-xl shrink-0 shadow-xs">
+                🗑️
+              </div>
+              <div>
+                <h4 className="font-black text-slate-900 uppercase text-xs">CONFIRMER LA SUPPRESSION</h4>
+                <p className="text-[9.5px] text-slate-500 font-bold truncate max-w-[260px]">
+                  {modalConfirmationSuppression.titre}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-700 font-medium leading-relaxed">
+              Voulez-vous vraiment supprimer définitivement cette annonce ? Cette action est irréversible.
+            </p>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={suppressionEnCours}
+                onClick={() => {
+                  setModalConfirmationSuppression(null);
+                  setEstEnPause(false);
+                }}
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-black px-4 py-2.5 rounded-xl text-[10px] uppercase transition"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={suppressionEnCours}
+                onClick={async () => {
+                  const cible = modalConfirmationSuppression.annonce;
+                  setModalConfirmationSuppression(null);
+                  setEstEnPause(false);
+                  await executerSuppressionAnnonce(cible);
+                }}
+                className="bg-red-600 hover:bg-red-700 text-white font-black px-4 py-2.5 rounded-xl text-[10px] uppercase shadow-md transition flex items-center gap-1.5"
+              >
+                <span>🗑️</span>
+                <span>{suppressionEnCours ? 'Suppression...' : 'Supprimer'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
