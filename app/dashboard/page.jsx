@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { supabaseAncien, BoutonBasculeBaseAncienneNouvelle } from '@/lib/supabaseAncien';
 import { usePermissions } from '@/lib/usePermissions';
 import { localSync } from '@/lib/localSync';
+import { verifierLicenceExpiree } from '@/lib/licenceLectureSeule';
 import SimulateurCadre from './components/SimulateurCadre';
 import PanneauSuperAdmin from '../components/PanneauSuperAdmin';
 import BoutonMiseAJour from '../components/BoutonMiseAJour';
@@ -621,6 +622,7 @@ function DashboardContent() {
           if (typeof window !== 'undefined') {
             localStorage.setItem('entrepriseId', entData.id_entreprise);
             localStorage.setItem(cleCacheDashboard, JSON.stringify(entData));
+            localStorage.setItem(`cache_entreprise_${entData.id_entreprise}`, JSON.stringify(entData));
           }
         }
 
@@ -663,6 +665,68 @@ function DashboardContent() {
   const estAdministrateurGlobal =
     estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise;
 
+  // 🔒 LICENCE EXPIRÉE → LECTURE SEULE GLOBALE (sauf réabonnement / navigation)
+  const licenceExpiree = verifierLicenceExpiree(infosEntreprise, entrepriseId);
+
+  // ✅ Filet de sécurité DOM pour marquer et bloquer les boutons "Supprimer"
+  useEffect(() => {
+    if (!mounted || !licenceExpiree) return;
+
+    const bloquerSuppressionDom = (event) => {
+      const cible = event.target instanceof Element ? event.target : null;
+      if (!cible) return;
+
+      const bouton = cible.closest('button, [role="button"]');
+      if (!bouton) return;
+      if (bouton.closest('[data-allow-renouvellement="true"]')) return;
+
+      const texte = (bouton.textContent || '').trim().toLowerCase();
+      const aria = (bouton.getAttribute('aria-label') || '').toLowerCase();
+      const title = (bouton.getAttribute('title') || '').toLowerCase();
+      const estSuppression =
+        bouton.hasAttribute('data-action-delete') ||
+        bouton.hasAttribute('data-action-supprimer') ||
+        texte.includes('supprimer') ||
+        texte.includes('🗑') ||
+        aria.includes('supprimer') ||
+        title.includes('supprimer');
+
+      if (estSuppression) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation?.();
+        bouton.setAttribute('disabled', 'true');
+        bouton.style.opacity = '0.4';
+        bouton.style.filter = 'grayscale(100%)';
+        bouton.style.pointerEvents = 'none';
+        bouton.style.cursor = 'not-allowed';
+      }
+    };
+
+    const marquerBoutonsSuppression = () => {
+      document.querySelectorAll('button, [role="button"]').forEach((bouton) => {
+        if (bouton.closest('[data-allow-renouvellement="true"]')) return;
+        const texte = (bouton.textContent || '').trim().toLowerCase();
+        if (texte.includes('supprimer') || texte.includes('🗑')) {
+          bouton.setAttribute('data-action-delete', 'true');
+        }
+      });
+    };
+
+    marquerBoutonsSuppression();
+    const observer = new MutationObserver(marquerBoutonsSuppression);
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    document.addEventListener('click', bloquerSuppressionDom, true);
+    document.addEventListener('pointerdown', bloquerSuppressionDom, true);
+
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('click', bloquerSuppressionDom, true);
+      document.removeEventListener('pointerdown', bloquerSuppressionDom, true);
+    };
+  }, [mounted, licenceExpiree]);
+
   useEffect(() => {
     if (estModeElectorat && ongletNavigation === 'rapports') {
       setOngletNavigation('accueil');
@@ -683,6 +747,10 @@ function DashboardContent() {
     verifierSuppression,
   } = usePermissions(entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant);
 
+  const droitCreer = (cle) => !licenceExpiree && verifierCreation(cle, estAdministrateurGlobal);
+  const droitModifier = (cle) => !licenceExpiree && verifierModification(cle, estAdministrateurGlobal);
+  const droitSupprimer = (cle) => !licenceExpiree && verifierSuppression(cle, estAdministrateurGlobal);
+
   const tenterAccesModule = (moduleId, nomModuleAffichage) => {
     if (!isOnline || verifierPermission(moduleId, estAdministrateurGlobal)) {
       setModuleActif(moduleId);
@@ -693,7 +761,11 @@ function DashboardContent() {
 
   const rendreModuleActif = () => {
     if (moduleActif === 'souscription') {
-      return <EspaceSouscription entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+      return (
+        <div data-allow-renouvellement="true">
+          <EspaceSouscription entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
+        </div>
+      );
     }
 
     if (moduleActif === 'commandes_clients_qr') {
@@ -705,9 +777,9 @@ function DashboardContent() {
         <GestionTables
           entrepriseId={entrepriseId}
           isDarkMode={isDarkMode}
-          autoriserCreation={verifierCreation('gestion_tables', estAdministrateurGlobal)}
-          autoriserModification={verifierModification('gestion_tables', estAdministrateurGlobal)}
-          autoriserSuppression={verifierSuppression('gestion_tables', estAdministrateurGlobal)}
+          autoriserCreation={droitCreer('gestion_tables')}
+          autoriserModification={droitModifier('gestion_tables')}
+          autoriserSuppression={droitSupprimer('gestion_tables')}
         />
       );
     }
@@ -768,9 +840,9 @@ function DashboardContent() {
           <GestionCommandesLivraison
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('commandes_livraison', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('commandes_livraison', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('commandes_livraison', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('commandes_livraison')}
+            autoriserModification={droitModifier('commandes_livraison')}
+            autoriserSuppression={droitSupprimer('commandes_livraison')}
           />
         );
 
@@ -779,9 +851,9 @@ function DashboardContent() {
           <GrilleTarifaireLivraison
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('grille_tarifaire', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('grille_tarifaire', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('grille_tarifaire', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('grille_tarifaire')}
+            autoriserModification={droitModifier('grille_tarifaire')}
+            autoriserSuppression={droitSupprimer('grille_tarifaire')}
           />
         );
 
@@ -790,9 +862,9 @@ function DashboardContent() {
           <GestionChallengesCommerciaux
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('challenges_commerciaux', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('challenges_commerciaux', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('challenges_commerciaux', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('challenges_commerciaux')}
+            autoriserModification={droitModifier('challenges_commerciaux')}
+            autoriserSuppression={droitSupprimer('challenges_commerciaux')}
           />
         );
 
@@ -801,9 +873,9 @@ function DashboardContent() {
           <GestionCaisses
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('caisses', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('caisses', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('caisses', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('caisses')}
+            autoriserModification={droitModifier('caisses')}
+            autoriserSuppression={droitSupprimer('caisses')}
           />
         );
 
@@ -824,9 +896,9 @@ function DashboardContent() {
           <GestionEmplacements
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('emplacements_stock', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('emplacements_stock', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('emplacements_stock', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('emplacements_stock')}
+            autoriserModification={droitModifier('emplacements_stock')}
+            autoriserSuppression={droitSupprimer('emplacements_stock')}
           />
         );
 
@@ -837,9 +909,9 @@ function DashboardContent() {
             isDarkMode={isDarkMode}
             isOnline={isOnline}
             clientActif={clientActif}
-            autoriserCreation={verifierCreation('caisse', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('caisse', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('caisse', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('caisse')}
+            autoriserModification={droitModifier('caisse')}
+            autoriserSuppression={droitSupprimer('caisse')}
           />
         );
 
@@ -848,9 +920,9 @@ function DashboardContent() {
           <GestionArticles
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('articles_stock', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('articles_stock', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('articles_stock', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('articles_stock')}
+            autoriserModification={droitModifier('articles_stock')}
+            autoriserSuppression={droitSupprimer('articles_stock')}
           />
         );
 
@@ -859,9 +931,9 @@ function DashboardContent() {
           <GestionDepots
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('depots_stock', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('depots_stock', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('depots_stock', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('depots_stock')}
+            autoriserModification={droitModifier('depots_stock')}
+            autoriserSuppression={droitSupprimer('depots_stock')}
           />
         );
 
@@ -870,9 +942,9 @@ function DashboardContent() {
           <GestionClients
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('clients', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('clients', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('clients', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('clients')}
+            autoriserModification={droitModifier('clients')}
+            autoriserSuppression={droitSupprimer('clients')}
           />
         );
 
@@ -881,9 +953,9 @@ function DashboardContent() {
           <GestionCategoriesClients
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('categories_clients', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('categories_clients', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('categories_clients', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('categories_clients')}
+            autoriserModification={droitModifier('categories_clients')}
+            autoriserSuppression={droitSupprimer('categories_clients')}
           />
         );
 
@@ -892,9 +964,9 @@ function DashboardContent() {
           <GestionFournisseurs
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('fournisseurs', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('fournisseurs', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('fournisseurs', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('fournisseurs')}
+            autoriserModification={droitModifier('fournisseurs')}
+            autoriserSuppression={droitSupprimer('fournisseurs')}
           />
         );
 
@@ -903,9 +975,9 @@ function DashboardContent() {
           <GestionFamilles
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('familles_articles', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('familles_articles', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('familles_articles', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('familles_articles')}
+            autoriserModification={droitModifier('familles_articles')}
+            autoriserSuppression={droitSupprimer('familles_articles')}
           />
         );
 
@@ -914,9 +986,9 @@ function DashboardContent() {
           <GestionMouvements
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('mouvements_stock', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('mouvements_stock', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('mouvements_stock', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('mouvements_stock')}
+            autoriserModification={droitModifier('mouvements_stock')}
+            autoriserSuppression={droitSupprimer('mouvements_stock')}
           />
         );
 
@@ -926,9 +998,9 @@ function DashboardContent() {
           <GestionProduction
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('mouvements_stock', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('mouvements_stock', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('mouvements_stock', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('mouvements_stock')}
+            autoriserModification={droitModifier('mouvements_stock')}
+            autoriserSuppression={droitSupprimer('mouvements_stock')}
           />
         );
 
@@ -937,9 +1009,9 @@ function DashboardContent() {
           <GestionPlanComptable
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('plan_comptable', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('plan_comptable', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('plan_comptable', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('plan_comptable')}
+            autoriserModification={droitModifier('plan_comptable')}
+            autoriserSuppression={droitSupprimer('plan_comptable')}
           />
         );
 
@@ -949,9 +1021,9 @@ function DashboardContent() {
             entrepriseId={entrepriseId}
             vueInitiale="saisie_operations"
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('plan_comptable', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('plan_comptable', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('plan_comptable', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('plan_comptable')}
+            autoriserModification={droitModifier('plan_comptable')}
+            autoriserSuppression={droitSupprimer('plan_comptable')}
           />
         );
 
@@ -978,9 +1050,9 @@ function DashboardContent() {
           <GestionRoles
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('roles_utilisateurs', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('roles_utilisateurs', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('roles_utilisateurs', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('roles_utilisateurs')}
+            autoriserModification={droitModifier('roles_utilisateurs')}
+            autoriserSuppression={droitSupprimer('roles_utilisateurs')}
           />
         );
 
@@ -989,9 +1061,9 @@ function DashboardContent() {
           <GestionUtilisateurs
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={verifierCreation('roles_utilisateurs', estAdministrateurGlobal)}
-            autoriserModification={verifierModification('roles_utilisateurs', estAdministrateurGlobal)}
-            autoriserSuppression={verifierSuppression('roles_utilisateurs', estAdministrateurGlobal)}
+            autoriserCreation={droitCreer('roles_utilisateurs')}
+            autoriserModification={droitModifier('roles_utilisateurs')}
+            autoriserSuppression={droitSupprimer('roles_utilisateurs')}
           />
         );
 
@@ -1022,8 +1094,52 @@ function DashboardContent() {
 
   const contenuApp = (
     <div
+      data-licence-expiree={licenceExpiree ? 'true' : 'false'}
       className={`h-full w-full min-h-[100vh] md:min-h-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}
     >
+      <style jsx global>{`
+        [data-licence-expiree='true'] [data-action-mutation='true']:not([data-allow-renouvellement='true']),
+        [data-licence-expiree='true'] [data-action-delete='true']:not([data-allow-renouvellement='true']),
+        [data-licence-expiree='true'] [data-action-supprimer='true']:not([data-allow-renouvellement='true']),
+        [data-licence-expiree='true'] form button[type='submit']:not([data-allow-renouvellement='true']),
+        [data-licence-expiree='true'] button[data-delete='true']:not([data-allow-renouvellement='true']),
+        [data-licence-expiree='true'] button[aria-label*='Supprimer' i]:not([data-allow-renouvellement='true']),
+        [data-licence-expiree='true'] button[title*='Supprimer' i]:not([data-allow-renouvellement='true']) {
+          opacity: 0.4 !important;
+          filter: grayscale(100%) !important;
+          pointer-events: none !important;
+          cursor: not-allowed !important;
+        }
+
+        [data-licence-expiree='true'] [data-lecture-seule-champs='true'] input:not([type='search']),
+        [data-licence-expiree='true'] [data-lecture-seule-champs='true'] select,
+        [data-licence-expiree='true'] [data-lecture-seule-champs='true'] textarea {
+          background-color: rgba(148, 163, 184, 0.16) !important;
+          color: #64748b !important;
+          pointer-events: none !important;
+        }
+      `}</style>
+
+      {licenceExpiree && (
+        <div className="bg-rose-950/95 text-rose-100 border-b border-rose-500/40 px-3 py-2 text-[10px] sm:text-xs font-bold flex flex-wrap items-center justify-between gap-2 shrink-0 z-30 w-full">
+          <span>
+            🔒 Licence expirée : consultation autorisée sur toutes les tables et fiches, mais la
+            création, modification et suppression sont désactivées.
+          </span>
+          <button
+            type="button"
+            data-allow-renouvellement="true"
+            onClick={() => {
+              setOngletNavigation('profil');
+              setModuleActif(null);
+            }}
+            className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-3 py-1 rounded-lg text-[10px] uppercase cursor-pointer shrink-0"
+          >
+            Renouveler la licence
+          </button>
+        </div>
+      )}
+
       {!isOnline && (
         <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between gap-2 shrink-0 shadow-lg z-30 w-full">
           <div className="flex items-center gap-1.5">
@@ -1066,6 +1182,7 @@ function DashboardContent() {
             >
               {moduleCourant} | 👤 {utilisateurConnecte}{' '}
               {baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
+              {licenceExpiree ? ' [🔒 LECTURE SEULE]' : ''}
             </p>
           </div>
         </div>
@@ -1241,6 +1358,7 @@ function DashboardContent() {
             )}
 
             <div
+              data-allow-renouvellement="true"
               className={`${
                 isDarkMode
                   ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100'
@@ -1254,6 +1372,7 @@ function DashboardContent() {
           <div className="w-full flex-1">{rendreModuleActif()}</div>
         ) : moduleActif === 'souscription' ? (
           <div
+            data-allow-renouvellement="true"
             className={`${
               isDarkMode
                 ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100'
@@ -1764,6 +1883,7 @@ function DashboardContent() {
           </div>
         ) : (
           <div
+            data-lecture-seule-champs={licenceExpiree ? 'true' : 'false'}
             className={`${
               isDarkMode
                 ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100'
