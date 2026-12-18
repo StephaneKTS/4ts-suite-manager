@@ -4,7 +4,18 @@ import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import GestionCartographieCameroun from './GestionCartographieCameroun';
 
-export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
+const SUPER_ADMIN_EMAIL = 'stephs7352@gmail.com';
+
+const LIENS_PAR_DEFAUT = {
+  facebook: 'https://www.facebook.com',
+  tiktok: 'https://www.tiktok.com',
+  youtube: 'https://www.youtube.com',
+  instagram: 'https://instagram.com',
+  whatsapp: '+237600000000',
+  telephone: '+237600000000'
+};
+
+export default function MenuExplorer({ entrepriseId = '4TS-290136', modeClientScan = false }) {
   const [banniereIndex, setBanniereIndex] = useState(0);
   const [moduleSelectionne, setModuleSelectionne] = useState(null);
   const [modalAnnonceOuvert, setModalAnnonceOuvert] = useState(false);
@@ -212,54 +223,60 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     }, 800);
   };
 
-  const [emailConnecte, setEmailConnecte] = useState('stephs7352@gmail.com');
+  // Jamais pré-rempli avec l'email Super Admin par défaut : uniquement si explicitement connecté
+  const [emailConnecte, setEmailConnecte] = useState('');
   const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState('');
-  const [entrepriseActiveId, setEntrepriseActiveId] = useState(entrepriseId);
+  const [entrepriseActiveId, setEntrepriseActiveId] = useState(entrepriseId || '4TS-290136');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const emailLocal = localStorage.getItem('emailConnecte');
-      if (emailLocal) setEmailConnecte(emailLocal);
-
-      const entLocal =
-        localStorage.getItem('entrepriseId') ||
-        localStorage.getItem('id_entreprise') ||
-        entrepriseId;
-      if (entLocal) setEntrepriseActiveId(entLocal);
-
-      let roleDetecte = '';
-      const roleDirect =
-        localStorage.getItem('roleConnecte') ||
-        localStorage.getItem('role_connecte') ||
-        localStorage.getItem('nom_role') ||
-        '';
-      if (roleDirect) {
-        roleDetecte = String(roleDirect).trim().toUpperCase();
-      }
-
-      const rawUser = localStorage.getItem('utilisateur_connecte');
-      if (rawUser) {
-        try {
-          const parsedUser = JSON.parse(rawUser);
-          const roleObj = String(parsedUser?.nom_role || parsedUser?.role || '')
-            .trim()
-            .toUpperCase();
-          if (roleObj) roleDetecte = roleObj;
-          if (!emailLocal && parsedUser?.email) {
-            setEmailConnecte(String(parsedUser.email));
-          }
-        } catch (e) {}
-      }
-
-      setRoleUtilisateurConnecte(roleDetecte);
+    if (entrepriseId) {
+      setEntrepriseActiveId(entrepriseId);
     }
   }, [entrepriseId]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (modeClientScan) {
+      setEmailConnecte('');
+      setRoleUtilisateurConnecte('CLIENT_QR');
+      return;
+    }
+
+    const emailLocal = String(localStorage.getItem('emailConnecte') || '').trim();
+    let emailDetecte = emailLocal;
+
+    let roleDetecte = String(
+      localStorage.getItem('roleConnecte') ||
+      localStorage.getItem('role_connecte') ||
+      localStorage.getItem('nom_role') ||
+      ''
+    ).trim().toUpperCase();
+
+    const rawUser = localStorage.getItem('utilisateur_connecte');
+    if (rawUser) {
+      try {
+        const parsedUser = JSON.parse(rawUser);
+        const roleObj = String(parsedUser?.nom_role || parsedUser?.role || '')
+          .trim()
+          .toUpperCase();
+        if (roleObj) roleDetecte = roleObj;
+        if (!emailDetecte && parsedUser?.email) {
+          emailDetecte = String(parsedUser.email).trim();
+        }
+      } catch (e) {}
+    }
+
+    setEmailConnecte(emailDetecte);
+    setRoleUtilisateurConnecte(roleDetecte);
+  }, [entrepriseId, modeClientScan]);
+
+  useEffect(() => {
+    if (modeClientScan) return;
     let actif = true;
     async function verifierRoleUtilisateurBase() {
       const emailNorm = String(emailConnecte || '').trim().toLowerCase();
-      if (!emailNorm || emailNorm === 'stephs7352@gmail.com' || !entrepriseActiveId) return;
+      if (!emailNorm || emailNorm === SUPER_ADMIN_EMAIL || !entrepriseActiveId) return;
 
       try {
         const { data, error } = await supabase
@@ -281,55 +298,77 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     return () => {
       actif = false;
     };
-  }, [emailConnecte, entrepriseActiveId]);
+  }, [emailConnecte, entrepriseActiveId, modeClientScan]);
 
-  // Vérification stricte et robuste du Super Administrateur et du rôle ADMINISTRATEUR
+  // Seul le compte Super Administrateur peut voir et utiliser « Configurer Liens »
   const emailActuel = String(emailConnecte || '').toLowerCase().trim();
   const roleActuelNorm = String(roleUtilisateurConnecte || '').toUpperCase().trim();
-  const estSuperAdmin = emailActuel === 'stephs7352@gmail.com';
-  const estAdministrateurRole = roleActuelNorm === 'ADMINISTRATEUR';
+  const estSuperAdmin = !modeClientScan && emailActuel === SUPER_ADMIN_EMAIL;
+  const estAdministrateurRole = !modeClientScan && roleActuelNorm === 'ADMINISTRATEUR';
   const peutGererAnnonces = estSuperAdmin || estAdministrateurRole;
 
-  const [liensReseauxSociaux, setLiensReseauxSociaux] = useState({
-    facebook: 'https://www.facebook.com',
-    tiktok: 'https://www.tiktok.com',
-    youtube: 'https://www.youtube.com',
-    instagram: 'https://instagram.com',
-    whatsapp: '+237600000000',
-    telephone: '+237600000000'
-  });
-
-  // Chargement robuste depuis Supabase et secours localStorage
   useEffect(() => {
+    if (!estSuperAdmin && modalAdminReseauxOuvert) {
+      setModalAdminReseauxOuvert(false);
+    }
+  }, [estSuperAdmin, modalAdminReseauxOuvert]);
+
+  const [liensReseauxSociaux, setLiensReseauxSociaux] = useState(LIENS_PAR_DEFAUT);
+
+  // Chargement en dur : priorité au cache local figé puis à Supabase (sans écraser par des valeurs vides)
+  useEffect(() => {
+    let actif = true;
+
     async function chargerLiensSecurises() {
+      let liensLocaux = null;
+      if (typeof window !== 'undefined') {
+        const liensSauves =
+          localStorage.getItem(`4ts_reseaux_sociaux_officiels_${entrepriseActiveId}`) ||
+          localStorage.getItem('4ts_reseaux_sociaux_officiels');
+        if (liensSauves) {
+          try {
+            const parsed = JSON.parse(liensSauves);
+            if (parsed && typeof parsed === 'object') {
+              liensLocaux = parsed;
+              if (actif) {
+                setLiensReseauxSociaux((prev) => ({ ...prev, ...parsed }));
+              }
+            }
+          } catch (e) {}
+        }
+      }
+
       try {
         const { data, error } = await supabase
           .from('entreprises')
-          .select('liens_reseaux, email')
+          .select('liens_reseaux')
           .eq('id_entreprise', entrepriseActiveId)
           .maybeSingle();
 
-        if (!error && data) {
-          if (data.email && emailActuel === '') {
-            setEmailConnecte(data.email);
-          }
-          if (data.liens_reseaux && typeof data.liens_reseaux === 'object') {
-            setLiensReseauxSociaux((prev) => ({ ...prev, ...data.liens_reseaux }));
-            return;
-          }
+        if (!actif || error || !data?.liens_reseaux || typeof data.liens_reseaux !== 'object') {
+          return;
         }
-      } catch (e) {
-        console.warn("Chargement distant des liens réseaux indisponible, utilisation du cache local.");
-      }
 
-      if (typeof window !== 'undefined') {
-        const liensSauves = localStorage.getItem(`4ts_reseaux_sociaux_officiels_${entrepriseActiveId}`) || localStorage.getItem('4ts_reseaux_sociaux_officiels');
-        if (liensSauves) {
-          try { setLiensReseauxSociaux(JSON.parse(liensSauves)); } catch (e) {}
-        }
+        const nettoyesDistants = Object.fromEntries(
+          Object.entries(data.liens_reseaux).filter(([, val]) => typeof val === 'string' && val.trim() !== '')
+        );
+
+        const fusion = {
+          ...LIENS_PAR_DEFAUT,
+          ...nettoyesDistants,
+          ...(liensLocaux || {})
+        };
+
+        setLiensReseauxSociaux(fusion);
+      } catch (e) {
+        console.warn("Chargement distant des liens réseaux indisponible, conservation des valeurs figées.");
       }
     }
+
     chargerLiensSecurises();
+    return () => {
+      actif = false;
+    };
   }, [entrepriseActiveId]);
 
   const [fbInput, setFbInput] = useState('');
@@ -340,28 +379,32 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const [telInput, setTelInput] = useState('');
 
   useEffect(() => {
-    if (modalAdminReseauxOuvert) {
-      setFbInput(liensReseauxSociaux.facebook);
-      setTkInput(liensReseauxSociaux.tiktok);
-      setYtInput(liensReseauxSociaux.youtube);
+    if (modalAdminReseauxOuvert && estSuperAdmin) {
+      setFbInput(liensReseauxSociaux.facebook || '');
+      setTkInput(liensReseauxSociaux.tiktok || '');
+      setYtInput(liensReseauxSociaux.youtube || '');
       setInstaInput(liensReseauxSociaux.instagram || '');
-      setWaInput(liensReseauxSociaux.whatsapp);
-      setTelInput(liensReseauxSociaux.telephone || '+237600000000');
+      setWaInput(liensReseauxSociaux.whatsapp || '');
+      setTelInput(liensReseauxSociaux.telephone || liensReseauxSociaux.whatsapp || '+237600000000');
     }
-  }, [modalAdminReseauxOuvert, liensReseauxSociaux]);
+  }, [modalAdminReseauxOuvert, estSuperAdmin, liensReseauxSociaux]);
 
   const sauvegarderLiensReseaux = async (e) => {
     e.preventDefault();
+    if (!estSuperAdmin) return;
+
+    const whatsappPropre = waInput.trim() || LIENS_PAR_DEFAUT.whatsapp;
+    const telephonePropre = telInput.trim() || whatsappPropre;
+
     const nouveauxLiens = {
-      facebook: fbInput.trim(),
-      tiktok: tkInput.trim(),
-      youtube: ytInput.trim(),
-      instagram: instaInput.trim(),
-      whatsapp: waInput.trim(),
-      telephone: telInput.trim()
+      facebook: fbInput.trim() || LIENS_PAR_DEFAUT.facebook,
+      tiktok: tkInput.trim() || LIENS_PAR_DEFAUT.tiktok,
+      youtube: ytInput.trim() || LIENS_PAR_DEFAUT.youtube,
+      instagram: instaInput.trim() || LIENS_PAR_DEFAUT.instagram,
+      whatsapp: whatsappPropre,
+      telephone: telephonePropre
     };
 
-    // Mise à jour instantanée de l'UI et du cache local
     setLiensReseauxSociaux(nouveauxLiens);
     setModalAdminReseauxOuvert(false);
 
@@ -372,11 +415,10 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
     setModalAlerteMessage({
       titre: "SUCCÈS DE LA SYNCHRONISATION",
-      texte: "✅ Paramètres et contacts mis à jour instantanément et enregistrés !",
+      texte: "✅ Contacts et liens réseaux figés et enregistrés avec succès !",
       succes: true
     });
 
-    // Synchronisation arrière-plan vers Supabase
     try {
       const { error } = await supabase
         .from('entreprises')
@@ -388,11 +430,17 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       console.warn("Erreur sauvegarde Supabase liens :", err);
       setModalAlerteMessage({
         titre: "AVERTISSEMENT DE STOCKAGE",
-        texte: "⚠️ Vos liens sont actifs localement sur cet appareil. Vérifiez la colonne 'liens_reseaux' ou les droits RLS sur la table entreprises dans Supabase pour la synchronisation distante.",
+        texte: "⚠️ Vos liens restent figés sur cet appareil. Vérifiez la colonne 'liens_reseaux' ou les droits RLS sur la table entreprises dans Supabase pour la synchronisation distante.",
         succes: false
       });
     }
   };
+
+  const whatsappNumeroHref = (liensReseauxSociaux.whatsapp || LIENS_PAR_DEFAUT.whatsapp).replace(/[^0-9]/g, '');
+  const telephoneAppelHref = (liensReseauxSociaux.telephone || liensReseauxSociaux.whatsapp || LIENS_PAR_DEFAUT.telephone).trim();
+  const lienFacebookHref = liensReseauxSociaux.facebook || LIENS_PAR_DEFAUT.facebook;
+  const lienTiktokHref = liensReseauxSociaux.tiktok || LIENS_PAR_DEFAUT.tiktok;
+  const lienYoutubeHref = liensReseauxSociaux.youtube || LIENS_PAR_DEFAUT.youtube;
 
   const [titreAnnonce, setTitreAnnonce] = useState('');
   const [descAnnonce, setDescAnnonce] = useState('');
@@ -461,7 +509,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     const anciennesBannieres = [...bannières];
     const ancienIndex = banniereIndex;
 
-    // Suppression optimiste instantanée à l'écran
     setSuppressionEnCours(true);
     setBannières((prev) => {
       const restantes = prev.filter((item) => String(item.id) !== String(annonce.id));
@@ -498,7 +545,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       }
     } catch (err) {
       console.warn("Erreur suppression annonce", err);
-      // Restauration de l'état si la base a refusé
       setBannières(anciennesBannieres);
       setBanniereIndex(ancienIndex);
 
@@ -699,7 +745,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
     try {
       if (estModification) {
-        // Conserver expire_at existant s'il est défini sur l'annonce en base
         const expireAtMisAJour = annonceEnEdition.expire_at ?? expireAt;
 
         const miseAJourAnnonceDB = {
@@ -715,7 +760,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
           is_active: true
         };
 
-        // Mise à jour optimiste instantanée à l'écran et fermeture immédiate de la modale
         setBannières((prev) =>
           prev.map((item) =>
             String(item.id) === String(annonceEnEdition.id)
@@ -784,7 +828,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       const tempId = `temp-${Date.now()}`;
       const annonceTemporaire = { id: tempId, ...nouvelleAnnonceDB };
 
-      // Affichage immédiat et fermeture instantanée de la modale
       setBannières((prev) => [annonceTemporaire, ...prev]);
       setBanniereIndex(0);
       setModalAnnonceOuvert(false);
@@ -893,6 +936,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     String(banniereActuelle.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
   );
   const peutAfficherBoutonOptionAnnonce = Boolean(
+    !modeClientScan &&
     banniereActuelle &&
     !estBanniereParDefaut &&
     (estSuperAdmin || (peutGererAnnonces && estProprietaireAnnonce))
@@ -915,7 +959,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
         <div className="flex items-center justify-center sm:justify-end gap-2.5 w-full sm:w-auto flex-wrap shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-blue-900/50">
           <a
-            href={`https://wa.me/${liensReseauxSociaux.whatsapp.replace(/[^0-9]/g, '')}`}
+            href={`https://wa.me/${whatsappNumeroHref}`}
             target="_blank"
             rel="noopener noreferrer"
             title="WhatsApp"
@@ -927,7 +971,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
           </a>
 
           <a
-            href={`tel:${liensReseauxSociaux.telephone || liensReseauxSociaux.whatsapp}`}
+            href={`tel:${telephoneAppelHref}`}
             title="Appeler"
             className="w-10 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl flex items-center justify-center shadow-lg transition transform hover:scale-110 shrink-0"
           >
@@ -1054,7 +1098,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
           <div className="pt-1 flex items-center justify-between gap-2 shrink-0">
             <span className="text-[9px] text-slate-300 font-bold italic truncate">💡 Glissez vers la gauche/droite ou maintenez pour faire pause.</span>
-            {peutGererAnnonces && (
+            {!modeClientScan && peutGererAnnonces && (
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); ouvrirCreationAnnonce(); }}
@@ -1078,9 +1122,10 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
             </div>
           </div>
 
-          {/* BOUTON CONFIGURER LIENS : VISIBLE UNIQUEMENT POUR LE SUPER ADMIN */}
+          {/* BOUTON CONFIGURER LIENS : EXCLUSIVEMENT SUPER ADMIN */}
           {estSuperAdmin && (
             <button
+              type="button"
               onClick={() => setModalAdminReseauxOuvert(true)}
               className="bg-amber-600 hover:bg-amber-700 text-white font-black px-3 py-1.5 rounded-xl text-[9.5px] uppercase shadow-md transition flex items-center gap-1.5"
             >
@@ -1090,21 +1135,21 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         </div>
 
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <a href={liensReseauxSociaux.facebook} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-blue-50 transition overflow-hidden">
+          <a href={lienFacebookHref} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-blue-50 transition overflow-hidden">
             <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black shrink-0">f</div>
             <div className="min-w-0">
               <h4 className="font-black text-slate-900 uppercase text-[10px] truncate">Facebook</h4>
               <p className="text-[8px] text-slate-500 font-bold truncate">Publications</p>
             </div>
           </a>
-          <a href={liensReseauxSociaux.tiktok} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 transition overflow-hidden">
+          <a href={lienTiktokHref} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 transition overflow-hidden">
             <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black shrink-0">tk</div>
             <div className="min-w-0">
               <h4 className="font-black text-slate-900 uppercase text-[10px] truncate">TikTok</h4>
               <p className="text-[8px] text-slate-500 font-bold truncate">Tutos express</p>
             </div>
           </a>
-          <a href={liensReseauxSociaux.youtube} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-red-50 transition overflow-hidden">
+          <a href={lienYoutubeHref} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-red-50 transition overflow-hidden">
             <div className="w-8 h-8 rounded-xl bg-red-600 text-white flex items-center justify-center font-black shrink-0">▶</div>
             <div className="min-w-0">
               <h4 className="font-black text-slate-900 uppercase text-[10px] truncate">YouTube</h4>
@@ -1187,7 +1232,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       </div>
 
       {/* ================= MODALE : CRÉATION / MODIFICATION D'ANNONCE ================= */}
-      {modalAnnonceOuvert && (
+      {!modeClientScan && modalAnnonceOuvert && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-4 p-5 max-h-[90vh] flex flex-col">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
@@ -1346,7 +1391,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
             {/* CORPS DE LA PAGE / NAVIGATION DYNAMIQUE */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 text-xs">
 
-              {/* --- PAGE 1 : ACCUEIL RÉORGANISÉ SELON VOS INSTRUCTIONS --- */}
               {modeChat === 'ACCUEIL' && (
                 <div className="space-y-6 max-w-md mx-auto text-center pt-2">
                   <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-orange-200/60 p-4 rounded-2xl shadow-xs space-y-1.5">
@@ -1357,7 +1401,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                     </p>
                   </div>
 
-                  {/* LIGNE 1 : ASTUCES PRO & SONDAGE */}
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       onClick={lancerModeAstuces}
@@ -1378,7 +1421,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                     </button>
                   </div>
 
-                  {/* LIGNE 2 : QUIZ & JEUX, SUPPORT CLIENT & NUMÉROS UTILES */}
                   <div className="grid grid-cols-3 gap-2.5">
                     <button
                       onClick={lancerModeDivertissement}
@@ -1408,7 +1450,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                     </button>
                   </div>
 
-                  {/* LIGNE 3 : CARTOGRAPHIE DU CAMEROUN (ACCÈS GRATUIT EN CONSULTATION) */}
                   <button
                     type="button"
                     onClick={lancerModeCartographie}
@@ -1432,7 +1473,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               )}
 
-              {/* --- PAGE : CARTOGRAPHIE DU CAMEROUN (ACCÈS GRATUIT EN CONSULTATION) --- */}
               {modeChat === 'CARTOGRAPHIE' && (
                 <div className="space-y-3">
                   <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-xl text-[10px] font-bold flex items-center justify-between">
@@ -1449,7 +1489,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               )}
 
-              {/* --- PAGE : NUMÉROS UTILES AU CAMEROUN --- */}
               {modeChat === 'NUMEROS_UTILES' && (
                 <div className="space-y-4 max-w-md mx-auto pt-2">
                   <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1 mb-3">
@@ -1463,7 +1502,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                     {numerosUrgencesCameroun.map((item, idx) => (
                       <div key={idx} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between gap-3">
                         <div className="space-y-1 min-w-0">
-                          <h4 className="font-black text-slate-900 text-xs uppercase text-slate-900">{item.titre}</h4>
+                          <h4 className="font-black text-slate-900 text-xs uppercase">{item.titre}</h4>
                           <p className="text-[10px] text-slate-600 font-medium truncate">{item.description}</p>
                         </div>
                         <a
@@ -1478,7 +1517,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               )}
 
-              {/* --- PAGE : SONDAGE INTERACTIF --- */}
               {modeChat === 'SONDAGE' && (
                 <div className="space-y-4 max-w-md mx-auto pt-2">
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
@@ -1547,7 +1585,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               )}
 
-              {/* --- PAGE : QUIZ & DIVERTISSEMENT --- */}
               {modeChat === 'DIVERTISSEMENT' && (
                 <div className="space-y-4 max-w-md mx-auto pt-2">
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
@@ -1616,7 +1653,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               )}
 
-              {/* --- PAGE : ASTUCES PRO --- */}
               {modeChat === 'ASTUCES' && !categorieAstuceActive && (
                 <div className="space-y-3 max-w-md mx-auto pt-2">
                   <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1 mb-3">
@@ -1665,7 +1701,6 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 </div>
               )}
 
-              {/* --- PAGE : SUPPORT CLIENT INTERACTIF --- */}
               {modeChat === 'SUPPORT' && (
                 <div className="flex flex-col h-full space-y-3">
                   <div className="flex-1 overflow-y-auto space-y-3 pr-1">
@@ -1699,13 +1734,13 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* ================= MODALE CONFIGURATION DES CONTACTS ================= */}
-      {modalAdminReseauxOuvert && (
+      {/* ================= MODALE CONFIGURATION DES CONTACTS (SUPER ADMIN UNIQUEMENT) ================= */}
+      {estSuperAdmin && modalAdminReseauxOuvert && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 max-h-[90vh] flex flex-col">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
               <h4 className="font-black text-slate-900 uppercase text-xs">⚙️ CONFIGURATION DES CONTACTS & RÉSEAUX</h4>
-              <button onClick={() => setModalAdminReseauxOuvert(false)} className="text-slate-400 font-bold">✕</button>
+              <button type="button" onClick={() => setModalAdminReseauxOuvert(false)} className="text-slate-400 font-bold">✕</button>
             </div>
 
             <form onSubmit={sauvegarderLiensReseaux} className="space-y-3 text-[10px] overflow-y-auto pr-1">
