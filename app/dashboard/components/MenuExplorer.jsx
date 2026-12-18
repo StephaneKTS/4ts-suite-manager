@@ -48,15 +48,189 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136', modeClientSc
     voyage: {
       titre: '✈️ Voyage & Aventures',
       liste: [
-        { titre: '1. Rouler ses vêtements', texte: 'Roulez vos vêtements au lieu de les plier pour gagner de l’espace.' },
-        { titre: '2. Copies de documents', texte: 'Gardez toujours des copies numériques de vos pièces sur le cloud.' }
+        // Préparation et organisation
+        { titre: '1. Numérisez vos documents', texte: 'Envoyez-vous par e-mail (et sauvegardez dans le cloud) une copie de votre passeport, visa, assurance voyage et billets d’avion.' },
+        { titre: '2. Ayez toujours une photo de votre valise', texte: 'Prenez votre bagage en soute en photo avant l’enregistrement pour faciliter sa description en cas de perte.' },
+        { titre: '3. Téléchargez des cartes hors ligne', texte: 'Avant de partir, enregistrez les zones visitées sur Google Maps ou Maps.me pour vous orienter sans connexion.' },
+        { titre: '4. Utilisez un VPN', texte: 'Protégez vos données bancaires et personnelles lorsque vous vous connectez au Wi-Fi public des hôtels, cafés ou aéroports.' },
+        { titre: '5. Prévenez votre banque', texte: 'Signalez vos dates et destinations de voyage pour éviter que votre carte ne soit bloquée pour suspicion de fraude.' },
+        { titre: '6. Notez votre adresse de séjour', texte: 'Gardez l’adresse de votre hébergement en caractères locaux sur votre téléphone pour la montrer facilement aux chauffeurs de taxi.' },
+        { titre: '7. Prévoyez une eSIM locale', texte: 'Achetez une eSIM de données avant le départ pour avoir Internet dès l’atterrissage sans payer de frais d’itinérance.' },
+        { titre: '8. Emportez une copie de vos ordonnances', texte: 'Si vous prenez des médicaments, gardez-les dans leur boîte d’origine avec la prescription (idéalement traduite en anglais).' },
+        { titre: '9. Enregistrez vos numéros d’urgence', texte: 'Notez les numéros de la police locale, des secours et de votre ambassade ou consulat dans vos contacts.' },
+        { titre: '10. Faites une capture d’écran de vos réservations', texte: 'Codes QR, billets de train et adresses d’hôtels doivent être accessibles même sans réseau.' },
+
+        // Bagages et équipement
+        { titre: '11. Roulez vos vêtements', texte: 'Cette technique permet de gagner de la place dans la valise ou le sac à dos et limite les faux plis.' },
+        { titre: '12. Utilisez des cubes de rangement', texte: 'Ils permettent d’organiser vos affaires par catégorie et de ne pas tout déballer à chaque étape.' },
+        { titre: '13. Gardez une tenue complète en bagage cabine', texte: 'Si votre valise en soute est retardée, vous aurez au moins des sous-vêtements et un vêtement de rechange.' },
+        { titre: '14. Emportez une serviette en microfibre', texte: 'Elle prend très peu de place, pèse quelques grammes et sèche en un temps record.' },
+        { titre: '15. Glissez un sac en toile pliable (tote bag)', texte: 'Pratique pour faire des courses, aller à la plage ou transporter des souvenirs au retour.' },
+        { titre: '16. Prenez une multiprise compacte', texte: 'Avec un seul adaptateur universel, vous pourrez recharger tous vos appareils simultanément.' },
+        { titre: '17. N’oubliez pas une batterie externe', texte: 'Indispensable pour les longues journées d’exploration, les randonnées ou les trajets en bus.' },
+        { titre: '18. Protégez vos liquides', texte: 'Glissez un petit morceau de film plastique sous le bouchon de vos flacons avant de les visser pour éviter les fuites.' },
+        { titre: '19. Portez vos vêtements les plus lourds dans l’avion', texte: 'Mettez vos chaussures de randonnée et votre grosse veste sur vous pour alléger votre sac.' },
+        { titre: '20. Prenez des bouchons d’oreilles et un masque', texte: 'Essentiels pour dormir dans un avion, un train de nuit ou un dortoir d’auberge de jeunesse.' },
+        { titre: '21. Ajoutez un petit cadenas à code', texte: 'Utile pour sécuriser les casiers en auberge ou les fermetures éclair de votre sac dans les transports bondés.' },
+        { titre: '22. Emportez une gourde filtrante', texte: 'Elle vous fait économiser l’achat de bouteilles en plastique et vous permet de boire en sécurité presque partout.' },
+        { titre: '23. Pensez au ruban adhésif (type Duct Tape)', texte: 'Enroulez-en quelques tours autour d’une gourde ou d’un briquet pour réparer un sac, une chaussure ou une tente.' },
+        { titre: '24. Glissez des sacs zippés hermétiques', texte: 'Parfaits pour isoler des maillots humides, protéger votre téléphone de la pluie ou ranger des câbles.' },
+        { titre: '25. Prenez une lampe frontale', texte: 'Bien plus pratique que le flash du téléphone pour marcher la nuit, lire ou monter une tente les mains libres.' },
+
+        // Santé, hygiène et sécurité
+        { titre: '26. Séparez votre argent', texte: 'Ne mettez jamais toutes vos cartes et votre liquide au même endroit ; répartissez-les entre votre portefeuille, votre sac et un pochon caché.' },
+        { titre: '27. Utilisez un faux portefeuille', texte: 'Dans les zones sensibles, gardez un vieux portefeuille avec quelques petits billets et une carte périmée pour limiter les pertes en cas de vol.' },
+        { titre: '28. Préparez une mini-trousse de secours', texte: 'Pansements anti-ampoules, désinfectant, paracétamol, antidiarrhéique et pince à épiler suffisent souvent.' },
+        { titre: '29. Emportez des lingettes biodégradables', texte: 'Très utiles après une longue journée de marche ou un trajet sans accès à une douche.' },
+        { titre: '30. Restez hydraté en altitude et en vol', texte: 'L’air sec des cabines d’avion et de la montagne fatigue vite ; buvez régulièrement de l’eau.' },
+        { titre: '31. Méfiez-vous des glaçons et crudités', texte: 'Dans les destinations où l’eau du robinet n’est pas potable, évitez les glaçons et les légumes lavés à l’eau locale.' },
+        { titre: '32. Choisissez les stands de rue fréquentés', texte: 'Si de nombreux locaux font la queue devant un stand de street food, les produits sont généralement frais et bien cuits.' },
+
+        // Transports et déplacements
+        { titre: '33. Utilisez les applications de VTC locales', texte: 'Elles évitent les négociations de prix et les arnaques au compteur (Uber, Grab, Bolt, InDrive selon le pays).' },
+        { titre: '34. Réservez les premiers vols du matin', texte: 'Ils sont statistiquement moins sujets aux retards et aux turbulences.' },
+        { titre: '35. Mangez avant les longs trajets en bus', texte: 'Les arrêts sur la route sont parfois très courts, chers ou peu appétissants.' },
+        { titre: '36. Asseyez-vous près des ailes en avion', texte: 'C’est l’endroit où l’on ressent le moins les turbulences.' },
+        { titre: '37. Prenez un paréo ou un grand foulard', texte: 'Il sert de couverture dans l’avion climatisé, de serviette de plage ou de tenue pour visiter des lieux religieux.' },
+        { titre: '38. Vérifiez le temps de trajet avant de réserver un aéroport secondaire', texte: 'Un billet moins cher peut vite coûter plus cher en navette et en temps.' },
+
+        // Budget et économies
+        { titre: '39. Voyagez en saison intermédiaire', texte: 'Vous profiterez d’une météo agréable, de moins de foule et de tarifs nettement plus bas.' },
+        { titre: '40. Retirez toujours en monnaie locale', texte: 'Aux distributeurs, refusez la conversion automatique dans votre devise pour éviter des taux de change désavantageux.' },
+        { titre: '41. Cherchez les jours gratuits des musées', texte: 'De nombreux monuments et musées offrent l’entrée libre certains jours ou certaines heures.' },
+        { titre: '42. Logez-vous avec une cuisine', texte: 'Préparer au moins votre petit-déjeuner et un repas par jour réduit considérablement le budget nourriture.' },
+        { titre: '43. Éloignez-vous de quelques rues des places touristiques', texte: 'Les restaurants y sont souvent deux fois moins chers et bien plus authentiques.' },
+        { titre: '44. Partez en train ou bus de nuit', texte: 'Vous économisez à la fois une nuit d’hôtel et du temps de transport en journée.' },
+
+        // Aventure, exploration et culture
+        { titre: '45. Apprenez 5 mots dans la langue locale', texte: 'Bonjour, merci, s’il vous plaît, au revoir et combien ouvrent beaucoup de portes et attirent la sympathie.' },
+        { titre: '46. Levez-vous tôt pour les lieux iconiques', texte: 'Arriver à l’ouverture permet de profiter de la meilleure lumière et d’éviter la foule.' },
+        { titre: '47. Perdez-vous volontairement', texte: 'Une fois les sites principaux visités, marchez sans itinéraire dans les quartiers résidentiels pour sentir le rythme réel de la ville.' },
+        { titre: '48. Demandez conseil aux locaux', texte: 'Le personnel de votre hébergement ou un commerçant vous donnera de meilleures adresses que les guides classiques.' },
+        { titre: '49. Respectez le « Leave No Trace »', texte: 'En nature, ne laissez aucun déchet derrière vous, restez sur les sentiers balisés et respectez la faune locale.' },
+        { titre: '50. Prévoyez des jours « sans programme »', texte: 'Garder de la marge dans votre itinéraire permet de vous reposer ou de saisir les imprévus qui font les meilleurs souvenirs.' }
       ]
     },
     sante: {
       titre: '🩺 Santé & Bien-être',
       liste: [
-        { titre: '1. Sommeil régulier', texte: 'Couchez-vous et levez-vous à des heures fixes.' },
-        { titre: '2. Hydratation', texte: 'Consommez au moins 1,5L d’eau par jour.' }
+        // Sommeil et récupération (1–10)
+        { titre: '1. Couchez-vous et levez-vous à heures fixes', texte: 'Couchez-vous et levez-vous à heures fixes, même le week-end, pour stabiliser votre horloge biologique.' },
+        { titre: '2. Exposez-vous à la lumière naturelle dès le matin', texte: 'Exposez-vous à la lumière naturelle dès le matin (10 à 15 minutes) pour réguler la mélatonine et le cortisol.' },
+        { titre: '3. Coupez les écrans avant de dormir', texte: 'Coupez les écrans 45 à 60 minutes avant de dormir ou activez un filtre lumière bleue.' },
+        { titre: '4. Gardez la chambre fraîche', texte: 'Gardez la chambre fraîche (idéalement autour de 17–19 °C si votre climat le permet).' },
+        { titre: '5. Limitez la caféine après midi', texte: 'Limitez la caféine après midi (ou au moins 8 heures avant le coucher).' },
+        { titre: '6. Évitez les repas lourds ou alcoolisés tard le soir', texte: 'Évitez les repas très lourds ou alcoolisés tard le soir.' },
+        { titre: '7. Faites des micro-siestes', texte: 'Faites des micro-siestes de 15 à 20 minutes maximum en début d’après-midi.' },
+        { titre: '8. Notez vos tâches du lendemain sur papier', texte: 'Notez vos tâches du lendemain sur papier avant de dormir pour vider votre charge mentale.' },
+        { titre: '9. Pratiquez un rituel de transition', texte: 'Pratiquez un rituel de transition (douche tiède, lecture, tisane) pour signaler la fin de la journée.' },
+        { titre: '10. Réservez la chambre au sommeil et à l’intimité', texte: 'Utilisez la chambre uniquement pour dormir et l’intimité afin de renforcer le réflexe de sommeil.' },
+
+        // Nutrition et hydratation (11–25)
+        { titre: '11. Commencez la journée par un grand verre d’eau', texte: 'Commencez la journée par un grand verre d’eau pour réhydrater l’organisme.' },
+        { titre: '12. Gardez une gourde à portée de main', texte: 'Gardez une gourde à portée de main et buvez par petites gorgées tout au long de la journée.' },
+        { titre: '13. Ajoutez des protéines à chaque repas', texte: 'Ajoutez une source de protéines à chaque repas pour la satiété et le maintien musculaire.' },
+        { titre: '14. Remplissez la moitié de votre assiette de légumes', texte: 'Remplissez la moitié de votre assiette de légumes (variés en couleurs pour les fibres et micronutriments).' },
+        { titre: '15. Privilégiez les aliments bruts', texte: 'Privilégiez les aliments bruts ou peu transformés la majorité du temps.' },
+        { titre: '16. Mangez lentement', texte: 'Mangez lentement et posez vos couverts entre deux bouchées pour mieux percevoir la satiété.' },
+        { titre: '17. Intégrez des oméga-3', texte: 'Intégrez des oméga-3 (poissons gras, graines de lin, noix) pour le cerveau et l’inflammation.' },
+        { titre: '18. Appliquez la règle 80/20', texte: 'Ne diabolisez aucun aliment : la règle 80/20 évite les craquages et la culpabilité.' },
+        { titre: '19. Limitez les boissons sucrées', texte: 'Limitez les boissons sucrées, souvent responsables de pics glycémiques sans effet coupe-faim.' },
+        { titre: '20. Préparez vos collations à l’avance', texte: 'Préparez vos collations à l’avance (fruits, oléagineux, yaourt nature) pour éviter les choix impulsifs.' },
+        { titre: '21. Consommez des fibres variées', texte: 'Consommez des fibres solubles et insolubles pour soutenir le microbiote intestinal.' },
+        { titre: '22. Assaisonnez avec des épices et herbes', texte: 'Assaisonnez avec des épices et herbes (curcuma, gingembre, ail, basilic) pour réduire l’excès de sel.' },
+        { titre: '23. Vérifiez les sucres cachés', texte: 'Vérifiez la teneur en sucres cachés dans les sauces, pains et céréales.' },
+        { titre: '24. Hydratez-vous davantage selon le contexte', texte: 'Hydratez-vous davantage en cas de chaleur, d’effort physique ou de climatisation/altitude.' },
+        { titre: '25. Faites vos courses avec une liste et sans faim', texte: 'Évitez de faire vos courses le ventre vide avec une liste précise.' },
+
+        // Mouvement et activité physique (26–35)
+        { titre: '26. Visez la régularité avant l’intensité', texte: 'Visez la régularité avant l’intensité : 20–30 minutes valent mieux qu’une séance unique épuisante.' },
+        { titre: '27. Marchez après les repas', texte: 'Marchez après les repas (10–15 minutes) pour faciliter la digestion et la glycémie.' },
+        { titre: '28. Faites des pauses debout', texte: 'Faites des pauses debout toutes les 45–60 minutes si vous travaillez assis.' },
+        { titre: '29. Intégrez du renforcement musculaire', texte: 'Intégrez du renforcement musculaire 2 à 3 fois par semaine (poids du corps, élastiques, charges).' },
+        { titre: '30. Travaillez votre mobilité articulaire', texte: 'Travaillez votre mobilité articulaire (hanches, colonne, épaules) quelques minutes par jour.' },
+        { titre: '31. Prenez les escaliers', texte: 'Prenez les escaliers quand c’est raisonnable.' },
+        { titre: '32. Échauffez-vous et étirez-vous à bon escient', texte: 'Échauffez-vous dynamiquement avant l’effort et étirez-vous doucement ensuite.' },
+        { titre: '33. Variez les formats d’activité', texte: 'Variez les formats (marche rapide, course, vélo, natation, sport collectif) pour éviter la lassitude.' },
+        { titre: '34. Soignez votre posture', texte: 'Soignez votre posture : écrans à hauteur des yeux, épaules relâchées, pieds ancrés.' },
+        { titre: '35. Planifiez vos séances dans votre agenda', texte: 'Planifiez vos séances comme des rendez-vous dans votre agenda.' },
+
+        // Gestion du stress et santé mentale (36–45)
+        { titre: '36. Pratiquez la respiration lente', texte: 'Pratiquez la respiration lente (ex. cohérence cardiaque ou expiration plus longue que l’inspiration).' },
+        { titre: '37. Utilisez la règle des 5 minutes', texte: 'Utilisez la règle des 5 minutes pour démarrer une tâche difficile et briser la procrastination.' },
+        { titre: '38. Définissez des limites claires', texte: 'Définissez des limites claires entre travail, messageries et temps personnel.' },
+        { titre: '39. Faites un tri numérique régulier', texte: 'Faites un tri numérique régulier (notifications désactivées, fils anxiogènes coupés).' },
+        { titre: '40. Tenez un journal de gratitude', texte: 'Tenez un journal de gratitude (3 points précis par jour) pour rééduquer l’attention.' },
+        { titre: '41. Nommez vos émotions', texte: 'Nommez vos émotions (« je ressens de la frustration ») pour réduire leur intensité.' },
+        { titre: '42. Accordez-vous des pauses sans écran', texte: 'Accordez-vous des pauses sans écran (regarder au loin, s’asseoir dehors).' },
+        { titre: '43. Acceptez l’imperfection', texte: 'Acceptez l’imperfection : « fait » est souvent supérieur à « parfait » sur les tâches courantes.' },
+        { titre: '44. Pratiquez l’ancrage sensoriel', texte: 'Pratiquez l’ancrage sensoriel (5-4-3-2-1) lors des pics d’anxiété.' },
+        { titre: '45. Demandez de l’aide tôt', texte: 'Demandez de l’aide tôt (proches, pairs ou professionnels) quand la charge devient chronique.' },
+
+        // Prévention médicale et hygiène (46–55)
+        { titre: '46. Tenez à jour bilans et vaccinations', texte: 'Tenez à jour vos bilans et vaccinations selon votre âge et vos voyages.' },
+        { titre: '47. Surveillez vos paramètres de base', texte: 'Surveillez votre tension artérielle et vos paramètres de base si vous avez des antécédents.' },
+        { titre: '48. Lavez-vous les mains au savon', texte: 'Lavez-vous les mains au savon avant de manger et après les transports.' },
+        { titre: '49. Soignez votre hygiène bucco-dentaire', texte: 'Soignez votre hygiène bucco-dentaire (brossage 2 fois/jour, fil ou brossettes, contrôles réguliers).' },
+        { titre: '50. Protégez votre peau du soleil', texte: 'Protégez votre peau du soleil (ombre, vêtements, crème adaptée) même par temps couvert.' },
+        { titre: '51. Évitez l’automédication prolongée', texte: 'Évitez l’automédication prolongée et respectez les posologies.' },
+        { titre: '52. Écoutez les signaux d’alerte', texte: 'Écoutez les signaux d’alerte (douleur thoracique, essoufflement inhabituel, fièvre persistante) et consultez vite.' },
+        { titre: '53. Aérez vos pièces quotidiennement', texte: 'Aérez vos pièces quotidiennement pour renouveler l’air intérieur.' },
+        { titre: '54. Portez des chaussures adaptées', texte: 'Portez des chaussures adaptées à votre morphologie et à l’activité.' },
+        { titre: '55. Gardez une trousse de base', texte: 'Gardez une trousse de base (pansements, antiseptique, thermomètre, traitements personnels).' },
+
+        // Énergie, focus et cognition (56–65)
+        { titre: '56. Travaillez par blocs', texte: 'Travaillez par blocs (ex. 50 min focus / 10 min pause) plutôt que en multitâche.' },
+        { titre: '57. Priorisez les décisions clés tôt', texte: 'Traitez la décision la plus importante quand votre énergie mentale est au plus haut.' },
+        { titre: '58. Réduisez les frictions', texte: 'Réduisez les frictions (préparer ses affaires la veille, automatiser les petits choix).' },
+        { titre: '59. Faites de vraies pauses', texte: 'Faites de vraies pauses : évitez de « reposer » votre cerveau avec un flux vidéo rapide.' },
+        { titre: '60. Lisez des textes longs', texte: 'Lisez des textes longs pour soutenir la concentration profonde.' },
+        { titre: '61. Apprenez quelque chose de nouveau', texte: 'Apprenez quelque chose de nouveau (langue, instrument, compétence technique) pour stimuler la plasticité.' },
+        { titre: '62. Évitez le sucre rapide en cas de coup de barre', texte: 'Évitez le sucre rapide en cas de coup de barre : préférez eau + marche + collation protéinée.' },
+        { titre: '63. Structurez vos réunions', texte: 'Structurez vos réunions avec un objectif clair et une fin prévue.' },
+        { titre: '64. Utilisez des checklists', texte: 'Utilisez des checklists pour libérer la mémoire de travail.' },
+        { titre: '65. Déconnectez le soir', texte: 'Déconnectez le soir pour permettre la consolidation mémorielle.' },
+
+        // Relations, environnement et quotidien (66–75)
+        { titre: '66. Cultivez des liens réguliers', texte: 'Cultivez des liens réguliers (un appel court vaut souvent mieux qu’un long silence).' },
+        { titre: '67. Pratiquez l’écoute active', texte: 'Pratiquez l’écoute active sans préparer votre réponse pendant que l’autre parle.' },
+        { titre: '68. Entourez-vous d’habitudes visibles', texte: 'Entourez-vous d’habitudes visibles : placez ce que vous voulez faire au premier plan.' },
+        { titre: '69. Désencombrez un petit espace par semaine', texte: 'Désencombrez un petit espace par semaine pour alléger l’environnement visuel.' },
+        { titre: '70. Passez du temps en nature', texte: 'Passez du temps en nature (parc, forêt, bord de l’eau) pour abaisser la tension mentale.' },
+        { titre: '71. Réduisez le bruit de fond', texte: 'Réduisez le bruit de fond quand vous avez besoin de calme.' },
+        { titre: '72. Apprenez à dire « non » poliment', texte: 'Apprenez à dire « non » poliment aux engagements qui épuisent vos priorités.' },
+        { titre: '73. Célébrez les petites victoires', texte: 'Célébrez les petites victoires pour entretenir la motivation sur le long terme.' },
+        { titre: '74. Adoptez une hygiène financière simple', texte: 'Adoptez une hygiène financière simple : le stress lié à l’argent pèse directement sur la santé.' },
+        { titre: '75. Gardez un espace de jeu ou d’humour', texte: 'Gardez un espace de jeu ou d’humour dans votre semaine.' },
+
+        // Longévité, récupération et équilibre (76–90)
+        { titre: '76. Priorisez masse musculaire et VO2 max', texte: 'Priorisez la masse musculaire et la VO2 max : deux piliers majeurs de la vitalité à long terme.' },
+        { titre: '77. Évitez le tabac et limitez l’alcool', texte: 'Évitez le tabac et limitez l’alcool au maximum.' },
+        { titre: '78. Variez les températures avec prudence', texte: 'Variez vos températures avec prudence (douche fraîche courte, sauna si toléré) pour la récupération.' },
+        { titre: '79. Prévoyez des semaines plus légères (deload)', texte: 'Prévoyez des semaines plus légères (deload) après des périodes intenses.' },
+        { titre: '80. Vérifiez vue et audition périodiquement', texte: 'Vérifiez votre vue et votre audition périodiquement (la fatigue sensorielle épuise).' },
+        { titre: '81. Maintenez un rythme digestif régulier', texte: 'Maintenez un rythme digestif régulier grâce aux fibres, à l’eau et au mouvement.' },
+        { titre: '82. Évitez les comparaisons en ligne', texte: 'Évitez de comparer votre quotidien aux moments forts mis en scène en ligne.' },
+        { titre: '83. Réduisez les écrans dans le lit', texte: 'Réduisez l’exposition aux écrans dans le lit pour préserver la qualité du sommeil paradoxal.' },
+        { titre: '84. Marchez pieds nus en sécurité à l’occasion', texte: 'Pratiquez la marche pieds nus en sécurité sur des surfaces propres/naturelles de temps en temps.' },
+        { titre: '85. Soignez vos transitions', texte: 'Soignez vos transitions (5 minutes dans la voiture ou sur un banc avant de rentrer chez soi).' },
+        { titre: '86. Planifiez vos repas de la semaine', texte: 'Planifiez vos repas de la semaine pour limiter le gaspillage et l’improvisation.' },
+        { titre: '87. Surveillez votre respiration sous tension', texte: 'Faites attention à votre respiration en conduisant ou face aux imprévus.' },
+        { titre: '88. Utilisez des rappels doux', texte: 'Utilisez des rappels doux pour vous lever, boire ou étirer le dos.' },
+        { titre: '89. Tenez un carnet de suivi sur 2 semaines', texte: 'Gardez un carnet de symptômes ou d’énergie sur 2 semaines pour repérer ce qui vous aide vraiment.' },
+        { titre: '90. Privilégiez la qualité des relations', texte: 'Privilégiez la qualité des relations plutôt que la quantité.' },
+
+        // Micro-habitudes durables (91–100)
+        { titre: '91. Faites 10 squats pendant l’attente', texte: 'Faites 10 squats en attendant que l’eau chauffe ou que le café coule.' },
+        { titre: '92. Étirez mollets et dos contre un mur', texte: 'Étirez les mollets et le dos contre un mur pendant 1 minute.' },
+        { titre: '93. Remplacez un scroll matinal', texte: 'Remplacez un scroll matinal par 2 pages de lecture ou un étirement.' },
+        { titre: '94. Mâchez bien chaque bouchée', texte: 'Mâchez bien chaque bouchée (viser une texture souple avant d’avaler).' },
+        { titre: '95. Gardez un en-cas sain dans votre sac', texte: 'Gardez une pomme ou des fruits secs dans votre sac pour les imprévus.' },
+        { titre: '96. Faites une revue hebdomadaire le dimanche', texte: 'Faites une revue hebdomadaire de 10 minutes le dimanche pour ajuster sommeil, sport et agenda.' },
+        { titre: '97. Profitez de la lumière du jour à midi', texte: 'Exposez-vous à la lumière du jour lors de vos pauses déjeuner.' },
+        { titre: '98. Évitez de travailler allongé', texte: 'Évitez de travailler allongé sur le canapé ou le lit.' },
+        { titre: '99. Accordez-vous un vrai jour de repos', texte: 'Accordez-vous un vrai jour de repos sans culpabilité.' },
+        { titre: '100. Testez une seule astuce à la fois', texte: 'Choisissez une seule astuce à tester cette semaine : la constance bat toujours l’empilement de règles. (Note : conseils d’ordre général, ne remplacent pas un avis médical personnalisé.)' }
       ]
     },
     beaute: {
