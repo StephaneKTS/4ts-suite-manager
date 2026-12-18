@@ -2,16 +2,18 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
+import GestionCartographieCameroun from './GestionCartographieCameroun';
 
 export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const [banniereIndex, setBanniereIndex] = useState(0);
   const [moduleSelectionne, setModuleSelectionne] = useState(null);
   const [modalAnnonceOuvert, setModalAnnonceOuvert] = useState(false);
+  const [annonceEnEdition, setAnnonceEnEdition] = useState(null);
   const [modalCguOuvert, setModalCguOuvert] = useState(false);
   const [modalAdminReseauxOuvert, setModalAdminReseauxOuvert] = useState(false);
   const [modalChatbotOuvert, setModalChatbotOuvert] = useState(false);
   const [estEnPause, setEstEnPause] = useState(false);
-  
+
   // --- ÉTATS POUR LA JOLIE MODALE DE NOTIFICATION ---
   const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
 
@@ -20,7 +22,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const touchEndX = useRef(0);
 
   // --- ÉTATS POUR LE CENTRE CADEAUX & ASTUCES (NAVIGATION PAR PAGES INTERNES) ---
-  const [modeChat, setModeChat] = useState('ACCUEIL'); 
+  const [modeChat, setModeChat] = useState('ACCUEIL');
   const [etapeSondage, setEtapeSondage] = useState(0);
   const [resultatsSondage, setResultatsSondage] = useState({});
   const [etapeDivertissement, setEtapeDivertissement] = useState(0);
@@ -164,6 +166,10 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     setModeChat('NUMEROS_UTILES');
   };
 
+  const lancerModeCartographie = () => {
+    setModeChat('CARTOGRAPHIE');
+  };
+
   const soumettreReponseSondage = (valeur) => {
     const qCourante = questionsSondage[etapeSondage];
     setResultatsSondage((prev) => ({ ...prev, [qCourante.id]: valeur }));
@@ -204,13 +210,19 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
   const [emailConnecte, setEmailConnecte] = useState('stephs7352@gmail.com');
   const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState('');
+  const [entrepriseActiveId, setEntrepriseActiveId] = useState(entrepriseId);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const emailLocal = localStorage.getItem('emailConnecte');
       if (emailLocal) setEmailConnecte(emailLocal);
+      const entLocal =
+        localStorage.getItem('entrepriseId') ||
+        localStorage.getItem('id_entreprise') ||
+        entrepriseId;
+      if (entLocal) setEntrepriseActiveId(entLocal);
     }
-  }, []);
+  }, [entrepriseId]);
 
   // Vérification stricte et robuste du Super Administrateur avec votre e-mail exact
   const emailActuel = emailConnecte.toLowerCase().trim();
@@ -232,7 +244,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         const { data, error } = await supabase
           .from('entreprises')
           .select('liens_reseaux, email')
-          .eq('id_entreprise', entrepriseId)
+          .eq('id_entreprise', entrepriseActiveId)
           .maybeSingle();
 
         if (!error && data) {
@@ -250,14 +262,14 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
       // Secours localStorage
       if (typeof window !== 'undefined') {
-        const liensSauves = localStorage.getItem(`4ts_reseaux_sociaux_officiels_${entrepriseId}`) || localStorage.getItem('4ts_reseaux_sociaux_officiels');
+        const liensSauves = localStorage.getItem(`4ts_reseaux_sociaux_officiels_${entrepriseActiveId}`) || localStorage.getItem('4ts_reseaux_sociaux_officiels');
         if (liensSauves) {
           try { setLiensReseauxSociaux(JSON.parse(liensSauves)); } catch (e) {}
         }
       }
     }
     chargerLiensSecurises();
-  }, [entrepriseId]);
+  }, [entrepriseActiveId]);
 
   const [fbInput, setFbInput] = useState('');
   const [tkInput, setTkInput] = useState('');
@@ -279,20 +291,20 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
   const sauvegarderLiensReseaux = async (e) => {
     e.preventDefault();
-    const nouveauxLiens = { 
-      facebook: fbInput.trim(), 
-      tiktok: tkInput.trim(), 
-      youtube: ytInput.trim(), 
-      instagram: instaInput.trim(), 
-      whatsapp: waInput.trim(), 
-      telephone: telInput.trim() 
+    const nouveauxLiens = {
+      facebook: fbInput.trim(),
+      tiktok: tkInput.trim(),
+      youtube: ytInput.trim(),
+      instagram: instaInput.trim(),
+      whatsapp: waInput.trim(),
+      telephone: telInput.trim()
     };
 
     setLiensReseauxSociaux(nouveauxLiens);
 
     // Sauvegarde persistante locale (Secours immédiat)
     if (typeof window !== 'undefined') {
-      localStorage.setItem(`4ts_reseaux_sociaux_officiels_${entrepriseId}`, JSON.stringify(nouveauxLiens));
+      localStorage.setItem(`4ts_reseaux_sociaux_officiels_${entrepriseActiveId}`, JSON.stringify(nouveauxLiens));
       localStorage.setItem('4ts_reseaux_sociaux_officiels', JSON.stringify(nouveauxLiens));
     }
 
@@ -301,17 +313,17 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       const { error } = await supabase
         .from('entreprises')
         .update({ liens_reseaux: nouveauxLiens })
-        .eq('id_entreprise', entrepriseId);
+        .eq('id_entreprise', entrepriseActiveId);
 
       if (error) throw error;
-      
+
       setModalAlerteMessage({
         titre: "SUCCÈS DE LA SYNCHRONISATION",
         texte: "✅ Paramètres et contacts figés et mis à jour avec succès dans la base de données !",
         succes: true
       });
     } catch (err) {
-      console.error("Erreur sauvegarde Supabase liens :", err);
+      console.warn("Erreur sauvegarde Supabase liens :", err);
       setModalAlerteMessage({
         titre: "AVERTISSEMENT DE STOCKAGE",
         texte: "⚠️ Vos liens ont été enregistrés localement sur cet appareil. Pour permettre une synchronisation distante permanente sur tous vos appareils, exécutez la commande SQL d'ajout de la colonne 'liens_reseaux' dans votre table entreprises sur Supabase.",
@@ -328,8 +340,47 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const [facebookAnnonce, setFacebookAnnonce] = useState('');
   const [tiktokAnnonce, setTiktokAnnonce] = useState('');
   const [youtubeAnnonce, setYoutubeAnnonce] = useState('');
-  const [dureeOption, setDureeOption] = useState('24'); 
+  const [dureeOption, setDureeOption] = useState('24');
   const [visuelPreview, setVisuelPreview] = useState(null);
+
+  const reinitialiserFormulaireAnnonce = () => {
+    setAnnonceEnEdition(null);
+    setTitreAnnonce('');
+    setDescAnnonce('');
+    setWhatsappAnnonce('');
+    setFacebookAnnonce('');
+    setTiktokAnnonce('');
+    setYoutubeAnnonce('');
+    setDureeOption('24');
+    setVisuelPreview(null);
+  };
+
+  const ouvrirCreationAnnonce = () => {
+    reinitialiserFormulaireAnnonce();
+    setModalAnnonceOuvert(true);
+  };
+
+  const ouvrirModificationAnnonce = (annonce) => {
+    if (!annonce || !annonce.entreprise_id || String(annonce.entreprise_id).trim() !== String(entrepriseActiveId || '').trim()) {
+      setModalAlerteMessage({
+        titre: 'MODIFICATION NON AUTORISÉE',
+        texte: '🔒 Vous ne pouvez modifier que les annonces publiées par votre propre entreprise.',
+        succes: false
+      });
+      return;
+    }
+
+    setAnnonceEnEdition(annonce);
+    setTitreAnnonce(annonce.titre || '');
+    setDescAnnonce(annonce.description || '');
+    setWhatsappAnnonce(annonce.whatsapp || '');
+    setFacebookAnnonce(annonce.facebook || '');
+    setTiktokAnnonce(annonce.tiktok || '');
+    setYoutubeAnnonce(annonce.youtube || '');
+    setDureeOption('24');
+    setVisuelPreview(annonce.visuel || null);
+    setModalAnnonceOuvert(true);
+  };
 
   const calculerTarifAnnonce = () => {
     const heures = parseInt(dureeOption);
@@ -338,8 +389,8 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     if (jours < 1) jours = 1;
     let totalBrut = jours * tarifBaseParJour;
     let reduction = 0;
-    if (jours >= 30) reduction = 0.10; 
-    else if (jours >= 7) reduction = 0.05; 
+    if (jours >= 30) reduction = 0.10;
+    else if (jours >= 7) reduction = 0.05;
     const totalFinal = Math.round(totalBrut * (1 - reduction));
     return { jours, totalBrut, reductionPercent: reduction * 100, totalFinal };
   };
@@ -355,30 +406,57 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
     }
   };
 
-  const [bannières, setBannières] = useState([
-    {
-      id: 1,
-      type: 'ECOSYSTEME',
-      titre: '🚀 4TS SUITE MANAGER : VOTRE ÉCOSYSTÈME GLOBAL',
-      description: 'Pilotez l’ensemble de vos activités grâce à une suite complète : Module Boutique, Module Livraison, Module Logistique et Module Tontine intégrés.',
-      couleur: 'from-slate-900 via-red-950 to-slate-950',
-      badge: 'PROMO OFFICIELLE'
+  const banniereParDefaut = {
+    id: 'default-ecosysteme',
+    type: 'ECOSYSTEME',
+    entreprise_id: null,
+    titre: '🚀 4TS SUITE MANAGER : VOTRE ÉCOSYSTÈME GLOBAL',
+    description: 'Pilotez l’ensemble de vos activités grâce à une suite complète : Module Boutique, Module Livraison, Module Logistique et Module Tontine intégrés.',
+    couleur: 'from-slate-900 via-red-950 to-slate-950',
+    badge: 'PROMO OFFICIELLE'
+  };
+
+  const [bannières, setBannières] = useState([banniereParDefaut]);
+
+  const chargerBannièresSupabase = async (annoncePrioritaireId = null) => {
+    try {
+      const { data, error } = await supabase
+        .from('bannieres')
+        .select('*')
+        .eq('is_active', true)
+        .order('id', { ascending: false });
+
+      if (error) {
+        console.warn("Erreur chargement Supabase", error);
+        return { ok: false, error };
+      }
+
+      const maintenant = Date.now();
+      const annoncesActives = (data || []).filter(
+        (item) => !item.expire_at || Number(item.expire_at) > maintenant
+      );
+
+      if (annoncesActives.length > 0) {
+        setBannières(annoncesActives);
+        if (annoncePrioritaireId) {
+          const indexTrouve = annoncesActives.findIndex((b) => b.id === annoncePrioritaireId);
+          setBanniereIndex(indexTrouve >= 0 ? indexTrouve : 0);
+        } else {
+          setBanniereIndex(0);
+        }
+      } else {
+        setBannières([banniereParDefaut]);
+        setBanniereIndex(0);
+      }
+
+      return { ok: true, count: annoncesActives.length };
+    } catch (err) {
+      console.warn("Erreur chargement Supabase", err);
+      return { ok: false, error: err };
     }
-  ]);
+  };
 
   useEffect(() => {
-    const chargerBannièresSupabase = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('bannieres')
-          .select('*')
-          .eq('is_active', true)
-          .order('created_at', { ascending: false });
-        if (!error && data && data.length > 0) setBannières(data);
-      } catch (err) {
-        console.error("Erreur chargement Supabase", err);
-      }
-    };
     chargerBannièresSupabase();
   }, []);
 
@@ -416,14 +494,74 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   const soumettreAnnonce = async (e) => {
     e.preventDefault();
     if (!titreAnnonce || !descAnnonce) {
-      alert('Veuillez remplir au moins le titre et la description de l’annonce.');
+      setModalAlerteMessage({
+        titre: 'CHAMPS REQUIS',
+        texte: 'Veuillez remplir au moins le titre et la description de l’annonce.',
+        succes: false
+      });
       return;
     }
+
+    const estModification = Boolean(annonceEnEdition && annonceEnEdition.id);
+    if (
+      estModification &&
+      String(annonceEnEdition.entreprise_id || '').trim() !== String(entrepriseActiveId || '').trim()
+    ) {
+      setModalAlerteMessage({
+        titre: 'ACCÈS REFUSÉ',
+        texte: '🔒 Cette annonce appartient à une autre entreprise : modification interdite.',
+        succes: false
+      });
+      return;
+    }
+
     const expirationMS = parseInt(dureeOption) * 3600 * 1000;
     const expireAt = Date.now() + expirationMS;
+
     try {
+      if (estModification) {
+        const miseAJourAnnonceDB = {
+          titre: titreAnnonce,
+          description: descAnnonce,
+          visuel: visuelPreview || null,
+          whatsapp: whatsappAnnonce || null,
+          facebook: facebookAnnonce || null,
+          tiktok: tiktokAnnonce || null,
+          youtube: youtubeAnnonce || null,
+          expire_at: expireAt
+        };
+
+        const { data: updatedData, error } = await supabase
+          .from('bannieres')
+          .update(miseAJourAnnonceDB)
+          .eq('id', annonceEnEdition.id)
+          .eq('entreprise_id', entrepriseActiveId)
+          .select();
+
+        if (error) {
+          console.warn("Détail erreur Supabase (update):", error);
+          throw error;
+        }
+
+        const annonceModifiee = Array.isArray(updatedData) && updatedData.length > 0
+          ? updatedData[0]
+          : { ...annonceEnEdition, ...miseAJourAnnonceDB };
+
+        setModalAnnonceOuvert(false);
+        reinitialiserFormulaireAnnonce();
+        await chargerBannièresSupabase(annonceModifiee.id);
+
+        setModalAlerteMessage({
+          titre: 'ANNONCE MODIFIÉE AVEC SUCCÈS',
+          texte: '✅ Votre annonce a été mise à jour avec succès.',
+          succes: true
+        });
+        return;
+      }
+
       const nouvelleAnnonceDB = {
         type: 'ANNONCE_PERSO',
+        entreprise_id: entrepriseActiveId,
         titre: titreAnnonce,
         description: descAnnonce,
         badge: 'ANNONCE SPONSORISÉE',
@@ -437,18 +575,66 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         is_active: true
       };
 
-      const { error } = await supabase.from('bannieres').insert([nouvelleAnnonceDB]);
+      const { data: insertedData, error } = await supabase
+        .from('bannieres')
+        .insert([nouvelleAnnonceDB])
+        .select();
+
       if (error) {
-        console.error("Détail erreur Supabase:", error);
+        console.warn("Détail erreur Supabase:", error);
         throw error;
       }
 
-      alert(`✅ Annonce publiée avec succès ! Montant réglé : ${infoTarif.totalFinal} XAF.`);
+      const annonceInseree = Array.isArray(insertedData) ? insertedData[0] : insertedData;
+
       setModalAnnonceOuvert(false);
-      window.location.reload();
+      reinitialiserFormulaireAnnonce();
+
+      const resultatRechargement = await chargerBannièresSupabase(annonceInseree?.id || null);
+
+      if (!resultatRechargement?.ok) {
+        if (annonceInseree) {
+          setBannières((prev) => [annonceInseree, ...prev]);
+          setBanniereIndex(0);
+        }
+        setModalAlerteMessage({
+          titre: 'ANNONCE ENREGISTRÉE (LECTURE À VÉRIFIER)',
+          texte: `✅ Annonce enregistrée (montant : ${infoTarif.totalFinal} XAF), mais le rechargement automatique a rencontré un souci : ${resultatRechargement?.error?.message || 'Vérifiez la politique SELECT sur la table bannieres'}.`,
+          succes: false
+        });
+        return;
+      }
+
+      setModalAlerteMessage({
+        titre: 'ANNONCE DIFFUSÉE AVEC SUCCÈS',
+        texte: `✅ Annonce publiée et affichée dans la bannière ! Montant réglé : ${infoTarif.totalFinal} XAF.`,
+        succes: true
+      });
     } catch (err) {
-      console.error("Erreur enregistrement annonce", err);
-      alert(`Erreur Supabase : ${err.message || err.details || JSON.stringify(err, null, 2)}`);
+      console.warn("Erreur enregistrement annonce", err);
+      const estRls =
+        (typeof err?.message === 'string' && err.message.toLowerCase().includes('row-level security')) ||
+        err?.code === '42501';
+
+      let detailMessage = '';
+      if (estRls) {
+        detailMessage = "Accès refusé par la sécurité Supabase (RLS) sur la table « bannieres ». Vérifiez la politique d'insertion/modification dans Supabase ou votre session utilisateur.";
+      } else if (err?.message) {
+        detailMessage = err.message;
+      } else if (err?.details) {
+        detailMessage = err.details;
+      } else {
+        const serialized = JSON.stringify(err || {});
+        detailMessage = serialized && serialized !== '{}'
+          ? serialized
+          : "Erreur réseau ou réponse Supabase vide ({}). Vérifiez la connexion à Supabase et la structure de la table « bannieres » (colonnes et RLS).";
+      }
+
+      setModalAlerteMessage({
+        titre: 'ERREUR DE DIFFUSION',
+        texte: `⚠️ Impossible d'enregistrer l'annonce : ${detailMessage}`,
+        succes: false
+      });
     }
   };
 
@@ -488,10 +674,16 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
   ];
 
   const banniereActuelle = bannières[banniereIndex] || bannières[0];
+  const estProprietaireAnnonce = Boolean(
+    banniereActuelle &&
+    banniereActuelle.type === 'ANNONCE_PERSO' &&
+    banniereActuelle.entreprise_id &&
+    String(banniereActuelle.entreprise_id).trim() === String(entrepriseActiveId || '').trim()
+  );
 
   return (
     <div className="space-y-4 font-sans text-xs pb-16">
-      
+
       {/* ================= 1. NOUS CONTACTER ================= */}
       <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-950 border border-blue-900/50 rounded-2xl p-4 sm:p-5 shadow-xl text-white flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -537,8 +729,8 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         </div>
       </div>
 
-      {/* ================= 2. BANNIÈRE DÉFILANTE PRINCIPALE ================= */}
-      <div 
+      {/* ================= 2. BANNIÈRE DÉFILANTE PRINCIPALE (TAILLE FIXE VERROUILLÉE) ================= */}
+      <div
         onMouseEnter={() => setEstEnPause(true)}
         onMouseLeave={() => setEstEnPause(false)}
         onMouseDown={() => setEstEnPause(true)}
@@ -546,23 +738,27 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="relative overflow-hidden rounded-2xl shadow-xl border border-slate-800 bg-slate-950 text-white p-6 transition-all duration-700 select-none cursor-grab active:cursor-grabbing"
+        className="relative w-full h-[215px] sm:h-[225px] overflow-hidden rounded-2xl shadow-xl border border-slate-800 bg-slate-950 text-white p-5 sm:p-6 transition-colors duration-700 select-none cursor-grab active:cursor-grabbing shrink-0"
       >
-        <div className={`absolute inset-0 bg-gradient-to-r ${banniereActuelle?.couleur || 'from-slate-900 via-red-950 to-slate-950'} opacity-90 transition-all duration-700`}></div>
-        
+        <div className={`absolute inset-0 w-full h-full bg-gradient-to-r ${banniereActuelle?.couleur || 'from-slate-900 via-red-950 to-slate-950'} opacity-90 transition-all duration-700`}></div>
+
         {banniereActuelle?.visuel && (
-          <div className="absolute inset-0 z-0 opacity-30">
-            <img src={banniereActuelle.visuel} alt="Visuel Annonce" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 w-full h-full z-0 opacity-30 pointer-events-none overflow-hidden">
+            <img
+              src={banniereActuelle.visuel}
+              alt="Visuel Annonce"
+              className="w-full h-full object-cover object-center"
+            />
           </div>
         )}
 
-        <div className="relative z-10 flex flex-col justify-between min-h-[160px] space-y-3">
-          <div className="flex justify-between items-center">
-            <span className="bg-red-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider shadow-md">
+        <div className="relative z-10 flex flex-col justify-between h-full w-full overflow-hidden">
+          <div className="flex justify-between items-center gap-2 shrink-0">
+            <span className="bg-red-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider shadow-md truncate">
               {banniereActuelle?.badge || 'INFO'} {estEnPause && '⏸️'}
             </span>
 
-            <div className="flex gap-1.5">
+            <div className="flex gap-1.5 shrink-0">
               {bannières.map((_, idx) => (
                 <button
                   key={idx}
@@ -573,42 +769,54 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <h2 className="text-sm sm:text-base font-black uppercase tracking-wide drop-shadow-md">
+          <div className="space-y-1.5 overflow-hidden my-auto py-1">
+            <h2 className="text-sm sm:text-base font-black uppercase tracking-wide drop-shadow-md line-clamp-1">
               {banniereActuelle?.titre}
             </h2>
-            <p className="text-[11px] text-slate-200 font-medium max-w-2xl leading-relaxed">
+            <p className="text-[11px] text-slate-200 font-medium max-w-2xl leading-relaxed line-clamp-2">
               {banniereActuelle?.description}
             </p>
 
             {(banniereActuelle?.whatsapp || banniereActuelle?.facebook || banniereActuelle?.tiktok || banniereActuelle?.youtube) && (
-              <div className="pt-2 flex items-center gap-2 flex-wrap">
+              <div className="pt-1 flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar">
                 {banniereActuelle?.whatsapp && (
-                  <a href={`https://wa.me/${banniereActuelle.whatsapp.replace(/[^0-9]/g, '')}`} target="_blank" rel="noopener noreferrer" className="bg-emerald-600 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px]">💬 WhatsApp</a>
+                  <a href={`https://wa.me/${banniereActuelle.whatsapp.replace(/[^0-9]/g, '')}`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="bg-emerald-600 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px] shrink-0">💬 WhatsApp</a>
                 )}
                 {banniereActuelle?.facebook && (
-                  <a href={banniereActuelle.facebook} target="_blank" rel="noopener noreferrer" className="bg-blue-600 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px]">f Facebook</a>
+                  <a href={banniereActuelle.facebook} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="bg-blue-600 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px] shrink-0">f Facebook</a>
                 )}
                 {banniereActuelle?.tiktok && (
-                  <a href={banniereActuelle.tiktok} target="_blank" rel="noopener noreferrer" className="bg-slate-900 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px]">tk TikTok</a>
+                  <a href={banniereActuelle.tiktok} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="bg-slate-900 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px] shrink-0">tk TikTok</a>
                 )}
                 {banniereActuelle?.youtube && (
-                  <a href={banniereActuelle.youtube} target="_blank" rel="noopener noreferrer" className="bg-red-600 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px]">▶ YouTube</a>
+                  <a href={banniereActuelle.youtube} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="bg-red-600 text-white px-2.5 py-1 rounded-xl font-black text-[9.5px] shrink-0">▶ YouTube</a>
                 )}
               </div>
             )}
           </div>
 
-          <div className="pt-2 flex items-center justify-between flex-wrap gap-2">
-            <span className="text-[9px] text-slate-300 font-bold italic">💡 Glissez vers la gauche/droite ou maintenez pour faire pause.</span>
-            {estSuperAdmin && (
-              <button
-                onClick={(e) => { e.stopPropagation(); setModalAnnonceOuvert(true); }}
-                className="bg-white hover:bg-slate-100 text-slate-950 font-black px-4 py-1.5 rounded-xl text-[10px] uppercase shadow-lg transition"
-              >
-                ✨ Diffuser mon annonce
-              </button>
-            )}
+          <div className="pt-1 flex items-center justify-between gap-2 shrink-0">
+            <span className="text-[9px] text-slate-300 font-bold italic truncate">💡 Glissez vers la gauche/droite ou maintenez pour faire pause.</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {estProprietaireAnnonce && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); ouvrirModificationAnnonce(banniereActuelle); }}
+                  className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black px-3.5 py-1.5 rounded-xl text-[10px] uppercase shadow-lg transition shrink-0"
+                >
+                  ✏️ Modifier l'annonce
+                </button>
+              )}
+              {estSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); ouvrirCreationAnnonce(); }}
+                  className="bg-white hover:bg-slate-100 text-slate-950 font-black px-4 py-1.5 rounded-xl text-[10px] uppercase shadow-lg transition shrink-0"
+                >
+                  ✨ Diffuser mon annonce
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -677,14 +885,18 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 key={mod.id}
                 onClick={() => {
                   if (estVerrouille) {
-                    alert(`🔒 Le module "${mod.nom}" est actuellement en développement.`);
+                    setModalAlerteMessage({
+                      titre: 'MODULE EN DÉVELOPPEMENT',
+                      texte: `🔒 Le module "${mod.nom}" est actuellement en développement.`,
+                      succes: false
+                    });
                   } else {
                     setModuleSelectionne(mod);
                   }
                 }}
                 className={`p-3.5 rounded-xl border transition flex flex-col justify-between shadow-2xs relative overflow-hidden ${
-                  estVerrouille 
-                    ? 'bg-slate-100 border-slate-300 opacity-80 cursor-not-allowed' 
+                  estVerrouille
+                    ? 'bg-slate-100 border-slate-300 opacity-80 cursor-not-allowed'
                     : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/30 cursor-pointer group'
                 }`}
               >
@@ -728,15 +940,15 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
         </button>
       </div>
 
-      {/* ================= MODALE : CRÉATION D'ANNONCE ================= */}
+      {/* ================= MODALE : CRÉATION / MODIFICATION D'ANNONCE ================= */}
       {modalAnnonceOuvert && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-4 p-5 max-h-[90vh] flex flex-col">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>📢</span> CRÉER ET DIFFUSER UNE ANNONCE PUBLICITAIRE
+                <span>📢</span> {annonceEnEdition ? "MODIFIER L'ANNONCE PUBLICITAIRE" : "CRÉER ET DIFFUSER UNE ANNONCE PUBLICITAIRE"}
               </h4>
-              <button onClick={() => setModalAnnonceOuvert(false)} className="text-slate-400 font-bold">✕</button>
+              <button onClick={() => { setModalAnnonceOuvert(false); reinitialiserFormulaireAnnonce(); }} className="text-slate-400 font-bold">✕</button>
             </div>
 
             <form onSubmit={soumettreAnnonce} className="space-y-3 text-[10px] overflow-y-auto pr-1">
@@ -793,29 +1005,31 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                 />
               </div>
 
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
-                <label className="block font-bold text-slate-700">⏱️ Durée de diffusion & Tarifs :</label>
-                <select
-                  value={dureeOption}
-                  onChange={(e) => setDureeOption(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-[10px]"
-                >
-                  <option value="24">1 Jour (300 XAF)</option>
-                  <option value="72">3 Jours (900 XAF)</option>
-                  <option value="168">1 Semaine (Remise 5% → 1 995 XAF)</option>
-                  <option value="720">1 Mois (Remise 10% → 8 100 XAF)</option>
-                </select>
+              {!annonceEnEdition && (
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+                  <label className="block font-bold text-slate-700">⏱️ Durée de diffusion & Tarifs :</label>
+                  <select
+                    value={dureeOption}
+                    onChange={(e) => setDureeOption(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-[10px]"
+                  >
+                    <option value="24">1 Jour (300 XAF)</option>
+                    <option value="72">3 Jours (900 XAF)</option>
+                    <option value="168">1 Semaine (Remise 5% → 1 995 XAF)</option>
+                    <option value="720">1 Mois (Remise 10% → 8 100 XAF)</option>
+                  </select>
 
-                <div className="flex justify-between items-center text-[10px] font-black pt-1 border-t border-slate-200">
-                  <span className="text-slate-600">Montant total :</span>
-                  <span className="text-emerald-700 text-xs">{infoTarif.totalFinal} XAF {infoTarif.reductionPercent > 0 && `(-${infoTarif.reductionPercent}%)`}</span>
+                  <div className="flex justify-between items-center text-[10px] font-black pt-1 border-t border-slate-200">
+                    <span className="text-slate-600">Montant total :</span>
+                    <span className="text-emerald-700 text-xs">{infoTarif.totalFinal} XAF {infoTarif.reductionPercent > 0 && `(-${infoTarif.reductionPercent}%)`}</span>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="pt-2 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalAnnonceOuvert(false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl font-bold">Annuler</button>
+                <button type="button" onClick={() => { setModalAnnonceOuvert(false); reinitialiserFormulaireAnnonce(); }} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl font-bold">Annuler</button>
                 <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-4 py-2 rounded-xl text-[10px] uppercase shadow-md">
-                  🚀 Payer et Diffuser
+                  {annonceEnEdition ? '💾 Enregistrer les modifications' : '🚀 Payer et Diffuser'}
                 </button>
               </div>
             </form>
@@ -826,8 +1040,8 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
       {/* ================= MODALE CADEAUX & ASTUCES SECRÈTES ================= */}
       {modalChatbotOuvert && (
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col h-[92vh] sm:h-[88vh]">
-            
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col h-[92vh] sm:h-[88vh]">
+
             {/* EN-TÊTE DE LA MODALE */}
             <div className="bg-slate-900 text-white p-4 flex justify-between items-center shrink-0 shadow-md">
               <div className="flex items-center gap-3">
@@ -854,7 +1068,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
 
             {/* CORPS DE LA PAGE / NAVIGATION DYNAMIQUE */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 text-xs">
-              
+
               {/* --- PAGE 1 : ACCUEIL RÉORGANISÉ SELON VOS INSTRUCTIONS --- */}
               {modeChat === 'ACCUEIL' && (
                 <div className="space-y-6 max-w-md mx-auto text-center pt-2">
@@ -862,7 +1076,7 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                     <span className="text-2xl">✨</span>
                     <h3 className="font-black text-slate-900 uppercase text-sm">Bienvenue dans votre espace secret !</h3>
                     <p className="text-[11px] text-slate-700 font-medium leading-relaxed">
-                      Sélectionnez une rubrique ci-dessous pour découvrir nos astuces, participer aux sondages et quiz, ou consulter les numéros d'urgence :
+                      Sélectionnez une rubrique ci-dessous pour découvrir nos astuces, participer aux sondages et quiz, consulter la cartographie ou les numéros d'urgence :
                     </p>
                   </div>
 
@@ -916,6 +1130,45 @@ export default function MenuExplorer({ entrepriseId = '4TS-290136' }) {
                       <span className="text-[8px] text-slate-500 group-hover:text-slate-300">Cameroun</span>
                     </button>
                   </div>
+
+                  {/* LIGNE 3 : CARTOGRAPHIE DU CAMEROUN (ACCÈS GRATUIT EN CONSULTATION) */}
+                  <button
+                    type="button"
+                    onClick={lancerModeCartographie}
+                    className="w-full p-3.5 bg-white hover:bg-slate-900 hover:text-white text-slate-900 border border-slate-200 rounded-2xl shadow-sm transition transform hover:scale-[1.02] flex items-center justify-between gap-3 group cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 text-left">
+                      <span className="text-2xl">🗺️</span>
+                      <div>
+                        <div className="font-black uppercase text-xs group-hover:text-amber-400">
+                          Cartographie du Cameroun
+                        </div>
+                        <div className="text-[9px] text-slate-500 group-hover:text-slate-300">
+                          Accès gratuit en consultation
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[9px] font-black uppercase px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 group-hover:bg-amber-400 group-hover:text-slate-950 shrink-0">
+                      Consulter
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* --- PAGE : CARTOGRAPHIE DU CAMEROUN (ACCÈS GRATUIT EN CONSULTATION) --- */}
+              {modeChat === 'CARTOGRAPHIE' && (
+                <div className="space-y-3">
+                  <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-xl text-[10px] font-bold flex items-center justify-between">
+                    <span>🗺️ Cartographie du Cameroun (Accès gratuit)</span>
+                    <span className="uppercase text-[9px] bg-amber-200/80 px-2 py-0.5 rounded">
+                      Consultation
+                    </span>
+                  </div>
+                  <GestionCartographieCameroun
+                    entrepriseId={entrepriseActiveId}
+                    userEmail=""
+                    lectureSeule={true}
+                  />
                 </div>
               )}
 
