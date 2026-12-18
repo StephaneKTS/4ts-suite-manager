@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
@@ -28,8 +28,7 @@ const lireStorageSecurise = (cle, fallback) => {
   if (typeof window === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(cle);
-    if (!raw) return fallback;
-    return JSON.parse(raw);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
   }
@@ -42,19 +41,94 @@ const ecrireStorageSecurise = (cle, valeur) => {
   } catch {}
 };
 
-export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
-  const obtenirModuleActuel = () => {
-    if (typeof window !== 'undefined') {
-      return (
-        localStorage.getItem('module_actif') ||
-        localStorage.getItem('moduleActif') ||
-        'BOUTIQUE'
-      ).toUpperCase();
-    }
-    return 'BOUTIQUE';
-  };
+const lireModuleStocke = () => {
+  if (typeof window !== 'undefined') {
+    return (
+      localStorage.getItem('module_actif') ||
+      localStorage.getItem('moduleActif') ||
+      'BOUTIQUE'
+    ).toUpperCase();
+  }
+  return 'BOUTIQUE';
+};
 
-  const moduleActuel = obtenirModuleActuel();
+const normaliserCleArticle = (val) => String(val ?? '').trim();
+
+const selectionnerToutAuClic = (e) => {
+  const el = e?.currentTarget;
+  if (!el || typeof el.select !== 'function') return;
+  requestAnimationFrame(() => {
+    try {
+      el.select();
+    } catch {}
+  });
+};
+
+const serialiserIngredientsSnapshot = (liste = []) =>
+  JSON.stringify(
+    (liste || []).map((l) => ({
+      id: normaliserCleArticle(l.id_article_ingredient),
+      qte: Number(l.quantite_ingredient || 0),
+      unite: String(l.unite || 'UNITE'),
+    }))
+  );
+
+export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
+  const conteneurRef = useRef(null);
+  const [moduleActuel, setModuleActuel] = useState(() => lireModuleStocke());
+  const syncEnCoursRef = useRef(false);
+
+  useEffect(() => {
+    const synchroniserModule = () => {
+      const courant = lireModuleStocke();
+      setModuleActuel((prev) => (prev === courant ? prev : courant));
+    };
+    synchroniserModule();
+    if (typeof window === 'undefined') return;
+    window.addEventListener('storage', synchroniserModule);
+    return () => window.removeEventListener('storage', synchroniserModule);
+  }, []);
+
+  // Sélection automatique de tout le contenu au clic dans toute zone de saisie du composant
+  useEffect(() => {
+    const root = conteneurRef.current;
+    if (!root) return;
+
+    const handleFocusIn = (e) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement &&
+        !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'hidden'].includes(target.type)
+      ) {
+        requestAnimationFrame(() => {
+          try {
+            target.select();
+          } catch {}
+        });
+      }
+    };
+
+    const handleMouseUp = (e) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement &&
+        !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'hidden'].includes(target.type) &&
+        target.selectionStart === target.selectionEnd
+      ) {
+        try {
+          target.select();
+        } catch {}
+      }
+    };
+
+    root.addEventListener('focusin', handleFocusIn);
+    root.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      root.removeEventListener('focusin', handleFocusIn);
+      root.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
+
   const estBoutique = moduleActuel === 'BOUTIQUE';
 
   const cleCacheArticles = `articles_${entrepriseId}_${moduleActuel}`;
@@ -64,6 +138,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const cleCacheFiches = `fiches_production_${entrepriseId}_${moduleActuel}`;
   const cleCacheLignesFiches = `lignes_fiches_production_${entrepriseId}_${moduleActuel}`;
   const cleCacheLignesParProduit = `lignes_nomenclatures_par_produit_${entrepriseId}_${moduleActuel}`;
+  const cleCachePendingFiches = `pending_nomenclatures_${entrepriseId}_${moduleActuel}`;
   const cleCacheHistoriqueProd = `productions_${entrepriseId}_${moduleActuel}`;
   const cleCacheRolesArticles = `roles_articles_prod_${entrepriseId}_${moduleActuel}`;
 
@@ -82,8 +157,10 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     return (localStorage.getItem('operateur') || 'ZOA ABATE KATY').toUpperCase();
   };
 
-  // 'LANCER' | 'FICHES' | 'ROLES_ARTICLES' | 'HISTORIQUE'
-  const [onglet, setOnglet] = useState('LANCER');
+  const [onglet, setOnglet] = useState('FICHES');
+  const [vueNomenclature, setVueNomenclature] = useState('LISTE'); // 'LISTE' | 'NOUVEAU'
+  const [modaleNomenclatureOuverte, setModaleNomenclatureOuverte] = useState(false);
+
   const [articles, setArticles] = useState([]);
   const [depots, setDepots] = useState([]);
   const [familles, setFamilles] = useState([]);
@@ -93,13 +170,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [lignesParProduitMap, setLignesParProduitMap] = useState({});
   const [productionsHist, setProductionsHist] = useState([]);
 
-  // Qualification explicite : { [id_article]: 'PRODUCTION' | 'INGREDIENT' | 'MIXTE' | 'NEGOCE' }
   const [rolesArticlesMap, setRolesArticlesMap] = useState({});
   const [filtreRoleVue, setFiltreRoleVue] = useState('TOUS');
   const [rechercheArticleRole, setRechercheArticleRole] = useState('');
   const [articleOuvertId, setArticleOuvertId] = useState(null);
 
-  // Modale d'actions sur une nomenclature cliquée
   const [ficheActionModaleId, setFicheActionModaleId] = useState(null);
   const [afficherDetailsDansModale, setAfficherDetailsDansModale] = useState(false);
 
@@ -107,11 +182,10 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [enCours, setEnCours] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  // Modales de sélection
   const [modaleSelection, setModaleSelection] = useState(null);
   const [rechercheModale, setRechercheModale] = useState('');
 
-  // --- État onglet FICHES ---
+  // Formulaire nomenclature (dans la modale Nouveau / Modifier)
   const [ficheEnEditionId, setFicheEnEditionId] = useState(null);
   const [produitFicheId, setProduitFicheId] = useState('');
   const [quantiteBaseFiche, setQuantiteBaseFiche] = useState(1);
@@ -120,14 +194,55 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [quantiteIngredientSaisie, setQuantiteIngredientSaisie] = useState(1);
   const [uniteIngredientSaisie, setUniteIngredientSaisie] = useState('UNITE');
   const [ingredientsFiche, setIngredientsFiche] = useState([]);
+  const [snapshotNomenclatureInitial, setSnapshotNomenclatureInitial] = useState(null);
 
-  // --- État onglet LANCER ---
+  // Lancement production
   const [ficheChoisieId, setFicheChoisieId] = useState('');
   const [depotMatieresPremieresId, setDepotMatieresPremieresId] = useState('');
   const [depotDestinationId, setDepotDestinationId] = useState('');
   const [quantiteAProduire, setQuantiteAProduire] = useState(1);
   const [dateProduction, setDateProduction] = useState(new Date().toISOString().split('T')[0]);
   const [motifProduction, setMotifProduction] = useState('');
+  const [snapshotProductionInitial, setSnapshotProductionInitial] = useState(() =>
+    JSON.stringify({
+      ficheId: '',
+      depotMP: '',
+      depotDest: '',
+      qte: 1,
+      date: new Date().toISOString().split('T')[0],
+      motif: '',
+    })
+  );
+
+  const ouvrirModaleNouvelleNomenclature = () => {
+    setFicheEnEditionId(null);
+    setProduitFicheId('');
+    setQuantiteBaseFiche(1);
+    setChargesAdditionnellesFiche(0);
+    setIngredientSelectionneId('');
+    setQuantiteIngredientSaisie(1);
+    setUniteIngredientSaisie('UNITE');
+    setIngredientsFiche([]);
+    setSnapshotNomenclatureInitial(
+      JSON.stringify({
+        ficheEnEditionId: null,
+        produitFicheId: '',
+        quantiteBaseFiche: 1,
+        chargesAdditionnellesFiche: 0,
+        ingredientsSnapshot: '[]',
+      })
+    );
+    setFeedback(null);
+    setOnglet('FICHES');
+    setVueNomenclature('NOUVEAU');
+    setModaleNomenclatureOuverte(true);
+  };
+
+  const ouvrirListeNomenclatures = () => {
+    setOnglet('FICHES');
+    setVueNomenclature('LISTE');
+    setModaleNomenclatureOuverte(false);
+  };
 
   const ouvrirModale = (typeModale) => {
     setRechercheModale('');
@@ -139,7 +254,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setRechercheModale('');
   };
 
-  const getIdArticle = (a) => String(a?.id_article ?? a?.id ?? '');
+  const getIdArticle = (a) => normaliserCleArticle(a?.id_article ?? a?.id ?? '');
   const getDesignation = (a) => a?.Designation || a?.designation || `Article #${getIdArticle(a)}`;
   const getPrixAchat = (a) => Number(a?.Prix_Achat ?? a?.prix_achat ?? 0);
   const getNomDepot = (d) => d?.nom_depot || d?.Nom_Depot || d?.nom || `Dépôt #${d?.id}`;
@@ -161,21 +276,27 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     [cleCacheFiches, cleCacheLignesFiches, cleCacheLignesParProduit]
   );
 
-  // Récupère les lignes d'une fiche de manière fiable (par id_fiche puis par id_article_produit)
+  const lirePendingNomenclatures = useCallback(() => {
+    const raw = lireStorageSecurise(cleCachePendingFiches, {});
+    return raw && typeof raw === 'object' ? raw : {};
+  }, [cleCachePendingFiches]);
+
+  const ecrirePendingNomenclatures = useCallback(
+    (mapPending) => {
+      ecrireStorageSecurise(cleCachePendingFiches, mapPending);
+    },
+    [cleCachePendingFiches]
+  );
+
   const getLignesPourFiche = useCallback(
     (fiche) => {
       if (!fiche) return [];
       const fid = String(fiche.id);
-      const prodKey = String(fiche.id_article_produit ?? '');
-
+      const prodKey = normaliserCleArticle(fiche.id_article_produit);
       if (Array.isArray(lignesFichesMap[fid]) && lignesFichesMap[fid].length > 0) {
         return lignesFichesMap[fid];
       }
-      if (
-        prodKey &&
-        Array.isArray(lignesParProduitMap[prodKey]) &&
-        lignesParProduitMap[prodKey].length > 0
-      ) {
+      if (prodKey && Array.isArray(lignesParProduitMap[prodKey])) {
         return lignesParProduitMap[prodKey];
       }
       return [];
@@ -187,32 +308,13 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     (article) => {
       const id = getIdArticle(article);
       if (rolesArticlesMap[id]) return rolesArticlesMap[id];
-
       const famId = String(article?.Famille ?? article?.famille ?? '');
       const famObj = familles.find((f) => String(f.id) === famId);
       const nomFam = String(famObj?.nom_famille || famObj?.Nom_Famille || '').toUpperCase();
-
-      if (
-        nomFam.includes('MATIERE') ||
-        nomFam.includes('MATIÈRE') ||
-        nomFam.includes('INGREDIENT') ||
-        nomFam.includes('INGRÉDIENT')
-      ) {
-        return 'INGREDIENT';
-      }
-
-      if (
-        nomFam.includes('BOISSON') ||
-        nomFam.includes('BIERE') ||
-        nomFam.includes('BIÈRE') ||
-        nomFam.includes('POISSON') ||
-        nomFam.includes('NEGOCE') ||
-        nomFam.includes('NÉGOCE') ||
-        nomFam.includes('REVENTE')
-      ) {
+      if (nomFam.includes('MATIERE') || nomFam.includes('INGREDIENT')) return 'INGREDIENT';
+      if (nomFam.includes('BOISSON') || nomFam.includes('NEGOCE') || nomFam.includes('REVENTE')) {
         return 'NEGOCE';
       }
-
       return 'PRODUCTION';
     },
     [rolesArticlesMap, familles]
@@ -228,101 +330,204 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           new Date(a.updated_at || a.created_at || 0)
       );
       const parProduit = new Map();
-
       for (const f of tries) {
-        const prodKey = String(f.id_article_produit ?? '');
-        if (!prodKey) continue;
-        if (!parProduit.has(prodKey)) {
-          parProduit.set(prodKey, f);
+        const prodKey = normaliserCleArticle(f.id_article_produit);
+        if (prodKey && !parProduit.has(prodKey)) {
+          parProduit.set(prodKey, { ...f, id_article_produit: prodKey });
         }
       }
-
       const fichesUniques = Array.from(parProduit.values());
       const lignesNettoyees = {};
       const lignesParProduitNettoyees = { ...lignesProduitActuelles };
 
-      // Conserve les lignes existantes par id_article_produit
       for (const f of tries) {
         const fid = String(f.id);
-        const prodKey = String(f.id_article_produit ?? '');
-        const lignesDisponibles =
+        const prodKey = normaliserCleArticle(f.id_article_produit);
+        const dispo =
           Array.isArray(lignesActuelles[fid]) && lignesActuelles[fid].length > 0
             ? lignesActuelles[fid]
-            : prodKey &&
-                Array.isArray(lignesParProduitNettoyees[prodKey]) &&
-                lignesParProduitNettoyees[prodKey].length > 0
+            : prodKey && lignesParProduitNettoyees[prodKey]?.length
               ? lignesParProduitNettoyees[prodKey]
               : [];
-
-        if (prodKey && lignesDisponibles.length > 0) {
-          if (
-            !Array.isArray(lignesParProduitNettoyees[prodKey]) ||
-            lignesParProduitNettoyees[prodKey].length === 0
-          ) {
-            lignesParProduitNettoyees[prodKey] = lignesDisponibles;
-          }
+        if (prodKey && dispo.length > 0 && !lignesParProduitNettoyees[prodKey]?.length) {
+          lignesParProduitNettoyees[prodKey] = dispo;
         }
       }
 
       for (const f of fichesUniques) {
         const fid = String(f.id);
-        const prodKey = String(f.id_article_produit ?? '');
-        const lignesFinales =
+        const prodKey = normaliserCleArticle(f.id_article_produit);
+        const finales =
           Array.isArray(lignesActuelles[fid]) && lignesActuelles[fid].length > 0
             ? lignesActuelles[fid]
-            : prodKey && Array.isArray(lignesParProduitNettoyees[prodKey])
+            : prodKey && lignesParProduitNettoyees[prodKey]
               ? lignesParProduitNettoyees[prodKey]
               : [];
-
-        if (lignesFinales.length > 0) {
-          lignesNettoyees[fid] = lignesFinales.map((l) => ({
+        if (finales.length > 0) {
+          lignesNettoyees[fid] = finales.map((l) => ({
             ...l,
             id_fiche: f.id,
+            id_article_ingredient: normaliserCleArticle(l.id_article_ingredient),
           }));
-          if (prodKey) {
-            lignesParProduitNettoyees[prodKey] = lignesNettoyees[fid];
-          }
+          if (prodKey) lignesParProduitNettoyees[prodKey] = lignesNettoyees[fid];
         }
       }
 
-      return {
-        fichesUniques,
-        lignesNettoyees,
-        lignesParProduitNettoyees,
-      };
+      return { fichesUniques, lignesNettoyees, lignesParProduitNettoyees };
     },
     []
   );
 
-  const articlesProduitsFinis = useMemo(() => {
-    return articles.filter((a) => estArticleProductible(getRoleArticle(a)));
-  }, [articles, getRoleArticle]);
+  const persisterFicheEtLignesSupabase = useCallback(
+    async ({ fiche, lignes }) => {
+      const prodKey = normaliserCleArticle(fiche.id_article_produit);
+      const maintenantIso = new Date().toISOString();
+      const payloadFiche = {
+        id_entreprise: entrepriseId,
+        module: moduleActuel,
+        id_article_produit: prodKey,
+        quantite_base: Number(fiche.quantite_base || 1),
+        charges_additionnelles: Number(fiche.charges_additionnelles || 0),
+        cout_total_estime: Number(fiche.cout_total_estime || 0),
+        cout_unitaire_estime: Number(fiche.cout_unitaire_estime || 0),
+        updated_at: maintenantIso,
+      };
 
-  const articlesIngredients = useMemo(() => {
-    return articles.filter((a) => {
-      const id = getIdArticle(a);
-      if (produitFicheId && id === String(produitFicheId)) return false;
-      const role = getRoleArticle(a);
-      return role === 'INGREDIENT' || role === 'MIXTE';
-    });
-  }, [articles, getRoleArticle, produitFicheId]);
+      const { data: existDb, error: errExist } = await supabase
+        .from('fiches_production')
+        .select('id')
+        .eq('id_entreprise', entrepriseId)
+        .eq('module', moduleActuel)
+        .eq('id_article_produit', prodKey);
+
+      if (errExist) {
+        if (estErreurTableManquante(errExist)) {
+          return { tableAbsente: true, ficheId: fiche.id, lignesPersistees: lignes };
+        }
+        throw errExist;
+      }
+
+      let ficheId = fiche.id;
+      if (existDb?.length) {
+        ficheId = existDb[0].id;
+        const extraIds = existDb.slice(1).map((r) => r.id);
+        if (extraIds.length) {
+          await supabase.from('lignes_fiche_production').delete().in('id_fiche', extraIds);
+          await supabase.from('fiches_production').delete().in('id', extraIds);
+        }
+        const { error: errUpd } = await supabase
+          .from('fiches_production')
+          .update(payloadFiche)
+          .eq('id', ficheId);
+        if (errUpd) throw errUpd;
+      } else {
+        const { data: inserted, error: errIns } = await supabase
+          .from('fiches_production')
+          .insert([{ ...payloadFiche, created_at: fiche.created_at || maintenantIso }])
+          .select()
+          .single();
+        if (errIns) throw errIns;
+        ficheId = inserted?.id || ficheId;
+      }
+
+      const { error: errDelLignes } = await supabase
+        .from('lignes_fiche_production')
+        .delete()
+        .eq('id_fiche', ficheId);
+      if (errDelLignes && !estErreurTableManquante(errDelLignes)) throw errDelLignes;
+
+      const lignesInsertDb = lignes.map((l) => ({
+        id_fiche: ficheId,
+        id_article_ingredient: normaliserCleArticle(l.id_article_ingredient),
+        quantite_ingredient: Number(l.quantite_ingredient),
+        unite: l.unite || 'UNITE',
+      }));
+
+      const { data: lignesInserees, error: errLignes } = await supabase
+        .from('lignes_fiche_production')
+        .insert(lignesInsertDb)
+        .select('*');
+
+      if (errLignes) {
+        if (estErreurTableManquante(errLignes)) {
+          return { tableAbsente: true, ficheId, lignesPersistees: lignes };
+        }
+        throw errLignes;
+      }
+
+      if (!Array.isArray(lignesInserees) || lignesInserees.length !== lignesInsertDb.length) {
+        throw new Error('Confirmation incomplète des lignes.');
+      }
+
+      return {
+        tableAbsente: false,
+        ficheId,
+        lignesPersistees: lignesInserees.map((l, idx) => ({
+          ...l,
+          id: l.id || `${ficheId}-L${idx + 1}`,
+          id_article_ingredient: normaliserCleArticle(l.id_article_ingredient),
+          designation: lignes[idx]?.designation || l.designation,
+          prix_achat: lignes[idx]?.prix_achat ?? 0,
+        })),
+      };
+    },
+    [entrepriseId, moduleActuel]
+  );
+
+  const rejouerFileAttente = useCallback(async () => {
+    if (syncEnCoursRef.current) return;
+    const pending = lirePendingNomenclatures();
+    const cles = Object.keys(pending);
+    if (!cles.length) return;
+    syncEnCoursRef.current = true;
+    const restant = { ...pending };
+    try {
+      for (const prodKey of cles) {
+        const item = pending[prodKey];
+        if (!item?.fiche || !item?.lignes?.length) {
+          delete restant[prodKey];
+          continue;
+        }
+        try {
+          await persisterFicheEtLignesSupabase({ fiche: item.fiche, lignes: item.lignes });
+          delete restant[prodKey];
+        } catch {}
+      }
+      ecrirePendingNomenclatures(restant);
+    } finally {
+      syncEnCoursRef.current = false;
+    }
+  }, [lirePendingNomenclatures, ecrirePendingNomenclatures, persisterFicheEtLignesSupabase]);
+
+  const articlesProduitsFinis = useMemo(
+    () => articles.filter((a) => estArticleProductible(getRoleArticle(a))),
+    [articles, getRoleArticle]
+  );
+
+  const articlesIngredients = useMemo(
+    () =>
+      articles.filter((a) => {
+        const id = getIdArticle(a);
+        if (produitFicheId && id === normaliserCleArticle(produitFicheId)) return false;
+        const role = getRoleArticle(a);
+        return role === 'INGREDIENT' || role === 'MIXTE';
+      }),
+    [articles, getRoleArticle, produitFicheId]
+  );
 
   const calculerStockDansDepot = useCallback(
     (articleId, depotId) => {
       if (!articleId || !depotId) return 0;
       const depotObj = depots.find((d) => String(d.id) === String(depotId));
       const nomDepotCible = depotObj ? getNomDepot(depotObj).trim().toUpperCase() : '';
-
-      const matchDepot = (val) => {
-        if (!val) return false;
-        if (String(val) === String(depotId)) return true;
-        if (nomDepotCible && String(val).trim().toUpperCase() === nomDepotCible) return true;
-        return false;
-      };
+      const matchDepot = (val) =>
+        val &&
+        (String(val) === String(depotId) ||
+          (nomDepotCible && String(val).trim().toUpperCase() === nomDepotCible));
 
       let stock = 0;
       const flux = [...mouvements]
-        .filter((m) => String(m.id_article) === String(articleId))
+        .filter((m) => normaliserCleArticle(m.id_article) === normaliserCleArticle(articleId))
         .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
 
       for (const m of flux) {
@@ -330,10 +535,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         const type = String(m.type_mouvement || '').toUpperCase();
         const estSource = matchDepot(m.id_depot_source);
         const estDest = matchDepot(m.id_depot_destination);
-
-        if (type === 'INVENTAIRE' && (estSource || estDest)) {
-          stock = qte;
-        } else if (type === 'TRANSFERT') {
+        if (type === 'INVENTAIRE' && (estSource || estDest)) stock = qte;
+        else if (type === 'TRANSFERT') {
           if (estSource) stock -= qte;
           if (estDest) stock += qte;
         } else if (type === 'ENTREE_STOCK' || type === 'ENTREE' || type === 'APPROVISIONNEMENT') {
@@ -351,21 +554,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     (articleId, listeMouvements = mouvements) => {
       let stock = 0;
       const flux = [...listeMouvements]
-        .filter((m) => String(m.id_article) === String(articleId))
+        .filter((m) => normaliserCleArticle(m.id_article) === normaliserCleArticle(articleId))
         .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
-
       for (const m of flux) {
         const q = Number(m.quantite || 0);
         const t = String(m.type_mouvement || '').toUpperCase();
-        if (t === 'INVENTAIRE') {
-          stock = q;
-        } else if (t === 'TRANSFERT') {
-          continue;
-        } else if (t === 'SORTIE' || t === 'AVARIES') {
-          stock -= q;
-        } else {
-          stock += q;
-        }
+        if (t === 'INVENTAIRE') stock = q;
+        else if (t === 'TRANSFERT') continue;
+        else if (t === 'SORTIE' || t === 'AVARIES') stock -= q;
+        else stock += q;
       }
       return Math.max(0, Number(stock.toFixed(4)));
     },
@@ -376,6 +573,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     if (!estBoutique) return;
     setChargement(true);
     try {
+      await rejouerFileAttente();
+
       const artLoc =
         localSync?.recupererDonneesLocales?.(cleCacheArticles) ??
         lireStorageSecurise(cleCacheArticles, []);
@@ -413,7 +612,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       if (Array.isArray(famLoc)) setFamilles(famLoc);
       if (Array.isArray(mouvLoc)) setMouvements(mouvLoc);
 
-      const fichesInitiales = Array.isArray(fichesLoc) ? fichesLoc : [];
+      const pendingObj = lirePendingNomenclatures();
+      const fichesPending = Object.values(pendingObj)
+        .map((p) => p?.fiche)
+        .filter(Boolean);
+      const fichesInitiales = [
+        ...(Array.isArray(fichesLoc) ? fichesLoc : []),
+        ...fichesPending,
+      ];
+
       if (fichesInitiales.length > 0 || Object.keys(lignesProdLocalesObj).length > 0) {
         const initRes = deduplicaterFichesParProduit(
           fichesInitiales,
@@ -428,7 +635,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       if (Array.isArray(histLoc)) setProductionsHist(histLoc);
       if (rolesLoc && typeof rolesLoc === 'object') setRolesArticlesMap(rolesLoc);
 
-      const [resArt, resDep, resFam, resMouv, resFiches, resProd] = await Promise.all([
+      const results = await Promise.allSettled([
         supabase
           .from('articles_stock')
           .select('*')
@@ -464,127 +671,138 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           .order('created_at', { ascending: false }),
       ]);
 
-      const artList = Array.isArray(resArt.data) ? resArt.data : Array.isArray(artLoc) ? artLoc : [];
-      const depList = Array.isArray(resDep.data) ? resDep.data : Array.isArray(depLoc) ? depLoc : [];
-      const famList = Array.isArray(resFam.data) ? resFam.data : Array.isArray(famLoc) ? famLoc : [];
-      const mouvList = Array.isArray(resMouv.data)
-        ? resMouv.data
-        : Array.isArray(mouvLoc)
-          ? mouvLoc
-          : [];
+      const extraireRes = (res, fallback) => {
+        if (res.status === 'fulfilled' && !res.value?.error && Array.isArray(res.value?.data)) {
+          return { data: res.value.data, ok: true, error: null };
+        }
+        return {
+          data: fallback,
+          ok: false,
+          error: res.status === 'rejected' ? res.reason : res.value?.error || null,
+        };
+      };
 
-      const fichesDistanteDispo = !resFiches.error && Array.isArray(resFiches.data);
-      const prodDistanteDispo = !resProd.error && Array.isArray(resProd.data);
+      const rArt = extraireRes(results[0], Array.isArray(artLoc) ? artLoc : []);
+      const rDep = extraireRes(results[1], Array.isArray(depLoc) ? depLoc : []);
+      const rFam = extraireRes(results[2], Array.isArray(famLoc) ? famLoc : []);
+      const rMouv = extraireRes(results[3], Array.isArray(mouvLoc) ? mouvLoc : []);
+      const rFiches = extraireRes(results[4], []);
+      const rProd = extraireRes(results[5], []);
 
-      // Fusionne fiches distantes et locales sans écraser les fiches locales si le distant est vide
-      let fichesBrutes = [];
-      if (fichesDistanteDispo && resFiches.data.length > 0) {
+      let fichesBrutes = fichesInitiales;
+      if (rFiches.ok && rFiches.data.length > 0) {
         const mapParProd = new Map();
         for (const f of fichesInitiales) {
-          if (f?.id_article_produit) mapParProd.set(String(f.id_article_produit), f);
+          const k = normaliserCleArticle(f?.id_article_produit);
+          if (k) mapParProd.set(k, f);
         }
-        for (const f of resFiches.data) {
-          if (f?.id_article_produit) mapParProd.set(String(f.id_article_produit), f);
+        for (const f of rFiches.data) {
+          const k = normaliserCleArticle(f?.id_article_produit);
+          if (k) mapParProd.set(k, f);
         }
         fichesBrutes = Array.from(mapParProd.values());
-      } else {
-        fichesBrutes = fichesInitiales;
       }
 
       const prodList =
-        prodDistanteDispo && resProd.data.length > 0
-          ? resProd.data
-          : Array.isArray(histLoc) && histLoc.length > 0
+        rProd.ok && rProd.data.length > 0
+          ? rProd.data
+          : Array.isArray(histLoc)
             ? histLoc
-            : prodDistanteDispo
-              ? resProd.data
-              : [];
+            : [];
 
-      setArticles(artList);
-      setDepots(depList);
-      setFamilles(famList);
-      setMouvements(mouvList);
+      setArticles(rArt.data);
+      setDepots(rDep.data);
+      setFamilles(rFam.data);
+      setMouvements(rMouv.data);
       setProductionsHist(prodList);
 
-      const rolesHydrates = {
-        ...(rolesLoc && typeof rolesLoc === 'object' ? rolesLoc : {}),
-      };
-      for (const a of artList) {
+      const rolesHydrates = { ...(rolesLoc && typeof rolesLoc === 'object' ? rolesLoc : {}) };
+      for (const a of rArt.data) {
         const id = getIdArticle(a);
         const roleDb = a?.role_production || a?.type_article_production || a?.categorie_production;
-        if (roleDb) {
-          rolesHydrates[id] = String(roleDb).toUpperCase();
-        }
+        if (roleDb) rolesHydrates[id] = String(roleDb).toUpperCase();
       }
       setRolesArticlesMap(rolesHydrates);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, rolesHydrates);
       ecrireStorageSecurise(cleCacheRolesArticles, rolesHydrates);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, rolesHydrates);
 
-      localSync?.sauvegarderDonneesLocales?.(cleCacheArticles, artList);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheDepots, depList);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheFamilles, famList);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, mouvList);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheHistoriqueProd, prodList);
+      for (const [cle, val] of [
+        [cleCacheArticles, rArt.data],
+        [cleCacheDepots, rDep.data],
+        [cleCacheFamilles, rFam.data],
+        [cleCacheMouvements, rMouv.data],
+        [cleCacheHistoriqueProd, prodList],
+      ]) {
+        ecrireStorageSecurise(cle, val);
+        localSync?.sauvegarderDonneesLocales?.(cle, val);
+      }
 
-      ecrireStorageSecurise(cleCacheArticles, artList);
-      ecrireStorageSecurise(cleCacheDepots, depList);
-      ecrireStorageSecurise(cleCacheFamilles, famList);
-      ecrireStorageSecurise(cleCacheMouvements, mouvList);
-      ecrireStorageSecurise(cleCacheHistoriqueProd, prodList);
-
-      const depotMP = depList.find(
+      const depotMP = rDep.data.find(
         (d) =>
           getNomDepot(d).toUpperCase().includes('MATIERE') ||
           getNomDepot(d).toUpperCase().includes('MATIÈRE')
       );
-      const depotPrincipal =
-        depList.find((d) => String(d.id) !== String(depotMP?.id)) || depList[0];
+      const depotPrincipal = rDep.data.find((d) => String(d.id) !== String(depotMP?.id)) || rDep.data[0];
+      const mpId = depotMP ? String(depotMP.id) : '';
+      const destId = depotPrincipal ? String(depotPrincipal.id) : '';
+      if (depotMP) setDepotMatieresPremieresId((prev) => prev || mpId);
+      if (depotPrincipal) setDepotDestinationId((prev) => prev || destId);
 
-      if (depotMP) {
-        setDepotMatieresPremieresId((prev) => prev || String(depotMP.id));
-      }
-      if (depotPrincipal) {
-        setDepotDestinationId((prev) => prev || String(depotPrincipal.id));
-      }
+      setSnapshotProductionInitial((prev) => {
+        try {
+          const parsed = JSON.parse(prev);
+          return JSON.stringify({
+            ...parsed,
+            depotMP: parsed.depotMP || mpId,
+            depotDest: parsed.depotDest || destId,
+          });
+        } catch {
+          return prev;
+        }
+      });
 
       const lignesFusionnees = { ...lignesLocalesObj };
       const lignesProdFusionnees = { ...lignesProdLocalesObj };
+      for (const prodKey of Object.keys(pendingObj)) {
+        const item = pendingObj[prodKey];
+        if (item?.lignes?.length) {
+          lignesProdFusionnees[normaliserCleArticle(prodKey)] = item.lignes;
+          if (item?.fiche?.id) lignesFusionnees[String(item.fiche.id)] = item.lignes;
+        }
+      }
 
-      if (fichesDistanteDispo && fichesBrutes.length > 0) {
-        const ficheIdsDistants = Array.from(
-          new Set(
-            [
-              ...(resFiches.data || []).map((f) => f.id),
-              ...fichesBrutes.map((f) => f.id),
-            ].filter(Boolean)
-          )
-        );
+      const tousIdsFiches = Array.from(
+        new Set(
+          [
+            ...(rFiches.ok ? rFiches.data.map((f) => f?.id) : []),
+            ...fichesBrutes.map((f) => f?.id),
+          ].filter(Boolean)
+        )
+      );
 
-        if (ficheIdsDistants.length > 0) {
-          const { data: lignesData, error: errLignes } = await supabase
-            .from('lignes_fiche_production')
-            .select('*')
-            .in('id_fiche', ficheIdsDistants);
+      if (tousIdsFiches.length > 0) {
+        const { data: lignesData, error: errLignes } = await supabase
+          .from('lignes_fiche_production')
+          .select('*')
+          .in('id_fiche', tousIdsFiches);
 
-          if (!errLignes && Array.isArray(lignesData) && lignesData.length > 0) {
-            const remoteByFiche = {};
-            for (const l of lignesData) {
-              const key = String(l.id_fiche);
-              if (!remoteByFiche[key]) remoteByFiche[key] = [];
-              remoteByFiche[key].push(l);
-            }
-
-            for (const key of Object.keys(remoteByFiche)) {
-              if (remoteByFiche[key].length > 0) {
-                lignesFusionnees[key] = remoteByFiche[key];
-                const ficheCorrespondante = fichesBrutes.find(
-                  (f) => String(f.id) === String(key)
-                );
-                if (ficheCorrespondante?.id_article_produit) {
-                  lignesProdFusionnees[String(ficheCorrespondante.id_article_produit)] =
-                    remoteByFiche[key];
-                }
-              }
+        if (!errLignes && Array.isArray(lignesData)) {
+          const remoteByFiche = {};
+          for (const l of lignesData) {
+            const key = String(l.id_fiche);
+            (remoteByFiche[key] ||= []).push({
+              ...l,
+              id_article_ingredient: normaliserCleArticle(l.id_article_ingredient),
+            });
+          }
+          for (const key of Object.keys(remoteByFiche)) {
+            if (remoteByFiche[key].length > 0) {
+              lignesFusionnees[key] = remoteByFiche[key];
+              const ficheCorrespondante = fichesBrutes.find(
+                (f) => String(f.id) === String(key)
+              );
+              const prodKey = normaliserCleArticle(ficheCorrespondante?.id_article_produit);
+              if (prodKey) lignesProdFusionnees[prodKey] = remoteByFiche[key];
             }
           }
         }
@@ -593,21 +811,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { fichesUniques, lignesNettoyees, lignesParProduitNettoyees } =
         deduplicaterFichesParProduit(fichesBrutes, lignesFusionnees, lignesProdFusionnees);
 
-      sauvegarderNomenclaturesFiges(
-        fichesUniques,
-        lignesNettoyees,
-        lignesParProduitNettoyees
-      );
-
-      if (
-        (resFiches.error && !estErreurTableManquante(resFiches.error)) ||
-        (resProd.error && !estErreurTableManquante(resProd.error))
-      ) {
-        const errMsg = resFiches.error?.message || resProd.error?.message;
-        setFeedback({ type: 'erreur', texte: 'Erreur chargement : ' + errMsg });
-      }
-    } catch (err) {
-      setFeedback({ type: 'erreur', texte: 'Erreur chargement : ' + err.message });
+      sauvegarderNomenclaturesFiges(fichesUniques, lignesNettoyees, lignesParProduitNettoyees);
     } finally {
       setChargement(false);
     }
@@ -615,6 +819,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     estBoutique,
     entrepriseId,
     moduleActuel,
+    rejouerFileAttente,
     cleCacheArticles,
     cleCacheDepots,
     cleCacheFamilles,
@@ -624,6 +829,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     cleCacheLignesParProduit,
     cleCacheHistoriqueProd,
     cleCacheRolesArticles,
+    lirePendingNomenclatures,
     deduplicaterFichesParProduit,
     sauvegarderNomenclaturesFiges,
   ]);
@@ -632,14 +838,25 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     chargerTout();
   }, [chargerTout]);
 
-  // Suivi en temps réel des mouvements de stock : .on(...) AVANT .subscribe()
+  useEffect(() => {
+    if (!estBoutique || typeof window === 'undefined') return;
+    const onOnline = () => chargerTout();
+    window.addEventListener('online', onOnline);
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') chargerTout();
+    });
+    return () => {
+      window.removeEventListener('online', onOnline);
+      authListener?.subscription?.unsubscribe?.();
+    };
+  }, [estBoutique, chargerTout]);
+
   useEffect(() => {
     if (!estBoutique || !entrepriseId) return;
-
-    const nomCanal = `prod-realtime-stock-${entrepriseId}-${moduleActuel}-${Math.random()
+    const nomCanal = `prod-realtime-${entrepriseId}-${moduleActuel}-${Math.random()
       .toString(36)
-      .slice(2, 8)}`;
-    const canalMouv = supabase
+      .slice(2, 7)}`;
+    const canal = supabase
       .channel(nomCanal)
       .on(
         'postgres_changes',
@@ -659,17 +876,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               .order('created_at', { ascending: false });
             if (Array.isArray(data)) {
               setMouvements(data);
-              localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, data);
               ecrireStorageSecurise(cleCacheMouvements, data);
+              localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, data);
             }
           } catch {}
         }
       )
       .subscribe();
-
     return () => {
       try {
-        supabase.removeChannel(canalMouv);
+        supabase.removeChannel(canal);
       } catch {}
     };
   }, [estBoutique, entrepriseId, moduleActuel, cleCacheMouvements]);
@@ -678,32 +894,36 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     if (role === 'PRODUCTION') return 'À produire';
     if (role === 'INGREDIENT') return 'Ingrédient';
     if (role === 'MIXTE') return 'Mixte';
-    return 'Achat / Revente';
+    return 'Négoce';
   };
 
   const definirRoleArticle = async (article, nouveauRole) => {
     const id = getIdArticle(article);
+    const roleActuel = getRoleArticle(article);
+    if (roleActuel === nouveauRole) return;
+
     const maj = { ...rolesArticlesMap, [id]: nouveauRole };
     setRolesArticlesMap(maj);
-    localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, maj);
     ecrireStorageSecurise(cleCacheRolesArticles, maj);
-
+    localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, maj);
     if (!estArticleProductible(nouveauRole) && String(articleOuvertId) === id) {
       setArticleOuvertId(null);
     }
-
+    let erreurDb = null;
     try {
-      await supabase
+      const { error } = await supabase
         .from('articles_stock')
         .update({ role_production: nouveauRole })
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel)
         .or(`id.eq.${id},id_article.eq.${id}`);
-    } catch {}
-
+      if (error) erreurDb = error;
+    } catch (err) {
+      erreurDb = err;
+    }
     setFeedback({
-      type: 'succes',
-      texte: `"${getDesignation(article)}" défini comme : ${libelleRole(nouveauRole)}.`,
+      type: erreurDb ? 'info' : 'succes',
+      texte: erreurDb ? 'Rôle enregistré en local.' : 'Rôle mis à jour.',
     });
   };
 
@@ -712,129 +932,140 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       Array.isArray(lignesFicheCourante) && lignesFicheCourante.length > 0
         ? lignesFicheCourante
         : getLignesPourFiche(fiche);
-
-    setFicheEnEditionId(fiche.id);
-    setProduitFicheId(String(fiche.id_article_produit));
-    setQuantiteBaseFiche(fiche.quantite_base || 1);
-    setChargesAdditionnellesFiche(fiche.charges_additionnelles || 0);
-    const lignes = lignesSource.map((l) => {
-      const aIng = articles.find((x) => getIdArticle(x) === String(l.id_article_ingredient));
+    const prodKey = normaliserCleArticle(fiche.id_article_produit);
+    const baseVal = Number(fiche.quantite_base || 1);
+    const chargesVal = Number(fiche.charges_additionnelles || 0);
+    const lignesMappees = lignesSource.map((l) => {
+      const idIng = normaliserCleArticle(l.id_article_ingredient);
+      const aIng = articles.find((x) => getIdArticle(x) === idIng);
       return {
-        id_article_ingredient: String(l.id_article_ingredient),
-        designation: aIng
-          ? getDesignation(aIng)
-          : l.designation || `Ingrédient #${l.id_article_ingredient}`,
+        id_article_ingredient: idIng,
+        designation: aIng ? getDesignation(aIng) : l.designation || `#${idIng}`,
         quantite_ingredient: Number(l.quantite_ingredient || 0),
         unite: l.unite || 'UNITE',
         prix_achat: aIng ? getPrixAchat(aIng) : Number(l.prix_achat || 0),
       };
     });
-    setIngredientsFiche(lignes);
+
+    setFicheEnEditionId(fiche.id);
+    setProduitFicheId(prodKey);
+    setQuantiteBaseFiche(baseVal);
+    setChargesAdditionnellesFiche(chargesVal);
+    setIngredientsFiche(lignesMappees);
+    setSnapshotNomenclatureInitial(
+      JSON.stringify({
+        ficheEnEditionId: String(fiche.id),
+        produitFicheId: prodKey,
+        quantiteBaseFiche: baseVal,
+        chargesAdditionnellesFiche: chargesVal,
+        ingredientsSnapshot: serialiserIngredientsSnapshot(lignesMappees),
+      })
+    );
     setFicheActionModaleId(null);
     setAfficherDetailsDansModale(false);
     setOnglet('FICHES');
+    setVueNomenclature('NOUVEAU');
+    setModaleNomenclatureOuverte(true);
   };
+
+  const estModifieFormulaireNomenclature = useMemo(() => {
+    if (!normaliserCleArticle(produitFicheId) || ingredientsFiche.length === 0) return false;
+    const courant = JSON.stringify({
+      ficheEnEditionId: ficheEnEditionId ? String(ficheEnEditionId) : null,
+      produitFicheId: normaliserCleArticle(produitFicheId),
+      quantiteBaseFiche: Number(quantiteBaseFiche || 1),
+      chargesAdditionnellesFiche: Number(chargesAdditionnellesFiche || 0),
+      ingredientsSnapshot: serialiserIngredientsSnapshot(ingredientsFiche),
+    });
+    return courant !== snapshotNomenclatureInitial;
+  }, [
+    ficheEnEditionId,
+    produitFicheId,
+    quantiteBaseFiche,
+    chargesAdditionnellesFiche,
+    ingredientsFiche,
+    snapshotNomenclatureInitial,
+  ]);
 
   const supprimerNomenclature = async (fiche) => {
     if (!fiche) return;
     setEnCours(true);
     setFeedback(null);
     try {
-      const fid = fiche.id;
-      const prodKey = String(fiche.id_article_produit ?? '');
-
-      const { error: errDelLignes } = await supabase
-        .from('lignes_fiche_production')
-        .delete()
-        .eq('id_fiche', fid);
-      if (errDelLignes && !estErreurTableManquante(errDelLignes)) {
-        throw errDelLignes;
-      }
-
-      const { error: errDelFiche } = await supabase
+      const prodKey = normaliserCleArticle(fiche.id_article_produit);
+      await supabase.from('lignes_fiche_production').delete().eq('id_fiche', fiche.id);
+      await supabase
         .from('fiches_production')
         .delete()
         .eq('id_entreprise', entrepriseId)
         .eq('module', moduleActuel)
         .eq('id_article_produit', prodKey);
-      if (errDelFiche && !estErreurTableManquante(errDelFiche)) {
-        throw errDelFiche;
-      }
 
-      const fichesMaj = fiches.filter((f) => String(f.id_article_produit) !== prodKey);
+      const pending = lirePendingNomenclatures();
+      delete pending[prodKey];
+      ecrirePendingNomenclatures(pending);
+
+      const fichesMaj = fiches.filter(
+        (f) => normaliserCleArticle(f.id_article_produit) !== prodKey
+      );
       const lignesMaj = { ...lignesFichesMap };
       for (const f of fiches) {
-        if (String(f.id_article_produit) === prodKey) {
-          delete lignesMaj[String(f.id)];
-        }
+        if (normaliserCleArticle(f.id_article_produit) === prodKey) delete lignesMaj[String(f.id)];
       }
       const lignesProdMaj = { ...lignesParProduitMap };
       delete lignesProdMaj[prodKey];
 
       sauvegarderNomenclaturesFiges(fichesMaj, lignesMaj, lignesProdMaj);
-
-      if (String(ficheChoisieId) === String(fid)) {
-        setFicheChoisieId('');
-      }
-      if (String(ficheEnEditionId) === String(fid)) {
+      if (String(ficheChoisieId) === String(fiche.id)) setFicheChoisieId('');
+      if (String(ficheEnEditionId) === String(fiche.id)) {
         setFicheEnEditionId(null);
         setProduitFicheId('');
         setIngredientsFiche([]);
       }
-
       setFicheActionModaleId(null);
       setAfficherDetailsDansModale(false);
-
-      const artNom = getDesignation(
-        articles.find((a) => getIdArticle(a) === prodKey) || { id: prodKey }
-      );
-      setFeedback({
-        type: 'succes',
-        texte: `Nomenclature de « ${artNom} » supprimée.`,
-      });
+      setFeedback({ type: 'succes', texte: 'Nomenclature supprimée.' });
     } catch (err) {
-      setFeedback({ type: 'erreur', texte: 'Erreur suppression : ' + err.message });
+      setFeedback({ type: 'erreur', texte: err.message });
     } finally {
       setEnCours(false);
     }
   };
 
   const resumeFicheSaisie = useMemo(() => {
-    const totalIngredients = ingredientsFiche.reduce((acc, ing) => {
-      const art = articles.find((a) => getIdArticle(a) === String(ing.id_article_ingredient));
+    const totalIng = ingredientsFiche.reduce((acc, ing) => {
+      const art = articles.find(
+        (a) => getIdArticle(a) === normaliserCleArticle(ing.id_article_ingredient)
+      );
       const pu = art ? getPrixAchat(art) : Number(ing.prix_achat || 0);
       return acc + Number(ing.quantite_ingredient || 0) * pu;
     }, 0);
-    const frais = Number(chargesAdditionnellesFiche || 0);
-    const coutTotal = totalIngredients + frais;
+    const coutTotal = totalIng + Number(chargesAdditionnellesFiche || 0);
     const base = Math.max(1, Number(quantiteBaseFiche || 1));
-    const coutUnitaire = coutTotal / base;
-    return { coutTotal, coutUnitaire };
+    return { coutTotal, coutUnitaire: coutTotal / base };
   }, [ingredientsFiche, chargesAdditionnellesFiche, quantiteBaseFiche, articles]);
 
   const ajouterIngredientALaFiche = () => {
-    if (!ingredientSelectionneId) {
-      setFeedback({ type: 'erreur', texte: 'Sélectionnez une matière première / ingrédient.' });
+    const idIng = normaliserCleArticle(ingredientSelectionneId);
+    if (!idIng) {
+      setFeedback({ type: 'erreur', texte: 'Sélectionnez un ingrédient.' });
       return;
     }
-    if (produitFicheId && String(ingredientSelectionneId) === String(produitFicheId)) {
-      setFeedback({ type: 'erreur', texte: 'Un produit ne peut pas être son propre ingrédient.' });
+    if (produitFicheId && idIng === normaliserCleArticle(produitFicheId)) {
+      setFeedback({ type: 'erreur', texte: 'Article et ingrédient identiques.' });
       return;
     }
     const qte = Number(quantiteIngredientSaisie);
-    if (isNaN(qte) || qte <= 0) {
-      setFeedback({ type: 'erreur', texte: 'La quantité d’ingrédient doit être supérieure à 0.' });
+    if (Number.isNaN(qte) || qte <= 0) {
+      setFeedback({ type: 'erreur', texte: 'Quantité invalide.' });
       return;
     }
-
-    const art = articles.find((a) => getIdArticle(a) === String(ingredientSelectionneId));
+    const art = articles.find((a) => getIdArticle(a) === idIng);
     if (!art) return;
 
     setFeedback(null);
     setIngredientsFiche((prev) => {
-      const idx = prev.findIndex(
-        (x) => String(x.id_article_ingredient) === String(ingredientSelectionneId)
-      );
+      const idx = prev.findIndex((x) => normaliserCleArticle(x.id_article_ingredient) === idIng);
       if (idx !== -1) {
         const copy = [...prev];
         copy[idx] = {
@@ -849,7 +1080,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       return [
         ...prev,
         {
-          id_article_ingredient: getIdArticle(art),
+          id_article_ingredient: idIng,
           designation: getDesignation(art),
           quantite_ingredient: qte,
           unite: uniteIngredientSaisie,
@@ -862,18 +1093,14 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
   const enregistrerFicheProduction = async (e) => {
     e.preventDefault();
-    if (!produitFicheId) {
-      setFeedback({
-        type: 'erreur',
-        texte: 'Sélectionnez l’article à produire (plat, gâteau, produit fini).',
-      });
+    if (!estModifieFormulaireNomenclature) return;
+    const prodKey = normaliserCleArticle(produitFicheId);
+    if (!prodKey) {
+      setFeedback({ type: 'erreur', texte: 'Choisissez un article à produire.' });
       return;
     }
-    if (ingredientsFiche.length === 0) {
-      setFeedback({
-        type: 'erreur',
-        texte: 'Ajoutez au moins un ingrédient / matière première dans la nomenclature.',
-      });
+    if (!ingredientsFiche.length) {
+      setFeedback({ type: 'erreur', texte: 'Ajoutez au moins un ingrédient.' });
       return;
     }
 
@@ -881,17 +1108,14 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setFeedback(null);
     try {
       const maintenantIso = new Date().toISOString();
-      const prodKey = String(produitFicheId);
-
-      const fichesExistantesMemeProduit = fiches.filter(
-        (f) => String(f.id_article_produit) === prodKey
+      const existantes = fiches.filter(
+        (f) => normaliserCleArticle(f.id_article_produit) === prodKey
       );
       const ficheCible =
-        fiches.find((f) => String(f.id) === String(ficheEnEditionId)) ||
-        fichesExistantesMemeProduit[0] ||
-        null;
+        fiches.find((f) => String(f.id) === String(ficheEnEditionId)) || existantes[0] || null;
 
-      const payloadFiche = {
+      const ficheCandidate = {
+        id: ficheCible?.id || `FICHE-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
         id_entreprise: entrepriseId,
         module: moduleActuel,
         id_article_produit: prodKey,
@@ -899,118 +1123,50 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         charges_additionnelles: Number(chargesAdditionnellesFiche || 0),
         cout_total_estime: resumeFicheSaisie.coutTotal,
         cout_unitaire_estime: resumeFicheSaisie.coutUnitaire,
+        created_at: ficheCible?.created_at || maintenantIso,
         updated_at: maintenantIso,
       };
 
-      let ficheId =
-        ficheCible?.id || `FICHE-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
-      let sauvegardeDistanteOk = false;
-
-      if (ficheCible?.id) {
-        const doublonsIds = fichesExistantesMemeProduit
-          .map((f) => f.id)
-          .filter((id) => String(id) !== String(ficheCible.id));
-
-        if (doublonsIds.length > 0) {
-          await supabase.from('lignes_fiche_production').delete().in('id_fiche', doublonsIds);
-          await supabase.from('fiches_production').delete().in('id', doublonsIds);
-        }
-
-        const { error } = await supabase
-          .from('fiches_production')
-          .update(payloadFiche)
-          .eq('id', ficheCible.id);
-
-        if (!error) {
-          await supabase
-            .from('lignes_fiche_production')
-            .delete()
-            .eq('id_fiche', ficheCible.id);
-          sauvegardeDistanteOk = true;
-        } else if (!estErreurTableManquante(error)) {
-          throw error;
-        }
-      } else {
-        const { data: existDb } = await supabase
-          .from('fiches_production')
-          .select('id')
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .eq('id_article_produit', prodKey);
-
-        if (Array.isArray(existDb) && existDb.length > 0) {
-          ficheId = existDb[0].id;
-          const extraIds = existDb.slice(1).map((r) => r.id);
-          if (extraIds.length > 0) {
-            await supabase.from('lignes_fiche_production').delete().in('id_fiche', extraIds);
-            await supabase.from('fiches_production').delete().in('id', extraIds);
-          }
-          const { error: errUpd } = await supabase
-            .from('fiches_production')
-            .update(payloadFiche)
-            .eq('id', ficheId);
-          if (!errUpd) {
-            await supabase.from('lignes_fiche_production').delete().eq('id_fiche', ficheId);
-            sauvegardeDistanteOk = true;
-          } else if (!estErreurTableManquante(errUpd)) {
-            throw errUpd;
-          }
-        } else {
-          const { data: inserted, error } = await supabase
-            .from('fiches_production')
-            .insert([{ ...payloadFiche, created_at: maintenantIso }])
-            .select()
-            .single();
-          if (!error && inserted?.id) {
-            ficheId = inserted.id;
-            sauvegardeDistanteOk = true;
-          } else if (error && !estErreurTableManquante(error)) {
-            throw error;
-          }
-        }
-      }
-
-      const lignesPayload = ingredientsFiche.map((l, idx) => ({
-        id: `${ficheId}-L${idx + 1}`,
-        id_fiche: ficheId,
-        id_article_ingredient: String(l.id_article_ingredient),
+      const lignesNormalisees = ingredientsFiche.map((l, idx) => ({
+        id: `${ficheCandidate.id}-L${idx + 1}`,
+        id_fiche: ficheCandidate.id,
+        id_article_ingredient: normaliserCleArticle(l.id_article_ingredient),
         designation: l.designation,
         quantite_ingredient: Number(l.quantite_ingredient),
         unite: l.unite || 'UNITE',
         prix_achat: Number(l.prix_achat || 0),
       }));
 
-      if (sauvegardeDistanteOk) {
-        const lignesInsertDb = lignesPayload.map(({ id, designation, prix_achat, ...rest }) => rest);
-        const { error: errLignes } = await supabase
-          .from('lignes_fiche_production')
-          .insert(lignesInsertDb);
-        if (errLignes && !estErreurTableManquante(errLignes)) {
-          throw errLignes;
-        }
+      let ficheId = ficheCandidate.id;
+      let lignesPayload = lignesNormalisees;
+      let sauvegardeDistanteOk = false;
+
+      try {
+        const resSync = await persisterFicheEtLignesSupabase({
+          fiche: ficheCandidate,
+          lignes: lignesNormalisees,
+        });
+        ficheId = resSync.ficheId;
+        lignesPayload = resSync.lignesPersistees;
+        sauvegardeDistanteOk = !resSync.tableAbsente;
+        const pending = lirePendingNomenclatures();
+        delete pending[prodKey];
+        ecrirePendingNomenclatures(pending);
+      } catch {
+        const pending = lirePendingNomenclatures();
+        pending[prodKey] = { fiche: ficheCandidate, lignes: lignesNormalisees };
+        ecrirePendingNomenclatures(pending);
       }
 
-      const ficheEnregistree = {
-        ...payloadFiche,
-        id: ficheId,
-        created_at: ficheCible?.created_at || maintenantIso,
-      };
-
+      const ficheEnregistree = { ...ficheCandidate, id: ficheId };
       const fichesSansDoublons = [
         ficheEnregistree,
-        ...fiches.filter((f) => String(f.id_article_produit) !== prodKey),
+        ...fiches.filter((f) => normaliserCleArticle(f.id_article_produit) !== prodKey),
       ];
-
       const lignesMaj = { ...lignesFichesMap };
-      for (const f of fichesExistantesMemeProduit) {
-        delete lignesMaj[String(f.id)];
-      }
+      for (const f of existantes) delete lignesMaj[String(f.id)];
       lignesMaj[String(ficheId)] = lignesPayload;
-
-      const lignesProdMaj = {
-        ...lignesParProduitMap,
-        [prodKey]: lignesPayload,
-      };
+      const lignesProdMaj = { ...lignesParProduitMap, [prodKey]: lignesPayload };
 
       sauvegarderNomenclaturesFiges(fichesSansDoublons, lignesMaj, lignesProdMaj);
 
@@ -1022,25 +1178,25 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
             : rolesArticlesMap[prodKey] || 'PRODUCTION',
       };
       setRolesArticlesMap(rolesMaj);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, rolesMaj);
       ecrireStorageSecurise(cleCacheRolesArticles, rolesMaj);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheRolesArticles, rolesMaj);
 
       setFicheChoisieId(String(ficheId));
-
       setFicheEnEditionId(null);
       setProduitFicheId('');
       setQuantiteBaseFiche(1);
       setChargesAdditionnellesFiche(0);
       setIngredientsFiche([]);
+      setSnapshotNomenclatureInitial(null);
+      setModaleNomenclatureOuverte(false);
+      setVueNomenclature('LISTE');
 
       setFeedback({
         type: sauvegardeDistanteOk ? 'succes' : 'info',
-        texte: ficheCible
-          ? 'Nomenclature mise à jour et figée : les ingrédients sont conservés et protégés.'
-          : 'Nomenclature figée et enregistrée. Les ingrédients restent rattachés et seront appliqués au lancement de la production.',
+        texte: sauvegardeDistanteOk ? 'Nomenclature enregistrée.' : 'Sauvegarde locale active.',
       });
     } catch (err) {
-      setFeedback({ type: 'erreur', texte: 'Erreur nomenclature : ' + err.message });
+      setFeedback({ type: 'erreur', texte: err.message });
     } finally {
       setEnCours(false);
     }
@@ -1049,40 +1205,27 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const simulationProduction = useMemo(() => {
     const fiche = fiches.find((f) => String(f.id) === String(ficheChoisieId));
     if (!fiche) {
-      return {
-        fiche: null,
-        ratio: 0,
-        lignes: [],
-        coutTotal: 0,
-        coutUnitaire: 0,
-        manqueStock: false,
-      };
+      return { fiche: null, ratio: 0, lignes: [], coutTotal: 0, coutUnitaire: 0, manqueStock: false };
     }
-
     const qteProd = Math.max(0, Number(quantiteAProduire || 0));
-    const base = Math.max(1, Number(fiche.quantite_base || 1));
-    const ratio = qteProd / base;
-    const rawLignes = getLignesPourFiche(fiche);
-
+    const ratio = qteProd / Math.max(1, Number(fiche.quantite_base || 1));
     let manqueStock = false;
     let totalIngredients = 0;
 
-    const lignesSimulees = rawLignes.map((l) => {
-      const artIng = articles.find((a) => getIdArticle(a) === String(l.id_article_ingredient));
+    const lignesSimulees = getLignesPourFiche(fiche).map((l) => {
+      const idIng = normaliserCleArticle(l.id_article_ingredient);
+      const artIng = articles.find((a) => getIdArticle(a) === idIng);
       const pu = artIng ? getPrixAchat(artIng) : Number(l.prix_achat || 0);
       const qteNecessaire = Number((Number(l.quantite_ingredient || 0) * ratio).toFixed(4));
-      const stockDispoMP = calculerStockDansDepot(l.id_article_ingredient, depotMatieresPremieresId);
+      const stockDispoMP = calculerStockDansDepot(idIng, depotMatieresPremieresId);
       const stockApresDestockage = Number((stockDispoMP - qteNecessaire).toFixed(4));
       const suffisant = stockDispoMP >= qteNecessaire;
       if (!suffisant) manqueStock = true;
       const coutLigne = qteNecessaire * pu;
       totalIngredients += coutLigne;
-
       return {
-        id_article_ingredient: String(l.id_article_ingredient),
-        designation: artIng
-          ? getDesignation(artIng)
-          : l.designation || `Ingrédient #${l.id_article_ingredient}`,
+        id_article_ingredient: idIng,
+        designation: artIng ? getDesignation(artIng) : l.designation || `#${idIng}`,
         unite: l.unite || 'UNITE',
         qteFiche: Number(l.quantite_ingredient || 0),
         qteNecessaire,
@@ -1094,11 +1237,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       };
     });
 
-    const fraisRatio = Number(fiche.charges_additionnelles || 0) * ratio;
-    const coutTotal = totalIngredients + fraisRatio;
-    const coutUnitaire = qteProd > 0 ? coutTotal / qteProd : 0;
-
-    return { fiche, ratio, lignes: lignesSimulees, coutTotal, coutUnitaire, manqueStock };
+    const coutTotal = totalIngredients + Number(fiche.charges_additionnelles || 0) * ratio;
+    return {
+      fiche,
+      ratio,
+      lignes: lignesSimulees,
+      coutTotal,
+      coutUnitaire: qteProd > 0 ? coutTotal / qteProd : 0,
+      manqueStock,
+    };
   }, [
     ficheChoisieId,
     quantiteAProduire,
@@ -1109,42 +1256,36 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     calculerStockDansDepot,
   ]);
 
+  const estModifieProduction = useMemo(() => {
+    const courant = JSON.stringify({
+      ficheId: String(ficheChoisieId || ''),
+      depotMP: String(depotMatieresPremieresId || ''),
+      depotDest: String(depotDestinationId || ''),
+      qte: Number(quantiteAProduire || 0),
+      date: String(dateProduction || ''),
+      motif: String(motifProduction || '').trim(),
+    });
+    return courant !== snapshotProductionInitial;
+  }, [
+    ficheChoisieId,
+    depotMatieresPremieresId,
+    depotDestinationId,
+    quantiteAProduire,
+    dateProduction,
+    motifProduction,
+    snapshotProductionInitial,
+  ]);
+
   const executerProduction = async (e) => {
     e.preventDefault();
-    if (enCours) return;
-
-    if (!simulationProduction.fiche) {
-      setFeedback({
-        type: 'erreur',
-        texte: 'Sélectionnez l’article à produire (sa nomenclature figée).',
-      });
-      return;
-    }
-    if (!depotMatieresPremieresId) {
-      setFeedback({
-        type: 'erreur',
-        texte: 'Sélectionnez le dépôt des matières premières pour le déstockage.',
-      });
-      return;
-    }
-    if (!depotDestinationId) {
-      setFeedback({
-        type: 'erreur',
-        texte: 'Sélectionnez le dépôt destination pour l’entrée du produit fini.',
-      });
+    if (enCours || !simulationProduction.fiche || !estModifieProduction) return;
+    if (!depotMatieresPremieresId || !depotDestinationId) {
+      setFeedback({ type: 'erreur', texte: 'Sélectionnez les deux dépôts.' });
       return;
     }
     const qteProd = Number(quantiteAProduire);
-    if (isNaN(qteProd) || qteProd <= 0) {
-      setFeedback({ type: 'erreur', texte: 'Saisissez une quantité à produire valide (> 0).' });
-      return;
-    }
-    if (simulationProduction.manqueStock) {
-      setFeedback({
-        type: 'erreur',
-        texte:
-          'Stock insuffisant dans le dépôt matières premières pour un ou plusieurs ingrédients de la nomenclature.',
-      });
+    if (Number.isNaN(qteProd) || qteProd <= 0 || simulationProduction.manqueStock) {
+      setFeedback({ type: 'erreur', texte: 'Stock ou quantité invalide.' });
       return;
     }
 
@@ -1152,52 +1293,45 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     setFeedback(null);
     try {
       const operateur = obtenirOperateur();
-      const numeroProd = `PRD-${Date.now().toString().slice(-6)}-${Math.floor(
-        Math.random() * 900 + 100
-      )}`;
-      const idProduit = String(simulationProduction.fiche.id_article_produit);
+      const numeroProd = `PRD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
+      const idProduit = normaliserCleArticle(simulationProduction.fiche.id_article_produit);
       const artProduit = articles.find((a) => getIdArticle(a) === idProduit);
-      const refDoc = (
-        motifProduction || `PROD - ${artProduit ? getDesignation(artProduit) : idProduit}`
-      )
+      const refDoc = (motifProduction || `PROD - ${artProduit ? getDesignation(artProduit) : idProduit}`)
         .trim()
         .toUpperCase();
       const dateIso = dateProduction
         ? `${dateProduction}T${new Date().toTimeString().slice(0, 8)}.000Z`
         : new Date().toISOString();
 
-      const mouvementsADeposer = [];
-      for (const ing of simulationProduction.lignes) {
-        if (ing.qteNecessaire > 0) {
-          mouvementsADeposer.push({
-            id_entreprise: entrepriseId,
-            module: moduleActuel,
-            type_mouvement: 'SORTIE',
-            id_depot_source: isNaN(depotMatieresPremieresId)
-              ? depotMatieresPremieresId
-              : parseInt(depotMatieresPremieresId, 10),
-            id_depot_destination: null,
-            id_article: isNaN(ing.id_article_ingredient)
-              ? ing.id_article_ingredient
-              : parseInt(ing.id_article_ingredient, 10),
-            quantite: formaterQuantiteMouvement(ing.qteNecessaire),
-            motif_remarque: numeroProd,
-            reference: refDoc,
-            operateur,
-            created_at: dateIso,
-          });
-        }
-      }
+      const mouvementsADeposer = simulationProduction.lignes
+        .filter((ing) => ing.qteNecessaire > 0)
+        .map((ing) => ({
+          id_entreprise: entrepriseId,
+          module: moduleActuel,
+          type_mouvement: 'SORTIE',
+          id_depot_source: Number.isNaN(Number(depotMatieresPremieresId))
+            ? depotMatieresPremieresId
+            : parseInt(depotMatieresPremieresId, 10),
+          id_depot_destination: null,
+          id_article: Number.isNaN(Number(ing.id_article_ingredient))
+            ? ing.id_article_ingredient
+            : parseInt(ing.id_article_ingredient, 10),
+          quantite: formaterQuantiteMouvement(ing.qteNecessaire),
+          motif_remarque: numeroProd,
+          reference: refDoc,
+          operateur,
+          created_at: dateIso,
+        }));
 
       mouvementsADeposer.push({
         id_entreprise: entrepriseId,
         module: moduleActuel,
         type_mouvement: 'ENTREE_STOCK',
         id_depot_source: null,
-        id_depot_destination: isNaN(depotDestinationId)
+        id_depot_destination: Number.isNaN(Number(depotDestinationId))
           ? depotDestinationId
           : parseInt(depotDestinationId, 10),
-        id_article: isNaN(idProduit) ? idProduit : parseInt(idProduit, 10),
+        id_article: Number.isNaN(Number(idProduit)) ? idProduit : parseInt(idProduit, 10),
         quantite: formaterQuantiteMouvement(qteProd),
         motif_remarque: numeroProd,
         reference: refDoc,
@@ -1210,58 +1344,25 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       const mouvementsMisAJour = [...mouvementsADeposer, ...mouvements];
       setMouvements(mouvementsMisAJour);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, mouvementsMisAJour);
       ecrireStorageSecurise(cleCacheMouvements, mouvementsMisAJour);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, mouvementsMisAJour);
 
+      const coutUnitaireArrondi = Math.round(simulationProduction.coutUnitaire);
       const articlesMisAJour = articles.map((a) => {
         const aid = getIdArticle(a);
-        const ingMatch = simulationProduction.lignes.find(
-          (l) => String(l.id_article_ingredient) === aid
-        );
-        if (ingMatch) {
-          const nouveauStockIng = calculerStockGlobal(aid, mouvementsMisAJour);
-          return { ...a, Quantite_Stock: nouveauStockIng, quantite_stock: nouveauStockIng };
+        if (simulationProduction.lignes.some((l) => normaliserCleArticle(l.id_article_ingredient) === aid)) {
+          const s = calculerStockGlobal(aid, mouvementsMisAJour);
+          return { ...a, Quantite_Stock: s, quantite_stock: s };
         }
         if (aid === idProduit) {
-          const nouveauStockProduit = calculerStockGlobal(idProduit, mouvementsMisAJour);
-          const coutUnitaireArrondi = Math.round(simulationProduction.coutUnitaire);
-          return {
-            ...a,
-            Quantite_Stock: nouveauStockProduit,
-            quantite_stock: nouveauStockProduit,
-            Prix_Achat: coutUnitaireArrondi,
-            prix_achat: coutUnitaireArrondi,
-          };
+          const s = calculerStockGlobal(idProduit, mouvementsMisAJour);
+          return { ...a, Quantite_Stock: s, quantite_stock: s, Prix_Achat: coutUnitaireArrondi, prix_achat: coutUnitaireArrondi };
         }
         return a;
       });
       setArticles(articlesMisAJour);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheArticles, articlesMisAJour);
       ecrireStorageSecurise(cleCacheArticles, articlesMisAJour);
-
-      for (const ing of simulationProduction.lignes) {
-        const nouveauStockIng = calculerStockGlobal(ing.id_article_ingredient, mouvementsMisAJour);
-        await supabase
-          .from('articles_stock')
-          .update({ Quantite_Stock: nouveauStockIng, quantite_stock: nouveauStockIng })
-          .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .or(`id.eq.${ing.id_article_ingredient},id_article.eq.${ing.id_article_ingredient}`);
-      }
-
-      const nouveauStockProduit = calculerStockGlobal(idProduit, mouvementsMisAJour);
-      const coutUnitaireArrondi = Math.round(simulationProduction.coutUnitaire);
-      await supabase
-        .from('articles_stock')
-        .update({
-          Quantite_Stock: nouveauStockProduit,
-          quantite_stock: nouveauStockProduit,
-          Prix_Achat: coutUnitaireArrondi,
-          prix_achat: coutUnitaireArrondi,
-        })
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
-        .or(`id.eq.${idProduit},id_article.eq.${idProduit}`);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheArticles, articlesMisAJour);
 
       const nouvelleProd = {
         id: `PRD-LOCAL-${Date.now()}`,
@@ -1278,37 +1379,29 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         cout_unitaire_reel: simulationProduction.coutUnitaire,
         operateur,
       };
-
-      const { data: prodIns, error: errProd } = await supabase
-        .from('productions')
-        .insert([nouvelleProd])
-        .select()
-        .single();
-
-      if (errProd && !estErreurTableManquante(errProd)) {
-        throw errProd;
-      }
-
+      const { data: prodIns } = await supabase.from('productions').insert([nouvelleProd]).select().single();
       const histMaj = [prodIns || nouvelleProd, ...productionsHist];
       setProductionsHist(histMaj);
-      localSync?.sauvegarderDonneesLocales?.(cleCacheHistoriqueProd, histMaj);
       ecrireStorageSecurise(cleCacheHistoriqueProd, histMaj);
+      localSync?.sauvegarderDonneesLocales?.(cleCacheHistoriqueProd, histMaj);
 
+      const todayIso = new Date().toISOString().split('T')[0];
       setFicheChoisieId('');
       setQuantiteAProduire(1);
-      setDateProduction(new Date().toISOString().split('T')[0]);
       setMotifProduction('');
-
-      setFeedback({
-        type: 'succes',
-        texte: `Production ${numeroProd} validée : matières premières déstockées de "${getNomDepot(
-          depots.find((d) => String(d.id) === String(depotMatieresPremieresId))
-        )}", +${qteProd} ajouté au dépôt "${getNomDepot(
-          depots.find((d) => String(d.id) === String(depotDestinationId))
-        )}" (PU : ${coutUnitaireArrondi.toLocaleString()} FCFA). Formulaire réinitialisé pour un nouvel article.`,
-      });
+      setSnapshotProductionInitial(
+        JSON.stringify({
+          ficheId: '',
+          depotMP: String(depotMatieresPremieresId || ''),
+          depotDest: String(depotDestinationId || ''),
+          qte: 1,
+          date: todayIso,
+          motif: '',
+        })
+      );
+      setFeedback({ type: 'succes', texte: `Production ${numeroProd} validée.` });
     } catch (err) {
-      setFeedback({ type: 'erreur', texte: 'Erreur validation production : ' + err.message });
+      setFeedback({ type: 'erreur', texte: err.message });
     } finally {
       setEnCours(false);
     }
@@ -1316,8 +1409,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
   if (!estBoutique) {
     return (
-      <div className="bg-amber-50 border border-amber-300 text-amber-950 p-4 rounded-xl text-xs font-bold">
-        La gestion de production est réservée au module BOUTIQUE.
+      <div className="bg-amber-50 border border-amber-300 text-amber-950 p-3 rounded-xl text-xs font-bold">
+        Module BOUTIQUE requis.
       </div>
     );
   }
@@ -1329,103 +1422,111 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     return getDesignation(a).toLowerCase().includes(rechercheArticleRole.trim().toLowerCase());
   });
 
+  const afficherColonneActionArticles = filtreRoleVue === 'TOUS';
+
   const ficheChoisieObj = fiches.find((f) => String(f.id) === String(ficheChoisieId));
   const produitFicheChoisieObj = ficheChoisieObj
-    ? articles.find((a) => getIdArticle(a) === String(ficheChoisieObj.id_article_produit))
+    ? articles.find((a) => getIdArticle(a) === normaliserCleArticle(ficheChoisieObj.id_article_produit))
     : null;
   const depotMPObj = depots.find((d) => String(d.id) === String(depotMatieresPremieresId));
   const depotDestObj = depots.find((d) => String(d.id) === String(depotDestinationId));
   const produitFicheSaisieObj = articles.find(
-    (a) => getIdArticle(a) === String(produitFicheId)
+    (a) => getIdArticle(a) === normaliserCleArticle(produitFicheId)
   );
   const ingredientSaisieObj = articles.find(
-    (a) => getIdArticle(a) === String(ingredientSelectionneId)
+    (a) => getIdArticle(a) === normaliserCleArticle(ingredientSelectionneId)
   );
 
   const ficheActionObj = ficheActionModaleId
     ? fiches.find((f) => String(f.id) === String(ficheActionModaleId))
     : null;
   const ficheActionArt = ficheActionObj
-    ? articles.find((a) => getIdArticle(a) === String(ficheActionObj.id_article_produit))
+    ? articles.find((a) => getIdArticle(a) === normaliserCleArticle(ficheActionObj.id_article_produit))
     : null;
   const ficheActionLignes = ficheActionObj ? getLignesPourFiche(ficheActionObj) : [];
-
   const rechercheNorm = rechercheModale.trim().toLowerCase();
 
   return (
-    <div className="space-y-2.5 font-sans text-xs p-2 sm:p-3 text-slate-900 max-w-full">
-      {/* Barre supérieure responsive */}
-      <div className="bg-slate-900 text-white p-3 rounded-xl flex flex-col lg:flex-row lg:justify-between lg:items-center gap-2.5 border border-slate-800">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-black uppercase text-white tracking-tight text-xs sm:text-sm">
-            🏭 GESTION DE LA PRODUCTION [{moduleActuel}]
+    <div ref={conteneurRef} className="space-y-3 text-xs text-slate-900 max-w-6xl mx-auto p-2 sm:p-4">
+      {/* Header épuré */}
+      <header className="bg-slate-950 text-white px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-3 border border-slate-800">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-base shrink-0">🏭</span>
+          <h1 className="font-black uppercase tracking-tight text-xs sm:text-sm truncate">
+            Production
+          </h1>
+          <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 text-[10px] font-bold">
+            {moduleActuel}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full lg:w-auto">
+        <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setOnglet('LANCER')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg font-black text-[11px] uppercase cursor-pointer whitespace-nowrap text-center transition ${
+            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
               onglet === 'LANCER'
-                ? 'bg-orange-600 text-white shadow-xs'
-                : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                ? 'bg-orange-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
-            🚀 Lancer Production
+            Lancer
           </button>
+
           <button
             type="button"
-            onClick={() => setOnglet('FICHES')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg font-black text-[11px] uppercase cursor-pointer whitespace-nowrap text-center transition ${
+            onClick={ouvrirListeNomenclatures}
+            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
               onglet === 'FICHES'
-                ? 'bg-orange-600 text-white shadow-xs'
-                : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                ? 'bg-orange-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
-            📋 Nomenclatures ({fiches.length})
+            Nomenclatures ({fiches.length})
           </button>
+
           <button
             type="button"
             onClick={() => setOnglet('ROLES_ARTICLES')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg font-black text-[11px] uppercase cursor-pointer whitespace-nowrap text-center transition ${
+            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
               onglet === 'ROLES_ARTICLES'
-                ? 'bg-orange-600 text-white shadow-xs'
-                : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                ? 'bg-orange-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
-            🏷️ Articles & Ingrédients
+            Articles
           </button>
+
           <button
             type="button"
             onClick={() => setOnglet('HISTORIQUE')}
-            className={`flex-1 sm:flex-initial px-3 py-2 rounded-lg font-black text-[11px] uppercase cursor-pointer whitespace-nowrap text-center transition ${
+            className={`px-3 py-1.5 rounded-xl font-black text-[11px] uppercase whitespace-nowrap cursor-pointer transition ${
               onglet === 'HISTORIQUE'
-                ? 'bg-orange-600 text-white shadow-xs'
-                : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                ? 'bg-orange-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
           >
-            📜 Historique ({productionsHist.length})
+            Historique ({productionsHist.length})
           </button>
-        </div>
-      </div>
+        </nav>
+      </header>
 
-      {/* Message de feedback */}
+      {/* Feedback discret */}
       {feedback && (
         <div
-          className={`p-2.5 rounded-xl font-bold border flex justify-between items-center gap-2 ${
+          className={`px-3.5 py-2 rounded-xl border font-semibold flex items-center justify-between gap-2 ${
             feedback.type === 'succes'
-              ? 'bg-emerald-50 text-emerald-950 border-emerald-300'
+              ? 'bg-emerald-50 text-emerald-950 border-emerald-200'
               : feedback.type === 'info'
-                ? 'bg-sky-50 text-sky-950 border-sky-300'
-                : 'bg-rose-50 text-rose-950 border-rose-300'
+                ? 'bg-sky-50 text-sky-950 border-sky-200'
+                : 'bg-rose-50 text-rose-950 border-rose-200'
           }`}
         >
-          <span>{feedback.texte}</span>
+          <span className="truncate">{feedback.texte}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-xs font-black px-2 py-1 rounded-lg hover:bg-black/10 cursor-pointer shrink-0"
+            className="font-black px-1.5 py-0.5 rounded hover:bg-black/5 cursor-pointer shrink-0"
           >
             ✕
           </button>
@@ -1433,108 +1534,81 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       )}
 
       {chargement && articles.length === 0 && (
-        <div className="bg-white p-4 rounded-xl border border-slate-200 text-slate-800 font-bold">
-          Chargement des données de production...
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 text-center font-semibold text-slate-600">
+          Chargement…
         </div>
       )}
 
-      {/* ONGLET 1 : LANCER UNE PRODUCTION */}
+      {/* ONGLET LANCER */}
       {onglet === 'LANCER' && (
         <form
           onSubmit={executerProduction}
-          className="bg-white text-slate-900 p-3.5 sm:p-4 rounded-xl border border-slate-200 space-y-3 shadow-xs"
+          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs"
         >
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-            <div>
-              <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                Article à produire (Nomenclature figée) *
-              </label>
-              <button
-                type="button"
-                onClick={() => ouvrirModale('FICHE_PROD')}
-                className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl p-2.5 font-bold text-slate-900 text-left flex justify-between items-center cursor-pointer"
-              >
-                <span className="truncate">
-                  {ficheChoisieObj
-                    ? `${
-                        produitFicheChoisieObj
-                          ? getDesignation(produitFicheChoisieObj)
-                          : `Produit #${ficheChoisieObj.id_article_produit}`
-                      } (Base: ${ficheChoisieObj.quantite_base})`
-                    : 'Choisir un article à produire'}
-                </span>
-                <span className="text-slate-700 font-black ml-2 shrink-0">🔍</span>
-              </button>
-            </div>
-
-            <div>
-              <label className="block font-black text-[10px] uppercase text-orange-900 mb-1">
-                Dépôt Matières Premières (Déstockage) *
-              </label>
-              <button
-                type="button"
-                onClick={() => ouvrirModale('DEPOT_MP')}
-                className="w-full bg-orange-50 hover:bg-orange-100/70 border border-orange-300 rounded-xl p-2.5 font-bold text-slate-900 text-left flex justify-between items-center cursor-pointer"
-              >
-                <span className="truncate">
-                  {depotMPObj ? getNomDepot(depotMPObj) : 'Choisir dépôt MP'}
-                </span>
-                <span className="text-orange-800 font-black ml-2 shrink-0">🔍</span>
-              </button>
-            </div>
-
-            <div>
-              <label className="block font-black text-[10px] uppercase text-emerald-900 mb-1">
-                Dépôt Destination (Entrée produit fini) *
-              </label>
-              <button
-                type="button"
-                onClick={() => ouvrirModale('DEPOT_DEST')}
-                className="w-full bg-emerald-50 hover:bg-emerald-100/70 border border-emerald-300 rounded-xl p-2.5 font-bold text-slate-900 text-left flex justify-between items-center cursor-pointer"
-              >
-                <span className="truncate">
-                  {depotDestObj ? getNomDepot(depotDestObj) : 'Choisir dépôt arrivée'}
-                </span>
-                <span className="text-emerald-800 font-black ml-2 shrink-0">🔍</span>
-              </button>
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <FieldButton
+              label="Article"
+              value={
+                ficheChoisieObj
+                  ? produitFicheChoisieObj
+                    ? getDesignation(produitFicheChoisieObj)
+                    : `#${ficheChoisieObj.id_article_produit}`
+                  : 'Choisir'
+              }
+              onClick={() => ouvrirModale('FICHE_PROD')}
+            />
+            <FieldButton
+              label="Dépôt source"
+              value={depotMPObj ? getNomDepot(depotMPObj) : 'Choisir'}
+              onClick={() => ouvrirModale('DEPOT_MP')}
+              tone="orange"
+            />
+            <FieldButton
+              label="Dépôt destination"
+              value={depotDestObj ? getNomDepot(depotDestObj) : 'Choisir'}
+              onClick={() => ouvrirModale('DEPOT_DEST')}
+              tone="emerald"
+            />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                Quantité à produire *
+              <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                Quantité
               </label>
               <input
                 type="number"
                 min="0.01"
                 step="any"
                 value={quantiteAProduire}
+                onFocus={selectionnerToutAuClic}
                 onChange={(e) => setQuantiteAProduire(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900"
               />
             </div>
             <div>
-              <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                Date de production
+              <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                Date
               </label>
               <input
                 type="date"
                 value={dateProduction}
+                onFocus={selectionnerToutAuClic}
                 onChange={(e) => setDateProduction(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold text-slate-900"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold text-slate-900"
               />
             </div>
             <div>
-              <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                Motif / Référence
+              <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                Référence
               </label>
               <input
                 type="text"
                 value={motifProduction}
+                onFocus={selectionnerToutAuClic}
                 onChange={(e) => setMotifProduction(e.target.value)}
-                placeholder="Ex: FOURNÉE MATIN / COMMANDE"
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-bold uppercase text-slate-900 placeholder:text-slate-500"
+                placeholder="Optionnel"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold uppercase text-slate-900"
               />
             </div>
           </div>
@@ -1542,236 +1616,446 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           {simulationProduction.fiche ? (
             <>
               <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-left text-xs bg-white text-slate-900">
-                  <thead className="bg-slate-900 text-white uppercase text-[10px]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-900 text-white text-[10px] uppercase">
                     <tr>
-                      <th className="p-2 text-white whitespace-nowrap">
-                        Ingrédient / Matière première
-                      </th>
-                      <th className="p-2 text-center text-white whitespace-nowrap">
-                        Nomenclature (Base)
-                      </th>
-                      <th className="p-2 text-center text-white whitespace-nowrap">À Déstocker</th>
-                      <th className="p-2 text-center text-white whitespace-nowrap">
-                        Stock Actuel MP
-                      </th>
-                      <th className="p-2 text-center text-white whitespace-nowrap">Reste Après</th>
-                      <th className="p-2 text-right text-white whitespace-nowrap">Coût U.</th>
-                      <th className="p-2 text-right text-white whitespace-nowrap">Coût Ligne</th>
+                      <th className="px-3 py-2">Ingrédient</th>
+                      <th className="px-3 py-2 text-right">Requis</th>
+                      <th className="px-3 py-2 text-right">Stock</th>
+                      <th className="px-3 py-2 text-right">Reste</th>
+                      <th className="px-3 py-2 text-right">Coût</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200 font-bold bg-white text-slate-900">
-                    {simulationProduction.lignes.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="p-5 text-center text-slate-600 italic">
-                          Aucun ingrédient rattaché à cette nomenclature. Ajoutez des ingrédients dans
-                          l&apos;onglet Nomenclatures.
+                  <tbody className="divide-y divide-slate-100 font-semibold">
+                    {simulationProduction.lignes.map((l) => (
+                      <tr key={l.id_article_ingredient}>
+                        <td className="px-3 py-2 uppercase whitespace-nowrap">{l.designation}</td>
+                        <td className="px-3 py-2 text-right font-mono text-orange-700">
+                          {l.qteNecessaire} {l.unite}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono ${
+                            l.suffisant ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {l.stockDispoMP}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono">{l.stockApresDestockage}</td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {Math.round(l.coutLigne).toLocaleString()}
                         </td>
                       </tr>
-                    ) : (
-                      simulationProduction.lignes.map((l) => (
-                        <tr key={l.id_article_ingredient} className="hover:bg-slate-50">
-                          <td className="p-2 uppercase text-slate-900 whitespace-nowrap">
-                            {l.designation}
-                          </td>
-                          <td className="p-2 text-center text-slate-800 whitespace-nowrap">
-                            {l.qteFiche} {l.unite}
-                          </td>
-                          <td className="p-2 text-center text-orange-800 font-black whitespace-nowrap">
-                            -{l.qteNecessaire}
-                          </td>
-                          <td
-                            className={`p-2 text-center font-black whitespace-nowrap ${
-                              l.suffisant ? 'text-emerald-800' : 'text-rose-700'
-                            }`}
-                          >
-                            {l.stockDispoMP} {l.suffisant ? '✓' : '⚠️'}
-                          </td>
-                          <td
-                            className={`p-2 text-center font-mono whitespace-nowrap ${
-                              l.stockApresDestockage >= 0 ? 'text-slate-900' : 'text-rose-700'
-                            }`}
-                          >
-                            {l.stockApresDestockage}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-900 whitespace-nowrap">
-                            {l.pu.toLocaleString()}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-900 whitespace-nowrap">
-                            {Math.round(l.coutLigne).toLocaleString()}
-                          </td>
-                        </tr>
-                      ))
-                    )}
+                    ))}
                   </tbody>
                 </table>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 text-slate-900">
-                <div className="space-y-0.5">
-                  <div>
-                    Coût total de production :{' '}
-                    <strong className="font-mono text-slate-900">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+                <div className="flex flex-wrap gap-x-5 gap-y-1 font-bold">
+                  <span>
+                    Total :{' '}
+                    <strong className="font-mono">
                       {Math.round(simulationProduction.coutTotal).toLocaleString()} FCFA
                     </strong>
-                  </div>
-                  <div>
-                    Coût unitaire de revient :{' '}
-                    <strong className="font-mono text-emerald-800">
+                  </span>
+                  <span>
+                    Unitaire :{' '}
+                    <strong className="font-mono text-emerald-700">
                       {Math.round(simulationProduction.coutUnitaire).toLocaleString()} FCFA
                     </strong>
-                  </div>
+                  </span>
                 </div>
                 <button
                   type="submit"
                   disabled={
                     enCours ||
                     simulationProduction.manqueStock ||
-                    simulationProduction.lignes.length === 0
+                    simulationProduction.lignes.length === 0 ||
+                    !estModifieProduction
                   }
-                  className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-600 text-white font-black px-4 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap transition"
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black px-5 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap"
                 >
-                  {enCours ? 'Déstockage & Validation...' : '✅ Lancer & Déstocker'}
+                  {enCours ? 'Validation…' : 'Valider'}
                 </button>
               </div>
             </>
           ) : (
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 text-center text-slate-700 font-bold">
-              {fiches.length === 0
-                ? 'Aucune nomenclature disponible. Commencez par créer une nomenclature dans l’onglet « Nomenclatures ».'
-                : 'Sélectionnez un article à produire pour prévisualiser le déstockage des matières premières et l’entrée en stock.'}
+            <div className="border border-dashed border-slate-200 rounded-xl py-8 text-center text-slate-500 font-semibold">
+              Sélectionnez une nomenclature pour lancer la production.
             </div>
           )}
         </form>
       )}
 
-      {/* ONGLET 2 : NOMENCLATURES FIGÉES DES ARTICLES À PRODUIRE */}
+      {/* ONGLET NOMENCLATURES : Liste par défaut + bouton Nouveau / Liste (sans colonne Actions) */}
       {onglet === 'FICHES' && (
-        <div className="space-y-3">
-          <form
-            onSubmit={enregistrerFicheProduction}
-            className="bg-white text-slate-900 p-3.5 sm:p-4 rounded-xl border border-slate-200 space-y-3 shadow-xs"
-          >
-            <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200 pb-2">
-              <h3 className="font-black uppercase text-slate-900">
-                {ficheEnEditionId
-                  ? '✏️ Modifier la nomenclature figée'
-                  : '➕ Configurer une nomenclature (Article à produire)'}
-              </h3>
-              {(ficheEnEditionId || produitFicheId || ingredientsFiche.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFicheEnEditionId(null);
-                    setProduitFicheId('');
-                    setQuantiteBaseFiche(1);
-                    setChargesAdditionnellesFiche(0);
-                    setIngredientsFiche([]);
-                  }}
-                  className="text-xs font-bold text-slate-700 hover:text-slate-950 underline cursor-pointer whitespace-nowrap"
-                >
-                  Réinitialiser le formulaire
-                </button>
-              )}
-            </div>
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-black uppercase text-xs sm:text-sm text-slate-900">
+              Nomenclatures enregistrées
+            </h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              <div>
-                <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                  Article à produire (Plat / Gâteau / Produit fini) *
-                </label>
-                <button
-                  type="button"
-                  onClick={() => ouvrirModale('PRODUIT_FICHE')}
-                  className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-left flex justify-between items-center cursor-pointer"
-                >
-                  <span className="truncate">
-                    {produitFicheSaisieObj
-                      ? getDesignation(produitFicheSaisieObj)
-                      : 'Choisir un article à produire'}
-                  </span>
-                  <span className="text-slate-700 font-black ml-2 shrink-0">🔍</span>
-                </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={ouvrirListeNomenclatures}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase cursor-pointer transition ${
+                  vueNomenclature === 'LISTE'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                Liste
+              </button>
+              <button
+                type="button"
+                onClick={ouvrirModaleNouvelleNomenclature}
+                className="px-3.5 py-1.5 rounded-xl text-[11px] font-black uppercase cursor-pointer bg-orange-600 hover:bg-orange-700 text-white transition"
+              >
+                + Nouveau
+              </button>
+            </div>
+          </div>
+
+          {fiches.length === 0 ? (
+            <div className="border border-dashed border-slate-200 rounded-xl py-8 text-center text-slate-400 italic">
+              Aucune nomenclature. Cliquez sur <strong>+ Nouveau</strong> pour en créer une.
+            </div>
+          ) : (
+            <>
+              {/* Vue mobile */}
+              <div className="grid grid-cols-1 gap-2 sm:hidden">
+                {fiches.map((f) => {
+                  const art = articles.find(
+                    (a) => getIdArticle(a) === normaliserCleArticle(f.id_article_produit)
+                  );
+                  const nbIng = getLignesPourFiche(f).length;
+                  return (
+                    <div
+                      key={f.id}
+                      onClick={() => {
+                        setFicheActionModaleId(f.id);
+                        setAfficherDetailsDansModale(false);
+                      }}
+                      className="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3 active:bg-slate-50 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-black uppercase text-slate-900 truncate">
+                          {art ? getDesignation(art) : `#${f.id_article_produit}`}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
+                          Base {f.quantite_base} · {nbIng} ing. ·{' '}
+                          <span className="font-mono text-emerald-700 font-bold">
+                            {Math.round(Number(f.cout_unitaire_estime || 0)).toLocaleString()} FCFA
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-slate-400 text-xs font-black shrink-0">›</span>
+                    </div>
+                  );
+                })}
               </div>
 
+              {/* Vue desktop / tablette : clic direct sur la ligne */}
+              <div className="hidden sm:block overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-900 text-white text-[10px] uppercase">
+                    <tr>
+                      <th className="px-3.5 py-2.5">Article</th>
+                      <th className="px-3.5 py-2.5 text-center">Base</th>
+                      <th className="px-3.5 py-2.5 text-center">Ingrédients</th>
+                      <th className="px-3.5 py-2.5 text-right">Coût U.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-semibold">
+                    {fiches.map((f) => {
+                      const art = articles.find(
+                        (a) => getIdArticle(a) === normaliserCleArticle(f.id_article_produit)
+                      );
+                      const nbIng = getLignesPourFiche(f).length;
+                      return (
+                        <tr
+                          key={f.id}
+                          onClick={() => {
+                            setFicheActionModaleId(f.id);
+                            setAfficherDetailsDansModale(false);
+                          }}
+                          className="hover:bg-slate-50 cursor-pointer transition"
+                        >
+                          <td className="px-3.5 py-2.5 font-black uppercase text-slate-900 whitespace-nowrap">
+                            {art ? getDesignation(art) : `#${f.id_article_produit}`}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-center font-mono">{f.quantite_base}</td>
+                          <td className="px-3.5 py-2.5 text-center font-mono">{nbIng}</td>
+                          <td className="px-3.5 py-2.5 text-right font-mono text-emerald-700 font-bold whitespace-nowrap">
+                            {Math.round(Number(f.cout_unitaire_estime || 0)).toLocaleString()} FCFA
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* ONGLET ARTICLES */}
+      {onglet === 'ROLES_ARTICLES' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: 'TOUS', label: 'Tous' },
+                { key: 'PRODUCTION', label: 'À produire' },
+                { key: 'INGREDIENT', label: 'Ingrédients' },
+                { key: 'MIXTE', label: 'Mixtes' },
+                { key: 'NEGOCE', label: 'Négoce' },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setFiltreRoleVue(f.key)}
+                  className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase cursor-pointer ${
+                    filtreRoleVue === f.key
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={rechercheArticleRole}
+              onFocus={selectionnerToutAuClic}
+              onChange={(e) => setRechercheArticleRole(e.target.value)}
+              placeholder="Rechercher…"
+              className="w-full sm:w-56 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-semibold"
+            />
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-900 text-white text-[10px] uppercase">
+                <tr>
+                  <th className="px-3 py-2">Article</th>
+                  <th className="px-3 py-2 text-center">Stock</th>
+                  <th className="px-3 py-2 text-center">Rôle</th>
+                  {afficherColonneActionArticles && (
+                    <th className="px-3 py-2 text-right">Action</th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-semibold">
+                {articlesFiltresRoles.map((art) => {
+                  const id = getIdArticle(art);
+                  const role = getRoleArticle(art);
+                  const stockReel = calculerStockGlobal(id);
+                  const peutAfficher = estArticleProductible(role);
+                  const ficheLiee = peutAfficher
+                    ? fiches.find((f) => normaliserCleArticle(f.id_article_produit) === id)
+                    : null;
+                  const lignesLiees = ficheLiee
+                    ? getLignesPourFiche(ficheLiee)
+                    : lignesParProduitMap[id] || [];
+                  const estOuvert = peutAfficher && String(articleOuvertId) === id;
+
+                  return (
+                    <ArticleRoleRow
+                      key={id}
+                      art={art}
+                      role={role}
+                      afficherAction={afficherColonneActionArticles}
+                      peutAfficherIngredients={peutAfficher}
+                      stockReel={stockReel}
+                      ficheLiee={ficheLiee}
+                      lignesLiees={lignesLiees}
+                      articles={articles}
+                      getIdArticle={getIdArticle}
+                      getDesignation={getDesignation}
+                      libelleRole={libelleRole}
+                      estOuvert={estOuvert}
+                      onToggleOuvert={() => peutAfficher && setArticleOuvertId(estOuvert ? null : id)}
+                      onDefinirRole={(r) => definirRoleArticle(art, r)}
+                      onOuvrirFiche={() => {
+                        if (ficheLiee) chargerFicheDansFormulaire(ficheLiee, lignesLiees);
+                        else {
+                          setFicheEnEditionId(null);
+                          setProduitFicheId(id);
+                          setIngredientsFiche([]);
+                          setSnapshotNomenclatureInitial(
+                            JSON.stringify({
+                              ficheEnEditionId: null,
+                              produitFicheId: id,
+                              quantiteBaseFiche: 1,
+                              chargesAdditionnellesFiche: 0,
+                              ingredientsSnapshot: '[]',
+                            })
+                          );
+                          setOnglet('FICHES');
+                          setVueNomenclature('NOUVEAU');
+                          setModaleNomenclatureOuverte(true);
+                        }
+                      }}
+                    />
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET HISTORIQUE */}
+      {onglet === 'HISTORIQUE' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 overflow-x-auto shadow-xs">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-900 text-white text-[10px] uppercase">
+              <tr>
+                <th className="px-3 py-2">N°</th>
+                <th className="px-3 py-2">Date</th>
+                <th className="px-3 py-2">Article</th>
+                <th className="px-3 py-2 text-right">Qté</th>
+                <th className="px-3 py-2 text-right">Coût U.</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-semibold">
+              {productionsHist.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-400 italic">
+                    Aucune production.
+                  </td>
+                </tr>
+              ) : (
+                productionsHist.map((p) => {
+                  const art = articles.find(
+                    (a) => getIdArticle(a) === normaliserCleArticle(p.id_article_produit)
+                  );
+                  return (
+                    <tr key={p.id}>
+                      <td className="px-3 py-2 font-mono text-orange-700">{p.numero_prod}</td>
+                      <td className="px-3 py-2 font-mono">
+                        {p.date_production
+                          ? new Date(p.date_production).toLocaleDateString('fr-FR')
+                          : '-'}
+                      </td>
+                      <td className="px-3 py-2 uppercase">
+                        {art ? getDesignation(art) : `#${p.id_article_produit}`}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-emerald-700">
+                        +{p.quantite_produite}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {Math.round(Number(p.cout_unitaire_reel || 0)).toLocaleString()}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* MODALE NOUVELLE / MODIFIER NOMENCLATURE */}
+      {modaleNomenclatureOuverte && (
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
+          <form
+            onSubmit={enregistrerFicheProduction}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <h3 className="font-black uppercase text-xs sm:text-sm text-slate-900">
+                {ficheEnEditionId ? 'Modifier la nomenclature' : 'Nouvelle nomenclature'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setModaleNomenclatureOuverte(false);
+                  setVueNomenclature('LISTE');
+                }}
+                className="text-slate-400 hover:text-slate-900 font-black px-2 py-1 rounded-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <FieldButton
+                label="Article *"
+                value={produitFicheSaisieObj ? getDesignation(produitFicheSaisieObj) : 'Choisir'}
+                onClick={() => ouvrirModale('PRODUIT_FICHE')}
+              />
               <div>
-                <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                  Quantité de base *
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                  Base *
                 </label>
                 <input
                   type="number"
                   min="1"
                   step="any"
                   value={quantiteBaseFiche}
+                  onFocus={selectionnerToutAuClic}
                   onChange={(e) => setQuantiteBaseFiche(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900"
                 />
               </div>
-
               <div>
-                <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                  Charges additionnelles (FCFA)
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                  Charges (FCFA)
                 </label>
                 <input
                   type="number"
                   min="0"
                   step="any"
                   value={chargesAdditionnellesFiche}
+                  onFocus={selectionnerToutAuClic}
                   onChange={(e) => setChargesAdditionnellesFiche(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-              <div className="sm:col-span-5">
-                <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                  Ingrédient / Matière première rattaché(e)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => ouvrirModale('INGREDIENT_FICHE')}
-                  className="w-full bg-white hover:bg-slate-100 border border-slate-300 rounded-xl p-2 font-bold text-slate-900 text-left flex justify-between items-center cursor-pointer"
-                >
-                  <span className="truncate">
-                    {ingredientSaisieObj
-                      ? `${getDesignation(ingredientSaisieObj)} (PA: ${getPrixAchat(
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+              <div className="sm:col-span-6">
+                <FieldButton
+                  label="Ingrédient"
+                  value={
+                    ingredientSaisieObj
+                      ? `${getDesignation(ingredientSaisieObj)} · ${getPrixAchat(
                           ingredientSaisieObj
-                        ).toLocaleString()})`
-                      : 'Choisir ingrédient / matière première'}
-                  </span>
-                  <span className="text-slate-700 font-black ml-2 shrink-0">🔍</span>
-                </button>
+                        ).toLocaleString()}`
+                      : 'Choisir'
+                  }
+                  onClick={() => ouvrirModale('INGREDIENT_FICHE')}
+                  surface="white"
+                />
               </div>
-
-              <div className="sm:col-span-3">
-                <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                  Quantité nécessaire
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                  Qté
                 </label>
                 <input
                   type="number"
                   min="0.01"
                   step="any"
                   value={quantiteIngredientSaisie}
+                  onFocus={selectionnerToutAuClic}
                   onChange={(e) => setQuantiteIngredientSaisie(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl p-2 font-black text-slate-900 text-center"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 font-black text-center"
                 />
               </div>
-
               <div className="sm:col-span-2">
-                <label className="block font-black text-[10px] uppercase text-slate-800 mb-1">
-                  Unité
-                </label>
-                <button
-                  type="button"
+                <FieldButton
+                  label="Unité"
+                  value={uniteIngredientSaisie}
                   onClick={() => ouvrirModale('UNITE_FICHE')}
-                  className="w-full bg-white hover:bg-slate-100 border border-slate-300 rounded-xl p-2 font-black text-slate-900 flex justify-between items-center cursor-pointer"
-                >
-                  <span className="truncate">{uniteIngredientSaisie}</span>
-                  <span className="text-slate-600 text-[10px] ml-1 shrink-0">▼</span>
-                </button>
+                  surface="white"
+                />
               </div>
-
               <div className="sm:col-span-2">
                 <button
                   type="button"
@@ -1784,67 +2068,57 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
             </div>
 
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
-              <table className="w-full text-left text-xs bg-white text-slate-900">
-                <thead className="bg-slate-900 text-white uppercase text-[10px]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-900 text-white text-[10px] uppercase">
                   <tr>
-                    <th className="p-2 w-10 text-center text-white whitespace-nowrap">#</th>
-                    <th className="p-2 text-white whitespace-nowrap">Ingrédient</th>
-                    <th className="p-2 text-center text-white whitespace-nowrap">Quantité</th>
-                    <th className="p-2 text-center text-white whitespace-nowrap">Unité</th>
-                    <th className="p-2 text-right text-white whitespace-nowrap">PA Unitaire</th>
-                    <th className="p-2 text-right text-white whitespace-nowrap">Coût Ligne</th>
-                    <th className="p-2 w-14 text-center text-white whitespace-nowrap">Act</th>
+                    <th className="px-3 py-2 w-10 text-center">#</th>
+                    <th className="px-3 py-2">Ingrédient</th>
+                    <th className="px-3 py-2 text-center">Qté</th>
+                    <th className="px-3 py-2 text-center">Unité</th>
+                    <th className="px-3 py-2 text-right">PA</th>
+                    <th className="px-3 py-2 text-right">Total</th>
+                    <th className="px-3 py-2 w-10"></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 font-bold bg-white text-slate-900">
+                <tbody className="divide-y divide-slate-100 font-semibold">
                   {ingredientsFiche.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-6 text-center text-slate-600 italic">
-                        Aucun ingrédient rattaché à cette nomenclature.
+                      <td colSpan={7} className="px-3 py-6 text-center text-slate-400 italic">
+                        Aucun ingrédient ajouté.
                       </td>
                     </tr>
                   ) : (
                     ingredientsFiche.map((ing, idx) => {
                       const art = articles.find(
-                        (a) => getIdArticle(a) === String(ing.id_article_ingredient)
+                        (a) => getIdArticle(a) === normaliserCleArticle(ing.id_article_ingredient)
                       );
                       const pu = art ? getPrixAchat(art) : Number(ing.prix_achat || 0);
-                      const coutLigne = Number(ing.quantite_ingredient || 0) * pu;
                       return (
-                        <tr key={ing.id_article_ingredient} className="hover:bg-slate-50">
-                          <td className="p-2 text-center text-slate-700 whitespace-nowrap">
-                            {idx + 1}
+                        <tr key={ing.id_article_ingredient} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2 text-center text-slate-400">{idx + 1}</td>
+                          <td className="px-3 py-2 uppercase whitespace-nowrap">{ing.designation}</td>
+                          <td className="px-3 py-2 text-center font-mono">{ing.quantite_ingredient}</td>
+                          <td className="px-3 py-2 text-center text-slate-500">{ing.unite}</td>
+                          <td className="px-3 py-2 text-right font-mono">{pu.toLocaleString()}</td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {Math.round(Number(ing.quantite_ingredient || 0) * pu).toLocaleString()}
                           </td>
-                          <td className="p-2 uppercase text-slate-900 whitespace-nowrap">
-                            {ing.designation}
-                          </td>
-                          <td className="p-2 text-center text-slate-900 whitespace-nowrap">
-                            {ing.quantite_ingredient}
-                          </td>
-                          <td className="p-2 text-center text-slate-800 whitespace-nowrap">
-                            {ing.unite}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-900 whitespace-nowrap">
-                            {pu.toLocaleString()}
-                          </td>
-                          <td className="p-2 text-right font-mono text-slate-900 whitespace-nowrap">
-                            {Math.round(coutLigne).toLocaleString()}
-                          </td>
-                          <td className="p-2 text-center whitespace-nowrap">
+                          <td className="px-3 py-2 text-center">
                             <button
                               type="button"
                               onClick={() =>
                                 setIngredientsFiche((prev) =>
                                   prev.filter(
                                     (x) =>
-                                      String(x.id_article_ingredient) !==
-                                      String(ing.id_article_ingredient)
+                                      normaliserCleArticle(x.id_article_ingredient) !==
+                                      normaliserCleArticle(ing.id_article_ingredient)
                                   )
                                 )
                               }
-                              className="text-rose-700 font-black cursor-pointer"
+                              className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                              aria-label="Retirer"
                             >
-                              🗑️
+                              ✕
                             </button>
                           </td>
                         </tr>
@@ -1855,302 +2129,51 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </table>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pt-1">
-              <div className="font-black text-slate-900">
-                Coût estimé / unité ({quantiteBaseFiche || 1}) :{' '}
-                <span className="text-emerald-800 font-mono">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <div className="font-bold text-slate-700">
+                Coût / unité ({quantiteBaseFiche || 1}) :{' '}
+                <span className="font-mono text-emerald-700 font-black">
                   {Math.round(resumeFicheSaisie.coutUnitaire).toLocaleString()} FCFA
                 </span>
               </div>
-              <button
-                type="submit"
-                disabled={enCours}
-                className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap transition"
-              >
-                {enCours ? 'Enregistrement...' : '🔒 Figer et enregistrer la nomenclature'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModaleNomenclatureOuverte(false);
+                    setVueNomenclature('LISTE');
+                  }}
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-black px-4 py-2.5 rounded-xl uppercase cursor-pointer"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="submit"
+                  disabled={enCours || !estModifieFormulaireNomenclature}
+                  className="bg-orange-600 hover:bg-orange-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black px-5 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap"
+                >
+                  {enCours ? 'Enregistrement…' : 'Enregistrer'}
+                </button>
+              </div>
             </div>
           </form>
-
-          {/* Liste des nomenclatures enregistrées : clic sur ligne ouvre la modale d'actions */}
-          <div className="bg-white text-slate-900 p-3.5 sm:p-4 rounded-xl border border-slate-200 space-y-2.5 shadow-xs">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <h4 className="font-black uppercase text-slate-900">Nomenclatures enregistrées</h4>
-              <span className="text-[11px] font-semibold text-slate-600">
-                Cliquez sur une ligne pour ouvrir les actions (Produit, Modifier, Supprimer, Voir)
-              </span>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
-              <table className="w-full text-left text-xs bg-white text-slate-900">
-                <thead className="bg-slate-900 text-white uppercase text-[10px]">
-                  <tr>
-                    <th className="p-2.5 text-white whitespace-nowrap">Article à produire</th>
-                    <th className="p-2.5 text-center text-white whitespace-nowrap">Base</th>
-                    <th className="p-2.5 text-center text-white whitespace-nowrap">
-                      Nb Ingrédients
-                    </th>
-                    <th className="p-2.5 text-right text-white whitespace-nowrap">
-                      Coût U. Estimé
-                    </th>
-                    <th className="p-2.5 text-center text-white whitespace-nowrap">
-                      Nomenclature
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 font-bold bg-white text-slate-900">
-                  {fiches.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="p-6 text-center text-slate-600 italic">
-                        Aucune nomenclature enregistrée pour le moment.
-                      </td>
-                    </tr>
-                  ) : (
-                    fiches.map((f) => {
-                      const art = articles.find(
-                        (a) => getIdArticle(a) === String(f.id_article_produit)
-                      );
-                      const lignesFicheCourante = getLignesPourFiche(f);
-                      return (
-                        <tr
-                          key={f.id}
-                          onClick={() => {
-                            setFicheActionModaleId(f.id);
-                            setAfficherDetailsDansModale(false);
-                          }}
-                          title="Cliquer pour ouvrir les actions de cette nomenclature"
-                          className="hover:bg-orange-50/60 cursor-pointer transition"
-                        >
-                          <td className="p-2.5 uppercase text-slate-900 whitespace-nowrap">
-                            {art ? getDesignation(art) : `Produit #${f.id_article_produit}`}
-                          </td>
-                          <td className="p-2.5 text-center text-slate-900 whitespace-nowrap">
-                            {f.quantite_base}
-                          </td>
-                          <td className="p-2.5 text-center text-slate-900 whitespace-nowrap">
-                            {lignesFicheCourante.length}
-                          </td>
-                          <td className="p-2.5 text-right font-mono text-emerald-800 whitespace-nowrap">
-                            {Math.round(Number(f.cout_unitaire_estime || 0)).toLocaleString()} FCFA
-                          </td>
-                          <td className="p-2.5 text-center whitespace-nowrap">
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-300 text-slate-900 text-[10px] font-black uppercase">
-                              Ouvrir options ▸
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
       )}
 
-      {/* ONGLET 3 : DÉFINIR LES ARTICLES DE PRODUCTION, INGRÉDIENTS ET ACHAT / REVENTE */}
-      {onglet === 'ROLES_ARTICLES' && (
-        <div className="bg-white text-slate-900 p-3.5 sm:p-4 rounded-xl border border-slate-200 space-y-3 shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
-            <div>
-              <h3 className="font-black uppercase text-slate-900">
-                Qualification des articles : Production, Ingrédients ou Achat / Revente
-              </h3>
-              <p className="text-[11px] text-slate-700 font-semibold">
-                Cliquez sur un article « À produire » ou « Mixte » pour voir et rattacher ses
-                ingrédients.
-              </p>
-            </div>
-            <input
-              type="text"
-              value={rechercheArticleRole}
-              onChange={(e) => setRechercheArticleRole(e.target.value)}
-              placeholder="Rechercher un article..."
-              className="w-full sm:w-64 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-bold text-slate-900 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5">
-            {[
-              { key: 'TOUS', label: 'Tous' },
-              { key: 'PRODUCTION', label: 'À produire' },
-              { key: 'INGREDIENT', label: 'Ingrédients' },
-              { key: 'MIXTE', label: 'Mixtes' },
-              { key: 'NEGOCE', label: 'Achat / Revente' },
-            ].map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFiltreRoleVue(f.key)}
-                className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer whitespace-nowrap text-center border ${
-                  filtreRoleVue === f.key
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left text-xs bg-white text-slate-900">
-              <thead className="bg-slate-900 text-white uppercase text-[10px]">
-                <tr>
-                  <th className="p-2 text-white whitespace-nowrap">Article</th>
-                  <th className="p-2 text-center text-white whitespace-nowrap">Stock Temps Réel</th>
-                  <th className="p-2 text-center text-white whitespace-nowrap">Rôle Actuel</th>
-                  <th className="p-2 text-center text-white whitespace-nowrap">Définir le rôle</th>
-                  <th className="p-2 text-center text-white whitespace-nowrap">Ingrédients</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 font-bold bg-white text-slate-900">
-                {articlesFiltresRoles.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="p-6 text-center text-slate-600 italic">
-                      Aucun article trouvé.
-                    </td>
-                  </tr>
-                ) : (
-                  articlesFiltresRoles.map((art) => {
-                    const id = getIdArticle(art);
-                    const role = getRoleArticle(art);
-                    const peutAfficherIngredients = estArticleProductible(role);
-                    const stockReel = calculerStockGlobal(id);
-                    const ficheLiee = peutAfficherIngredients
-                      ? fiches.find((f) => String(f.id_article_produit) === id)
-                      : null;
-                    const lignesLiees = ficheLiee
-                      ? getLignesPourFiche(ficheLiee)
-                      : Array.isArray(lignesParProduitMap[id])
-                        ? lignesParProduitMap[id]
-                        : [];
-                    const estOuvert = peutAfficherIngredients && String(articleOuvertId) === id;
-
-                    return (
-                      <ArticleRoleRow
-                        key={id}
-                        art={art}
-                        role={role}
-                        peutAfficherIngredients={peutAfficherIngredients}
-                        stockReel={stockReel}
-                        ficheLiee={ficheLiee}
-                        lignesLiees={lignesLiees}
-                        articles={articles}
-                        getIdArticle={getIdArticle}
-                        getDesignation={getDesignation}
-                        libelleRole={libelleRole}
-                        estOuvert={estOuvert}
-                        onToggleOuvert={() => {
-                          if (!peutAfficherIngredients) return;
-                          setArticleOuvertId(estOuvert ? null : id);
-                        }}
-                        onDefinirRole={(nouveauRole) => definirRoleArticle(art, nouveauRole)}
-                        onOuvrirFiche={() => {
-                          if (ficheLiee) {
-                            chargerFicheDansFormulaire(ficheLiee, lignesLiees);
-                          } else {
-                            setFicheEnEditionId(null);
-                            setProduitFicheId(id);
-                            setQuantiteBaseFiche(1);
-                            setChargesAdditionnellesFiche(0);
-                            setIngredientsFiche([]);
-                            setOnglet('FICHES');
-                          }
-                        }}
-                      />
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* ONGLET 4 : HISTORIQUE DES PRODUCTIONS */}
-      {onglet === 'HISTORIQUE' && (
-        <div className="bg-white text-slate-900 p-3.5 sm:p-4 rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
-          <table className="w-full text-left text-xs bg-white text-slate-900">
-            <thead className="bg-slate-900 text-white uppercase text-[10px]">
-              <tr>
-                <th className="p-2 text-white whitespace-nowrap">N° Prod</th>
-                <th className="p-2 text-white whitespace-nowrap">Date</th>
-                <th className="p-2 text-white whitespace-nowrap">Article Produit</th>
-                <th className="p-2 text-center text-white whitespace-nowrap">Qté Produite</th>
-                <th className="p-2 text-right text-white whitespace-nowrap">Coût Total</th>
-                <th className="p-2 text-right text-white whitespace-nowrap">Coût U.</th>
-                <th className="p-2 text-white whitespace-nowrap">Opérateur</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 font-bold bg-white text-slate-900">
-              {productionsHist.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="p-6 text-center text-slate-600 italic">
-                    Aucune production enregistrée.
-                  </td>
-                </tr>
-              ) : (
-                productionsHist.map((p) => {
-                  const art = articles.find(
-                    (a) => getIdArticle(a) === String(p.id_article_produit)
-                  );
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50">
-                      <td className="p-2 font-mono font-black text-orange-800 whitespace-nowrap">
-                        {p.numero_prod}
-                      </td>
-                      <td className="p-2 font-mono text-slate-900 whitespace-nowrap">
-                        {p.date_production
-                          ? new Date(p.date_production).toLocaleDateString('fr-FR')
-                          : '-'}
-                      </td>
-                      <td className="p-2 uppercase text-slate-900 whitespace-nowrap">
-                        {art ? getDesignation(art) : `Produit #${p.id_article_produit}`}
-                      </td>
-                      <td className="p-2 text-center text-emerald-800 font-black whitespace-nowrap">
-                        +{p.quantite_produite}
-                      </td>
-                      <td className="p-2 text-right font-mono text-slate-900 whitespace-nowrap">
-                        {Math.round(Number(p.cout_total_production || 0)).toLocaleString()}
-                      </td>
-                      <td className="p-2 text-right font-mono text-slate-900 whitespace-nowrap">
-                        {Math.round(Number(p.cout_unitaire_reel || 0)).toLocaleString()}
-                      </td>
-                      <td className="p-2 uppercase text-slate-900 whitespace-nowrap">
-                        {p.operateur || '-'}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* MODALE D'ACTIONS SUR UNE NOMENCLATURE */}
+      {/* MODALE ACTIONS NOMENCLATURE */}
       {ficheActionObj && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-start gap-2 border-b border-slate-200 pb-3">
-              <div>
-                <span className="text-[10px] font-black uppercase text-orange-700 block">
-                  Options de nomenclature
-                </span>
-                <h4 className="font-black text-slate-900 uppercase text-sm sm:text-base">
-                  {ficheActionArt
-                    ? getDesignation(ficheActionArt)
-                    : `Produit #${ficheActionObj.id_article_produit}`}
-                </h4>
-                <p className="text-[11px] text-slate-700 font-semibold mt-0.5">
-                  Base : <strong>{ficheActionObj.quantite_base}</strong> • Ingrédients :{' '}
-                  <strong>{ficheActionLignes.length}</strong> • Coût U. :{' '}
-                  <strong className="text-emerald-800 font-mono">
-                    {Math.round(Number(ficheActionObj.cout_unitaire_estime || 0)).toLocaleString()}{' '}
-                    FCFA
-                  </strong>
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-3">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-4 sm:p-5 space-y-4 max-h-[88vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-black uppercase text-sm text-slate-900 truncate">
+                  {ficheActionArt ? getDesignation(ficheActionArt) : `#${ficheActionObj.id_article_produit}`}
+                </h3>
+                <p className="text-[11px] text-slate-500 font-semibold">
+                  Base {ficheActionObj.quantite_base} · {ficheActionLignes.length} ing. ·{' '}
+                  <span className="font-mono text-emerald-700 font-bold">
+                    {Math.round(Number(ficheActionObj.cout_unitaire_estime || 0)).toLocaleString()} FCFA
+                  </span>
                 </p>
               </div>
               <button
@@ -2159,135 +2182,103 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   setFicheActionModaleId(null);
                   setAfficherDetailsDansModale(false);
                 }}
-                className="text-slate-600 hover:text-slate-900 font-black text-sm px-2.5 py-1 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                className="text-slate-400 hover:text-slate-900 font-black px-2 py-1 rounded-lg cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  setFicheChoisieId(String(ficheActionObj.id));
+                  const idStr = String(ficheActionObj.id);
+                  const todayIso = new Date().toISOString().split('T')[0];
+                  setFicheChoisieId(idStr);
+                  setSnapshotProductionInitial(
+                    JSON.stringify({
+                      ficheId: idStr,
+                      depotMP: String(depotMatieresPremieresId || ''),
+                      depotDest: String(depotDestinationId || ''),
+                      qte: Number(quantiteAProduire || 1),
+                      date: String(dateProduction || todayIso),
+                      motif: String(motifProduction || '').trim(),
+                    })
+                  );
                   setFicheActionModaleId(null);
                   setAfficherDetailsDansModale(false);
                   setOnglet('LANCER');
                 }}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2.5 px-3.5 rounded-xl text-xs uppercase cursor-pointer text-center whitespace-nowrap transition"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
               >
-                🚀 Produit
+                Produire
               </button>
-
               <button
                 type="button"
                 onClick={() => chargerFicheDansFormulaire(ficheActionObj, ficheActionLignes)}
-                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 px-3.5 rounded-xl text-xs uppercase cursor-pointer text-center whitespace-nowrap transition"
+                className="bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
               >
-                ✏️ Modifier
+                Modifier
               </button>
-
               <button
                 type="button"
                 onClick={() => setAfficherDetailsDansModale((prev) => !prev)}
-                className={`w-full font-black py-2.5 px-3.5 rounded-xl text-xs uppercase cursor-pointer text-center whitespace-nowrap border transition ${
-                  afficherDetailsDansModale
-                    ? 'bg-orange-50 text-orange-950 border-orange-400'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-300'
-                }`}
+                className="bg-slate-100 hover:bg-slate-200 text-slate-900 font-black py-2.5 rounded-xl uppercase cursor-pointer"
               >
-                👁️ Voir cette nomenclature
+                {afficherDetailsDansModale ? 'Masquer' : 'Voir'}
               </button>
-
               <button
                 type="button"
                 disabled={enCours}
                 onClick={() => supprimerNomenclature(ficheActionObj)}
-                className="w-full bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white font-black py-2.5 px-3.5 rounded-xl text-xs uppercase cursor-pointer text-center whitespace-nowrap transition"
+                className="bg-rose-600 hover:bg-rose-700 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
               >
-                🗑️ Supprimer
+                Supprimer
               </button>
             </div>
 
             {afficherDetailsDansModale && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <div className="flex justify-between items-center text-[11px] font-black uppercase text-slate-900">
-                  <span>Composition détaillée de la nomenclature</span>
-                  <span className="font-mono text-slate-700">
-                    Charges : {Number(ficheActionObj.charges_additionnelles || 0).toLocaleString()}{' '}
-                    FCFA
-                  </span>
-                </div>
-
-                {ficheActionLignes.length === 0 ? (
-                  <p className="text-slate-600 italic text-xs py-2">
-                    Aucun ingrédient rattaché à cette nomenclature.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
-                    <table className="w-full text-left text-xs text-slate-900">
-                      <thead className="bg-slate-200 text-slate-900 uppercase text-[10px]">
-                        <tr>
-                          <th className="p-2 whitespace-nowrap">Ingrédient</th>
-                          <th className="p-2 text-center whitespace-nowrap">Quantité</th>
-                          <th className="p-2 text-center whitespace-nowrap">Unité</th>
-                          <th className="p-2 text-right whitespace-nowrap">Coût Ligne</th>
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100 text-slate-600 text-[10px] uppercase">
+                    <tr>
+                      <th className="px-3 py-2">Ingrédient</th>
+                      <th className="px-3 py-2 text-right">Qté</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-semibold">
+                    {ficheActionLignes.map((l, idx) => {
+                      const idIng = normaliserCleArticle(l.id_article_ingredient);
+                      const ing = articles.find((a) => getIdArticle(a) === idIng);
+                      return (
+                        <tr key={l.id || idx}>
+                          <td className="px-3 py-2 uppercase">
+                            {ing ? getDesignation(ing) : l.designation || `#${idIng}`}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {l.quantite_ingredient} {l.unite || 'UNITE'}
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200 font-bold">
-                        {ficheActionLignes.map((l, idx) => {
-                          const ing = articles.find(
-                            (a) => getIdArticle(a) === String(l.id_article_ingredient)
-                          );
-                          const pu = ing ? getPrixAchat(ing) : Number(l.prix_achat || 0);
-                          const coutLigne = Number(l.quantite_ingredient || 0) * pu;
-                          return (
-                            <tr key={l.id || `${l.id_fiche}-${l.id_article_ingredient}-${idx}`}>
-                              <td className="p-2 uppercase whitespace-nowrap">
-                                {ing
-                                  ? getDesignation(ing)
-                                  : l.designation || `Ingrédient #${l.id_article_ingredient}`}
-                              </td>
-                              <td className="p-2 text-center whitespace-nowrap">
-                                {l.quantite_ingredient}
-                              </td>
-                              <td className="p-2 text-center whitespace-nowrap">
-                                {l.unite || 'UNITE'}
-                              </td>
-                              <td className="p-2 text-right font-mono whitespace-nowrap">
-                                {Math.round(coutLigne).toLocaleString()} FCFA
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* MODALE UNIVERSELLE DE SÉLECTION */}
+      {/* MODALE SÉLECTION */}
       {modaleSelection && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden p-5 space-y-3">
-            <div className="flex justify-between items-center border-b border-slate-200 pb-3">
-              <h4 className="font-black text-slate-900 uppercase text-xs">
-                {modaleSelection === 'FICHE_PROD' && 'Choisir un article à produire'}
-                {modaleSelection === 'DEPOT_MP' && 'Choisir le dépôt matières premières'}
-                {modaleSelection === 'DEPOT_DEST' && 'Choisir le dépôt destination'}
-                {modaleSelection === 'PRODUIT_FICHE' && 'Choisir un article à produire'}
-                {modaleSelection === 'INGREDIENT_FICHE' &&
-                  'Choisir un ingrédient / matière première'}
-                {modaleSelection === 'UNITE_FICHE' && 'Choisir une unité'}
-              </h4>
+        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-start justify-center z-60 p-3 pt-12">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-black uppercase text-xs text-slate-900">Sélection</h3>
               <button
                 type="button"
                 onClick={fermerModale}
-                className="text-slate-600 hover:text-slate-900 font-black text-sm px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="text-slate-400 hover:text-slate-900 font-black px-2 py-1 rounded-lg cursor-pointer"
               >
                 ✕
               </button>
@@ -2297,37 +2288,27 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               <input
                 type="text"
                 value={rechercheModale}
+                onFocus={selectionnerToutAuClic}
                 onChange={(e) => setRechercheModale(e.target.value)}
-                placeholder="Rechercher..."
+                placeholder="Rechercher…"
                 autoFocus
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-slate-900 placeholder:text-slate-500 text-xs"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold"
               />
             )}
 
-            <div className="max-h-[340px] overflow-y-auto space-y-1.5 pr-1">
+            <div className="max-h-72 overflow-y-auto space-y-1">
               {modaleSelection === 'FICHE_PROD' &&
-                (() => {
-                  const liste = fiches.filter((f) => {
+                fiches
+                  .filter((f) => {
                     const art = articles.find(
-                      (a) => getIdArticle(a) === String(f.id_article_produit)
+                      (a) => getIdArticle(a) === normaliserCleArticle(f.id_article_produit)
                     );
-                    const nom = art
-                      ? getDesignation(art)
-                      : `Produit #${f.id_article_produit}`;
-                    return nom.toLowerCase().includes(rechercheNorm);
-                  });
-                  if (liste.length === 0) {
-                    return (
-                      <div className="py-6 text-center text-slate-600 font-bold">
-                        Aucune nomenclature trouvée.
-                      </div>
-                    );
-                  }
-                  return liste.map((f) => {
+                    return (art ? getDesignation(art) : '').toLowerCase().includes(rechercheNorm);
+                  })
+                  .map((f) => {
                     const art = articles.find(
-                      (a) => getIdArticle(a) === String(f.id_article_produit)
+                      (a) => getIdArticle(a) === normaliserCleArticle(f.id_article_produit)
                     );
-                    const estSel = String(ficheChoisieId) === String(f.id);
                     return (
                       <button
                         key={f.id}
@@ -2336,81 +2317,39 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                           setFicheChoisieId(String(f.id));
                           fermerModale();
                         }}
-                        className={`w-full p-3 rounded-xl border text-left flex justify-between items-center cursor-pointer transition ${
-                          estSel
-                            ? 'bg-orange-50 border-orange-500 text-slate-950 font-black'
-                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900 font-bold'
-                        }`}
+                        className="w-full px-3 py-2.5 rounded-xl text-left hover:bg-slate-100 flex justify-between font-bold cursor-pointer"
                       >
                         <span className="uppercase truncate">
-                          {art ? getDesignation(art) : `Produit #${f.id_article_produit}`}
+                          {art ? getDesignation(art) : `#${f.id_article_produit}`}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-700 ml-2 shrink-0">
-                          Base: {f.quantite_base}
-                        </span>
+                        <span className="font-mono text-slate-400">×{f.quantite_base}</span>
                       </button>
                     );
-                  });
-                })()}
+                  })}
 
               {(modaleSelection === 'DEPOT_MP' || modaleSelection === 'DEPOT_DEST') &&
-                (() => {
-                  const liste = depots.filter((d) =>
-                    getNomDepot(d).toLowerCase().includes(rechercheNorm)
-                  );
-                  if (liste.length === 0) {
-                    return (
-                      <div className="py-6 text-center text-slate-600 font-bold">
-                        Aucun dépôt trouvé.
-                      </div>
-                    );
-                  }
-                  return liste.map((d) => {
-                    const courant =
-                      modaleSelection === 'DEPOT_MP'
-                        ? depotMatieresPremieresId
-                        : depotDestinationId;
-                    const estSel = String(courant) === String(d.id);
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => {
-                          if (modaleSelection === 'DEPOT_MP') {
-                            setDepotMatieresPremieresId(String(d.id));
-                          } else {
-                            setDepotDestinationId(String(d.id));
-                          }
-                          fermerModale();
-                        }}
-                        className={`w-full p-3 rounded-xl border text-left flex justify-between items-center cursor-pointer transition ${
-                          estSel
-                            ? 'bg-emerald-50 border-emerald-500 text-slate-950 font-black'
-                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900 font-bold'
-                        }`}
-                      >
-                        <span className="uppercase truncate">{getNomDepot(d)}</span>
-                        {estSel && <span className="text-emerald-700 font-black">✓</span>}
-                      </button>
-                    );
-                  });
-                })()}
+                depots
+                  .filter((d) => getNomDepot(d).toLowerCase().includes(rechercheNorm))
+                  .map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        if (modaleSelection === 'DEPOT_MP') setDepotMatieresPremieresId(String(d.id));
+                        else setDepotDestinationId(String(d.id));
+                        fermerModale();
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl text-left hover:bg-slate-100 font-bold uppercase cursor-pointer"
+                    >
+                      {getNomDepot(d)}
+                    </button>
+                  ))}
 
               {modaleSelection === 'PRODUIT_FICHE' &&
-                (() => {
-                  const liste = articlesProduitsFinis.filter((a) =>
-                    getDesignation(a).toLowerCase().includes(rechercheNorm)
-                  );
-                  if (liste.length === 0) {
-                    return (
-                      <div className="py-6 text-center text-slate-600 font-bold">
-                        Aucun article à produire trouvé.
-                      </div>
-                    );
-                  }
-                  return liste.map((art) => {
+                articlesProduitsFinis
+                  .filter((a) => getDesignation(a).toLowerCase().includes(rechercheNorm))
+                  .map((art) => {
                     const aid = getIdArticle(art);
-                    const estSel = String(produitFicheId) === aid;
                     return (
                       <button
                         key={aid}
@@ -2419,39 +2358,19 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                           setProduitFicheId(aid);
                           fermerModale();
                         }}
-                        className={`w-full p-3 rounded-xl border text-left flex justify-between items-center cursor-pointer transition ${
-                          estSel
-                            ? 'bg-orange-50 border-orange-500 text-slate-950 font-black'
-                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900 font-bold'
-                        }`}
+                        className="w-full px-3 py-2.5 rounded-xl text-left hover:bg-slate-100 flex justify-between font-bold cursor-pointer"
                       >
                         <span className="uppercase truncate">{getDesignation(art)}</span>
-                        <span className="text-[11px] font-mono text-slate-700 ml-2 shrink-0">
-                          Stock: {calculerStockGlobal(aid)}
-                        </span>
+                        <span className="font-mono text-slate-400">{calculerStockGlobal(aid)}</span>
                       </button>
                     );
-                  });
-                })()}
+                  })}
 
               {modaleSelection === 'INGREDIENT_FICHE' &&
-                (() => {
-                  const liste = articlesIngredients.filter((a) =>
-                    getDesignation(a).toLowerCase().includes(rechercheNorm)
-                  );
-                  if (liste.length === 0) {
-                    return (
-                      <div className="py-6 text-center text-slate-600 font-bold">
-                        Aucun ingrédient / matière première trouvé.
-                      </div>
-                    );
-                  }
-                  return liste.map((ing) => {
+                articlesIngredients
+                  .filter((a) => getDesignation(a).toLowerCase().includes(rechercheNorm))
+                  .map((ing) => {
                     const iid = getIdArticle(ing);
-                    const estSel = String(ingredientSelectionneId) === iid;
-                    const stockMP = depotMatieresPremieresId
-                      ? calculerStockDansDepot(iid, depotMatieresPremieresId)
-                      : calculerStockGlobal(iid);
                     return (
                       <button
                         key={iid}
@@ -2460,43 +2379,30 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                           setIngredientSelectionneId(iid);
                           fermerModale();
                         }}
-                        className={`w-full p-3 rounded-xl border text-left flex justify-between items-center cursor-pointer transition ${
-                          estSel
-                            ? 'bg-sky-50 border-sky-500 text-slate-950 font-black'
-                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900 font-bold'
-                        }`}
+                        className="w-full px-3 py-2.5 rounded-xl text-left hover:bg-slate-100 flex justify-between font-bold cursor-pointer"
                       >
                         <span className="uppercase truncate">{getDesignation(ing)}</span>
-                        <span className="text-[11px] font-mono text-slate-700 ml-2 shrink-0">
-                          PA: {getPrixAchat(ing).toLocaleString()} | Stock: {stockMP}
+                        <span className="font-mono text-slate-500">
+                          {getPrixAchat(ing).toLocaleString()}
                         </span>
                       </button>
                     );
-                  });
-                })()}
+                  })}
 
               {modaleSelection === 'UNITE_FICHE' &&
-                UNITES_DISPONIBLES.map((u) => {
-                  const estSel = uniteIngredientSaisie === u;
-                  return (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => {
-                        setUniteIngredientSaisie(u);
-                        fermerModale();
-                      }}
-                      className={`w-full p-3 rounded-xl border text-left flex justify-between items-center cursor-pointer transition ${
-                        estSel
-                          ? 'bg-slate-900 border-slate-900 text-white font-black'
-                          : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900 font-bold'
-                      }`}
-                    >
-                      <span>{u}</span>
-                      {estSel && <span>✓</span>}
-                    </button>
-                  );
-                })}
+                UNITES_DISPONIBLES.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => {
+                      setUniteIngredientSaisie(u);
+                      fermerModale();
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl text-left hover:bg-slate-100 font-bold cursor-pointer"
+                  >
+                    {u}
+                  </button>
+                ))}
             </div>
           </div>
         </div>
@@ -2505,9 +2411,35 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   );
 }
 
+function FieldButton({ label, value, onClick, tone = 'default', surface = 'slate' }) {
+  const toneClass =
+    tone === 'orange'
+      ? 'border-orange-200 bg-orange-50/50 text-orange-950'
+      : tone === 'emerald'
+        ? 'border-emerald-200 bg-emerald-50/50 text-emerald-950'
+        : surface === 'white'
+          ? 'border-slate-200 bg-white text-slate-900'
+          : 'border-slate-200 bg-slate-50 text-slate-900';
+
+  return (
+    <div className="w-full">
+      <span className="block text-[10px] font-black uppercase text-slate-500 mb-1">{label}</span>
+      <button
+        type="button"
+        onClick={onClick}
+        className={`w-full border rounded-xl px-3 py-2 font-bold text-left flex items-center justify-between gap-2 cursor-pointer hover:brightness-98 ${toneClass}`}
+      >
+        <span className="truncate">{value}</span>
+        <span className="text-slate-400 text-[11px] shrink-0">▾</span>
+      </button>
+    </div>
+  );
+}
+
 function ArticleRoleRow({
   art,
   role,
+  afficherAction,
   peutAfficherIngredients,
   stockReel,
   ficheLiee,
@@ -2521,170 +2453,85 @@ function ArticleRoleRow({
   onDefinirRole,
   onOuvrirFiche,
 }) {
+  const colSpanTotal = afficherAction ? 4 : 3;
+
   return (
     <>
-      <tr className={`hover:bg-slate-50 ${estOuvert ? 'bg-slate-50' : ''}`}>
+      <tr className="hover:bg-slate-50/70">
         <td
           onClick={onToggleOuvert}
-          title={
-            peutAfficherIngredients
-              ? 'Cliquer pour voir et rattacher les ingrédients'
-              : undefined
-          }
-          className={`p-2 uppercase text-slate-900 whitespace-nowrap select-none ${
-            peutAfficherIngredients ? 'cursor-pointer' : 'cursor-default'
+          className={`px-3 py-2 uppercase font-bold whitespace-nowrap ${
+            peutAfficherIngredients ? 'cursor-pointer' : ''
           }`}
         >
-          <span className="inline-flex items-center gap-1.5">
-            {peutAfficherIngredients && (
-              <span className="text-[10px] text-slate-600">{estOuvert ? '▼' : '▶'}</span>
-            )}
-            <span
-              className={
-                peutAfficherIngredients ? 'underline decoration-slate-300 underline-offset-2' : ''
-              }
-            >
-              {getDesignation(art)}
-            </span>
-          </span>
+          {peutAfficherIngredients && (
+            <span className="text-slate-400 mr-1.5 text-[10px]">{estOuvert ? '▾' : '▸'}</span>
+          )}
+          {getDesignation(art)}
         </td>
-        <td
-          onClick={onToggleOuvert}
-          className={`p-2 text-center font-mono text-emerald-800 whitespace-nowrap ${
-            peutAfficherIngredients ? 'cursor-pointer' : 'cursor-default'
-          }`}
-        >
-          {stockReel}
-        </td>
-        <td
-          onClick={onToggleOuvert}
-          className={`p-2 text-center whitespace-nowrap ${
-            peutAfficherIngredients ? 'cursor-pointer' : 'cursor-default'
-          }`}
-        >
-          <span
-            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase border whitespace-nowrap ${
-              role === 'PRODUCTION'
-                ? 'bg-orange-100 text-orange-950 border-orange-300'
-                : role === 'INGREDIENT'
-                  ? 'bg-sky-100 text-sky-950 border-sky-300'
-                  : role === 'MIXTE'
-                    ? 'bg-purple-100 text-purple-950 border-purple-300'
-                    : 'bg-amber-100 text-amber-950 border-amber-300'
-            }`}
-          >
+        <td className="px-3 py-2 text-center font-mono text-emerald-700">{stockReel}</td>
+        <td className="px-3 py-2 text-center whitespace-nowrap">
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-100 text-slate-800">
             {libelleRole(role)}
           </span>
         </td>
-        <td className="p-2 text-center whitespace-nowrap">
-          <div className="inline-flex items-center gap-1 whitespace-nowrap">
-            <button
-              type="button"
-              onClick={() => onDefinirRole('PRODUCTION')}
-              className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer whitespace-nowrap border ${
-                role === 'PRODUCTION'
-                  ? 'bg-orange-600 text-white border-orange-700'
-                  : 'bg-slate-100 text-slate-900 border-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              À produire
-            </button>
-            <button
-              type="button"
-              onClick={() => onDefinirRole('INGREDIENT')}
-              className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer whitespace-nowrap border ${
-                role === 'INGREDIENT'
-                  ? 'bg-sky-700 text-white border-sky-800'
-                  : 'bg-slate-100 text-slate-900 border-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              Ingrédient
-            </button>
-            <button
-              type="button"
-              onClick={() => onDefinirRole('MIXTE')}
-              className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer whitespace-nowrap border ${
-                role === 'MIXTE'
-                  ? 'bg-purple-700 text-white border-purple-800'
-                  : 'bg-slate-100 text-slate-900 border-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              Mixte
-            </button>
-            <button
-              type="button"
-              onClick={() => onDefinirRole('NEGOCE')}
-              className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer whitespace-nowrap border ${
-                role === 'NEGOCE'
-                  ? 'bg-amber-600 text-white border-amber-700'
-                  : 'bg-slate-100 text-slate-900 border-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              Achat / Revente
-            </button>
-          </div>
-        </td>
-        <td className="p-2 text-center whitespace-nowrap">
-          {peutAfficherIngredients ? (
-            <button
-              type="button"
-              onClick={onToggleOuvert}
-              className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer whitespace-nowrap bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300"
-            >
-              {estOuvert ? 'Fermer' : `Voir (${lignesLiees.length})`}
-            </button>
-          ) : (
-            <span className="text-slate-500 font-bold">—</span>
-          )}
-        </td>
+        {afficherAction && (
+          <td className="px-3 py-2 text-right whitespace-nowrap">
+            <div className="inline-flex items-center gap-1">
+              {['PRODUCTION', 'INGREDIENT', 'MIXTE', 'NEGOCE'].map((r) => {
+                const estActif = role === r;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    disabled={estActif}
+                    onClick={() => onDefinirRole(r)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-black transition ${
+                      estActif
+                        ? 'bg-slate-900 text-white opacity-75 cursor-not-allowed'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
+                    }`}
+                  >
+                    {libelleRole(r)}
+                  </button>
+                );
+              })}
+            </div>
+          </td>
+        )}
       </tr>
-
       {estOuvert && (
-        <tr className="bg-slate-50 text-slate-900">
-          <td colSpan={5} className="p-3 text-xs">
-            <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
-              <div className="font-black uppercase text-slate-900">
-                Ingrédients rattachés à « {getDesignation(art)} »{' '}
-                {ficheLiee ? `(Base: ${ficheLiee.quantite_base})` : ''}
-              </div>
+        <tr className="bg-slate-50/80">
+          <td colSpan={colSpanTotal} className="px-4 py-3">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-[11px] font-black uppercase text-slate-700">
+                Ingrédients ({lignesLiees.length})
+              </span>
               <button
                 type="button"
                 onClick={onOuvrirFiche}
-                className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer whitespace-nowrap bg-orange-600 hover:bg-orange-700 text-white"
+                className="px-2.5 py-1 rounded-lg bg-orange-600 text-white text-[10px] font-black uppercase cursor-pointer"
               >
-                {ficheLiee ? '✏️ Modifier / Rattacher ingrédients' : '➕ Rattacher des ingrédients'}
+                {ficheLiee ? 'Modifier' : 'Rattacher'}
               </button>
             </div>
-
-            {lignesLiees.length === 0 ? (
-              <p className="text-slate-600 italic text-[11px]">
-                Aucun ingrédient rattaché à cet article pour le moment. Cliquez sur « Rattacher des
-                ingrédients » pour composer sa nomenclature.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {lignesLiees.map((l) => {
-                  const ingObj = articles.find(
-                    (x) => getIdArticle(x) === String(l.id_article_ingredient)
-                  );
-                  return (
-                    <span
-                      key={l.id || `${l.id_fiche}-${l.id_article_ingredient}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-900 font-bold text-[11px] whitespace-nowrap"
-                    >
-                      <span className="uppercase">
-                        {ingObj
-                          ? getDesignation(ingObj)
-                          : l.designation || `Ingrédient #${l.id_article_ingredient}`}
-                      </span>
-                      <span className="font-mono text-orange-800">
-                        : {l.quantite_ingredient} {l.unite || 'UNITE'}
-                      </span>
+            <div className="flex flex-wrap gap-1.5">
+              {lignesLiees.map((l) => {
+                const idIng = normaliserCleArticle(l.id_article_ingredient);
+                const ingObj = articles.find((x) => getIdArticle(x) === idIng);
+                return (
+                  <span
+                    key={l.id || idIng}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold"
+                  >
+                    {ingObj ? getDesignation(ingObj) : l.designation || `#${idIng}`} ·{' '}
+                    <span className="font-mono text-orange-700">
+                      {l.quantite_ingredient} {l.unite || 'UNITE'}
                     </span>
-                  );
-                })}
-              </div>
-            )}
+                  </span>
+                );
+              })}
+            </div>
           </td>
         </tr>
       )}
