@@ -115,6 +115,9 @@ export default function EspaceClientBoutique() {
   const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
   const [erreurSynchroCommande, setErreurSynchroCommande] = useState('');
 
+  // IDs des annonces diffusées par ce client sur cet appareil
+  const [annoncesDiffuseesParClient, setAnnoncesDiffuseesParClient] = useState([]);
+
   const [vuePanier, setVuePanier] = useState(false);
   const [ongletActif, setOngletActif] = useState('BOUTIQUE');
 
@@ -163,6 +166,52 @@ export default function EspaceClientBoutique() {
   useEffect(() => {
     clientTableRef.current = client.table;
   }, [client.table]);
+
+  // Chargement des annonces publiées par ce client (uniquement les siennes)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !entrepriseId) {
+      setAnnoncesDiffuseesParClient([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`4ts_annonces_client_${entrepriseId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setAnnoncesDiffuseesParClient(parsed.map((id) => String(id)));
+        }
+      } else {
+        setAnnoncesDiffuseesParClient([]);
+      }
+    } catch (e) {
+      setAnnoncesDiffuseesParClient([]);
+    }
+  }, [entrepriseId]);
+
+  const enregistrerAnnonceClient = useCallback((annonceId) => {
+    if (!annonceId || typeof window === 'undefined' || !entrepriseId) return;
+    const idStr = String(annonceId);
+    setAnnoncesDiffuseesParClient((prev) => {
+      if (prev.includes(idStr)) return prev;
+      const miseAJour = [...prev, idStr];
+      try {
+        localStorage.setItem(`4ts_annonces_client_${entrepriseId}`, JSON.stringify(miseAJour));
+      } catch (e) {}
+      return miseAJour;
+    });
+  }, [entrepriseId]);
+
+  const retirerAnnonceClient = useCallback((annonceId) => {
+    if (!annonceId || typeof window === 'undefined' || !entrepriseId) return;
+    const idStr = String(annonceId);
+    setAnnoncesDiffuseesParClient((prev) => {
+      const miseAJour = prev.filter((id) => String(id) !== idStr);
+      try {
+        localStorage.setItem(`4ts_annonces_client_${entrepriseId}`, JSON.stringify(miseAJour));
+      } catch (e) {}
+      return miseAJour;
+    });
+  }, [entrepriseId]);
 
   const trouverTableCorrespondante = useCallback((listeTables, codeTable) => {
     if (!Array.isArray(listeTables) || listeTables.length === 0 || !codeTable) return null;
@@ -1515,7 +1564,15 @@ export default function EspaceClientBoutique() {
             </div>
           </div>
         ) : ongletActif === 'EXPLORER' ? (
-          <MenuExplorer entrepriseId={entrepriseId} />
+          <MenuExplorer
+            entrepriseId={entrepriseId}
+            modeClientScan={true}
+            autoriserDiffusionClient={true}
+            peutModifierSesPropresAnnoncesClient={true}
+            annoncesClientIds={annoncesDiffuseesParClient}
+            onAnnonceClientCree={enregistrerAnnonceClient}
+            onAnnonceClientSupprimee={retirerAnnonceClient}
+          />
         ) : ongletActif === 'RESTAURANTS' ? (
           <div className="space-y-3 max-w-2xl mx-auto">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
