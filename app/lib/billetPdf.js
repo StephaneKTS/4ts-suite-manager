@@ -282,9 +282,21 @@ export async function genererPdfBillet(evenement = {}, invite = {}) {
 
 export async function partagerBilletWhatsApp(evenement = {}, invite = {}) {
   const { doc, nomFichier } = await genererPdfBillet(evenement, invite);
-  const message = `Bonjour ${invite.prenom || invite.nom || ''}, voici votre billet d'invitation pour *${evenement.titre || 'ÉVÉNEMENT'}* (${evenement.date_evenement || '-'} - ${evenement.lieu || '-'}). Code QR : *${invite.token_qr || ''}*.`;
+  const token = String(invite.token_qr || '').trim().toUpperCase();
+  const baseUrl =
+    (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_APP_URL) ||
+    (typeof window !== 'undefined' ? window.location.origin : '');
+  const lienBillet = baseUrl && token ? `${baseUrl.replace(/\/$/, '')}/billet/${token}` : '';
 
-  // Télécharge le PDF pour le joindre directement dans la discussion ouverte
+  const message = [
+    `Bonjour ${invite.prenom || invite.nom || ''}, voici votre billet d'invitation pour *${evenement.titre || 'ÉVÉNEMENT'}*.`,
+    `Date : ${evenement.date_evenement || '-'} • Lieu : ${evenement.lieu || '-'}`,
+    token ? `Code QR : *${token}*` : '',
+    lienBillet ? `Ouvrir mon billet : ${lienBillet}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   doc.save(nomFichier);
 
   const telWa = normaliserTelephoneCameroun(invite.telephone);
@@ -293,5 +305,5 @@ export async function partagerBilletWhatsApp(evenement = {}, invite = {}) {
     : `https://wa.me/?text=${encodeURIComponent(message)}`;
 
   window.open(urlWa, '_blank', 'noopener,noreferrer');
-  return { methode: 'download_and_wa_direct' };
+  return { methode: 'download_and_wa_link', lienBillet };
 }
