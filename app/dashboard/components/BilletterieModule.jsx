@@ -41,20 +41,39 @@ function capitaliserPhrase(texte) {
   return propre.charAt(0).toUpperCase() + propre.slice(1);
 }
 
+function compresserFichierEnDataUrl(fichier, maxDim = 900, qualite = 0.82) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result || '');
+      if (!src.startsWith('data:image/')) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * ratio));
+        canvas.height = Math.max(1, Math.round(img.height * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(src);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', qualite));
+      };
+      img.onerror = () => resolve(src);
+      img.src = src;
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(fichier);
+  });
+}
+
 const VILLES_SUGGEREES = ['YAOUNDÉ', 'DOUALA', 'MBALMAYO', 'BAFOUSSAM'];
 const QUARTIERS_SUGGEREES = ['BASTOS', 'ESSOS', 'AKWA', 'BONAPRISO', 'CENTRE-VILLE'];
-
-const PALETTE_COULEURS = [
-  { nom: 'Noir', hex: '#111827' },
-  { nom: 'Bleu nuit', hex: '#0F2544' },
-  { nom: 'Rouge', hex: '#DC2626' },
-  { nom: 'Or / Ambre', hex: '#D97706' },
-  { nom: 'Émeraude', hex: '#059669' },
-  { nom: 'Bleu roi', hex: '#2563EB' },
-  { nom: 'Violet', hex: '#7C3AED' },
-  { nom: 'Rose', hex: '#DB2777' },
-  { nom: 'Blanc', hex: '#F8FAFC' },
-];
 
 const OPTIONS_DRESS_CODE = ['Chic / Soirée', 'Noir & Or', 'Noir & Rouge', 'Traditionnel', 'Décontracté'];
 const OPTIONS_ACCES = ['Sur billet QR', 'VIP', 'Entrée nominative', 'Famille & amis'];
@@ -84,7 +103,7 @@ export default function BilletterieModule({ entrepriseId = null }) {
   const [evenementEnEdition, setEvenementEnEdition] = useState(null);
   const [modalInviteOuvert, setModalInviteOuvert] = useState(false);
   const [inviteEnEdition, setInviteEnEdition] = useState(null);
-  const [modalScannerOuvert, setModalScannerOuvert] = useState(false);
+  const [evenementInviteId, setEvenementInviteId] = useState('');
 
   // Formulaire événement
   const [titre, setTitre] = useState('');
@@ -94,12 +113,11 @@ export default function BilletterieModule({ entrepriseId = null }) {
   const [description, setDescription] = useState('');
   const [fichierVisuel, setFichierVisuel] = useState(null);
   const [apercuVisuel, setApercuVisuel] = useState(null);
+  const [visuelSupprime, setVisuelSupprime] = useState(false);
   const inputGalerieRef = useRef(null);
   const inputCameraRef = useRef(null);
 
-  // Questionnaire organisateur, politesse & couleurs du billet
-  const [couleursChoisies, setCouleursChoisies] = useState(['#0F2544', '#D97706']);
-  const [couleurPerso, setCouleurPerso] = useState('#DC2626');
+  // Champs organisateur
   const [dressCode, setDressCode] = useState('Chic / Soirée');
   const [typeAcces, setTypeAcces] = useState('Sur billet QR');
   const [ambiance, setAmbiance] = useState('Festif');
@@ -114,22 +132,12 @@ export default function BilletterieModule({ entrepriseId = null }) {
   const [infoInvite, setInfoInvite] = useState('');
   const [statutInvite, setStatutInvite] = useState('VALIDE');
 
-  // Scanner
+  // Scanner QR
   const [scanActif, setScanActif] = useState(false);
   const [codeManuel, setCodeManuel] = useState('');
   const [resultatScan, setResultatScan] = useState(null);
   const scannerRef = useRef(null);
   const scannerEnCoursRef = useRef(false);
-
-  const toggleCouleur = (hex) => {
-    const propre = String(hex || '').toUpperCase();
-    setCouleursChoisies((prev) => {
-      if (prev.includes(propre)) {
-        return prev.length > 1 ? prev.filter((c) => c !== propre) : prev;
-      }
-      return [...prev, propre].slice(0, 4);
-    });
-  };
 
   const reinitialiserFormulaireEvenement = () => {
     setEvenementEnEdition(null);
@@ -139,7 +147,8 @@ export default function BilletterieModule({ entrepriseId = null }) {
     setQuartier('');
     setDescription('');
     setFichierVisuel(null);
-    setCouleursChoisies(['#0F2544', '#D97706']);
+    setApercuVisuel(null);
+    setVisuelSupprime(false);
     setDressCode('Chic / Soirée');
     setTypeAcces('Sur billet QR');
     setAmbiance('Festif');
@@ -150,35 +159,55 @@ export default function BilletterieModule({ entrepriseId = null }) {
 
   const ouvrirEditionEvenement = (ev) => {
     const partiesLieu = String(ev.lieu || '').split('—').map((p) => p.trim());
-    const couleursEv = extraireCouleursEvenement(ev);
-    const lignePolitesse = String(ev.description || '')
-      .split('\n')
-      .find((l) => l.toLowerCase().startsWith('politesse :'));
+    const lignes = String(ev.description || '').split('\n');
+    const lignePolitesse = lignes.find((l) => l.toLowerCase().startsWith('politesse :'));
+    const ligneDress = lignes.find((l) => l.toLowerCase().startsWith('dress code :'));
 
     setEvenementEnEdition(ev);
     setTitre(String(ev.titre || '').toUpperCase());
     setDateEvenement(versDatetimeLocal(ev.date_evenement));
     setVille(partiesLieu[0] || '');
     setQuartier(partiesLieu[1] || '');
-    setCouleursChoisies(couleursEv);
+
     if (lignePolitesse) {
       setFormulePolitesse(capitaliserPhrase(lignePolitesse.replace(/^politesse\s*:\s*/i, '')));
+    } else {
+      setFormulePolitesse(FORMULES_POLITESSE[0]);
     }
-    const lignesLibres = String(ev.description || '')
-      .split('\n')
-      .filter(
-        (l) =>
-          !l.toLowerCase().startsWith('dress code :') &&
-          !l.toLowerCase().startsWith('politesse :')
-      );
+
+    if (ligneDress) {
+      const matchDress = ligneDress.match(/dress code\s*:\s*([^|]+)/i);
+      if (matchDress?.[1]) {
+        setDressCode(capitaliserPhrase(matchDress[1].trim()));
+      }
+    }
+
+    const lignesLibres = lignes.filter(
+      (l) =>
+        l &&
+        !l.toLowerCase().startsWith('dress code :') &&
+        !l.toLowerCase().startsWith('politesse :')
+    );
     setDescription(lignesLibres.join('\n').toLowerCase());
     setFichierVisuel(null);
+    const visuelExistant = ev.visuel_supprime ? null : ev.visuel_url || ev.visuel_base64 || null;
+    setApercuVisuel(visuelExistant);
+    setVisuelSupprime(!visuelExistant);
     setErreur('');
     setModalEvenementOuvert(true);
   };
 
-  const reinitialiserFormulaireInvite = () => {
+  const retirerVisuelFormulaire = () => {
+    setFichierVisuel(null);
+    setApercuVisuel(null);
+    setVisuelSupprime(true);
+    if (inputGalerieRef.current) inputGalerieRef.current.value = '';
+    if (inputCameraRef.current) inputCameraRef.current.value = '';
+  };
+
+  const reinitialiserFormulaireInvite = (evId = '') => {
     setInviteEnEdition(null);
+    setEvenementInviteId(evId || evenementActif?.id || evenements[0]?.id || '');
     setNomInvite('');
     setPrenomInvite('');
     setTelInvite('');
@@ -186,8 +215,15 @@ export default function BilletterieModule({ entrepriseId = null }) {
     setStatutInvite('VALIDE');
   };
 
+  const ouvrirCreationInvite = (evId = '') => {
+    setErreur('');
+    reinitialiserFormulaireInvite(evId);
+    setModalInviteOuvert(true);
+  };
+
   const ouvrirEditionInvite = (inv) => {
     setInviteEnEdition(inv);
+    setEvenementInviteId(inv.evenement_id || evenementActif?.id || evenements[0]?.id || '');
     setNomInvite(String(inv.nom || '').toUpperCase());
     setPrenomInvite(String(inv.prenom || '').toUpperCase());
     setTelInvite(inv.telephone || '');
@@ -206,7 +242,18 @@ export default function BilletterieModule({ entrepriseId = null }) {
     if (error) {
       setErreur(error.message);
     } else if (Array.isArray(data)) {
-      setEvenements(data);
+      setEvenements((prev) =>
+        data.map((ev) => {
+          const local = prev.find((p) => p.id === ev.id);
+          return {
+            ...ev,
+            visuel_url: local?.visuel_supprime ? null : ev.visuel_url || local?.visuel_url || null,
+            visuel_base64: local?.visuel_supprime ? null : local?.visuel_base64 || null,
+            visuel_supprime: Boolean(local?.visuel_supprime && !ev.visuel_url),
+            formule_politesse: local?.formule_politesse || null,
+          };
+        })
+      );
       if (!evenementActif && data.length > 0) {
         setEvenementActif(data[0]);
       }
@@ -235,14 +282,31 @@ export default function BilletterieModule({ entrepriseId = null }) {
   }, [evenementActif?.id]);
 
   useEffect(() => {
-    if (!fichierVisuel) {
-      setApercuVisuel(null);
-      return;
-    }
-    const url = URL.createObjectURL(fichierVisuel);
-    setApercuVisuel(url);
-    return () => URL.revokeObjectURL(url);
+    if (!fichierVisuel) return;
+    let actif = true;
+    setVisuelSupprime(false);
+    compresserFichierEnDataUrl(fichierVisuel).then((dataUrl) => {
+      if (actif && dataUrl) setApercuVisuel(dataUrl);
+    });
+    return () => {
+      actif = false;
+    };
   }, [fichierVisuel]);
+
+  const arreterScanner = async () => {
+    const inst = scannerRef.current;
+    scannerRef.current = null;
+    if (inst && scannerEnCoursRef.current) {
+      scannerEnCoursRef.current = false;
+      try {
+        await inst.stop();
+      } catch {}
+      try {
+        inst.clear();
+      } catch {}
+    }
+    setScanActif(false);
+  };
 
   useEffect(() => {
     return () => {
@@ -263,16 +327,17 @@ export default function BilletterieModule({ entrepriseId = null }) {
   }, []);
 
   const construireDescriptionComplete = () => {
+    const dressNet = String(dressCode || '').trim().toLowerCase() || 'chic / soirée';
     const resumePrefs = [
-      `dress code : ${dressCode.toLowerCase()}`,
+      `dress code : ${dressNet}`,
       `accès : ${typeAcces.toLowerCase()}`,
       `ambiance : ${ambiance.toLowerCase()}`,
       `cadeaux : ${cadeaux.toLowerCase()}`,
       `ponctualité : ${ponctualite.toLowerCase()}`,
-      `couleurs : ${couleursChoisies.join(', ')}`,
     ].join(' | ');
 
-    const politesseLigne = `politesse : ${capitaliserPhrase(formulePolitesse).toLowerCase()}`;
+    const politesseTexte = capitaliserPhrase(formulePolitesse) || FORMULES_POLITESSE[0];
+    const politesseLigne = `politesse : ${politesseTexte.toLowerCase()}`;
     const noteLibre = description.trim().toLowerCase();
     return [resumePrefs, politesseLigne, noteLibre].filter(Boolean).join('\n');
   };
@@ -283,218 +348,248 @@ export default function BilletterieModule({ entrepriseId = null }) {
     const quartierNet = quartier.trim().toUpperCase();
     const lieuFinal = [villeNet, quartierNet].filter(Boolean).join(' — ');
     const dateFormatee = formaterDateHeureBillet(dateEvenement);
-
     if (!titre.trim() || !dateFormatee || !lieuFinal) return;
-    setChargement(true);
-    setMessage('');
+
+    const edition = evenementEnEdition;
+    const fichier = fichierVisuel;
+    const apercu = apercuVisuel;
+    const supprime = visuelSupprime;
+    const politesseSnapshot = capitaliserPhrase(formulePolitesse) || FORMULES_POLITESSE[0];
+    const descSnapshot = construireDescriptionComplete();
+    const titreNet = titre.trim().toUpperCase();
+
+    const visuelOptimiste = supprime
+      ? null
+      : apercu || edition?.visuel_url || edition?.visuel_base64 || null;
+
+    const payloadOptimiste = {
+      titre: titreNet,
+      categorie: 'ÉVÉNEMENT',
+      date_evenement: dateFormatee,
+      lieu: lieuFinal,
+      description: descSnapshot,
+      visuel_url: visuelOptimiste,
+      visuel_base64: supprime ? null : apercu || null,
+      visuel_supprime: supprime,
+      formule_politesse: politesseSnapshot,
+    };
+
     setErreur('');
+    setModalEvenementOuvert(false);
+    setOnglet('evenements');
+    reinitialiserFormulaireEvenement();
+
+    let idTemporaire = null;
+    if (edition?.id) {
+      const maj = { ...edition, ...payloadOptimiste };
+      setEvenements((prev) => prev.map((ev) => (ev.id === edition.id ? maj : ev)));
+      if (evenementActif?.id === edition.id) setEvenementActif(maj);
+      setMessage('ÉVÉNEMENT MIS À JOUR');
+    } else {
+      idTemporaire = `tmp-${Date.now()}`;
+      const cree = { id: idTemporaire, ...payloadOptimiste };
+      setEvenements((prev) => [cree, ...prev]);
+      setEvenementActif(cree);
+      setInvites([]);
+      setMessage('ÉVÉNEMENT CRÉÉ');
+    }
 
     try {
-      let visuelUrl = evenementEnEdition?.visuel_url || null;
-      if (fichierVisuel) {
-        const ext = fichierVisuel.name.split('.').pop() || 'jpg';
+      let visuelUrl = supprime ? null : edition?.visuel_url || null;
+      let visuelDataUrl = supprime ? null : apercu || null;
+
+      if (fichier) {
+        if (!visuelDataUrl) {
+          visuelDataUrl = await compresserFichierEnDataUrl(fichier);
+        }
+        visuelUrl = visuelDataUrl || visuelUrl;
+
+        const ext = fichier.name.split('.').pop() || 'jpg';
         const chemin = `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
         const { error: errUp } = await supabase.storage
           .from('evenements-visuels')
-          .upload(chemin, fichierVisuel, { upsert: true });
+          .upload(chemin, fichier, { upsert: true });
         if (!errUp) {
           const { data: pub } = supabase.storage.from('evenements-visuels').getPublicUrl(chemin);
-          visuelUrl = pub?.publicUrl || visuelUrl;
+          if (pub?.publicUrl) visuelUrl = pub.publicUrl;
         }
       }
 
-      const payload = {
-        titre: titre.trim().toUpperCase(),
+      const payloadDb = {
+        titre: titreNet,
         categorie: 'ÉVÉNEMENT',
         date_evenement: dateFormatee,
         lieu: lieuFinal,
-        description: construireDescriptionComplete(),
+        description: descSnapshot,
         visuel_url: visuelUrl,
       };
 
-      const couleursSnapshot = [...couleursChoisies];
-      const politesseSnapshot = formulePolitesse;
-
-      if (evenementEnEdition?.id) {
+      if (edition?.id) {
         const { data, error } = await supabase
           .from('evenements_billets')
-          .update(payload)
-          .eq('id', evenementEnEdition.id)
+          .update(payloadDb)
+          .eq('id', edition.id)
           .select();
         if (error) throw error;
-
-        const ligneRetour = Array.isArray(data) && data.length > 0 ? data[0] : null;
-        const baseMaj = ligneRetour || { ...evenementEnEdition, ...payload };
-        const resultatData = {
-          ...baseMaj,
-          couleurs_billet: couleursSnapshot,
+        const ligne = Array.isArray(data) && data.length > 0 ? data[0] : null;
+        const finalEv = {
+          ...(ligne || edition),
+          ...payloadDb,
+          visuel_url: supprime ? null : ligne?.visuel_url || visuelUrl,
+          visuel_base64: supprime ? null : visuelDataUrl,
+          visuel_supprime: supprime,
           formule_politesse: politesseSnapshot,
         };
-        setEvenements((prev) => prev.map((ev) => (ev.id === resultatData.id ? resultatData : ev)));
-        if (evenementActif?.id === resultatData.id) {
-          setEvenementActif(resultatData);
-        }
-        setMessage('ÉVÉNEMENT MIS À JOUR');
+        setEvenements((prev) => prev.map((ev) => (ev.id === edition.id ? finalEv : ev)));
+        if (evenementActif?.id === edition.id) setEvenementActif(finalEv);
       } else {
         const { data, error } = await supabase
           .from('evenements_billets')
           .insert({
-            ...payload,
+            ...payloadDb,
             id_entreprise: entrepriseId || null,
             statut_paiement: 'GRATUIT_BETA',
           })
           .select();
         if (error) throw error;
-
-        const ligneRetour = Array.isArray(data) && data.length > 0 ? data[0] : null;
-        const baseCre = ligneRetour || {
-          id: `tmp-${Date.now()}`,
-          ...payload,
-        };
-        const resultatData = {
-          ...baseCre,
-          couleurs_billet: couleursSnapshot,
+        const ligne = Array.isArray(data) && data.length > 0 ? data[0] : null;
+        const finalEv = {
+          ...(ligne || { id: idTemporaire }),
+          ...payloadDb,
+          visuel_url: supprime ? null : ligne?.visuel_url || visuelUrl,
+          visuel_base64: supprime ? null : visuelDataUrl,
+          visuel_supprime: supprime,
           formule_politesse: politesseSnapshot,
         };
-        setEvenements((prev) => [resultatData, ...prev]);
-        setEvenementActif(resultatData);
-        setInvites([]);
-        setMessage('ÉVÉNEMENT CRÉÉ');
+        setEvenements((prev) => prev.map((ev) => (ev.id === idTemporaire ? finalEv : ev)));
+        setEvenementActif((curr) => (curr?.id === idTemporaire ? finalEv : curr));
       }
-
-      reinitialiserFormulaireEvenement();
-      setModalEvenementOuvert(false);
-      setOnglet('evenements');
     } catch (err) {
-      setErreur(err.message || "IMPOSSIBLE D'ENREGISTRER L'ÉVÉNEMENT");
-    } finally {
-      setChargement(false);
+      setErreur(err.message || "ERREUR DE SYNCHRONISATION DE L'ÉVÉNEMENT");
     }
   };
 
   const supprimerEvenement = async (ev) => {
     if (!ev?.id) return;
-    setChargement(true);
+    const restants = evenements.filter((item) => item.id !== ev.id);
+    setEvenements(restants);
+    if (evenementActif?.id === ev.id) {
+      setEvenementActif(restants[0] || null);
+      setInvites([]);
+    }
+    setMessage('ÉVÉNEMENT SUPPRIMÉ');
     setErreur('');
-    setMessage('');
+
     try {
       await supabase.from('invites_billets').delete().eq('evenement_id', ev.id);
       const { error } = await supabase.from('evenements_billets').delete().eq('id', ev.id);
       if (error) throw error;
-
-      const restants = evenements.filter((item) => item.id !== ev.id);
-      setEvenements(restants);
-      if (evenementActif?.id === ev.id) {
-        const suivant = restants[0] || null;
-        setEvenementActif(suivant);
-        setInvites([]);
-      }
-      setMessage('ÉVÉNEMENT SUPPRIMÉ');
     } catch (err) {
       setErreur(err.message || 'IMPOSSIBLE DE SUPPRIMER');
-    } finally {
-      setChargement(false);
     }
   };
 
   const enregistrerInvite = async (e) => {
     e.preventDefault();
-    const cible = evenementActif || evenements[0];
+    const evIdCible = evenementInviteId || evenementActif?.id || evenements[0]?.id;
+    const cible =
+      evenements.find((item) => item.id === evIdCible) || evenementActif || evenements[0];
     if (!cible || !nomInvite.trim()) return;
-    setChargement(true);
-    setMessage('');
-    setErreur('');
 
-    try {
-      if (inviteEnEdition?.id) {
-        const { data, error } = await supabase
+    const edition = inviteEnEdition;
+    const nomNet = nomInvite.trim().toUpperCase();
+    const prenomNet = prenomInvite.trim() ? prenomInvite.trim().toUpperCase() : null;
+    const telNet = telInvite.trim() || null;
+    const infoNet = infoInvite.trim() ? infoInvite.trim().toUpperCase() : null;
+    const statutNet = statutInvite;
+
+    setErreur('');
+    setModalInviteOuvert(false);
+    setOnglet('invites');
+    setEvenementActif(cible);
+    reinitialiserFormulaireInvite();
+
+    if (edition?.id) {
+      const maj = {
+        ...edition,
+        evenement_id: cible.id,
+        nom: nomNet,
+        prenom: prenomNet,
+        telephone: telNet,
+        info_complementaire: infoNet,
+        statut: statutNet,
+      };
+      setInvites((prev) => prev.map((inv) => (inv.id === edition.id ? maj : inv)));
+      setMessage('INVITÉ MIS À JOUR');
+
+      try {
+        const { error } = await supabase
           .from('invites_billets')
           .update({
-            nom: nomInvite.trim().toUpperCase(),
-            prenom: prenomInvite.trim() ? prenomInvite.trim().toUpperCase() : null,
-            telephone: telInvite.trim() || null,
-            info_complementaire: infoInvite.trim() ? infoInvite.trim().toUpperCase() : null,
-            statut: statutInvite,
+            evenement_id: cible.id,
+            nom: nomNet,
+            prenom: prenomNet,
+            telephone: telNet,
+            info_complementaire: infoNet,
+            statut: statutNet,
           })
-          .eq('id', inviteEnEdition.id)
-          .select();
+          .eq('id', edition.id);
         if (error) throw error;
-        const ligneRetour = Array.isArray(data) && data.length > 0 ? data[0] : null;
-        const maj = ligneRetour || {
-          ...inviteEnEdition,
-          nom: nomInvite.trim().toUpperCase(),
-          prenom: prenomInvite.trim() ? prenomInvite.trim().toUpperCase() : null,
-          telephone: telInvite.trim() || null,
-          info_complementaire: infoInvite.trim() ? infoInvite.trim().toUpperCase() : null,
-          statut: statutInvite,
-        };
-        setInvites((prev) => prev.map((inv) => (inv.id === maj.id ? maj : inv)));
-        setMessage('INVITÉ MIS À JOUR');
-      } else {
-        const token = genererTokenQr();
+      } catch (err) {
+        setErreur(err.message || "ERREUR DE MISE À JOUR DE L'INVITÉ");
+      }
+    } else {
+      const token = genererTokenQr();
+      const idTmp = `tmp-inv-${Date.now()}`;
+      const cree = {
+        id: idTmp,
+        evenement_id: cible.id,
+        nom: nomNet,
+        prenom: prenomNet,
+        telephone: telNet,
+        info_complementaire: infoNet,
+        token_qr: token,
+        statut: 'VALIDE',
+      };
+      setInvites((prev) => [cree, ...prev]);
+      setMessage(`BILLET GÉNÉRÉ : ${token}`);
+
+      try {
         const { data, error } = await supabase
           .from('invites_billets')
           .insert({
             evenement_id: cible.id,
-            nom: nomInvite.trim().toUpperCase(),
-            prenom: prenomInvite.trim() ? prenomInvite.trim().toUpperCase() : null,
-            telephone: telInvite.trim() || null,
-            info_complementaire: infoInvite.trim() ? infoInvite.trim().toUpperCase() : null,
+            nom: nomNet,
+            prenom: prenomNet,
+            telephone: telNet,
+            info_complementaire: infoNet,
             token_qr: token,
             statut: 'VALIDE',
           })
           .select();
         if (error) throw error;
-        const ligneRetour = Array.isArray(data) && data.length > 0 ? data[0] : null;
-        const cree = ligneRetour || {
-          id: `tmp-${Date.now()}`,
-          evenement_id: cible.id,
-          nom: nomInvite.trim().toUpperCase(),
-          prenom: prenomInvite.trim() ? prenomInvite.trim().toUpperCase() : null,
-          telephone: telInvite.trim() || null,
-          info_complementaire: infoInvite.trim() ? infoInvite.trim().toUpperCase() : null,
-          token_qr: token,
-          statut: 'VALIDE',
-        };
-        setEvenementActif(cible);
-        setInvites((prev) => [cree, ...prev]);
-        setMessage(`BILLET GÉNÉRÉ : ${cree.token_qr}`);
+        const ligne = Array.isArray(data) && data.length > 0 ? data[0] : null;
+        if (ligne) {
+          setInvites((prev) => prev.map((inv) => (inv.id === idTmp ? ligne : inv)));
+        }
+      } catch (err) {
+        setErreur(err.message || "ERREUR D'ENREGISTREMENT DE L'INVITÉ");
       }
-
-      reinitialiserFormulaireInvite();
-      setModalInviteOuvert(false);
-      setOnglet('invites');
-    } catch (err) {
-      setErreur(err.message || "IMPOSSIBLE D'ENREGISTRER L'INVITÉ");
-    } finally {
-      setChargement(false);
     }
   };
 
   const supprimerInvite = async (inv) => {
     if (!inv?.id) return;
-    setChargement(true);
+    setInvites((prev) => prev.filter((item) => item.id !== inv.id));
+    setMessage('INVITÉ SUPPRIMÉ');
     setErreur('');
+
     try {
       const { error } = await supabase.from('invites_billets').delete().eq('id', inv.id);
       if (error) throw error;
-      setInvites((prev) => prev.filter((item) => item.id !== inv.id));
-      setMessage('INVITÉ SUPPRIMÉ');
     } catch (err) {
       setErreur(err.message || 'IMPOSSIBLE DE SUPPRIMER');
-    } finally {
-      setChargement(false);
     }
-  };
-
-  const extraireCouleursEvenement = (ev) => {
-    if (Array.isArray(ev?.couleurs_billet) && ev.couleurs_billet.length > 0) {
-      return ev.couleurs_billet.map((c) => String(c).toUpperCase());
-    }
-    const matches = String(ev?.description || '').match(/#[0-9A-Fa-f]{6}/g);
-    return matches && matches.length > 0
-      ? matches.map((c) => c.toUpperCase())
-      : couleursChoisies;
   };
 
   const extrairePolitesseEvenement = (ev) => {
@@ -510,27 +605,17 @@ export default function BilletterieModule({ entrepriseId = null }) {
 
   const preparerObjetBillet = () => {
     const ev = evenementActif || evenements[0] || {};
-    const couleurs = extraireCouleursEvenement(ev);
-    const principale = couleurs[0] || '#0F2544';
-    const secondaire = couleurs[1] || couleurs[0] || '#D97706';
+    const supprime = Boolean(ev.visuel_supprime);
+    const visuelActif = supprime ? null : ev.visuel_url || ev.visuel_base64 || null;
     return {
       ...ev,
+      visuel_url: visuelActif,
+      visuel_base64: supprime
+        ? null
+        : ev.visuel_base64 || (String(visuelActif || '').startsWith('data:') ? visuelActif : null),
+      visuel_supprime: supprime,
       date_evenement: formaterDateHeureBillet(ev?.date_evenement),
-      couleurs,
-      palette_couleurs: couleurs,
-      couleur_principale: principale,
-      couleur_secondaire: secondaire,
-      couleur_accent: secondaire,
-      theme_couleurs: {
-        primaire: principale,
-        secondaire,
-        liste: couleurs,
-      },
       formule_politesse: extrairePolitesseEvenement(ev),
-      format_billet: 'compact',
-      compact: true,
-      hauteur_max_mm: 185,
-      invite_label: 'Madame, Monsieur — Invité(e)',
     };
   };
 
@@ -555,21 +640,6 @@ export default function BilletterieModule({ entrepriseId = null }) {
     if (evenementActif?.id) {
       chargerInvites(evenementActif.id);
     }
-  };
-
-  const arreterScanner = async () => {
-    const inst = scannerRef.current;
-    scannerRef.current = null;
-    if (inst && scannerEnCoursRef.current) {
-      scannerEnCoursRef.current = false;
-      try {
-        await inst.stop();
-      } catch {}
-      try {
-        inst.clear();
-      } catch {}
-    }
-    setScanActif(false);
   };
 
   const demarrerScanner = async () => {
@@ -607,18 +677,6 @@ export default function BilletterieModule({ entrepriseId = null }) {
     }, 140);
   };
 
-  const ouvrirModalScanner = () => {
-    setResultatScan(null);
-    setOnglet('scanner');
-    setModalScannerOuvert(true);
-    demarrerScanner();
-  };
-
-  const fermerModalScanner = async () => {
-    await arreterScanner();
-    setModalScannerOuvert(false);
-  };
-
   const evenementCible = evenementActif || evenements[0] || null;
 
   return (
@@ -637,20 +695,28 @@ export default function BilletterieModule({ entrepriseId = null }) {
         .animate-modal-pop {
           animation: modalPop 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
         }
+        .input-date-sombre {
+          color-scheme: dark;
+        }
+        .input-date-sombre::-webkit-calendar-picker-indicator {
+          filter: invert(1) brightness(1.2);
+          opacity: 0.9;
+          cursor: pointer;
+        }
       `}</style>
 
-      {/* Onglets sur une ligne compacte */}
-      <div className="bg-gradient-to-r from-[#0f2544] via-[#13315c] to-[#0f2544] p-1.5 sm:p-2 rounded-2xl border border-blue-400/25 shadow-xl grid grid-cols-3 gap-1.5 sm:gap-2">
+      {/* Barre unique de navigation */}
+      <div className="bg-[#0f2544] p-1.5 sm:p-2 rounded-2xl border border-slate-700/80 shadow-xl grid grid-cols-3 gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={() => {
             arreterScanner();
             setOnglet('evenements');
           }}
-          className={`py-2 px-1.5 sm:px-3 rounded-xl font-extrabold uppercase tracking-tight sm:tracking-wider text-[10px] sm:text-xs transition active:scale-95 break-words ${
+          className={`py-2.5 px-1.5 sm:px-3 rounded-xl font-extrabold uppercase tracking-tight sm:tracking-wider text-[10px] sm:text-xs transition active:scale-95 break-words ${
             onglet === 'evenements'
               ? BTN_EVENT_DEGRADE
-              : 'bg-[#09182e]/85 text-slate-300 hover:text-white border border-blue-400/15'
+              : 'bg-[#09182e] text-slate-300 hover:text-white border border-slate-700/70'
           }`}
         >
           ÉVÉNEMENTS ({evenements.length})
@@ -662,10 +728,10 @@ export default function BilletterieModule({ entrepriseId = null }) {
             arreterScanner();
             setOnglet('invites');
           }}
-          className={`py-2 px-1.5 sm:px-3 rounded-xl font-extrabold uppercase tracking-tight sm:tracking-wider text-[10px] sm:text-xs transition active:scale-95 break-words ${
+          className={`py-2.5 px-1.5 sm:px-3 rounded-xl font-extrabold uppercase tracking-tight sm:tracking-wider text-[10px] sm:text-xs transition active:scale-95 break-words ${
             onglet === 'invites'
               ? BTN_EVENT_DEGRADE
-              : 'bg-[#09182e]/85 text-slate-300 hover:text-white border border-blue-400/15'
+              : 'bg-[#09182e] text-slate-300 hover:text-white border border-slate-700/70'
           }`}
         >
           INVITÉS ({invites.length})
@@ -673,82 +739,73 @@ export default function BilletterieModule({ entrepriseId = null }) {
 
         <button
           type="button"
-          onClick={ouvrirModalScanner}
-          className={`py-2 px-1.5 sm:px-3 rounded-xl font-extrabold uppercase tracking-tight sm:tracking-wider text-[10px] sm:text-xs transition active:scale-95 break-words ${
+          onClick={() => {
+            setOnglet('scanner');
+            demarrerScanner();
+          }}
+          className={`py-2.5 px-1.5 sm:px-3 rounded-xl font-extrabold uppercase tracking-tight sm:tracking-wider text-[10px] sm:text-xs transition active:scale-95 break-words ${
             onglet === 'scanner'
-              ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/25'
-              : 'bg-[#09182e]/85 text-slate-300 hover:text-white border border-blue-400/15'
+              ? BTN_EVENT_DEGRADE
+              : 'bg-[#09182e] text-slate-300 hover:text-white border border-slate-700/70'
           }`}
         >
           SCAN QR
         </button>
       </div>
 
-      {/* Actions rapides : 2 colonnes sur mobile, 3 sur desktop */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2.5">
-        <button
-          type="button"
-          onClick={() => {
-            setErreur('');
-            reinitialiserFormulaireEvenement();
-            setModalEvenementOuvert(true);
-          }}
-          className={`font-black uppercase tracking-tight sm:tracking-wider py-2.5 px-2 sm:px-4 rounded-xl text-[10px] sm:text-xs transition active:scale-95 break-words ${BTN_EVENT_DEGRADE}`}
-        >
-          + ÉVÉNEMENT
-        </button>
-
-        <button
-          type="button"
-          disabled={!evenementCible}
-          onClick={() => {
-            setErreur('');
-            reinitialiserFormulaireInvite();
-            setModalInviteOuvert(true);
-          }}
-          className="bg-[#122c52] hover:bg-[#193b6b] disabled:opacity-40 text-white border border-blue-300/30 font-black uppercase tracking-tight sm:tracking-wider py-2.5 px-2 sm:px-4 rounded-xl text-[10px] sm:text-xs transition active:scale-95 break-words"
-        >
-          + INVITÉ
-        </button>
-
-        <button
-          type="button"
-          onClick={ouvrirModalScanner}
-          className="col-span-2 sm:col-span-1 bg-[#0e3a5d] hover:bg-[#144e7c] text-cyan-100 border border-cyan-400/35 font-black uppercase tracking-tight sm:tracking-wider py-2.5 px-2 sm:px-4 rounded-xl text-[10px] sm:text-xs transition active:scale-95 break-words"
-        >
-          SCANNER QR
-        </button>
-      </div>
-
       {erreur && (
-        <div className="p-2.5 rounded-xl bg-rose-950/85 border border-rose-400/40 text-rose-200 font-bold uppercase flex items-center justify-between gap-2 break-words">
+        <div className="p-2.5 rounded-xl bg-slate-900 border border-rose-500/50 text-rose-200 font-bold uppercase flex items-center justify-between gap-2 break-words">
           <span className="min-w-0 flex-1">{erreur}</span>
-          <button type="button" onClick={() => setErreur('')} className="text-rose-300 hover:text-white shrink-0">
+          <button type="button" onClick={() => setErreur('')} className="text-slate-300 hover:text-white shrink-0">
             ✕
           </button>
         </div>
       )}
 
       {message && (
-        <div className="p-2.5 rounded-xl bg-blue-900/55 border border-cyan-400/40 text-cyan-100 font-bold uppercase flex items-center justify-between gap-2 break-words">
+        <div className="p-2.5 rounded-xl bg-[#0f2544] border border-amber-400/40 text-amber-200 font-bold uppercase flex items-center justify-between gap-2 break-words">
           <span className="min-w-0 flex-1">{message}</span>
-          <button type="button" onClick={() => setMessage('')} className="text-cyan-200 hover:text-white shrink-0">
+          <button type="button" onClick={() => setMessage('')} className="text-slate-300 hover:text-white shrink-0">
             ✕
           </button>
         </div>
       )}
 
-      {/* Onglet Événements */}
+      {/* Onglet ÉVÉNEMENTS */}
       {onglet === 'evenements' && (
         <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-bold text-slate-300 truncate">
+              {evenementCible ? (
+                <>
+                  Sélectionné :{' '}
+                  <span className="text-amber-300 font-black uppercase">{evenementCible.titre}</span>
+                </>
+              ) : (
+                'Aucun événement sélectionné'
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setErreur('');
+                reinitialiserFormulaireEvenement();
+                setModalEvenementOuvert(true);
+              }}
+              className={`font-black uppercase px-3.5 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95 shrink-0 ${BTN_EVENT_DEGRADE}`}
+            >
+              + NOUVEL ÉVÉNEMENT
+            </button>
+          </div>
+
           {chargement && evenements.length === 0 && (
-            <div className="bg-[#0f2544]/70 border border-blue-400/20 rounded-2xl p-6 text-center text-slate-300 uppercase font-bold">
+            <div className="bg-[#0f2544]/80 border border-slate-700/70 rounded-2xl p-6 text-center text-slate-300 uppercase font-bold">
               CHARGEMENT...
             </div>
           )}
 
           {!chargement && evenements.length === 0 && (
-            <div className="bg-gradient-to-br from-[#0f2544] to-[#0a192f] border border-blue-400/25 rounded-2xl p-6 text-center space-y-3">
+            <div className="bg-[#0f2544] border border-slate-700/70 rounded-2xl p-6 text-center space-y-3">
               <div className="text-sm font-black uppercase text-white">AUCUN ÉVÉNEMENT</div>
               <button
                 type="button"
@@ -766,50 +823,59 @@ export default function BilletterieModule({ entrepriseId = null }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             {evenements.map((ev) => {
               const actif = evenementCible?.id === ev.id;
-              const couleursEv = extraireCouleursEvenement(ev);
+              const visuelSrc = ev.visuel_supprime ? null : ev.visuel_url || ev.visuel_base64 || null;
               return (
                 <div
                   key={ev.id}
-                  className={`rounded-2xl border p-2.5 sm:p-3.5 transition flex items-start gap-2.5 min-w-0 ${
+                  onClick={() => {
+                    setEvenementActif(ev);
+                    chargerInvites(ev.id);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setEvenementActif(ev);
+                      chargerInvites(ev.id);
+                    }
+                  }}
+                  className={`cursor-pointer rounded-2xl border p-3 sm:p-3.5 transition flex items-start gap-3 min-w-0 ${
                     actif
-                      ? 'bg-gradient-to-br from-[#163663] to-[#0d213e] border-amber-400/60 shadow-lg'
-                      : 'bg-[#0f2544]/85 border-blue-400/20 hover:border-blue-300/40'
+                      ? 'bg-[#122c52] border-amber-400/90 shadow-lg'
+                      : 'bg-[#0f2544] border-slate-700/80 hover:border-slate-500'
                   }`}
                 >
-                  {ev.visuel_url ? (
+                  {visuelSrc ? (
                     <img
-                      src={ev.visuel_url}
+                      src={visuelSrc}
                       alt={ev.titre}
-                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border border-blue-300/30 shrink-0"
+                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover border border-slate-600 shrink-0"
                     />
                   ) : (
-                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-[#09182e] border border-blue-400/20 flex items-center justify-center text-slate-400 font-black uppercase text-[9px] shrink-0">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-[#09182e] border border-slate-700 flex items-center justify-center text-slate-400 font-black uppercase text-[9px] shrink-0">
                       VISUEL
                     </div>
                   )}
 
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="font-black text-xs sm:text-sm uppercase text-white break-words">
-                      {ev.titre}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-black text-xs sm:text-sm uppercase text-white break-words">
+                        {ev.titre}
+                      </span>
+                      {actif && (
+                        <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[9px] font-black uppercase shrink-0">
+                          ACTIF
+                        </span>
+                      )}
                     </div>
                     <div className="text-slate-300 break-words">
                       {formaterDateHeureBillet(ev.date_evenement)} • {ev.lieu}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      {couleursEv.map((hex) => (
-                        <span
-                          key={hex}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/35 border border-white/20 text-[9px] font-mono text-white"
-                        >
-                          <span
-                            className="w-2 h-2 rounded-full border border-white/50"
-                            style={{ backgroundColor: hex }}
-                          />
-                          {hex}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="pt-1.5 grid grid-cols-3 gap-1">
+                    <div
+                      className="pt-1 grid grid-cols-3 gap-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
                         onClick={() => {
@@ -817,21 +883,21 @@ export default function BilletterieModule({ entrepriseId = null }) {
                           chargerInvites(ev.id);
                           setOnglet('invites');
                         }}
-                        className="bg-blue-600 hover:bg-blue-500 text-white font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white border border-slate-500/40 font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
                       >
                         INVITÉS
                       </button>
                       <button
                         type="button"
                         onClick={() => ouvrirEditionEvenement(ev)}
-                        className="bg-amber-600/90 hover:bg-amber-500 text-white font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/35 font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
                       >
                         MODIF.
                       </button>
                       <button
                         type="button"
                         onClick={() => supprimerEvenement(ev)}
-                        className="bg-rose-700/85 hover:bg-rose-600 text-white font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/35 font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
                       >
                         SUPPR.
                       </button>
@@ -844,34 +910,48 @@ export default function BilletterieModule({ entrepriseId = null }) {
         </div>
       )}
 
-      {/* Onglet Invités */}
+      {/* Onglet INVITÉS */}
       {onglet === 'invites' && (
         <div className="space-y-3">
-          {evenementCible ? (
+          {evenements.length > 0 ? (
             <>
-              <div className="bg-gradient-to-r from-[#122d54] to-[#0c1e38] border border-blue-400/30 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-black text-xs sm:text-sm uppercase text-amber-300 break-words">
-                    {evenementCible.titre}
-                  </div>
-                  <div className="text-slate-300 break-words">
-                    {formaterDateHeureBillet(evenementCible.date_evenement)} • {evenementCible.lieu}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => ouvrirEditionEvenement(evenementCible)}
-                    className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95"
-                  >
-                    MODIFIER
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      reinitialiserFormulaireInvite();
-                      setModalInviteOuvert(true);
+              <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <label className="block text-[9px] font-black uppercase text-amber-300">
+                    ÉVÉNEMENT SÉLECTIONNÉ
+                  </label>
+                  <select
+                    value={evenementCible?.id || ''}
+                    onChange={(e) => {
+                      const choisi = evenements.find((ev) => String(ev.id) === e.target.value);
+                      if (choisi) {
+                        setEvenementActif(choisi);
+                        chargerInvites(choisi.id);
+                      }
                     }}
+                    className="w-full sm:w-auto bg-[#08162b] border border-slate-600 rounded-xl px-3 py-1.5 text-white font-black uppercase text-xs"
+                  >
+                    {evenements.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.titre} ({formaterDateHeureBillet(ev.date_evenement)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
+                  {evenementCible && (
+                    <button
+                      type="button"
+                      onClick={() => ouvrirEditionEvenement(evenementCible)}
+                      className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95"
+                    >
+                      MODIF. ÉVT
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => ouvrirCreationInvite(evenementCible?.id || '')}
                     className={`font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95 ${BTN_EVENT_DEGRADE}`}
                   >
                     + INVITÉ
@@ -883,7 +963,7 @@ export default function BilletterieModule({ entrepriseId = null }) {
                 {invites.map((inv) => (
                   <div
                     key={inv.id}
-                    className="bg-[#0f2544]/90 border border-blue-400/20 rounded-2xl p-3 space-y-2 min-w-0"
+                    className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3 space-y-2 min-w-0"
                   >
                     <div className="min-w-0">
                       <div className="font-black uppercase text-white flex flex-wrap items-center gap-1.5 break-words">
@@ -894,8 +974,8 @@ export default function BilletterieModule({ entrepriseId = null }) {
                         <span
                           className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
                             inv.statut === 'CONSOMME'
-                              ? 'bg-rose-500/25 text-rose-200'
-                              : 'bg-emerald-500/25 text-emerald-200'
+                              ? 'bg-rose-950 text-rose-200 border border-rose-500/40'
+                              : 'bg-[#152947] text-amber-200 border border-amber-400/40'
                           }`}
                         >
                           {inv.statut === 'CONSOMME' ? 'CONSOMMÉ' : 'VALIDE'}
@@ -918,21 +998,21 @@ export default function BilletterieModule({ entrepriseId = null }) {
                       <button
                         type="button"
                         onClick={() => envoyerWhatsApp(inv)}
-                        className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="bg-[#152947] hover:bg-[#1e3961] text-slate-100 border border-slate-500/40 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
                       >
                         WA
                       </button>
                       <button
                         type="button"
                         onClick={() => ouvrirEditionInvite(inv)}
-                        className="bg-amber-600/90 hover:bg-amber-500 text-white font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/35 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
                       >
                         MODIF.
                       </button>
                       <button
                         type="button"
                         onClick={() => supprimerInvite(inv)}
-                        className="bg-rose-700/85 hover:bg-rose-600 text-white font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/35 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
                       >
                         SUPPR.
                       </button>
@@ -942,27 +1022,74 @@ export default function BilletterieModule({ entrepriseId = null }) {
               </div>
             </>
           ) : (
-            <div className="bg-[#0f2544]/80 border border-blue-400/20 rounded-2xl p-6 text-center text-slate-300 uppercase font-bold">
-              CRÉEZ D&apos;ABORD UN ÉVÉNEMENT
+            <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-6 text-center space-y-3">
+              <div className="text-slate-300 uppercase font-bold">CRÉEZ D&apos;ABORD UN ÉVÉNEMENT</div>
+              <button
+                type="button"
+                onClick={() => {
+                  reinitialiserFormulaireEvenement();
+                  setModalEvenementOuvert(true);
+                }}
+                className={`font-black uppercase px-4 py-2 rounded-xl ${BTN_EVENT_DEGRADE}`}
+              >
+                + NOUVEL ÉVÉNEMENT
+              </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Onglet Scanner */}
+      {/* Onglet SCAN QR */}
       {onglet === 'scanner' && (
-        <div className="bg-gradient-to-br from-[#0f2544] to-[#0a192f] border border-blue-400/25 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="font-black uppercase text-xs sm:text-sm text-cyan-200">CONTRÔLE QR</div>
-            <div className="text-slate-300 uppercase">SCAN CAMÉRA OU CODE MANUEL</div>
+        <div className="bg-[#0f2544] border border-slate-700/80 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3 max-w-xl mx-auto">
+          <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
+            <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300">CONTRÔLE QR</h3>
+            <button
+              type="button"
+              onClick={scanActif ? arreterScanner : demarrerScanner}
+              className={`font-black uppercase px-3 py-1.5 rounded-xl text-[10px] transition active:scale-95 ${BTN_EVENT_DEGRADE}`}
+            >
+              {scanActif ? 'STOP CAMÉRA' : 'ACTIVER CAMÉRA'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={ouvrirModalScanner}
-            className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black uppercase px-4 py-2.5 rounded-xl transition active:scale-95"
-          >
-            OUVRIR LE SCANNER
-          </button>
+
+          <div
+            id="reader-qr-billet"
+            className="w-full rounded-2xl overflow-hidden bg-[#08162b] min-h-[210px]"
+          />
+
+          <div className="grid grid-cols-3 gap-1.5">
+            <input
+              placeholder="EVT-XXXXXXXX"
+              value={codeManuel}
+              onChange={(e) => setCodeManuel(e.target.value.toUpperCase())}
+              className="col-span-2 bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
+            />
+            <button
+              type="button"
+              onClick={() => verifierToken(codeManuel)}
+              className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase px-2 py-2 rounded-xl transition active:scale-95"
+            >
+              VÉRIFIER
+            </button>
+          </div>
+
+          {resultatScan && (
+            <div
+              className={`p-3 rounded-2xl border font-black uppercase text-center space-y-1 break-words ${
+                resultatScan.resultat === 'VALIDE'
+                  ? 'bg-[#122c52] border-amber-400 text-amber-200'
+                  : 'bg-slate-950 border-rose-500/60 text-rose-200'
+              }`}
+            >
+              <div>{resultatScan.message}</div>
+              {resultatScan.invite && (
+                <div className="text-slate-100">
+                  {resultatScan.invite.prenom || ''} {resultatScan.invite.nom}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -971,9 +1098,9 @@ export default function BilletterieModule({ entrepriseId = null }) {
         <div className="fixed inset-0 z-50 bg-[#050d1a]/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
           <form
             onSubmit={enregistrerEvenement}
-            className="animate-modal-pop w-full max-w-xl bg-gradient-to-b from-[#112c52] to-[#0b1c36] border border-blue-300/30 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3 max-h-[92vh] overflow-y-auto"
+            className="animate-modal-pop w-full max-w-xl bg-[#0f2544] border border-slate-600 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3 max-h-[92vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between border-b border-blue-400/20 pb-2.5">
+            <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
               <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-300">
                 {evenementEnEdition ? 'MODIFIER L’ÉVÉNEMENT' : 'CRÉER UN ÉVÉNEMENT'}
               </h2>
@@ -989,17 +1116,15 @@ export default function BilletterieModule({ entrepriseId = null }) {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className="block text-[10px] font-extrabold uppercase text-slate-300">
-                  TITRE *
-                </label>
+                <label className="block text-[10px] font-extrabold uppercase text-slate-300">TITRE *</label>
                 <input
                   required
                   placeholder="EX : ANNIVERSAIRE"
                   value={titre}
                   onChange={(e) => setTitre(e.target.value.toUpperCase())}
-                  className="w-full bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold focus:outline-none focus:border-amber-400"
                 />
               </div>
 
@@ -1012,21 +1137,19 @@ export default function BilletterieModule({ entrepriseId = null }) {
                   type="datetime-local"
                   value={dateEvenement}
                   onChange={(e) => setDateEvenement(e.target.value)}
-                  className="w-full bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white font-bold focus:outline-none focus:border-amber-400"
+                  className="input-date-sombre w-full bg-[#08162b] border border-slate-500 rounded-xl px-2.5 py-2 text-white font-bold focus:outline-none focus:border-amber-400"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="block text-[10px] font-extrabold uppercase text-slate-300">
-                  VILLE *
-                </label>
+                <label className="block text-[10px] font-extrabold uppercase text-slate-300">VILLE *</label>
                 <input
                   required
                   list="villes-4ts"
                   placeholder="EX : YAOUNDÉ"
                   value={ville}
                   onChange={(e) => setVille(e.target.value.toUpperCase())}
-                  className="w-full bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold focus:outline-none focus:border-amber-400"
                 />
                 <datalist id="villes-4ts">
                   {VILLES_SUGGEREES.map((v) => (
@@ -1045,7 +1168,7 @@ export default function BilletterieModule({ entrepriseId = null }) {
                   placeholder="EX : BASTOS"
                   value={quartier}
                   onChange={(e) => setQuartier(e.target.value.toUpperCase())}
-                  className="w-full bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold focus:outline-none focus:border-amber-400"
                 />
                 <datalist id="quartiers-4ts">
                   {QUARTIERS_SUGGEREES.map((q) => (
@@ -1055,139 +1178,115 @@ export default function BilletterieModule({ entrepriseId = null }) {
               </div>
             </div>
 
-            {/* Tableau multi-couleurs précis */}
-            <div className="bg-[#08162b] border border-blue-400/25 rounded-2xl p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] font-black uppercase text-amber-300 break-words">
-                  COULEURS ({couleursChoisies.join(' • ')})
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={couleurPerso}
-                    onChange={(e) => setCouleurPerso(e.target.value)}
-                    className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => toggleCouleur(couleurPerso)}
-                    className="bg-[#163663] hover:bg-[#1f4985] text-white font-bold px-2 py-1 rounded-lg text-[10px]"
-                  >
-                    + Ajouter
-                  </button>
-                </div>
+            {/* Formule de politesse modifiable */}
+            <div className="bg-[#08162b] border border-slate-700/80 rounded-2xl p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[10px] font-black uppercase text-amber-300">
+                  FORMULE DE POLITESSE
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setFormulePolitesse(FORMULES_POLITESSE[0])}
+                  className="text-[10px] font-bold text-slate-300 hover:text-amber-300 underline"
+                >
+                  Par défaut
+                </button>
               </div>
-
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-                {PALETTE_COULEURS.map((c) => {
-                  const selectionnee = couleursChoisies.includes(c.hex.toUpperCase());
-                  return (
-                    <button
-                      key={c.hex}
-                      type="button"
-                      onClick={() => toggleCouleur(c.hex)}
-                      className={`px-2 py-1.5 rounded-xl border flex items-center gap-1.5 text-[10px] font-bold transition ${
-                        selectionnee
-                          ? 'border-amber-300 bg-white/15 text-white'
-                          : 'border-blue-400/20 bg-[#0d213e] text-slate-300'
-                      }`}
-                    >
-                      <span
-                        className="w-3 h-3 rounded-full border border-white/40 shrink-0"
-                        style={{ backgroundColor: c.hex }}
-                      />
-                      <span className="truncate">{c.nom}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Formule de politesse */}
-            <div className="bg-[#08162b] border border-blue-400/25 rounded-2xl p-3 space-y-1.5">
-              <label className="block text-[10px] font-black uppercase text-amber-300">
-                FORMULE DE POLITESSE
-              </label>
-              <select
+              <input
+                type="text"
+                list="politesse-4ts"
                 value={formulePolitesse}
                 onChange={(e) => setFormulePolitesse(e.target.value)}
-                className="w-full bg-[#0d213e] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white font-medium"
-              >
+                placeholder="Saisissez ou modifiez la formule d'invitation..."
+                className="w-full bg-[#0d213e] border border-slate-600 rounded-xl px-2.5 py-2 text-white font-medium focus:outline-none focus:border-amber-400"
+              />
+              <datalist id="politesse-4ts">
                 {FORMULES_POLITESSE.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
+                  <option key={f} value={f} />
                 ))}
-              </select>
+              </datalist>
             </div>
 
-            {/* Questionnaire rapide en 2 colonnes */}
-            <div className="bg-[#08162b] border border-blue-400/25 rounded-2xl p-3 grid grid-cols-2 gap-2">
+            <div className="bg-[#08162b] border border-slate-700/80 rounded-2xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* Dress code saisissable */}
               <div className="space-y-1">
-                <label className="text-[10px] font-extrabold uppercase text-cyan-200">DRESS CODE</label>
-                <select
+                <label className="text-[10px] font-extrabold uppercase text-amber-200">DRESS CODE</label>
+                <input
+                  type="text"
+                  list="dresscode-4ts"
                   value={dressCode}
                   onChange={(e) => setDressCode(e.target.value)}
-                  className="w-full bg-[#0d213e] border border-blue-400/25 rounded-xl px-2 py-2 text-white font-semibold"
-                >
+                  placeholder="Ex : Chic / Soirée, Tenue blanche..."
+                  className="w-full bg-[#0d213e] border border-slate-600 rounded-xl px-2.5 py-2 text-white font-semibold focus:outline-none focus:border-amber-400"
+                />
+                <datalist id="dresscode-4ts">
                   {OPTIONS_DRESS_CODE.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
+                    <option key={opt} value={opt} />
                   ))}
-                </select>
+                </datalist>
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-extrabold uppercase text-cyan-200">ACCÈS</label>
+                <label className="text-[10px] font-extrabold uppercase text-amber-200">ACCÈS</label>
                 <select
                   value={typeAcces}
                   onChange={(e) => setTypeAcces(e.target.value)}
-                  className="w-full bg-[#0d213e] border border-blue-400/25 rounded-xl px-2 py-2 text-white font-semibold"
+                  className="w-full bg-[#0d213e] border border-slate-600 rounded-xl px-2 py-2 text-white font-semibold"
                 >
                   {OPTIONS_ACCES.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-extrabold uppercase text-cyan-200">AMBIANCE</label>
+                <label className="text-[10px] font-extrabold uppercase text-amber-200">AMBIANCE</label>
                 <select
                   value={ambiance}
                   onChange={(e) => setAmbiance(e.target.value)}
-                  className="w-full bg-[#0d213e] border border-blue-400/25 rounded-xl px-2 py-2 text-white font-semibold"
+                  className="w-full bg-[#0d213e] border border-slate-600 rounded-xl px-2 py-2 text-white font-semibold"
                 >
                   {OPTIONS_AMBIANCE.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-extrabold uppercase text-cyan-200">CADEAUX / HEURE</label>
-                <div className="grid grid-cols-2 gap-1">
+                <label className="text-[10px] font-extrabold uppercase text-amber-200">
+                  CADEAUX / HEURE
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
                   <select
                     value={cadeaux}
                     onChange={(e) => setCadeaux(e.target.value)}
-                    className="bg-[#0d213e] border border-blue-400/25 rounded-xl px-1.5 py-2 text-white font-semibold text-[10px]"
+                    className="bg-[#0d213e] border border-slate-600 rounded-xl px-1.5 py-2 text-white font-semibold text-[10px]"
                   >
                     {OPTIONS_CADEAUX.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
                     ))}
                   </select>
                   <select
                     value={ponctualite}
                     onChange={(e) => setPonctualite(e.target.value)}
-                    className="bg-[#0d213e] border border-blue-400/25 rounded-xl px-1.5 py-2 text-white font-semibold text-[10px]"
+                    className="bg-[#0d213e] border border-slate-600 rounded-xl px-1.5 py-2 text-white font-semibold text-[10px]"
                   >
                     {OPTIONS_PONCTUALITE.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
                     ))}
                   </select>
                 </div>
               </div>
             </div>
 
-            {/* Commentaire libre en minuscules */}
             <div className="space-y-1">
               <label className="block text-[10px] font-extrabold uppercase text-slate-300">
                 COMMENTAIRE (MINUSCULÉS)
@@ -1197,29 +1296,37 @@ export default function BilletterieModule({ entrepriseId = null }) {
                 placeholder="détails libres, consignes, plan d'accès..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value.toLowerCase())}
-                className="w-full min-h-[96px] bg-[#08162b] border border-blue-400/25 rounded-xl px-3 py-2 text-white placeholder-slate-400 lowercase font-medium resize-y focus:outline-none focus:border-amber-400"
+                className="w-full min-h-[96px] bg-[#08162b] border border-slate-600 rounded-xl px-3 py-2 text-white placeholder-slate-400 lowercase font-medium resize-y focus:outline-none focus:border-amber-400"
               />
             </div>
 
-            {/* Visuel */}
-            <div className="bg-[#08162b] border border-dashed border-blue-400/35 rounded-2xl p-3 flex items-center justify-between gap-2.5">
+            <div className="bg-[#08162b] border border-dashed border-slate-600 rounded-2xl p-3 flex items-start justify-between gap-2.5">
               <div className="space-y-1.5 min-w-0 flex-1">
-                <div className="text-[10px] font-black uppercase text-cyan-200">VISUEL / LOGO</div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="text-[10px] font-black uppercase text-amber-300">VISUEL / LOGO</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => inputGalerieRef.current?.click()}
-                    className="bg-[#163663] hover:bg-[#1f4985] text-white border border-blue-300/30 font-extrabold uppercase px-2 py-2 rounded-xl text-[10px] transition active:scale-95"
+                    className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-extrabold uppercase px-2 py-2 rounded-xl text-[10px] transition active:scale-95"
                   >
-                    JOINDRE IMAGE
+                    {apercuVisuel ? 'CHANGER' : 'JOINDRE'}
                   </button>
                   <button
                     type="button"
                     onClick={() => inputCameraRef.current?.click()}
-                    className="bg-[#0f4c5c] hover:bg-[#156478] text-cyan-100 border border-cyan-300/30 font-extrabold uppercase px-2 py-2 rounded-xl text-[10px] transition active:scale-95"
+                    className="bg-[#152947] hover:bg-[#1e3961] text-slate-100 border border-slate-500/50 font-extrabold uppercase px-2 py-2 rounded-xl text-[10px] transition active:scale-95"
                   >
                     CAMÉRA
                   </button>
+                  {apercuVisuel && (
+                    <button
+                      type="button"
+                      onClick={retirerVisuelFormulaire}
+                      className="col-span-2 sm:col-span-1 bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/40 font-extrabold uppercase px-2 py-2 rounded-xl text-[10px] transition active:scale-95"
+                    >
+                      RETIRER
+                    </button>
+                  )}
                 </div>
                 <input
                   ref={inputGalerieRef}
@@ -1231,20 +1338,22 @@ export default function BilletterieModule({ entrepriseId = null }) {
                 <input
                   ref={inputCameraRef}
                   type="file"
-                  accept="image/*,video/*"
+                  accept="image/*"
                   capture="environment"
                   onChange={(e) => setFichierVisuel(e.target.files?.[0] || null)}
                   className="hidden"
                 />
                 {fichierVisuel && (
-                  <div className="text-[10px] text-slate-300 break-words uppercase">{fichierVisuel.name}</div>
+                  <div className="text-[10px] text-slate-300 break-words uppercase">
+                    {fichierVisuel.name}
+                  </div>
                 )}
               </div>
-              {(apercuVisuel || evenementEnEdition?.visuel_url) && (
+              {apercuVisuel && (
                 <img
-                  src={apercuVisuel || evenementEnEdition?.visuel_url}
+                  src={apercuVisuel}
                   alt="Aperçu"
-                  className="w-14 h-14 rounded-xl object-cover border border-amber-400/50 shrink-0"
+                  className="w-16 h-16 rounded-xl object-cover border border-amber-400/60 shrink-0"
                 />
               )}
             </div>
@@ -1256,20 +1365,15 @@ export default function BilletterieModule({ entrepriseId = null }) {
                   reinitialiserFormulaireEvenement();
                   setModalEvenementOuvert(false);
                 }}
-                className="bg-[#09182e] hover:bg-[#102647] text-slate-300 font-extrabold uppercase py-2.5 rounded-xl transition"
+                className="bg-[#09182e] hover:bg-[#102647] text-slate-300 border border-slate-700 font-extrabold uppercase py-2.5 rounded-xl transition"
               >
                 ANNULER
               </button>
               <button
                 type="submit"
-                disabled={chargement}
                 className={`font-black uppercase py-2.5 rounded-xl transition active:scale-95 ${BTN_EVENT_DEGRADE}`}
               >
-                {chargement
-                  ? 'ENREGISTREMENT...'
-                  : evenementEnEdition
-                    ? 'METTRE À JOUR'
-                    : 'VALIDER'}
+                {evenementEnEdition ? 'METTRE À JOUR' : 'VALIDER'}
               </button>
             </div>
           </form>
@@ -1277,15 +1381,15 @@ export default function BilletterieModule({ entrepriseId = null }) {
       )}
 
       {/* MODALE : AJOUTER / MODIFIER UN INVITÉ */}
-      {modalInviteOuvert && evenementCible && (
+      {modalInviteOuvert && evenements.length > 0 && (
         <div className="fixed inset-0 z-50 bg-[#050d1a]/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
           <form
             onSubmit={enregistrerInvite}
-            className="animate-modal-pop w-full max-w-md bg-gradient-to-b from-[#112c52] to-[#0b1c36] border border-blue-300/30 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3"
+            className="animate-modal-pop w-full max-w-md bg-[#0f2544] border border-slate-600 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3"
           >
-            <div className="flex items-center justify-between border-b border-blue-400/20 pb-2.5">
+            <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
               <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300 break-words">
-                {inviteEnEdition ? 'MODIFIER INVITÉ' : 'NOUVEL INVITÉ'} • {evenementCible.titre}
+                {inviteEnEdition ? 'MODIFIER INVITÉ' : 'NOUVEL INVITÉ'}
               </h3>
               <button
                 type="button"
@@ -1299,31 +1403,49 @@ export default function BilletterieModule({ entrepriseId = null }) {
               </button>
             </div>
 
+            <div className="space-y-1">
+              <label className="block text-[10px] font-extrabold uppercase text-amber-200">
+                ÉVÉNEMENT CIBLE *
+              </label>
+              <select
+                required
+                value={evenementInviteId || evenementCible?.id || ''}
+                onChange={(e) => setEvenementInviteId(e.target.value)}
+                className="w-full bg-[#08162b] border border-slate-600 rounded-xl px-3 py-2 text-white font-bold uppercase"
+              >
+                {evenements.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.titre} • {formaterDateHeureBillet(ev.date_evenement)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <input
                 required
                 placeholder="NOM *"
                 value={nomInvite}
                 onChange={(e) => setNomInvite(e.target.value.toUpperCase())}
-                className="bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
+                className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
               />
               <input
                 placeholder="PRÉNOM"
                 value={prenomInvite}
                 onChange={(e) => setPrenomInvite(e.target.value.toUpperCase())}
-                className="bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
+                className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
               />
               <input
                 placeholder="WHATSAPP"
                 value={telInvite}
                 onChange={(e) => setTelInvite(e.target.value)}
-                className="bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 font-bold"
+                className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 font-bold"
               />
               <input
                 placeholder="TABLE / VIP"
                 value={infoInvite}
                 onChange={(e) => setInfoInvite(e.target.value.toUpperCase())}
-                className="bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
+                className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
               />
             </div>
 
@@ -1331,7 +1453,7 @@ export default function BilletterieModule({ entrepriseId = null }) {
               <select
                 value={statutInvite}
                 onChange={(e) => setStatutInvite(e.target.value)}
-                className="w-full bg-[#08162b] border border-blue-400/25 rounded-xl px-3 py-2 text-white font-bold uppercase"
+                className="w-full bg-[#08162b] border border-slate-600 rounded-xl px-3 py-2 text-white font-bold uppercase"
               >
                 <option value="VALIDE">VALIDE</option>
                 <option value="CONSOMME">CONSOMMÉ</option>
@@ -1345,80 +1467,18 @@ export default function BilletterieModule({ entrepriseId = null }) {
                   reinitialiserFormulaireInvite();
                   setModalInviteOuvert(false);
                 }}
-                className="bg-[#09182e] text-slate-300 font-extrabold uppercase py-2.5 rounded-xl"
+                className="bg-[#09182e] text-slate-300 border border-slate-700 font-extrabold uppercase py-2.5 rounded-xl"
               >
                 ANNULER
               </button>
               <button
                 type="submit"
-                disabled={chargement}
                 className={`font-black uppercase py-2.5 rounded-xl transition active:scale-95 ${BTN_EVENT_DEGRADE}`}
               >
                 {inviteEnEdition ? 'ENREGISTRER' : 'GÉNÉRER QR'}
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* MODALE : SCANNER QR */}
-      {modalScannerOuvert && (
-        <div className="fixed inset-0 z-50 bg-[#050d1a]/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
-          <div className="animate-modal-pop w-full max-w-md bg-gradient-to-b from-[#112c52] to-[#0b1c36] border border-cyan-300/30 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between border-b border-blue-400/20 pb-2.5">
-              <h3 className="text-xs sm:text-sm font-black uppercase text-cyan-200">SCANNER QR</h3>
-              <button
-                type="button"
-                onClick={fermerModalScanner}
-                className="w-8 h-8 rounded-xl bg-[#09182e] text-slate-300 hover:text-white font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div id="reader-qr-billet" className="w-full rounded-2xl overflow-hidden bg-[#08162b] min-h-[200px]" />
-
-            <button
-              type="button"
-              onClick={scanActif ? arreterScanner : demarrerScanner}
-              className={`w-full font-black uppercase py-2.5 rounded-xl transition active:scale-95 ${BTN_EVENT_DEGRADE}`}
-            >
-              {scanActif ? 'STOP CAMÉRA' : 'ACTIVER CAMÉRA'}
-            </button>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              <input
-                placeholder="EVT-XXXXXXXX"
-                value={codeManuel}
-                onChange={(e) => setCodeManuel(e.target.value.toUpperCase())}
-                className="col-span-2 bg-[#08162b] border border-blue-400/25 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
-              />
-              <button
-                type="button"
-                onClick={() => verifierToken(codeManuel)}
-                className="bg-blue-600 hover:bg-blue-500 text-white font-black uppercase px-2 py-2 rounded-xl transition active:scale-95"
-              >
-                VÉRIFIER
-              </button>
-            </div>
-
-            {resultatScan && (
-              <div
-                className={`p-3 rounded-2xl border font-black uppercase text-center space-y-1 break-words ${
-                  resultatScan.resultat === 'VALIDE'
-                    ? 'bg-emerald-600/25 border-emerald-400 text-emerald-100'
-                    : 'bg-rose-600/25 border-rose-400 text-rose-100'
-                }`}
-              >
-                <div>{resultatScan.message}</div>
-                {resultatScan.invite && (
-                  <div className="text-slate-100">
-                    {resultatScan.invite.prenom || ''} {resultatScan.invite.nom}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>
