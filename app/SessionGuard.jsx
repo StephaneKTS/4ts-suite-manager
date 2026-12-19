@@ -51,7 +51,6 @@ export default function SessionGuard() {
 
     const onPageHide = () => {
       marquerFermetureApplication();
-      purgerSessionActive(supabase);
     };
 
     const onBeforeUnload = () => {

@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { supabaseAncien, BoutonBasculeBaseAncienneNouvelle } from '@/lib/supabaseAncien';
+import { supabaseAncien } from '@/lib/supabaseAncien';
 import { usePermissions } from '@/lib/usePermissions';
 import { localSync } from '@/lib/localSync';
 import { verifierLicenceExpiree } from '@/lib/licenceLectureSeule';
@@ -56,6 +56,18 @@ import GestionCartographieCameroun from './components/GestionCartographieCamerou
 import WidgetNotificationsUtilisateur from './components/WidgetNotificationsUtilisateur';
 
 const TIMEOUT_DASHBOARD_MS = 4000;
+const CLE_BATCŒUR_SESSION = '4ts_session_alive_ts';
+
+function maintenirContinuitéSessionLocale() {
+  if (typeof window === 'undefined') return;
+  try {
+    const maintenant = String(Date.now());
+    localStorage.setItem(CLE_BATCŒUR_SESSION, maintenant);
+    sessionStorage.setItem('4ts_session_active', '1');
+    sessionStorage.setItem('4ts_session_last_activity', maintenant);
+    sessionStorage.removeItem('4ts_app_closed');
+  } catch (e) {}
+}
 
 function lireSessionLocaleInitiale() {
   if (typeof window === 'undefined') {
@@ -162,6 +174,8 @@ function DashboardContent() {
 
     if (typeof window === 'undefined') return;
 
+    maintenirContinuitéSessionLocale();
+
     const enLigneActuel = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setIsOnline(enLigneActuel);
     mettreAJourCompteurSync();
@@ -187,46 +201,42 @@ function DashboardContent() {
 
     const identifiantPresent = Boolean(session.userLocal || session.emailLocal);
 
-    if (!identifiantPresent || !idEntEffectif) {
-      if (enLigneActuel) {
-        setAuthentifie(false);
-        router.replace('/connexion');
-        return;
-      }
-      if (idEntEffectif) {
-        setEntrepriseId(idEntEffectif);
-        setUtilisateurConnecte(session.userLocal || 'OPÉRATEUR LOCAL');
-        setEmailConnecte(session.emailLocal || '');
-        setRoleUtilisateurConnecte(session.roleLocal || 'ADMINISTRATEUR');
-        setModuleCourant(session.modLocal || 'BOUTIQUE');
-        setAuthentifie(true);
-      } else {
-        setAuthentifie(false);
-        router.replace('/connexion');
-        return;
-      }
-    } else {
-      setEntrepriseId(idEntEffectif);
-      setUtilisateurConnecte(session.userLocal || session.emailLocal.toUpperCase());
-      setEmailConnecte(session.emailLocal || '');
-      if (session.roleLocal) {
-        setRoleUtilisateurConnecte(session.roleLocal);
-      }
-      if (session.modLocal) {
-        setModuleCourant(session.modLocal);
-      }
-      setAuthentifie(true);
+    if (!identifiantPresent && !idEntEffectif) {
+      setAuthentifie(false);
+      router.replace('/connexion');
+      return;
     }
 
-    if (idEntEffectif) {
-      const objetCache = localSync.recupererObjetLocal(`dashboard_ent_${idEntEffectif}`, {
+    const entrepriseFinale = idEntEffectif || session.entLocal || '';
+    if (entrepriseFinale) {
+      setEntrepriseId(entrepriseFinale);
+      localStorage.setItem('entrepriseId', entrepriseFinale);
+    }
+
+    setUtilisateurConnecte(session.userLocal || session.emailLocal.toUpperCase() || 'UTILISATEUR');
+    setEmailConnecte(session.emailLocal || '');
+    if (session.roleLocal) {
+      setRoleUtilisateurConnecte(session.roleLocal);
+    }
+    if (session.modLocal) {
+      setModuleCourant(session.modLocal);
+    }
+    // Réinitialise l'affichage de sous-module si le Super-Admin bascule d'entreprise
+    if (entrepriseIdParam && entrepriseIdParam !== session.entLocal) {
+      setModuleActif(null);
+      setOngletNavigation('accueil');
+    }
+    setAuthentifie(true);
+
+    if (entrepriseFinale) {
+      const objetCache = localSync.recupererObjetLocal(`dashboard_ent_${entrepriseFinale}`, {
         ignorerExpiration: true,
       });
       if (objetCache && typeof objetCache === 'object') {
         setInfosEntreprise(objetCache);
         setLogoEntreprise(objetCache.logo || '');
       } else {
-        const cacheVal = localStorage.getItem(`4ts_dashboard_cache_${idEntEffectif}`);
+        const cacheVal = localStorage.getItem(`4ts_dashboard_cache_${entrepriseFinale}`);
         if (cacheVal) {
           try {
             const parsedEnt = JSON.parse(cacheVal);
@@ -236,7 +246,7 @@ function DashboardContent() {
         }
       }
 
-      const cachedCmds = localSync.recupererDonneesLocales(`qr_attente_${idEntEffectif}`, {
+      const cachedCmds = localSync.recupererDonneesLocales(`qr_attente_${entrepriseFinale}`, {
         ignorerExpiration: true,
       });
       if (Array.isArray(cachedCmds)) {
@@ -250,6 +260,7 @@ function DashboardContent() {
 
     const handleOnline = async () => {
       setIsOnline(true);
+      maintenirContinuitéSessionLocale();
       try {
         await localSync.synchroniserVersCloud(clientActif);
       } catch (e) {}
@@ -264,7 +275,10 @@ function DashboardContent() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    const intervalSyncBadge = setInterval(mettreAJourCompteurSync, 3000);
+    const intervalSyncBadge = setInterval(() => {
+      maintenirContinuitéSessionLocale();
+      mettreAJourCompteurSync();
+    }, 5000);
 
     if (navigator.onLine) {
       localSync
@@ -497,7 +511,7 @@ function DashboardContent() {
           rafraichirCompteurEnAttente(entrepriseId);
         }
       } catch (e) {}
-    }, 12000);
+    }, 15000);
 
     return () => {
       supabase.removeChannel(canalGlobal);
@@ -510,15 +524,19 @@ function DashboardContent() {
 
     const synchroniserModuleStockage = () => {
       if (typeof window !== 'undefined') {
-        const modStock = localStorage.getItem('module_actif') || localStorage.getItem('moduleActif');
-        if (modStock && modStock.toUpperCase() !== moduleCourant) {
-          setModuleCourant(modStock.toUpperCase());
+        const modStock = (
+          localStorage.getItem('module_actif') ||
+          localStorage.getItem('moduleActif') ||
+          ''
+        ).toUpperCase();
+        if (modStock && modStock !== moduleCourant) {
+          setModuleCourant(modStock);
         }
       }
     };
 
     window.addEventListener('storage', synchroniserModuleStockage);
-    const intervalId = setInterval(synchroniserModuleStockage, 1500);
+    const intervalId = setInterval(synchroniserModuleStockage, 3000);
 
     return () => {
       window.removeEventListener('storage', synchroniserModuleStockage);
@@ -753,6 +771,7 @@ function DashboardContent() {
   const droitSupprimer = (cle) => !licenceExpiree && verifierSuppression(cle, estAdministrateurGlobal);
 
   const tenterAccesModule = (moduleId, nomModuleAffichage) => {
+    maintenirContinuitéSessionLocale();
     if (!isOnline || verifierPermission(moduleId, estAdministrateurGlobal)) {
       setModuleActif(moduleId);
     } else {
@@ -839,7 +858,6 @@ function DashboardContent() {
     switch (moduleActif) {
       case 'taxes_ristournes':
         return <GestionTaxesRistournes entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
-
       case 'commandes_livraison':
         return (
           <GestionCommandesLivraison
@@ -850,7 +868,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('commandes_livraison')}
           />
         );
-
       case 'grille_tarifaire':
         return (
           <GrilleTarifaireLivraison
@@ -861,7 +878,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('grille_tarifaire')}
           />
         );
-
       case 'challenges_commerciaux':
         return (
           <GestionChallengesCommerciaux
@@ -872,7 +888,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('challenges_commerciaux')}
           />
         );
-
       case 'caisses':
         return (
           <GestionCaisses
@@ -883,7 +898,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('caisses')}
           />
         );
-
       case 'tarifs_caisses':
         return (
           <GestionTarifsCaisses
@@ -895,7 +909,6 @@ function DashboardContent() {
             }}
           />
         );
-
       case 'emplacements':
         return (
           <GestionEmplacements
@@ -906,7 +919,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('emplacements_stock')}
           />
         );
-
       case 'ventes':
         return (
           <GestionVentesHistoriques
@@ -919,7 +931,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('caisse')}
           />
         );
-
       case 'articles':
         return (
           <GestionArticles
@@ -930,7 +941,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('articles_stock')}
           />
         );
-
       case 'depots':
         return (
           <GestionDepots
@@ -941,7 +951,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('depots_stock')}
           />
         );
-
       case 'clients':
         return (
           <GestionClients
@@ -952,7 +961,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('clients')}
           />
         );
-
       case 'categories':
         return (
           <GestionCategoriesClients
@@ -963,7 +971,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('categories_clients')}
           />
         );
-
       case 'fournisseurs':
         return (
           <GestionFournisseurs
@@ -974,7 +981,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('fournisseurs')}
           />
         );
-
       case 'familles':
         return (
           <GestionFamilles
@@ -985,7 +991,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('familles_articles')}
           />
         );
-
       case 'mouvements':
         return (
           <GestionMouvements
@@ -996,7 +1001,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('mouvements_stock')}
           />
         );
-
       case 'production':
         if (!estModeBoutique) return null;
         return (
@@ -1008,7 +1012,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('mouvements_stock')}
           />
         );
-
       case 'plan_comptable':
         return (
           <GestionPlanComptable
@@ -1019,7 +1022,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('plan_comptable')}
           />
         );
-
       case 'journal':
         return (
           <GestionJournalCaisse
@@ -1031,7 +1033,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('plan_comptable')}
           />
         );
-
       case 'grand_livre':
         return (
           <GestionJournalCaisse
@@ -1040,7 +1041,6 @@ function DashboardContent() {
             isDarkMode={isDarkMode}
           />
         );
-
       case 'controle':
         return (
           <GestionJournalCaisse
@@ -1049,7 +1049,6 @@ function DashboardContent() {
             isDarkMode={isDarkMode}
           />
         );
-
       case 'roles':
         return (
           <GestionRoles
@@ -1060,7 +1059,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('roles_utilisateurs')}
           />
         );
-
       case 'utilisateurs':
         return (
           <GestionUtilisateurs
@@ -1071,7 +1069,6 @@ function DashboardContent() {
             autoriserSuppression={droitSupprimer('roles_utilisateurs')}
           />
         );
-
       default:
         return null;
     }
@@ -1135,6 +1132,7 @@ function DashboardContent() {
             type="button"
             data-allow-renouvellement="true"
             onClick={() => {
+              maintenirContinuitéSessionLocale();
               setOngletNavigation('profil');
               setModuleActif(null);
             }}
@@ -1220,6 +1218,7 @@ function DashboardContent() {
           {(moduleActif || ongletNavigation !== 'accueil') && (
             <button
               onClick={() => {
+                maintenirContinuitéSessionLocale();
                 if (
                   ['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
                     moduleActif
@@ -1276,11 +1275,7 @@ function DashboardContent() {
                   <span className="text-2xl group-hover:scale-110 transition">📝</span>
                   <div>
                     <h3 className="font-extrabold text-xs sm:text-sm">Saisie des Opérations</h3>
-                    <p
-                      className={`text-[10px] mt-0.5 ${
-                        isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'
-                      }`}
-                    >
+                    <p className={`text-[10px] mt-0.5 ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
                       Entrées, dépenses multi-lignes et pièces auto.
                     </p>
                   </div>
@@ -1294,11 +1289,7 @@ function DashboardContent() {
                   <span className="text-2xl group-hover:scale-110 transition">📚</span>
                   <div>
                     <h3 className="font-extrabold text-xs sm:text-sm">Plan Comptable</h3>
-                    <p
-                      className={`text-[10px] mt-0.5 ${
-                        isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'
-                      }`}
-                    >
+                    <p className={`text-[10px] mt-0.5 ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
                       Gestion et consultation du plan comptable.
                     </p>
                   </div>
@@ -1312,11 +1303,7 @@ function DashboardContent() {
                   <span className="text-2xl group-hover:scale-110 transition">🏧</span>
                   <div>
                     <h3 className="font-extrabold text-xs sm:text-sm">Création Caisse</h3>
-                    <p
-                      className={`text-[10px] mt-0.5 ${
-                        isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'
-                      }`}
-                    >
+                    <p className={`text-[10px] mt-0.5 ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
                       Gestion et création des caisses de l&apos;entreprise.
                     </p>
                   </div>
@@ -1333,28 +1320,21 @@ function DashboardContent() {
                 } p-3 rounded-xl border shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full`}
               >
                 <div>
-                  <h3
-                    className={`font-black uppercase text-xs ${
-                      isDarkMode ? 'text-cyan-400' : 'text-blue-700'
-                    }`}
-                  >
+                  <h3 className={`font-black uppercase text-xs ${isDarkMode ? 'text-cyan-400' : 'text-blue-700'}`}>
                     🛡️ ESPACE ADMINISTRATION
                   </h3>
-                  <p
-                    className={`text-[10px] ${
-                      isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'
-                    }`}
-                  >
+                  <p className={`text-[10px] ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
                     Outils d&apos;administration de la plateforme.
                   </p>
                 </div>
                 {estSuperAdmin && (
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      maintenirContinuitéSessionLocale();
                       setModuleActif(
                         moduleActif === 'super_admin_panel' ? null : 'super_admin_panel'
-                      )
-                    }
+                      );
+                    }}
                     className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-4 py-2 rounded-xl text-xs transition shadow-md border border-amber-400/50 flex items-center gap-1.5 shrink-0 cursor-pointer"
                   >
                     <span>🛡️</span>{' '}
@@ -1392,64 +1372,42 @@ function DashboardContent() {
           </div>
         ) : !moduleActif && moduleCourant === 'TONTINE' ? (
           <div className="space-y-2.5 w-full">
-            <h2
-              className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
-                isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'
-              }`}
-            >
+            <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE TONTINE
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 w-full">
               {verifierPermission('tontine_cycles', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => setModuleActif('tontine_cycles')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => setModuleActif('tontine_cycles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🔄</span>
                   <span className="font-bold text-xs leading-tight">Cycles & Sessions</span>
                 </div>
               )}
               {verifierPermission('tontine_participants', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => setModuleActif('tontine_participants')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => setModuleActif('tontine_participants')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">👥</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Participants</span>
                 </div>
               )}
               {verifierPermission('tontine_cotisations', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => setModuleActif('tontine_cotisations')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => setModuleActif('tontine_cotisations')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">💰</span>
                   <span className="font-bold text-xs leading-tight">Suivi des Cotisations</span>
                 </div>
               )}
               {verifierPermission('tontine_emprunts', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => setModuleActif('tontine_emprunts')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => setModuleActif('tontine_emprunts')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">💳</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Emprunts</span>
                 </div>
               )}
               {verifierPermission('tontine_elections', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => setModuleActif('tontine_elections')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => setModuleActif('tontine_elections')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
                   <span className="font-bold text-xs leading-tight">Élections du Bureau</span>
                 </div>
               )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
@@ -1458,233 +1416,122 @@ function DashboardContent() {
           </div>
         ) : !moduleActif && moduleCourant === 'LIVRAISON' ? (
           <div className="space-y-2.5 w-full">
-            <h2
-              className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
-                isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'
-              }`}
-            >
+            <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE LIVRAISON
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 w-full">
               {verifierPermission('commandes_livraison', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('commandes_livraison', 'Commandes & Livraisons')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('commandes_livraison', 'Commandes & Livraisons')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">📦</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Commandes & Livraisons
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Commandes & Livraisons</span>
                 </div>
               )}
               {verifierPermission('articles_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('articles', 'Stock Articles')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('articles', 'Stock Articles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">📦</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Stock Articles
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Stock Articles</span>
                 </div>
               )}
               {verifierPermission('grille_tarifaire', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('grille_tarifaire', 'Grille Tarifaire')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('grille_tarifaire', 'Grille Tarifaire')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🗺️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Grille Tarifaire
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Grille Tarifaire</span>
                 </div>
               )}
               {verifierPermission('emplacements_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('emplacements', 'Emplacements Livreurs')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('emplacements', 'Emplacements Livreurs')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">📍</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Emplacements Livreurs
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Emplacements Livreurs</span>
                 </div>
               )}
               {verifierPermission('depots_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('depots', 'Dépôts de stock')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('depots', 'Dépôts de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏢</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Dépôts de stock
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Dépôts de stock</span>
                 </div>
               )}
               {verifierPermission('familles_articles', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('familles', "Familles d'Articles")}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('familles', "Familles d'Articles")} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🗂️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Familles d&apos;Articles
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Familles d&apos;Articles</span>
                 </div>
               )}
               {verifierPermission('challenges_commerciaux', estAdministrateurGlobal) && (
-                <div
-                  onClick={() =>
-                    tenterAccesModule('challenges_commerciaux', 'Challenges Commerciaux')
-                  }
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('challenges_commerciaux', 'Challenges Commerciaux')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏆</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Challenges Commerciaux
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Challenges Commerciaux</span>
                 </div>
               )}
               {verifierPermission('mouvements_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() =>
-                    tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')
-                  }
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🔄</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Approvisionnement et Mouvement de stock
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
                 </div>
               )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🛡️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion des Rôles
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
               {verifierPermission('fournisseurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('fournisseurs', 'Gestion Partenaire')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('fournisseurs', 'Gestion Partenaire')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🤝</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion Partenaire
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion Partenaire</span>
                 </div>
               )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🔑</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion du Personnel
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion du Personnel</span>
                 </div>
               )}
               {verifierPermission('taxes_ristournes', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Taxes & Promos
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Taxes & Promos</span>
                 </div>
               )}
             </div>
           </div>
         ) : !moduleActif && moduleCourant === 'ELECTORAT' ? (
           <div className="space-y-2.5 w-full">
-            <h2
-              className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
-                isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'
-              }`}
-            >
+            <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE ELECTORAT (SURVEILLANCE DES SCRUTINS)
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 w-full">
-              <div
-                onClick={() => setModuleActif('electorat_scrutins')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-              >
+              <div onClick={() => setModuleActif('electorat_scrutins')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">🗳️</span>
-                <span className="font-bold text-xs leading-tight">
-                  Organisation des Élections
-                </span>
+                <span className="font-bold text-xs leading-tight">Organisation des Élections</span>
               </div>
-
-              <div
-                onClick={() => setModuleActif('electorat_terrain')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-              >
+              <div onClick={() => setModuleActif('electorat_terrain')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">📱</span>
-                <span className="font-bold text-xs leading-tight">
-                  Saisie Terrain & Scan PV
-                </span>
+                <span className="font-bold text-xs leading-tight">Saisie Terrain & Scan PV</span>
               </div>
-
-              <div
-                onClick={() => setModuleActif('electorat_qg')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-              >
+              <div onClick={() => setModuleActif('electorat_qg')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
-                <span className="font-bold text-xs leading-tight">
-                  War Room QG & Compilation
-                </span>
+                <span className="font-bold text-xs leading-tight">War Room QG & Compilation</span>
               </div>
-
-              <div
-                onClick={() => setModuleActif('electorat_bureaux')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-              >
+              <div onClick={() => setModuleActif('electorat_bureaux')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">📍</span>
                 <span className="font-bold text-xs leading-tight">Bureaux de Vote</span>
               </div>
-
-              <div
-                onClick={() => setModuleActif('electorat_partis')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-              >
+              <div onClick={() => setModuleActif('electorat_partis')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">🏳️</span>
                 <span className="font-bold text-xs leading-tight">Listes & Partis</span>
               </div>
-
-              <div
-                onClick={() => setModuleActif('electorat_cartographie')}
-                className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-              >
+              <div onClick={() => setModuleActif('electorat_cartographie')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">🗺️</span>
-                <span className="font-bold text-xs leading-tight">
-                  Cartographie Cameroun
-                </span>
+                <span className="font-bold text-xs leading-tight">Cartographie Cameroun</span>
               </div>
-
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('utilisateurs', 'Gestion des Scrutateurs')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion des Scrutateurs')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🔑</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Scrutateurs</span>
                 </div>
               )}
-
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')}
-                  className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}
-                >
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
@@ -1693,199 +1540,109 @@ function DashboardContent() {
           </div>
         ) : !moduleActif ? (
           <div className="space-y-2.5 w-full">
-            <h2
-              className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
-                isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'
-              }`}
-            >
+            <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - BOUTIQUE {baseActive === 'ANCIENNE' ? ' (MODE ARCHIVE)' : ''}
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 w-full">
               {verifierPermission('commandes_clients_qr', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => setModuleActif('commandes_clients_qr')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-orange-500/50 relative`}
-                >
+                <div onClick={() => setModuleActif('commandes_clients_qr')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-orange-500/50 relative`}>
                   {nombreCommandesEnAttente > 0 && (
                     <span className="absolute -top-2 -right-2 bg-red-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-lg ring-2 ring-white animate-bounce">
                       {nombreCommandesEnAttente}
                     </span>
                   )}
-
                   <span className="text-2xl group-hover:scale-110 transition">📱</span>
-                  <span className="font-black text-[11px] sm:text-xs leading-tight text-orange-600">
-                    Commandes QR Code
-                  </span>
+                  <span className="font-black text-[11px] sm:text-xs leading-tight text-orange-600">Commandes QR Code</span>
                 </div>
               )}
-
               {verifierPermission('caisse', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('ventes', 'Caisse & Ventes')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('ventes', 'Caisse & Ventes')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🛒</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Caisse & Ventes
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Caisse & Ventes</span>
                 </div>
               )}
-
               {verifierPermission('articles_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('articles', 'Articles & Stock')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('articles', 'Articles & Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">📦</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Stock Articles
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Stock Articles</span>
                 </div>
               )}
-
               {verifierPermission('tarifs_articles_caisses', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('tarifs_caisses', 'Tarifs par Caisse')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-emerald-500/50`}
-                >
+                <div onClick={() => tenterAccesModule('tarifs_caisses', 'Tarifs par Caisse')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-emerald-500/50`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
-                  <span className="font-black text-[11px] sm:text-xs leading-tight text-emerald-500">
-                    Tarifs par Caisse
-                  </span>
+                  <span className="font-black text-[11px] sm:text-xs leading-tight text-emerald-500">Tarifs par Caisse</span>
                 </div>
               )}
-
               {verifierPermission('gestion_tables', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('gestion_tables', 'Gestion des Tables')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-amber-500/50`}
-                >
+                <div onClick={() => tenterAccesModule('gestion_tables', 'Gestion des Tables')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-amber-500/50`}>
                   <span className="text-2xl group-hover:scale-110 transition">🪑</span>
-                  <span className="font-black text-[11px] sm:text-xs leading-tight text-amber-500">
-                    Gestion des Tables
-                  </span>
+                  <span className="font-black text-[11px] sm:text-xs leading-tight text-amber-500">Gestion des Tables</span>
                 </div>
               )}
-
               {verifierPermission('mouvements_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() =>
-                    tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')
-                  }
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🔄</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Approvisionnement et Mouvement de stock
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
                 </div>
               )}
               {verifierPermission('mouvements_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('production', 'Gestion de la Production')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('production', 'Gestion de la Production')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏭</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Production</span>
                 </div>
               )}
               {verifierPermission('emplacements_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('emplacements', 'Emplacements Stock')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('emplacements', 'Emplacements Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">📍</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Emplacements Stock
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Emplacements Stock</span>
                 </div>
               )}
               {verifierPermission('depots_stock', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('depots', 'Dépôts & Magasins')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('depots', 'Dépôts & Magasins')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏢</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Dépôts de stock
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Dépôts de stock</span>
                 </div>
               )}
               {verifierPermission('familles_articles', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('familles', 'Familles & Catégories')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('familles', 'Familles & Catégories')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🗂️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Familles d&apos;Articles
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Familles d&apos;Articles</span>
                 </div>
               )}
               {verifierPermission('categories_clients', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('categories', 'Catégories Clients')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('categories', 'Catégories Clients')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Catégories Clients
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Catégories Clients</span>
                 </div>
               )}
               {verifierPermission('clients', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('clients', 'Fichier Clients')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('clients', 'Fichier Clients')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">👥</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion des Clients
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Clients</span>
                 </div>
               )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🛡️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion des Rôles
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
               {verifierPermission('fournisseurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('fournisseurs', 'Fournisseurs')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('fournisseurs', 'Fournisseurs')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🤝</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion des Fournisseurs
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Fournisseurs</span>
                 </div>
               )}
               {verifierPermission('roles_utilisateurs', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🔑</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Gestion du Personnel
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion du Personnel</span>
                 </div>
               )}
               {verifierPermission('taxes_ristournes', estAdministrateurGlobal) && (
-                <div
-                  onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}
-                >
+                <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
-                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                    Taxes & Promos
-                  </span>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">Taxes & Promos</span>
                 </div>
               )}
             </div>
@@ -1910,6 +1667,7 @@ function DashboardContent() {
       >
         <button
           onClick={() => {
+            maintenirContinuitéSessionLocale();
             setOngletNavigation('accueil');
             setModuleActif(null);
           }}
@@ -1930,6 +1688,7 @@ function DashboardContent() {
         {!estModeTontine && !estModeElectorat && (
           <button
             onClick={() => {
+              maintenirContinuitéSessionLocale();
               setOngletNavigation('rapports');
               setModuleActif(null);
             }}
@@ -1950,6 +1709,7 @@ function DashboardContent() {
 
         <button
           onClick={() => {
+            maintenirContinuitéSessionLocale();
             setOngletNavigation('explorer');
             setModuleActif(null);
           }}
@@ -1969,6 +1729,7 @@ function DashboardContent() {
 
         <button
           onClick={() => {
+            maintenirContinuitéSessionLocale();
             setOngletNavigation('profil');
             setModuleActif(null);
           }}

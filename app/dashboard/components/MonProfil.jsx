@@ -6,6 +6,10 @@ import {
   obtenirDateExpirationEffective,
   evaluerEtatLicence,
 } from '@/lib/licenceAlertes';
+import {
+  preparerRechargementSession,
+  purgerSessionActive,
+} from '@/lib/sessionGuard';
 import EspaceSouscription from './EspaceSouscription';
 
 const construireCleProfilLocal = (entrepriseId, identifiantRaw = '') => {
@@ -519,6 +523,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
     if (typeof window !== 'undefined') {
       localStorage.setItem('module_actif', modUpper);
       localStorage.setItem('moduleActif', modUpper);
+      preparerRechargementSession();
     }
     try {
       await supabase
@@ -533,19 +538,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
 
   const executerDeconnexion = () => {
     if (typeof window !== 'undefined') {
-      const clesSessionActive = [
-        'utilisateurConnecte',
-        'emailConnecte',
-        'telephoneConnecte',
-        'utilisateurId',
-        'roleUtilisateur',
-        'entrepriseId',
-        'entreprise_id',
-        'utilisateur_connecte',
-        'permissions_utilisateur',
-        '4ts_connexion_hors_ligne',
-      ];
-      clesSessionActive.forEach((cle) => localStorage.removeItem(cle));
+      purgerSessionActive(supabase);
       window.location.href = '/connexion';
     }
   };
