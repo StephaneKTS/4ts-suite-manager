@@ -35,6 +35,7 @@ import MonProfil from './components/MonProfil';
 import ModuleLivraison from './livraison/page';
 import GestionTaxesRistournes from './components/GestionTaxesRistournes';
 import MenuExplorer from './components/MenuExplorer';
+import BilletterieModule from './components/BilletterieModule';
 import GestionCommandesClientsQR from './components/GestionCommandesClientsQR';
 import GestionTables from './components/GestionTables';
 
@@ -760,6 +761,10 @@ function DashboardContent() {
   };
 
   const rendreModuleActif = () => {
+    if (moduleActif === 'billetterie') {
+      return <BilletterieModule entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+
     if (moduleActif === 'souscription') {
       return (
         <div data-allow-renouvellement="true">
@@ -1247,7 +1252,11 @@ function DashboardContent() {
       <div className="p-2.5 sm:p-4 space-y-4 flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full flex flex-col items-stretch min-h-0">
         {ongletNavigation === 'explorer' && !moduleActif ? (
           <div className="w-full flex-1">
-            <MenuExplorer entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
+            <MenuExplorer
+              entrepriseId={entrepriseId}
+              isDarkMode={isDarkMode}
+              onOuvrirBilletterie={() => setModuleActif('billetterie')}
+            />
           </div>
         ) : ongletNavigation === 'rapports' && !moduleActif && !estModeElectorat ? (
           <div className="space-y-2.5 w-full">

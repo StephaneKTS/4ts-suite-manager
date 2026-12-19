@@ -13,6 +13,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   const [articles, setArticles] = useState([]);
   const [depots, setDepots] = useState([]);
   const [emplacements, setEmplacements] = useState([]);
+  const [utilisateurs, setUtilisateurs] = useState([]);
   const [familles, setFamilles] = useState([]);
   const [mouvements, setMouvements] = useState([]);
   const [approvisionnements, setApprovisionnements] = useState([]);
@@ -251,6 +252,19 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     suivi_stock: true,
   });
 
+  // 🧩 Helpers tolérants pour le rattachement Dépôt / Partenaire sur les mouvements
+  const obtenirPartenaireMouvement = (m) =>
+    String(m?.id_partenaire ?? m?.partenaire_id ?? '').trim();
+
+  const correspondAuDepotOuPartenaire = (m, dCible) => {
+    if (!dCible || dCible === 'TOUS') return true;
+    const cible = String(dCible).trim();
+    const src = String(m?.id_depot_source ?? '').trim();
+    const dst = String(m?.id_depot_destination ?? '').trim();
+    const part = obtenirPartenaireMouvement(m);
+    return src === cible || dst === cible || part === cible;
+  };
+
   // 🔄 Chargement paginé complet sur Supabase (contourne la limite par défaut de 1000 lignes)
   const chargerToutesLesPagesSupabase = async (construireRequete) => {
     let toutesLesLignes = [];
@@ -335,6 +349,15 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     ).sort();
   }, [articles]);
 
+  const obtenirNomUtilisateurParId = (userId) => {
+    if (!userId) return '';
+    const u = utilisateurs.find((item) => String(item.id) === String(userId));
+    if (u) {
+      return (u.nom_complet || u.nom || u.prenom || '').trim().toUpperCase();
+    }
+    return '';
+  };
+
   const obtenirNomEmplacementParId = (empId) => {
     if (!empId || empId === 'TOUS') {
       return moduleActuel === 'LIVRAISON' ? 'Tous les livreurs' : 'Tous les emplacements';
@@ -343,6 +366,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     if (emp) {
       return emp.nom_emplacement || emp.code_emplacement || emp.responsable_emplacement || '-';
     }
+    const nomUser = obtenirNomUtilisateurParId(empId);
+    if (nomUser) return nomUser;
     return '-';
   };
 
@@ -372,6 +397,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
     if (mvt.id_emplacement_source) {
       return obtenirNomEmplacementParId(mvt.id_emplacement_source);
+    }
+    if (mvt.id_livreur) {
+      const nomLivreur = obtenirNomUtilisateurParId(mvt.id_livreur);
+      if (nomLivreur) return nomLivreur;
     }
     return '-';
   };
@@ -428,6 +457,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const cleFam = `familles_articles_${entrepriseId}_${moduleActuel}`;
       const cleDep = `depots_stock_${entrepriseId}_${moduleActuel}`;
       const cleEmp = `emplacements_stock_${entrepriseId}_${moduleActuel}`;
+      const cleUsers = `utilisateurs_${entrepriseId}`;
       const cleMouv = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
       const cleAppro = `approvisionnements_${entrepriseId}_${moduleActuel}`;
       const cleEnt = `entreprise_info_${entrepriseId}`;
@@ -441,6 +471,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         idEntreprise: entrepriseId,
       });
       const emplacementsLocaux = localSync.recupererDonneesLocales(cleEmp, {
+        ignorerExpiration: true,
+        idEntreprise: entrepriseId,
+      });
+      const utilisateursLocaux = localSync.recupererDonneesLocales(cleUsers, {
         ignorerExpiration: true,
         idEntreprise: entrepriseId,
       });
@@ -469,6 +503,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       }
       if (depotsLocaux && depotsLocaux.length > 0) setDepots(depotsLocaux);
       if (emplacementsLocaux) setEmplacements(emplacementsLocaux);
+      if (utilisateursLocaux) setUtilisateurs(utilisateursLocaux);
       if (mouvementsLocaux) setMouvements(mouvementsLocaux);
       if (approvisionnementsLocaux) setApprovisionnements(approvisionnementsLocaux);
       if (entrepriseLocale) setInfosEntreprise(entrepriseLocale);
@@ -486,7 +521,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         mouvementsLocaux.length > 0;
 
       try {
-        const [dataEnt, resFam, resDep, resEmp, resMouv, resAppro] = await Promise.all([
+        const [dataEnt, resFam, resDep, resEmp, resUsers, resMouv, resAppro] = await Promise.all([
           recupererInfosEntrepriseSecurise(entrepriseId),
           supabase
             .from('familles_articles')
@@ -504,6 +539,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             .select('*')
             .eq('id_entreprise', entrepriseId)
             .eq('module', moduleActuel),
+          supabase
+            .from('utilisateurs')
+            .select('id, nom_complet, prenom, nom_role, statut')
+            .eq('id_entreprise', entrepriseId),
           fluxFrais
             ? Promise.resolve({ data: mouvementsLocaux, error: null, ignoreCacheWrite: true })
             : chargerToutesLesPagesSupabase((debut, fin) =>
@@ -561,6 +600,12 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           const listeEmp = resEmp.data || [];
           setEmplacements(listeEmp);
           localSync.sauvegarderDonneesLocales(cleEmp, listeEmp, 300, entrepriseId);
+        }
+
+        if (!resUsers.error) {
+          const listeUsers = resUsers.data || [];
+          setUtilisateurs(listeUsers);
+          localSync.sauvegarderDonneesLocales(cleUsers, listeUsers, 300, entrepriseId);
         }
 
         if (!resMouv.error) {
@@ -1308,16 +1353,14 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
     const aMouvement = mouvements.some((m) => {
       if (String(m.id_article) !== String(articleId)) return false;
-      const matchSource = String(m.id_depot_source || '') === String(depotId);
-      const matchDest = String(m.id_depot_destination || '') === String(depotId);
-      return matchSource || matchDest;
+      return correspondAuDepotOuPartenaire(m, depotId);
     });
 
     if (aMouvement) return true;
 
     const aAppro = approvisionnementsParsed.some((app) => {
-      const depApp = String(app.id_depot_destination || app.id_depot || '');
-      if (depApp !== String(depotId)) return false;
+      const depApp = String(app.id_depot_destination || app.id_depot || '').trim();
+      if (depApp !== String(depotId).trim()) return false;
       return app._parsedArticles.some(
         (item) => String(item.id_article || item.article_id) === String(articleId)
       );
@@ -1330,26 +1373,33 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     let stockInitial = 0;
     let entrees = 0;
     let sorties = 0;
+    const cibleTrim = String(dCible || '').trim();
 
     mouvements.forEach((m) => {
       if (String(m.id_article) !== String(articleId)) return;
       const qte = parseInt(m.quantite || 0, 10);
       const typeMvt = (m.type_mouvement || '').toUpperCase();
 
-      const estSource = String(m.id_depot_source || '') === String(dCible);
-      const estDestination = String(m.id_depot_destination || '') === String(dCible);
+      const aDepotLie = Boolean(m.id_depot_source || m.id_depot_destination);
+      const estSource = String(m.id_depot_source || '').trim() === cibleTrim;
+      const estDestination = String(m.id_depot_destination || '').trim() === cibleTrim;
+      const partMvt = obtenirPartenaireMouvement(m);
+      const matchPartenaire = partMvt !== '' && partMvt === cibleTrim;
+      const matchPartenaireSeul = !aDepotLie && matchPartenaire;
       const memeDepotInterne =
         m.id_depot_source &&
         m.id_depot_destination &&
-        String(m.id_depot_source) === String(m.id_depot_destination);
+        String(m.id_depot_source).trim() === String(m.id_depot_destination).trim();
 
-      if (dCible !== 'TOUS' && !estSource && !estDestination) return;
+      if (dCible !== 'TOUS' && !correspondAuDepotOuPartenaire(m, dCible)) return;
 
       if (typeMvt === 'INVENTAIRE') {
         stockInitial = qte;
       } else {
         if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES') {
-          if (dCible === 'TOUS' || estSource) sorties += qte;
+          if (dCible === 'TOUS' || estSource || matchPartenaireSeul || matchPartenaire) {
+            sorties += qte;
+          }
         } else if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
           entrees += qte;
         } else if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
@@ -1368,7 +1418,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     approvisionnementsParsed.forEach((app) => {
       const matchDepot =
         dCible === 'TOUS' ||
-        String(app.id_depot_destination || app.id_depot || '') === String(dCible);
+        String(app.id_depot_destination || app.id_depot || '').trim() === cibleTrim;
       if (!matchDepot) return;
 
       app._parsedArticles.forEach((item) => {
@@ -1388,11 +1438,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       mouvements.forEach((m) => {
         if (String(m.id_article) !== String(articleId)) return;
 
-        if (depotCible !== 'TOUS') {
-          const matchDepSource = String(m.id_depot_source || '') === String(depotCible);
-          const matchDepDest = String(m.id_depot_destination || '') === String(depotCible);
-          if (!matchDepSource && !matchDepDest) return;
-        }
+        if (!correspondAuDepotOuPartenaire(m, depotCible)) return;
 
         const qte = parseInt(m.quantite || 0, 10);
         const typeMvt = (m.type_mouvement || '').toUpperCase();
@@ -1523,11 +1569,13 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     const evenements = [];
     const dCible = depotStatFiltre;
     const eCible = emplacementStatFiltre;
+    const dCibleTrim = String(dCible || '').trim();
 
     if (eCible === 'TOUS') {
       approvisionnementsParsed.forEach((app) => {
         const matchDepot =
-          dCible === 'TOUS' || String(app.id_depot_destination || app.id_depot) === String(dCible);
+          dCible === 'TOUS' ||
+          String(app.id_depot_destination || app.id_depot || '').trim() === dCibleTrim;
         if (!matchDepot) return;
 
         app._parsedArticles.forEach((item) => {
@@ -1563,10 +1611,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
         const qte = parseInt(m.quantite || 0, 10);
         const typeMvt = (m.type_mouvement || '').toUpperCase();
-        const estSource = String(m.id_depot_source) === String(dCible);
-        const estDestination = String(m.id_depot_destination) === String(dCible);
+        const estSource = String(m.id_depot_source || '').trim() === dCibleTrim;
+        const estDestination = String(m.id_depot_destination || '').trim() === dCibleTrim;
 
-        if (dCible !== 'TOUS' && !estSource && !estDestination) return;
+        if (!correspondAuDepotOuPartenaire(m, dCible)) return;
 
         const typeAbr = obtenirNumeroDocVisuelPourMouvement(m);
         const emplacementDestNom = obtenirNomDestinationParMvt(m);
@@ -1604,7 +1652,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           const memeDepot =
             m.id_depot_source &&
             m.id_depot_destination &&
-            String(m.id_depot_source) === String(m.id_depot_destination);
+            String(m.id_depot_source).trim() === String(m.id_depot_destination).trim();
           if (memeDepot || dCible === 'TOUS') {
             impact = 0;
             prioriteOrdre = 1;
@@ -1638,7 +1686,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     } else {
       approvisionnementsParsed.forEach((app) => {
         const matchDepot =
-          dCible === 'TOUS' || String(app.id_depot_destination || app.id_depot) === String(dCible);
+          dCible === 'TOUS' ||
+          String(app.id_depot_destination || app.id_depot || '').trim() === dCibleTrim;
         if (!matchDepot) return;
 
         const matchEmpApp =
@@ -1676,10 +1725,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       mouvements.forEach((m) => {
         if (String(m.id_article) !== String(articleId)) return;
 
+        const partMvt = obtenirPartenaireMouvement(m);
         if (dCible !== 'TOUS') {
-          const matchDepSource = String(m.id_depot_source || '') === String(dCible);
-          const matchDepDest = String(m.id_depot_destination || '') === String(dCible);
-          if (!matchDepSource && !matchDepDest) return;
+          const matchDep = correspondAuDepotOuPartenaire(m, dCible);
+          const conflitAutrePartenaire = partMvt !== '' && partMvt !== dCibleTrim;
+          if (!matchDep || conflitAutrePartenaire) return;
         }
 
         const qte = parseInt(m.quantite || 0, 10);
@@ -1687,11 +1737,13 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
         const empSource = String(m.id_emplacement_source || '');
         const empDest = String(m.id_emplacement_destination || '');
+        const livreurId = String(m.id_livreur || '');
 
         const matchSource = empSource === String(eCible);
         const matchDest = empDest === String(eCible);
+        const matchLivreur = !empSource && !empDest && livreurId === String(eCible);
 
-        if (!matchSource && !matchDest) return;
+        if (!matchSource && !matchDest && !matchLivreur) return;
 
         const typeAbr = obtenirNumeroDocVisuelPourMouvement(m);
         const emplacementDestNom = obtenirNomDestinationParMvt(m);
@@ -1727,6 +1779,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         } else if (matchSource && matchDest) {
           impact = 0;
           prioriteOrdre = 1;
+        } else if (matchLivreur) {
+          impact = typeMvt === 'SORTIE' || typeMvt === 'AVARIES' ? -qte : qte;
+          prioriteOrdre = impact < 0 ? 2 : 0;
         }
 
         evenements.push({
@@ -2329,12 +2384,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return emplacements.filter((emp) => {
       const empId = String(emp.id || '');
       return mouvements.some((m) => {
-        const matchDepot =
-          String(m.id_depot_source || '') === String(depotStatFiltre) ||
-          String(m.id_depot_destination || '') === String(depotStatFiltre);
+        const matchDepot = correspondAuDepotOuPartenaire(m, depotStatFiltre);
         const matchEmplacement =
           String(m.id_emplacement_source || '') === empId ||
-          String(m.id_emplacement_destination || '') === empId;
+          String(m.id_emplacement_destination || '') === empId ||
+          String(m.id_livreur || '') === empId;
         return matchDepot && matchEmplacement;
       });
     });
@@ -2345,12 +2399,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return emplacements.filter((emp) => {
       const empId = String(emp.id || '');
       return mouvements.some((m) => {
-        const matchDepot =
-          String(m.id_depot_source || '') === String(depotFiltre) ||
-          String(m.id_depot_destination || '') === String(depotFiltre);
+        const matchDepot = correspondAuDepotOuPartenaire(m, depotFiltre);
         const matchEmplacement =
           String(m.id_emplacement_source || '') === empId ||
-          String(m.id_emplacement_destination || '') === empId;
+          String(m.id_emplacement_destination || '') === empId ||
+          String(m.id_livreur || '') === empId;
         return matchDepot && matchEmplacement;
       });
     });
@@ -2441,6 +2494,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
   const calculerLigneRapportStock = (articleId) => {
     const dCible = depotRapportFiltre;
+    const cibleTrim = String(dCible || '').trim();
 
     let stockInitial = 0;
     let entrees = 0;
@@ -2452,18 +2506,24 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const qte = parseInt(m.quantite || 0, 10);
       const typeMvt = (m.type_mouvement || '').toUpperCase();
 
-      const estSource = String(m.id_depot_source || '') === String(dCible);
-      const estDestination = String(m.id_depot_destination || '') === String(dCible);
+      const aDepotLie = Boolean(m.id_depot_source || m.id_depot_destination);
+      const estSource = String(m.id_depot_source || '').trim() === cibleTrim;
+      const estDestination = String(m.id_depot_destination || '').trim() === cibleTrim;
+      const partMvt = obtenirPartenaireMouvement(m);
+      const matchPartenaire = partMvt !== '' && partMvt === cibleTrim;
+      const matchPartenaireSeul = !aDepotLie && matchPartenaire;
       const memeDepotInterne =
         m.id_depot_source &&
         m.id_depot_destination &&
-        String(m.id_depot_source) === String(m.id_depot_destination);
+        String(m.id_depot_source).trim() === String(m.id_depot_destination).trim();
 
-      if (dCible !== 'TOUS' && !estSource && !estDestination) return;
+      if (dCible !== 'TOUS' && !correspondAuDepotOuPartenaire(m, dCible)) return;
 
       if (dateDebutRapport && dateMvt && dateMvt < dateDebutRapport) {
         if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES') {
-          if (dCible === 'TOUS' || estSource) stockInitial -= qte;
+          if (dCible === 'TOUS' || estSource || matchPartenaireSeul || matchPartenaire) {
+            stockInitial -= qte;
+          }
         } else if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
           stockInitial += qte;
         } else if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
@@ -2479,7 +2539,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         (!dateFinRapport || !dateMvt || dateMvt <= dateFinRapport)
       ) {
         if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES') {
-          if (dCible === 'TOUS' || estSource) sorties += qte;
+          if (dCible === 'TOUS' || estSource || matchPartenaireSeul || matchPartenaire) {
+            sorties += qte;
+          }
         } else if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
           entrees += qte;
         } else if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
@@ -2499,7 +2561,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const dateApp = (app.created_at || '').split('T')[0];
       const matchDepot =
         dCible === 'TOUS' ||
-        String(app.id_depot_destination || app.id_depot || '') === String(dCible);
+        String(app.id_depot_destination || app.id_depot || '').trim() === cibleTrim;
       if (!matchDepot) return;
 
       app._parsedArticles.forEach((item) => {
@@ -3055,7 +3117,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               </table>
             </div>
 
-            {/* Barre de navigation de pagination */}
             {articlesTries.length > 0 && (
               <div className="p-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[9px]">
                 <span className="font-bold text-slate-600">
@@ -3466,7 +3527,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* ⚙️ BOÎTE DE DIALOGUE "OPTION" */}
+      {/* Modales inchangées */}
       {afficherModalOptions && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden flex flex-col p-5 space-y-4 text-slate-900">
@@ -3584,7 +3645,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* 📥 MODALE DE PRÉVISUALISATION DE L'IMPORTATION */}
       {afficherModalImport && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-start justify-center pt-4 z-50 p-3 sm:p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh]">
@@ -3727,7 +3787,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE FORMULAIRE ARTICLE */}
       {afficherModalForm && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
@@ -4149,7 +4208,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE UNIFIÉE */}
       {etatModale.ouverte && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 space-y-4 text-center shadow-2xl text-slate-900">
@@ -4214,7 +4272,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION D'ARTICLE */}
       {afficherModalSelectionArticle && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
@@ -4274,7 +4331,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION DE DÉPÔT / PARTENAIRE (STAT) */}
       {afficherModalSelectionDepot && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
@@ -4341,7 +4397,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION DE PARTENAIRE / DÉPÔT (RAPPORT) */}
       {afficherModalSelectionDepotRapport && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
@@ -4407,7 +4462,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION D'EMPLACEMENT / LIVREUR (STAT) */}
       {afficherModalSelectionEmp && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
@@ -4473,7 +4527,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION DE FAMILLE */}
       {afficherModalFamilleCat && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
@@ -4539,7 +4592,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION DE DÉPÔT / PARTENAIRE (CATALOGUE) */}
       {afficherModalDepotCat && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
@@ -4606,7 +4658,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* MODALE DE SÉLECTION D'EMPLACEMENT / LIVREUR (CATALOGUE) */}
       {afficherModalEmpCat && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">

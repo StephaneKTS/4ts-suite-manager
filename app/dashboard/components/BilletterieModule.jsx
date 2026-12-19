@@ -148,11 +148,23 @@ const TYPES_EVENEMENT = [
   'COMPÉTITION',
 ];
 
+const MODES_BILLETTERIE = [
+  { value: 'INVITATION_UNIQUEMENT', label: 'INVITATION (SANS VENTE)' },
+  { value: 'VENTE_TICKETS', label: 'VENTE DE TICKETS' },
+];
+
 const STATUTS_PUBLICATION = [
   { value: 'BROUILLON', label: 'BROUILLON' },
   { value: 'PUBLIE', label: 'PUBLIÉ' },
   { value: 'TERMINE', label: 'TERMINÉ' },
   { value: 'ANNULE', label: 'ANNULÉ' },
+];
+
+const STATUTS_INVITE = [
+  { value: 'VALIDE', label: 'INVITÉ / VALIDE' },
+  { value: 'CONFIRME', label: 'CONFIRMÉ (RSVP)' },
+  { value: 'DECLINE', label: 'DÉCLINÉ' },
+  { value: 'CONSOMME', label: 'CONSOMMÉ' },
 ];
 
 const OPTIONS_DRESS_CODE = ['Chic / Soirée', 'Noir & Or', 'Noir & Rouge', 'Traditionnel', 'Décontracté'];
@@ -224,7 +236,6 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
   const [nouvelleCatQuota, setNouvelleCatQuota] = useState('0');
   const [nouvelleCatTables, setNouvelleCatTables] = useState('');
 
-  // Hydration safe : valeur identique au premier rendu SSR/Client, puis synchronisée dans useEffect
   const [enLigne, setEnLigne] = useState(true);
 
   const [modaleSelect, setModaleSelect] = useState(null);
@@ -271,6 +282,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
 
   const [titre, setTitre] = useState('');
   const [typeEvenement, setTypeEvenement] = useState('ÉVÉNEMENT');
+  const [modeBilletterie, setModeBilletterie] = useState('INVITATION_UNIQUEMENT');
   const [statutPublication, setStatutPublication] = useState('BROUILLON');
   const [dateEvenement, setDateEvenement] = useState('');
   const [dateFinEvenement, setDateFinEvenement] = useState('');
@@ -323,6 +335,16 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
   const scannerRef = useRef(null);
   const scannerEnCoursRef = useRef(false);
 
+  const evenementCible = evenementActif || evenements[0] || null;
+
+  const estModeInvitationUniquement = useMemo(() => {
+    if (!evenementCible) return true;
+    const modeStocke = evenementCible.mode_billetterie;
+    if (modeStocke === 'INVITATION_UNIQUEMENT') return true;
+    if (modeStocke === 'VENTE_TICKETS') return false;
+    return typesBillets.length === 0;
+  }, [evenementCible, typesBillets.length]);
+
   const cleStorageCategories = useMemo(
     () => `4ts_cats_tables_${entrepriseId || 'global'}_${evenementActif?.id || 'default'}`,
     [entrepriseId, evenementActif?.id]
@@ -361,6 +383,12 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  useEffect(() => {
+    if (onglet === 'tickets' && estModeInvitationUniquement) {
+      setOnglet('invites');
+    }
+  }, [onglet, estModeInvitationUniquement]);
 
   const bloquerSiExpire = (actionLabel = 'cette action') => {
     if (!licenceExpiree) return false;
@@ -404,6 +432,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     setEvenementEnEdition(null);
     setTitre('');
     setTypeEvenement('ÉVÉNEMENT');
+    setModeBilletterie('INVITATION_UNIQUEMENT');
     setStatutPublication('BROUILLON');
     setDateEvenement('');
     setDateFinEvenement('');
@@ -438,6 +467,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     setEvenementEnEdition(ev);
     setTitre(String(ev.titre || '').toUpperCase());
     setTypeEvenement(ev.type_evenement || ev.categorie || 'ÉVÉNEMENT');
+    setModeBilletterie(ev.mode_billetterie || 'INVITATION_UNIQUEMENT');
     setStatutPublication(ev.statut_publication || 'BROUILLON');
     setDateEvenement(
       ev.date_debut ? String(ev.date_debut).slice(0, 16) : versDatetimeLocal(ev.date_evenement)
@@ -573,6 +603,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
           const local = prev.find((p) => p.id === ev.id);
           return {
             ...ev,
+            mode_billetterie: local?.mode_billetterie || ev.mode_billetterie || null,
             visuel_url: local?.visuel_supprime ? null : ev.visuel_url || local?.visuel_url || null,
             visuel_base64: local?.visuel_supprime ? null : local?.visuel_base64 || null,
             visuel_supprime: Boolean(local?.visuel_supprime && !ev.visuel_url),
@@ -846,6 +877,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
       titre: titreNet,
       categorie: typeEvenement || 'ÉVÉNEMENT',
       type_evenement: typeEvenement || 'ÉVÉNEMENT',
+      mode_billetterie: modeBilletterie || 'INVITATION_UNIQUEMENT',
       statut_publication: statutPublication || 'BROUILLON',
       date_evenement: dateFormatee,
       date_debut: new Date(dateEvenement).toISOString(),
@@ -931,6 +963,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         const finalEv = {
           ...(ligne || edition),
           ...payloadDb,
+          mode_billetterie: modeBilletterie || 'INVITATION_UNIQUEMENT',
           visuel_url: supprime ? null : ligne?.visuel_url || visuelUrl,
           visuel_base64: supprime ? null : visuelDataUrl,
           visuel_supprime: supprime,
@@ -952,6 +985,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         const finalEv = {
           ...(ligne || { id: idTemporaire }),
           ...payloadDb,
+          mode_billetterie: modeBilletterie || 'INVITATION_UNIQUEMENT',
           visuel_url: supprime ? null : ligne?.visuel_url || visuelUrl,
           visuel_base64: supprime ? null : visuelDataUrl,
           visuel_supprime: supprime,
@@ -1216,7 +1250,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         est_present: false,
       };
       setInvites((prev) => [cree, ...prev]);
-      notifier('success', `BILLET GÉNÉRÉ : ${token} — ${cible.titre}`);
+      notifier('success', `INVITATION GÉNÉRÉE : ${token} — ${cible.titre}`);
 
       if (!estUuidValide(cible.id)) return;
 
@@ -1297,6 +1331,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
       ...ev,
       nom_evenement: titreEvt,
       titre_et_code: titreAvecCode,
+      type_billet: estModeInvitationUniquement ? 'INVITATION' : 'TICKET',
       visuel_url: visuelActif,
       visuel_base64: supprime
         ? null
@@ -1324,6 +1359,27 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
       notifier('success', `LIEN COPIÉ : ${lien}`);
     } catch {
       window.open(lien, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const copierTousLiensFiltres = async () => {
+    const lignes = invitesFiltres
+      .map((inv) => {
+        const lien = obtenirLienBilletInvite(inv);
+        const nomComplet = `${inv.prenom ? `${inv.prenom} ` : ''}${inv.nom}`.trim();
+        return lien ? `${nomComplet} : ${lien}` : null;
+      })
+      .filter(Boolean);
+
+    if (lignes.length === 0) {
+      notifier('error', 'AUCUN LIEN À COPIER');
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(lignes.join('\n'));
+      notifier('success', `${lignes.length} LIEN(S) D'INVITATION COPIÉ(S)`);
+    } catch {
+      notifier('error', 'COPIE IMPOSSIBLE SUR CE NAVIGATEUR');
     }
   };
 
@@ -1493,17 +1549,16 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     }, 140);
   };
 
-  const evenementCible = evenementActif || evenements[0] || null;
-
   const statsEmargement = useMemo(() => {
     const total = invites.length;
     const consommes = invites.filter((i) => i.statut === 'CONSOMME').length;
+    const confirmes = invites.filter((i) => i.statut === 'CONFIRME').length;
     const presents = invites.filter((i) => i.est_present).length;
     const valides = total - consommes;
     const totalQuotas = typesBillets.reduce((acc, t) => acc + Number(t.quota_max || 0), 0);
     const prixParId = Object.fromEntries(typesBillets.map((t) => [t.id, Number(t.prix_xaf || 0)]));
     const revenuEstime = invites.reduce((acc, inv) => acc + (prixParId[inv.type_billet_id] || 0), 0);
-    return { total, consommes, presents, valides, totalQuotas, revenuEstime };
+    return { total, consommes, confirmes, presents, valides, totalQuotas, revenuEstime };
   }, [invites, typesBillets]);
 
   const invitesFiltres = useMemo(() => {
@@ -1529,16 +1584,27 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     });
   }, [invites, filtreStatut, rechercheInvite]);
 
-  const onglets = [
-    { id: 'dashboard', label: "VUE D'ENSEMBLE" },
-    { id: 'evenements', label: `ÉVÉNEMENTS (${evenements.length})` },
-    { id: 'tickets', label: `TICKETS (${typesBillets.length})` },
-    { id: 'invites', label: `INVITÉS (${statsEmargement.consommes}/${statsEmargement.total})` },
-    { id: 'scanner', label: 'CONTRÔLEUR QR' },
-  ];
+  const onglets = useMemo(() => {
+    const base = [
+      { id: 'dashboard', label: "VUE D'ENSEMBLE" },
+      { id: 'evenements', label: `ÉVÉNEMENTS (${evenements.length})` },
+    ];
+    if (!estModeInvitationUniquement) {
+      base.push({ id: 'tickets', label: `TICKETS (${typesBillets.length})` });
+    }
+    base.push(
+      { id: 'invites', label: `INVITÉS (${statsEmargement.consommes}/${statsEmargement.total})` },
+      { id: 'scanner', label: 'CONTRÔLE QR' }
+    );
+    return base;
+  }, [evenements.length, estModeInvitationUniquement, typesBillets.length, statsEmargement.consommes, statsEmargement.total]);
 
   const statutPubLabel =
     STATUTS_PUBLICATION.find((s) => s.value === statutPublication)?.label || statutPublication;
+  const modeBilletterieLabel =
+    MODES_BILLETTERIE.find((m) => m.value === modeBilletterie)?.label || modeBilletterie;
+  const statutInviteLabel =
+    STATUTS_INVITE.find((s) => s.value === statutInvite)?.label || statutInvite;
   const toleranceLabel =
     OPTIONS_TOLERANCE.find((o) => o.value === modeTolerance)?.label || libelleToleranceActuel;
   const ticketChoisiLabel =
@@ -1569,7 +1635,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
 
       {/* Barre de navigation */}
       <div className="bg-[#0f2544] p-1.5 sm:p-2 rounded-2xl border border-slate-700/80 shadow-xl space-y-1.5">
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+        <div className={`grid grid-cols-2 ${onglets.length === 4 ? 'sm:grid-cols-4' : 'sm:grid-cols-5'} gap-1.5`}>
           {onglets.map((t) => (
             <button
               key={t.id}
@@ -1590,11 +1656,14 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
             </button>
           ))}
         </div>
-        <div className="flex items-center justify-between px-1 text-[10px]">
+        <div className="flex items-center justify-between px-1 text-[10px] gap-2">
           <span className="text-slate-400 truncate">
             {evenementCible ? (
               <>
                 Actif : <strong className="text-amber-300 uppercase">{evenementCible.titre}</strong>
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 text-[9px] font-black">
+                  {estModeInvitationUniquement ? 'INVITATION' : 'VENTE'}
+                </span>
               </>
             ) : (
               'Aucun événement actif'
@@ -1611,11 +1680,16 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         <div className="space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
-              <div className="text-[9px] font-black uppercase text-slate-400">INVITÉS / BILLETS</div>
+              <div className="text-[9px] font-black uppercase text-slate-400">INVITATIONS ÉMISES</div>
               <div className="text-xl font-black text-white mt-1">{statsEmargement.total}</div>
               <div className="text-[10px] text-amber-300 mt-0.5">
                 {evenementCible?.capacite_max ? `/ ${evenementCible.capacite_max} places` : 'Illimité'}
               </div>
+            </div>
+            <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
+              <div className="text-[9px] font-black uppercase text-slate-400">CONFIRMÉS (RSVP)</div>
+              <div className="text-xl font-black text-sky-300 mt-1">{statsEmargement.confirmes}</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Réponses positives</div>
             </div>
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
               <div className="text-[9px] font-black uppercase text-slate-400">ENTRÉES VALIDÉES</div>
@@ -1623,16 +1697,19 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               <div className="text-[10px] text-slate-400 mt-0.5">Check-ins cumulés</div>
             </div>
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
-              <div className="text-[9px] font-black uppercase text-slate-400">PRÉSENTS</div>
-              <div className="text-xl font-black text-amber-300 mt-1">{statsEmargement.presents}</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">À l&apos;intérieur</div>
-            </div>
-            <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
-              <div className="text-[9px] font-black uppercase text-slate-400">REVENU ESTIMÉ</div>
-              <div className="text-base sm:text-lg font-black text-sky-300 mt-1">
-                {formaterFcfa(statsEmargement.revenuEstime)}
+              <div className="text-[9px] font-black uppercase text-slate-400">
+                {estModeInvitationUniquement ? 'PRÉSENTS' : 'REVENU ESTIMÉ'}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Quotas : {statsEmargement.totalQuotas}</div>
+              <div className="text-base sm:text-lg font-black text-amber-300 mt-1">
+                {estModeInvitationUniquement
+                  ? statsEmargement.presents
+                  : formaterFcfa(statsEmargement.revenuEstime)}
+              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">
+                {estModeInvitationUniquement
+                  ? 'À l’intérieur'
+                  : `Quotas : ${statsEmargement.totalQuotas}`}
+              </div>
             </div>
           </div>
 
@@ -1669,13 +1746,15 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               </button>
               {evenementCible && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setOnglet('tickets')}
-                    className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-extrabold uppercase px-3 py-2 rounded-xl text-[10px]"
-                  >
-                    TICKETS
-                  </button>
+                  {!estModeInvitationUniquement && (
+                    <button
+                      type="button"
+                      onClick={() => setOnglet('tickets')}
+                      className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-extrabold uppercase px-3 py-2 rounded-xl text-[10px]"
+                    >
+                      TICKETS
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setOnglet('invites')}
@@ -1723,6 +1802,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               const actif = evenementCible?.id === ev.id;
               const visuelSrc = ev.visuel_supprime ? null : ev.visuel_url || ev.visuel_base64 || null;
               const enSuppression = suppressionEnCoursId === ev.id;
+              const modeEvInvitation = (ev.mode_billetterie || 'INVITATION_UNIQUEMENT') === 'INVITATION_UNIQUEMENT';
               return (
                 <div
                   key={ev.id}
@@ -1762,11 +1842,9 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                       <span className="font-black text-xs sm:text-sm uppercase text-white break-words">
                         {ev.titre}
                       </span>
-                      {actif && (
-                        <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[9px] font-black uppercase shrink-0">
-                          ACTIF
-                        </span>
-                      )}
+                      <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[9px] font-black uppercase shrink-0">
+                        {modeEvInvitation ? 'INVITATION' : 'VENTE'}
+                      </span>
                     </div>
                     <div className="text-slate-300 break-words">
                       {formaterDateHeureBillet(ev.date_evenement)} • {ev.lieu}
@@ -1808,8 +1886,8 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       )}
 
-      {/* Onglet TICKETS & QUOTAS */}
-      {onglet === 'tickets' && (
+      {/* Onglet TICKETS & QUOTAS (uniquement en mode vente) */}
+      {onglet === 'tickets' && !estModeInvitationUniquement && (
         <div className="space-y-3">
           {evenementCible ? (
             <>
@@ -1912,7 +1990,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     <label className="block text-[9px] font-black uppercase text-amber-300">
-                      ÉVÉNEMENT SÉLECTIONNÉ
+                      ÉVÉNEMENT SÉLECTIONNÉ {estModeInvitationUniquement ? '• INVITATIONS UNIQUEMENT' : ''}
                     </label>
                     <BoutonListeModale
                       valueLabel={
@@ -1941,7 +2019,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5 w-full sm:w-auto">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full sm:w-auto">
                     {evenementCible && (
                       <button
                         type="button"
@@ -1952,6 +2030,13 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                         MODIF. ÉVT
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={copierTousLiensFiltres}
+                      className="bg-[#152947] hover:bg-[#1e3961] text-emerald-200 border border-emerald-400/40 font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95"
+                    >
+                      COPIER LIENS
+                    </button>
                     <button
                       type="button"
                       disabled={licenceExpiree}
@@ -2050,10 +2135,24 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                               ? 'bg-emerald-950 text-emerald-300 border border-emerald-400/40'
                               : inv.statut === 'CONSOMME'
                               ? 'bg-rose-950 text-rose-200 border border-rose-500/40'
+                              : inv.statut === 'CONFIRME'
+                              ? 'bg-sky-950 text-sky-200 border border-sky-400/40'
+                              : inv.statut === 'DECLINE'
+                              ? 'bg-slate-900 text-slate-400 border border-slate-600'
                               : 'bg-[#152947] text-amber-200 border border-amber-400/40'
                           }`}
                         >
-                          {inv.est_present ? 'PRÉSENT' : inv.statut === 'CONSOMME' ? 'CONSOMMÉ' : 'VALIDE'}
+                          {inv.est_present
+                            ? 'PRÉSENT'
+                            : inv.statut === 'CONSOMME'
+                            ? 'CONSOMMÉ'
+                            : inv.statut === 'CONFIRME'
+                            ? 'CONFIRMÉ'
+                            : inv.statut === 'DECLINE'
+                            ? 'DÉCLINÉ'
+                            : estModeInvitationUniquement
+                            ? 'INVITATION'
+                            : 'VALIDE'}
                         </span>
                         {inv.categorie_billet && inv.categorie_billet !== 'STANDARD' && (
                           <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[9px] font-black">
@@ -2315,6 +2414,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                     type="button"
                     onClick={() => {
                       setTktCategorie(cat.nom);
+                      setCategorieBillet(cat.nom);
                       if (stats.quotaInitial > 0) setTktQuotaMax(String(stats.quotaInitial));
                       if (stats.tables.length > 0) setTktTablesTexte(stats.tables.join(', '));
                       setModalCategorieOuverte(false);
@@ -2551,7 +2651,24 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="space-y-1">
+                <label className="block text-[10px] font-extrabold uppercase text-amber-200">
+                  MODE BILLETTERIE
+                </label>
+                <BoutonListeModale
+                  valueLabel={modeBilletterieLabel}
+                  onClick={() =>
+                    ouvrirSelectModale({
+                      titre: 'MODE BILLETTERIE',
+                      valeurActuelle: modeBilletterie,
+                      options: MODES_BILLETTERIE,
+                      onSelect: setModeBilletterie,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 sm:col-span-2">
                 <div className="space-y-1">
                   <label className="block text-[10px] font-extrabold uppercase text-slate-300">TYPE</label>
                   <BoutonListeModale
@@ -3151,7 +3268,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 font-bold"
               />
 
-              {typesBillets.length > 0 ? (
+              {!estModeInvitationUniquement && typesBillets.length > 0 ? (
                 <BoutonListeModale
                   valueLabel={ticketChoisiLabel}
                   onClick={() =>
@@ -3176,6 +3293,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 />
               ) : (
                 <BoutonListeModale
+                  label="CATÉGORIE"
                   valueLabel={categorieBillet}
                   onClick={() => setModalCategorieOuverte(true)}
                 />
@@ -3228,15 +3346,12 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
             {inviteEnEdition && (
               <BoutonListeModale
                 label="STATUT"
-                valueLabel={statutInvite === 'CONSOMME' ? 'CONSOMMÉ' : 'VALIDE'}
+                valueLabel={statutInviteLabel}
                 onClick={() =>
                   ouvrirSelectModale({
-                    titre: 'STATUT DU BILLET',
+                    titre: 'STATUT DE L’INVITATION',
                     valeurActuelle: statutInvite,
-                    options: [
-                      { value: 'VALIDE', label: 'VALIDE' },
-                      { value: 'CONSOMME', label: 'CONSOMMÉ' },
-                    ],
+                    options: STATUTS_INVITE,
                     onSelect: setStatutInvite,
                   })
                 }

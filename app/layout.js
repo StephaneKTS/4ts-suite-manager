@@ -1,6 +1,7 @@
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import PwaUpdater from "./PwaUpdater";
+import SessionGuard from "./SessionGuard";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -64,6 +65,7 @@ export default function RootLayout({ children }) {
     >
       <body className="min-h-full w-full max-w-full overflow-x-hidden flex flex-col p-0 bg-slate-100 m-0">
         <PwaUpdater />
+        <SessionGuard />
         <main className="app-shell-container flex-1 w-full max-w-full overflow-x-hidden flex flex-col">
           {children}
         </main>

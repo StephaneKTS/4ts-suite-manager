@@ -5,11 +5,12 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '@/lib/localSync';
+import { marquerSessionActive, purgerSessionActive } from '../lib/sessionGuard';
 
 const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
 const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
-const TIMEOUT_AUTH_RAPIDE_MS = 850;
+const TIMEOUT_AUTH_RAPIDE_MS = 650;
 
 export default function ConnexionEntreprise() {
   const router = useRouter();
@@ -19,66 +20,9 @@ export default function ConnexionEntreprise() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [horsLigneOuLent, setHorsLigneOuLent] = useState(false);
+  const [comptesMemoire, setComptesMemoire] = useState([]);
+  const [afficherListeComptes, setAfficherListeComptes] = useState(false);
   const redirectionLanceeRef = useRef(false);
-
-  useEffect(() => {
-    const enLigneInitial = typeof window !== 'undefined' ? navigator.onLine : true;
-
-    const mettreAJourEtatReseau = () => {
-      if (typeof window !== 'undefined') {
-        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-        const reseauDegrade =
-          !navigator.onLine ||
-          Boolean(conn?.saveData) ||
-          ['slow-2g', '2g'].includes(String(conn?.effectiveType || '').toLowerCase());
-        setHorsLigneOuLent(reseauDegrade);
-      }
-    };
-
-    mettreAJourEtatReseau();
-    window.addEventListener('online', mettreAJourEtatReseau);
-    window.addEventListener('offline', mettreAJourEtatReseau);
-
-    try {
-      router.prefetch('/dashboard');
-    } catch (e) {}
-
-    try {
-      if (enLigneInitial) {
-        const clesASupprimer = [
-          'utilisateurConnecte',
-          'emailConnecte',
-          'telephoneConnecte',
-          'utilisateurId',
-          'roleUtilisateur',
-          'entrepriseId',
-          'utilisateur_connecte',
-          'permissions_utilisateur',
-          'moduleActif',
-          'module_actif',
-        ];
-        clesASupprimer.forEach((cle) => localStorage.removeItem(cle));
-
-        Object.keys(localStorage).forEach((cle) => {
-          if (cle.startsWith('sb-') && cle.endsWith('-auth-token')) {
-            localStorage.removeItem(cle);
-          }
-        });
-      }
-    } catch (e) {}
-
-    // Purge non bloquante en arrière-plan
-    if (enLigneInitial) {
-      localSync
-        .avecTimeout(supabase.auth.signOut(), 900)
-        .catch(() => {});
-    }
-
-    return () => {
-      window.removeEventListener('online', mettreAJourEtatReseau);
-      window.removeEventListener('offline', mettreAJourEtatReseau);
-    };
-  }, [router]);
 
   const normaliserTelephoneCanonique = (valeur) => {
     const digits = String(valeur || '').replace(/[^0-9]/g, '');
@@ -155,6 +99,98 @@ export default function ConnexionEntreprise() {
       localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(liste.slice(0, 20)));
     } catch (e) {}
   };
+
+  const collecterSessionsCacheDisponibles = () => {
+    const sessions = [...lireCoffreDirect()];
+
+    try {
+      const cachePrincipal =
+        localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
+      if (Array.isArray(cachePrincipal)) sessions.push(...cachePrincipal);
+    } catch (e) {}
+
+    if (typeof window !== 'undefined') {
+      try {
+        Object.keys(localStorage).forEach((cle) => {
+          if (cle.startsWith('4ts_dashboard_cache_')) {
+            const parsed = JSON.parse(localStorage.getItem(cle) || '{}');
+            if (parsed?.id_entreprise) {
+              sessions.push({
+                identifiantSaisi: String(parsed.telephone || parsed.email || '').toLowerCase(),
+                email: String(parsed.email || '').trim().toLowerCase(),
+                telephone: String(parsed.telephone || '').trim(),
+                nomComplet: String(parsed.nom_entreprise || parsed.id_entreprise).toUpperCase(),
+                entrepriseId: String(parsed.id_entreprise).trim(),
+                nomEntreprise: parsed.nom_entreprise || parsed.id_entreprise,
+                mdpStocke: String(parsed.mot_de_passe || '').trim(),
+                pinUtilise: '',
+                matrixPermissions: { _plein_acces: true },
+                moduleActifEntreprise: String(parsed.module_actif || 'BOUTIQUE').toUpperCase(),
+                sessionUtilisateurObj: null,
+                misAJourLe: 0,
+              });
+            }
+          }
+        });
+      } catch (e) {}
+    }
+
+    // Déduplication propre pour la liste de sélection (jamais de mot de passe/PIN exposé)
+    const vus = new Set();
+    return sessions
+      .map((item) => {
+        const valeurIdentifiant =
+          String(item.telephone || item.email || item.identifiantSaisi || item.entrepriseId || '').trim();
+        return {
+          identifiant: valeurIdentifiant,
+          nomComplet: String(item.nomComplet || item.nomEntreprise || valeurIdentifiant).trim(),
+          entrepriseId: String(item.entrepriseId || '').trim(),
+          email: String(item.email || '').trim(),
+          telephone: String(item.telephone || '').trim(),
+          misAJourLe: Number(item.misAJourLe || 0),
+          raw: item,
+        };
+      })
+      .filter((entry) => {
+        if (!entry.identifiant) return false;
+        const cle = `${entry.entrepriseId}|${entry.identifiant.toLowerCase()}`;
+        if (vus.has(cle)) return false;
+        vus.add(cle);
+        return true;
+      })
+      .sort((a, b) => b.misAJourLe - a.misAJourLe)
+      .slice(0, 12);
+  };
+
+  useEffect(() => {
+    const mettreAJourEtatReseau = () => {
+      if (typeof window !== 'undefined') {
+        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        const reseauDegrade =
+          !navigator.onLine ||
+          Boolean(conn?.saveData) ||
+          ['slow-2g', '2g'].includes(String(conn?.effectiveType || '').toLowerCase());
+        setHorsLigneOuLent(reseauDegrade);
+      }
+    };
+
+    mettreAJourEtatReseau();
+    window.addEventListener('online', mettreAJourEtatReseau);
+    window.addEventListener('offline', mettreAJourEtatReseau);
+
+    // Charge la liste des comptes pré-enregistrés en mémoire AVANT purge de session active
+    setComptesMemoire(collecterSessionsCacheDisponibles());
+
+    // Purge locale immédiate et synchrone (sans appel réseau bloquant au montage)
+    purgerSessionActive();
+    setIdentifiant('');
+    setPinCode('');
+
+    return () => {
+      window.removeEventListener('online', mettreAJourEtatReseau);
+      window.removeEventListener('offline', mettreAJourEtatReseau);
+    };
+  }, []);
 
   const enregistrerSessionLocaleAuth = ({
     cleanIdentifiant,
@@ -234,46 +270,8 @@ export default function ConnexionEntreprise() {
     } catch (e) {}
   };
 
-  const collecterSessionsCacheDisponibles = () => {
-    const sessions = [...lireCoffreDirect()];
-
-    try {
-      const cachePrincipal =
-        localSync.recupererObjetLocal(CLE_CACHE_SESSIONS_AUTH, { ignorerExpiration: true }) || [];
-      if (Array.isArray(cachePrincipal)) sessions.push(...cachePrincipal);
-    } catch (e) {}
-
-    if (typeof window !== 'undefined') {
-      try {
-        Object.keys(localStorage).forEach((cle) => {
-          if (cle.startsWith('4ts_dashboard_cache_')) {
-            const parsed = JSON.parse(localStorage.getItem(cle) || '{}');
-            if (parsed?.id_entreprise) {
-              sessions.push({
-                identifiantSaisi: String(parsed.telephone || parsed.email || '').toLowerCase(),
-                email: String(parsed.email || '').trim().toLowerCase(),
-                telephone: String(parsed.telephone || '').trim(),
-                nomComplet: String(parsed.nom_entreprise || parsed.id_entreprise).toUpperCase(),
-                entrepriseId: String(parsed.id_entreprise).trim(),
-                nomEntreprise: parsed.nom_entreprise || parsed.id_entreprise,
-                mdpStocke: String(parsed.mot_de_passe || '').trim(),
-                pinUtilise: '',
-                matrixPermissions: { _plein_acces: true },
-                moduleActifEntreprise: String(parsed.module_actif || 'BOUTIQUE').toUpperCase(),
-                sessionUtilisateurObj: null,
-                misAJourLe: 0,
-              });
-            }
-          }
-        });
-      } catch (e) {}
-    }
-
-    return sessions;
-  };
-
   const tenterConnexionDepuisCacheLocal = (cleanIdentifiant, cleanPin) => {
-    const toutesSessions = collecterSessionsCacheDisponibles();
+    const toutesSessions = collecterSessionsCacheDisponibles().map((entry) => entry.raw);
     if (toutesSessions.length === 0) {
       return { session: null, raison: 'CACHE_VIDE' };
     }
@@ -426,6 +424,8 @@ export default function ConnexionEntreprise() {
     if (redirectionLanceeRef.current) return;
     redirectionLanceeRef.current = true;
 
+    marquerSessionActive();
+
     if (enregistrerCache) {
       enregistrerSessionLocaleAuth({
         cleanIdentifiant,
@@ -474,10 +474,19 @@ export default function ConnexionEntreprise() {
     localStorage.setItem('moduleActif', moduleActifEntreprise);
     localStorage.setItem('module_actif', moduleActifEntreprise);
 
+    setPinCode('');
     router.replace(`/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}`);
   };
 
-  const revaliderEnArrierePlan = async (cleanIdentifiant, cleanPin, estEmail, lowerEmail, telVariantes, upperId, isStrictEntrepriseId) => {
+  const revaliderEnArrierePlan = async (
+    cleanIdentifiant,
+    cleanPin,
+    estEmail,
+    lowerEmail,
+    telVariantes,
+    upperId,
+    isStrictEntrepriseId
+  ) => {
     try {
       if (typeof navigator === 'undefined' || !navigator.onLine) return;
       if (!isStrictEntrepriseId) {
@@ -490,7 +499,7 @@ export default function ConnexionEntreprise() {
         if (conditionsUser.length > 0) {
           const { data } = await localSync.avecTimeout(
             supabase.from('utilisateurs').select('*').or(conditionsUser.join(',')),
-            2500
+            2000
           );
           const u = Array.isArray(data)
             ? data.find((row) => row.acces_application !== false && verifierMotDePasse(row.mot_de_passe, cleanPin))
@@ -529,12 +538,12 @@ export default function ConnexionEntreprise() {
   const formaterMessageEchecCache = (raison, modeHorsLigneOuLent) => {
     if (modeHorsLigneOuLent) {
       if (raison === 'PIN_DIFFERENT_CACHE') {
-        return "Mode hors ligne : le mot de passe / PIN ne correspond pas à la session enregistrée sur cet appareil.";
+        return 'Mode hors ligne : le mot de passe / PIN ne correspond pas à la session enregistrée sur cet appareil.';
       }
       if (raison === 'CACHE_VIDE') {
-        return "Mode hors ligne : aucune session locale enregistrée sur cet appareil (connectez-vous une fois avec réseau).";
+        return 'Mode hors ligne : aucune session locale enregistrée sur cet appareil (connectez-vous une fois avec réseau).';
       }
-      return "Mode hors ligne : identifiant introuvable dans le cache local de cet appareil.";
+      return 'Mode hors ligne : identifiant introuvable dans le cache local de cet appareil.';
     }
     return 'Identifiant ou mot de passe incorrect. Accès non autorisé.';
   };
@@ -551,6 +560,13 @@ export default function ConnexionEntreprise() {
       msg.includes('abort') ||
       msg.includes('offline')
     );
+  };
+
+  const choisirCompteMemoire = (entry) => {
+    setIdentifiant(entry.identifiant);
+    setPinCode('');
+    setErrorMsg('');
+    setAfficherListeComptes(false);
   };
 
   const handleConnexion = async (e) => {
@@ -596,7 +612,15 @@ export default function ConnexionEntreprise() {
         connexionHorsLigne: horsLigne,
         enregistrerCache: false,
       });
-      revaliderEnArrierePlan(cleanIdentifiant, cleanPin, estEmail, lowerEmail, telVariantes, upperId, isStrictEntrepriseId);
+      revaliderEnArrierePlan(
+        cleanIdentifiant,
+        cleanPin,
+        estEmail,
+        lowerEmail,
+        telVariantes,
+        upperId,
+        isStrictEntrepriseId
+      );
       setLoading(false);
       return;
     }
@@ -841,12 +865,25 @@ export default function ConnexionEntreprise() {
 
         <form onSubmit={handleConnexion} className="space-y-4" autoComplete="off">
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-blue-300 mb-1.5">
-              Téléphone, E-mail ou ID Entreprise <span className="text-orange-500">*</span>
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-blue-300">
+                Téléphone, E-mail ou ID Entreprise <span className="text-orange-500">*</span>
+              </label>
+              {comptesMemoire.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAfficherListeComptes((prev) => !prev)}
+                  className="text-[11px] font-bold text-orange-400 hover:text-orange-300"
+                >
+                  {afficherListeComptes ? 'Masquer mémoire' : `Comptes (${comptesMemoire.length})`}
+                </button>
+              )}
+            </div>
+
             <input
               suppressHydrationWarning
               type="text"
+              name="identifiant_manuel"
               required
               autoComplete="off"
               autoCapitalize="none"
@@ -856,6 +893,26 @@ export default function ConnexionEntreprise() {
               onChange={(e) => setIdentifiant(e.target.value)}
               className="w-full bg-[#0d1b2a] border border-blue-900 rounded-xl px-3.5 py-3 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
+
+            {afficherListeComptes && comptesMemoire.length > 0 && (
+              <div className="mt-2 bg-[#0d1b2a] border border-blue-900/80 rounded-xl p-2 space-y-1 max-h-44 overflow-y-auto">
+                {comptesMemoire.map((entry, idx) => (
+                  <button
+                    key={`${entry.entrepriseId}-${entry.identifiant}-${idx}`}
+                    type="button"
+                    onClick={() => choisirCompteMemoire(entry)}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-blue-950/80 flex items-center justify-between gap-2 transition"
+                  >
+                    <span className="font-semibold text-slate-100 truncate">
+                      {entry.identifiant}
+                    </span>
+                    <span className="text-[10px] text-blue-300/80 shrink-0">
+                      {entry.entrepriseId || entry.nomComplet}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
@@ -866,6 +923,7 @@ export default function ConnexionEntreprise() {
               <input
                 suppressHydrationWarning
                 type={showPin ? 'text' : 'password'}
+                name="pin_manuel"
                 required
                 autoComplete="new-password"
                 autoCapitalize="none"
