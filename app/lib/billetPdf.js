@@ -51,6 +51,14 @@ function extraireCommentairePropre(description) {
     .toLowerCase();
 }
 
+function normaliserTelephoneCameroun(tel) {
+  const chiffres = String(tel || '').replace(/[^0-9]/g, '');
+  if (!chiffres) return '';
+  if (chiffres.startsWith('237')) return chiffres;
+  if (chiffres.length === 9 && chiffres.startsWith('6')) return `237${chiffres}`;
+  return chiffres;
+}
+
 export async function genererPdfBillet(evenement = {}, invite = {}) {
   const tokenQr = String(invite.token_qr || 'EVT-BILLET').toUpperCase();
   const qrDataUrl = await QRCode.toDataURL(tokenQr, {
@@ -81,8 +89,8 @@ export async function genererPdfBillet(evenement = {}, invite = {}) {
   const titreEvenement = String(evenement.titre || 'ÉVÉNEMENT').trim().toUpperCase();
 
   if (visuelCharge) {
-    // Style capture 2 : visuel en haut + bloc sombre séparé avec liseré orange en bas
-    const zoneVisuelH = 124;
+    // Zone blanche haute : visuel + nom de l'événement centré entre le visuel et le billet
+    const zoneVisuelH = 112;
     const ratio = Math.min(
       (pageW - marge * 2) / visuelCharge.width,
       zoneVisuelH / visuelCharge.height
@@ -94,8 +102,21 @@ export async function genererPdfBillet(evenement = {}, invite = {}) {
 
     doc.addImage(visuelCharge.dataUrl, 'JPEG', drawX, drawY, drawW, drawH);
 
-    const bandeY = drawY + drawH + 4.5;
-    const bandeH = Math.max(60, pageH - bandeY - marge);
+    const zoneTitreY = drawY + drawH + 5.5;
+    doc.setTextColor(13, 27, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13.5);
+    const lignesTitreEvt = doc.splitTextToSize(titreEvenement, pageW - marge * 2 - 4).slice(0, 2);
+    doc.text(lignesTitreEvt, pageW / 2, zoneTitreY, { align: 'center' });
+
+    const titreH = lignesTitreEvt.length * 5.2;
+    doc.setDrawColor(234, 88, 12);
+    doc.setLineWidth(0.7);
+    const traitY = zoneTitreY + titreH - 1.2;
+    doc.line(pageW / 2 - 18, traitY, pageW / 2 + 18, traitY);
+
+    const bandeY = traitY + 4;
+    const bandeH = Math.max(54, pageH - bandeY - marge);
 
     doc.setFillColor(13, 27, 42);
     doc.roundedRect(marge, bandeY, pageW - marge * 2, bandeH, 4, 4, 'F');
@@ -106,25 +127,17 @@ export async function genererPdfBillet(evenement = {}, invite = {}) {
     doc.setTextColor(251, 146, 60);
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
-    doc.text("BILLET D'INVITATION / PASS", marge + 5, bandeY + 8);
+    doc.text("BILLET D'INVITATION / PASS", marge + 5, bandeY + 8.5);
 
-    // Nom de l'événement bien visible sous le surtitre
-    doc.setTextColor(253, 230, 138);
-    doc.setFontSize(9.5);
-    doc.setFont('helvetica', 'bold');
-    const lignesEvt = doc.splitTextToSize(titreEvenement, 76).slice(0, 2);
-    doc.text(lignesEvt, marge + 5, bandeY + 14.5);
-
-    const yNom = bandeY + 14.5 + lignesEvt.length * 4.6 + 2.5;
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(12.5);
     const lignesNom = doc.splitTextToSize(nomComplet || 'INVITÉ', 76).slice(0, 2);
-    doc.text(lignesNom, marge + 5, yNom);
+    doc.text(lignesNom, marge + 5, bandeY + 16.5);
 
     doc.setFontSize(8.2);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(203, 213, 225);
-    let yTexte = yNom + lignesNom.length * 5.2 + 2;
+    let yTexte = bandeY + 16.5 + lignesNom.length * 5.2 + 2;
     if (invite.telephone) {
       doc.text(`Tél : ${invite.telephone}`, marge + 5, yTexte);
       yTexte += 5;
@@ -164,7 +177,7 @@ export async function genererPdfBillet(evenement = {}, invite = {}) {
     doc.setFontSize(6.5);
     doc.text(tokenQr, qrX + qrSize / 2, qrY + qrSize + 5.5, { align: 'center' });
   } else {
-    // Style capture 1 : billet sombre sans visuel avec bandeau orange, encadré invité et QR centré
+    // Billet sombre sans visuel avec bandeau orange, encadré invité et QR centré
     doc.setFillColor(13, 27, 42);
     doc.rect(0, 0, pageW, pageH, 'F');
 
@@ -268,30 +281,17 @@ export async function genererPdfBillet(evenement = {}, invite = {}) {
 }
 
 export async function partagerBilletWhatsApp(evenement = {}, invite = {}) {
-  const { doc, blob, nomFichier } = await genererPdfBillet(evenement, invite);
-  const message = `Bonjour ${invite.prenom || invite.nom || ''}, voici votre billet d'invitation pour *${evenement.titre || 'ÉVÉNEMENT'}* (${evenement.date_evenement || '-'} - ${evenement.lieu || '-'}). Présentez ce code QR à l'entrée.`;
-  const file = new File([blob], nomFichier, { type: 'application/pdf' });
+  const { doc, nomFichier } = await genererPdfBillet(evenement, invite);
+  const message = `Bonjour ${invite.prenom || invite.nom || ''}, voici votre billet d'invitation pour *${evenement.titre || 'ÉVÉNEMENT'}* (${evenement.date_evenement || '-'} - ${evenement.lieu || '-'}). Code QR : *${invite.token_qr || ''}*.`;
 
-  if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({
-        title: `Billet - ${evenement.titre || 'ÉVÉNEMENT'}`,
-        text: message,
-        files: [file],
-      });
-      return { methode: 'share_native' };
-    } catch (e) {
-      if (e?.name === 'AbortError') return { methode: 'annule' };
-    }
-  }
-
+  // Télécharge le PDF pour le joindre directement dans la discussion ouverte
   doc.save(nomFichier);
-  const telPropre = String(invite.telephone || '').replace(/[^0-9]/g, '');
-  const telWa =
-    telPropre.length === 9 && telPropre.startsWith('6') ? `237${telPropre}` : telPropre;
+
+  const telWa = normaliserTelephoneCameroun(invite.telephone);
   const urlWa = telWa
     ? `https://wa.me/${telWa}?text=${encodeURIComponent(message)}`
     : `https://wa.me/?text=${encodeURIComponent(message)}`;
+
   window.open(urlWa, '_blank', 'noopener,noreferrer');
-  return { methode: 'download_and_wa' };
+  return { methode: 'download_and_wa_direct' };
 }
