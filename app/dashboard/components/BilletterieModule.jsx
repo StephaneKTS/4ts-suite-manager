@@ -219,6 +219,36 @@ function BoutonListeModale({ label, valueLabel, disabled = false, onClick, class
   );
 }
 
+function BadgeStatutInvite({ inv, estModeInvitationUniquement }) {
+  const classe = inv.est_present
+    ? 'bg-emerald-950 text-emerald-300 border-emerald-400/40'
+    : inv.statut === 'CONSOMME'
+    ? 'bg-rose-950 text-rose-200 border-rose-500/40'
+    : inv.statut === 'CONFIRME'
+    ? 'bg-sky-950 text-sky-200 border-sky-400/40'
+    : inv.statut === 'DECLINE'
+    ? 'bg-slate-900 text-slate-400 border-slate-600'
+    : 'bg-[#152947] text-amber-200 border-amber-400/40';
+
+  const libelle = inv.est_present
+    ? 'PRÉSENT'
+    : inv.statut === 'CONSOMME'
+    ? 'CONSOMMÉ'
+    : inv.statut === 'CONFIRME'
+    ? 'CONFIRMÉ'
+    : inv.statut === 'DECLINE'
+    ? 'DÉCLINÉ'
+    : estModeInvitationUniquement
+    ? 'INVITATION'
+    : 'VALIDE';
+
+  return (
+    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase border ${classe}`}>
+      {libelle}
+    </span>
+  );
+}
+
 export default function BilletterieModule({ entrepriseId = null, licenceExpiree = false }) {
   const [onglet, setOnglet] = useState('dashboard');
   const [evenements, setEvenements] = useState([]);
@@ -241,6 +271,10 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
   const [modaleSelect, setModaleSelect] = useState(null);
   const [modaleNotif, setModaleNotif] = useState(null);
   const [modaleConfirm, setModaleConfirm] = useState(null);
+
+  // Nouvelles modales UX épurées
+  const [inviteSelectionne, setInviteSelectionne] = useState(null);
+  const [modalActionsInvitesOuvert, setModalActionsInvitesOuvert] = useState(false);
 
   const notifier = useCallback((type, message, titre = '') => {
     const titresDefaut = {
@@ -327,6 +361,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
   const [statutInvite, setStatutInvite] = useState('VALIDE');
 
   const [scanActif, setScanActif] = useState(false);
+  const [erreurCamera, setErreurCamera] = useState('');
   const [sensScan, setSensScan] = useState('ENTREE');
   const [codeManuel, setCodeManuel] = useState('');
   const [porteEntree, setPorteEntree] = useState('PORTE PRINCIPALE');
@@ -334,6 +369,8 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
   const [resultatScan, setResultatScan] = useState(null);
   const scannerRef = useRef(null);
   const scannerEnCoursRef = useRef(false);
+  const demarrageScannerRef = useRef(false);
+  const timerScannerRef = useRef(null);
 
   const evenementCible = evenementActif || evenements[0] || null;
 
@@ -687,23 +724,36 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     };
   }, [fichierVisuel]);
 
-  const arreterScanner = async () => {
+  const arreterScanner = useCallback(async () => {
+    demarrageScannerRef.current = false;
+    if (timerScannerRef.current) {
+      clearTimeout(timerScannerRef.current);
+      timerScannerRef.current = null;
+    }
     const inst = scannerRef.current;
     scannerRef.current = null;
-    if (inst && scannerEnCoursRef.current) {
+    if (inst) {
+      const etaitActif = scannerEnCoursRef.current;
       scannerEnCoursRef.current = false;
-      try {
-        await inst.stop();
-      } catch {}
+      if (etaitActif) {
+        try {
+          await inst.stop();
+        } catch {}
+      }
       try {
         inst.clear();
       } catch {}
     }
     setScanActif(false);
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
+      demarrageScannerRef.current = false;
+      if (timerScannerRef.current) {
+        clearTimeout(timerScannerRef.current);
+        timerScannerRef.current = null;
+      }
       const inst = scannerRef.current;
       scannerRef.current = null;
       if (inst && scannerEnCoursRef.current) {
@@ -1491,37 +1541,55 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     }
   };
 
-  const verifierToken = async (token) => {
-    if (bloquerSiExpire('validation QR')) return;
-    const propre = String(token || '').trim().toUpperCase();
-    if (!propre) return;
+  const verifierToken = useCallback(
+    async (token) => {
+      if (bloquerSiExpire('validation QR')) return;
+      const propre = String(token || '').trim().toUpperCase();
+      if (!propre) return;
 
-    const { data, error } = await supabase.rpc('valider_billet_qr', {
-      p_token: propre,
-      p_porte: porteEntree.trim() || null,
-      p_agent: agentScan.trim() || null,
-      p_sens: sensScan,
-    });
+      const { data, error } = await supabase.rpc('valider_billet_qr', {
+        p_token: propre,
+        p_porte: porteEntree.trim() || null,
+        p_agent: agentScan.trim() || null,
+        p_sens: sensScan,
+      });
 
-    if (error) {
-      setResultatScan({ resultat: 'INCONNU', message: error.message });
-      return;
-    }
-    setResultatScan(data);
-    setCodeManuel('');
-    if (evenementActif?.id && estUuidValide(evenementActif.id)) {
-      chargerDetailsEvenement(evenementActif.id);
-    }
-  };
+      if (error) {
+        setResultatScan({ resultat: 'INCONNU', message: error.message });
+        return;
+      }
+      setResultatScan(data);
+      setCodeManuel('');
+      if (evenementActif?.id && estUuidValide(evenementActif.id)) {
+        chargerDetailsEvenement(evenementActif.id);
+      }
+    },
+    [
+      agentScan,
+      bloquerSiExpire,
+      chargerDetailsEvenement,
+      evenementActif?.id,
+      porteEntree,
+      sensScan,
+    ]
+  );
 
-  const demarrerScanner = async () => {
+  const demarrerScanner = useCallback(async () => {
+    if (demarrageScannerRef.current) return;
+    demarrageScannerRef.current = true;
+    setErreurCamera('');
     await arreterScanner();
+    demarrageScannerRef.current = true;
     setResultatScan(null);
     setScanActif(true);
-    setTimeout(async () => {
+
+    timerScannerRef.current = setTimeout(async () => {
+      timerScannerRef.current = null;
+      if (!demarrageScannerRef.current) return;
       try {
         const el = document.getElementById('reader-qr-billet');
         if (!el) {
+          demarrageScannerRef.current = false;
           setScanActif(false);
           return;
         }
@@ -1532,9 +1600,14 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
           { fps: 10, qrbox: { width: 200, height: 200 } },
           async (decodedText) => {
             scannerEnCoursRef.current = false;
+            demarrageScannerRef.current = false;
             try {
               await html5QrCode.stop();
             } catch {}
+            try {
+              html5QrCode.clear();
+            } catch {}
+            scannerRef.current = null;
             setScanActif(false);
             await verifierToken(decodedText);
           },
@@ -1543,11 +1616,19 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         scannerEnCoursRef.current = true;
       } catch {
         scannerEnCoursRef.current = false;
+        demarrageScannerRef.current = false;
+        try {
+          scannerRef.current?.clear();
+        } catch {}
+        scannerRef.current = null;
         setScanActif(false);
-        notifier('error', 'CAMÉRA INDISPONIBLE — SAISISSEZ LE CODE');
+        const msg =
+          'CAMÉRA BLOQUÉE OU INDISPONIBLE — AUTORISEZ L’ACCÈS DANS LE NAVIGATEUR OU SAISISSEZ LE CODE';
+        setErreurCamera(msg);
+        notifier('error', msg);
       }
     }, 140);
-  };
+  }, [arreterScanner, notifier, verifierToken]);
 
   const statsEmargement = useMemo(() => {
     const total = invites.length;
@@ -1555,10 +1636,11 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     const confirmes = invites.filter((i) => i.statut === 'CONFIRME').length;
     const presents = invites.filter((i) => i.est_present).length;
     const valides = total - consommes;
+    const tauxPresence = total > 0 ? Math.round((consommes / total) * 100) : 0;
     const totalQuotas = typesBillets.reduce((acc, t) => acc + Number(t.quota_max || 0), 0);
     const prixParId = Object.fromEntries(typesBillets.map((t) => [t.id, Number(t.prix_xaf || 0)]));
     const revenuEstime = invites.reduce((acc, inv) => acc + (prixParId[inv.type_billet_id] || 0), 0);
-    return { total, consommes, confirmes, presents, valides, totalQuotas, revenuEstime };
+    return { total, consommes, confirmes, presents, valides, tauxPresence, totalQuotas, revenuEstime };
   }, [invites, typesBillets]);
 
   const invitesFiltres = useMemo(() => {
@@ -1633,15 +1715,18 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       )}
 
-      {/* Barre de navigation */}
-      <div className="bg-[#0f2544] p-1.5 sm:p-2 rounded-2xl border border-slate-700/80 shadow-xl space-y-1.5">
+      {/* BARRE DE NAVIGATION PRINCIPALE */}
+      <div className="bg-[#0f2544] p-2 rounded-2xl border border-slate-700/80 shadow-xl space-y-2">
         <div className={`grid grid-cols-2 ${onglets.length === 4 ? 'sm:grid-cols-4' : 'sm:grid-cols-5'} gap-1.5`}>
           {onglets.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => {
-                if (t.id !== 'scanner') arreterScanner();
+                if (t.id !== 'scanner') {
+                  setErreurCamera('');
+                  arreterScanner();
+                }
                 setOnglet(t.id);
                 if (t.id === 'evenements') chargerEvenements();
                 if (t.id === 'scanner') demarrerScanner();
@@ -1675,46 +1760,44 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       </div>
 
-      {/* Onglet VUE D'ENSEMBLE */}
+      {/* ONGLET 1 : VUE D'ENSEMBLE */}
       {onglet === 'dashboard' && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
-              <div className="text-[9px] font-black uppercase text-slate-400">INVITATIONS ÉMISES</div>
-              <div className="text-xl font-black text-white mt-1">{statsEmargement.total}</div>
+              <div className="text-[9px] font-black uppercase text-slate-400">INVITATIONS</div>
+              <div className="text-2xl font-black text-white mt-1">{statsEmargement.total}</div>
               <div className="text-[10px] text-amber-300 mt-0.5">
-                {evenementCible?.capacite_max ? `/ ${evenementCible.capacite_max} places` : 'Illimité'}
+                {evenementCible?.capacite_max ? `/ ${evenementCible.capacite_max} places` : 'Capacité ∞'}
               </div>
             </div>
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
               <div className="text-[9px] font-black uppercase text-slate-400">CONFIRMÉS (RSVP)</div>
-              <div className="text-xl font-black text-sky-300 mt-1">{statsEmargement.confirmes}</div>
+              <div className="text-2xl font-black text-sky-300 mt-1">{statsEmargement.confirmes}</div>
               <div className="text-[10px] text-slate-400 mt-0.5">Réponses positives</div>
             </div>
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
-              <div className="text-[9px] font-black uppercase text-slate-400">ENTRÉES VALIDÉES</div>
-              <div className="text-xl font-black text-emerald-300 mt-1">{statsEmargement.consommes}</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Check-ins cumulés</div>
+              <div className="text-[9px] font-black uppercase text-slate-400">ENTRÉES</div>
+              <div className="text-2xl font-black text-emerald-300 mt-1">{statsEmargement.consommes}</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">{statsEmargement.tauxPresence}% d&apos;émargement</div>
             </div>
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5">
               <div className="text-[9px] font-black uppercase text-slate-400">
                 {estModeInvitationUniquement ? 'PRÉSENTS' : 'REVENU ESTIMÉ'}
               </div>
-              <div className="text-base sm:text-lg font-black text-amber-300 mt-1">
+              <div className="text-lg sm:text-xl font-black text-amber-300 mt-1 truncate">
                 {estModeInvitationUniquement
                   ? statsEmargement.presents
                   : formaterFcfa(statsEmargement.revenuEstime)}
               </div>
               <div className="text-[10px] text-slate-400 mt-0.5">
-                {estModeInvitationUniquement
-                  ? 'À l’intérieur'
-                  : `Quotas : ${statsEmargement.totalQuotas}`}
+                {estModeInvitationUniquement ? 'À l’intérieur' : `Quotas : ${statsEmargement.totalQuotas}`}
               </div>
             </div>
           </div>
 
           <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
+            <div className="space-y-1 min-w-0 flex-1">
               <div className="text-xs sm:text-sm font-black uppercase text-white truncate">
                 {evenementCible ? evenementCible.titre : 'AUCUN ÉVÉNEMENT'}
               </div>
@@ -1723,11 +1806,12 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                   <div className="text-slate-300">
                     {formaterDateHeureBillet(evenementCible.date_evenement)} • {evenementCible.lieu}
                   </div>
-                  {evenementCible.slug_public && (
-                    <div className="text-[10px] text-amber-300 font-mono">
-                      Lien public : /e/{evenementCible.slug_public}
-                    </div>
-                  )}
+                  <div className="w-full max-w-xs h-1.5 bg-[#08162b] rounded-full overflow-hidden mt-1.5">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all"
+                      style={{ width: `${statsEmargement.tauxPresence}%` }}
+                    />
+                  </div>
                 </>
               )}
             </div>
@@ -1742,46 +1826,63 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 }}
                 className={`font-black uppercase px-3.5 py-2 rounded-xl text-[10px] disabled:opacity-40 ${BTN_EVENT_DEGRADE}`}
               >
-                + NOUVEL ÉVÉNEMENT
+                + ÉVÉNEMENT
               </button>
               {evenementCible && (
-                <>
-                  {!estModeInvitationUniquement && (
-                    <button
-                      type="button"
-                      onClick={() => setOnglet('tickets')}
-                      className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-extrabold uppercase px-3 py-2 rounded-xl text-[10px]"
-                    >
-                      TICKETS
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setOnglet('invites')}
-                    className="bg-[#152947] border border-amber-400/40 text-amber-200 font-extrabold uppercase px-3 py-2 rounded-xl text-[10px]"
-                  >
-                    INVITÉS
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => setOnglet('invites')}
+                  className="bg-[#152947] hover:bg-[#1e3961] border border-amber-400/40 text-amber-200 font-extrabold uppercase px-3.5 py-2 rounded-xl text-[10px]"
+                >
+                  VOIR INVITÉS
+                </button>
               )}
             </div>
           </div>
+
+          {evenementCible && invites.length > 0 && (
+            <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase text-amber-300">
+                  DERNIERS INVITÉS
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOnglet('invites')}
+                  className="text-[10px] font-bold text-slate-300 hover:text-amber-300"
+                >
+                  Tout voir ›
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {invites.slice(0, 4).map((inv) => (
+                  <button
+                    key={inv.id}
+                    type="button"
+                    onClick={() => setInviteSelectionne(inv)}
+                    className="text-left bg-[#08162b] hover:bg-[#122a4d] border border-slate-700/70 hover:border-amber-400/50 rounded-xl px-3 py-2 flex items-center justify-between gap-2 transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-black uppercase text-white truncate">
+                        {inv.prenom ? `${inv.prenom} ` : ''}{inv.nom}
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-mono truncate">{inv.token_qr}</div>
+                    </div>
+                    <BadgeStatutInvite inv={inv} estModeInvitationUniquement={estModeInvitationUniquement} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Onglet ÉVÉNEMENTS */}
+      {/* ONGLET 2 : ÉVÉNEMENTS */}
       {onglet === 'evenements' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 bg-[#0f2544] border border-slate-700/80 rounded-2xl px-3.5 py-2.5">
             <div className="text-[11px] font-bold text-slate-300 truncate">
-              {evenementCible ? (
-                <>
-                  Sélectionné :{' '}
-                  <span className="text-amber-300 font-black uppercase">{evenementCible.titre}</span>
-                </>
-              ) : (
-                'Aucun événement sélectionné'
-              )}
+              {chargement ? 'Actualisation...' : `${evenements.length} événement(s)`}
             </div>
             <button
               type="button"
@@ -1797,7 +1898,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {evenements.map((ev) => {
               const actif = evenementCible?.id === ev.id;
               const visuelSrc = ev.visuel_supprime ? null : ev.visuel_url || ev.visuel_base64 || null;
@@ -1819,7 +1920,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                       chargerDetailsEvenement(ev.id);
                     }
                   }}
-                  className={`cursor-pointer rounded-2xl border p-3 sm:p-3.5 transition flex items-start gap-3 min-w-0 ${
+                  className={`cursor-pointer rounded-2xl border p-3.5 transition flex items-start gap-3 min-w-0 ${
                     actif
                       ? 'bg-[#122c52] border-amber-400/90 shadow-lg'
                       : 'bg-[#0f2544] border-slate-700/80 hover:border-slate-500'
@@ -1839,17 +1940,17 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
 
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-black text-xs sm:text-sm uppercase text-white break-words">
+                      <span className="font-black text-xs sm:text-sm uppercase text-white truncate">
                         {ev.titre}
                       </span>
                       <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 text-amber-300 text-[9px] font-black uppercase shrink-0">
                         {modeEvInvitation ? 'INVITATION' : 'VENTE'}
                       </span>
                     </div>
-                    <div className="text-slate-300 break-words">
+                    <div className="text-slate-300 truncate">
                       {formaterDateHeureBillet(ev.date_evenement)} • {ev.lieu}
                     </div>
-                    <div className="pt-1 grid grid-cols-3 gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <div className="pt-1 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
                         onClick={() => {
@@ -1857,7 +1958,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                           chargerDetailsEvenement(ev.id);
                           setOnglet('invites');
                         }}
-                        className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white border border-slate-500/40 font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95"
+                        className="flex-1 bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-extrabold uppercase py-1.5 rounded-lg text-[10px]"
                       >
                         INVITÉS
                       </button>
@@ -1865,7 +1966,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                         type="button"
                         disabled={licenceExpiree || enSuppression}
                         onClick={() => ouvrirEditionEvenement(ev)}
-                        className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/35 font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/35 font-extrabold uppercase px-2.5 py-1.5 rounded-lg text-[10px] disabled:opacity-40"
                       >
                         MODIF.
                       </button>
@@ -1873,9 +1974,9 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                         type="button"
                         disabled={licenceExpiree || enSuppression}
                         onClick={() => supprimerEvenement(ev)}
-                        className="bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/35 font-extrabold uppercase px-1.5 py-1.5 rounded-lg text-[10px] transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/35 font-extrabold uppercase px-2.5 py-1.5 rounded-lg text-[10px] disabled:opacity-40"
                       >
-                        {enSuppression ? '...' : 'SUPPR.'}
+                        {enSuppression ? '...' : '✕'}
                       </button>
                     </div>
                   </div>
@@ -1886,15 +1987,15 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       )}
 
-      {/* Onglet TICKETS & QUOTAS (uniquement en mode vente) */}
+      {/* ONGLET 3 : TICKETS & QUOTAS */}
       {onglet === 'tickets' && !estModeInvitationUniquement && (
         <div className="space-y-3">
           {evenementCible ? (
             <>
-              <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl px-3.5 py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="font-black uppercase text-amber-300">
-                    TICKETS &amp; QUOTAS — {evenementCible.titre}
+                    {evenementCible.titre} — TICKETS
                   </div>
                   <div className="text-[10px] text-slate-300">
                     Quotas alloués : {statsEmargement.totalQuotas}
@@ -1917,39 +2018,55 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 {typesBillets.map((tkt) => {
                   const catNom = String(tkt.categorie || 'STANDARD').toUpperCase();
                   const infoCat = compteursCategories[catNom];
+                  const pct =
+                    infoCat?.quotaInitial > 0
+                      ? Math.min(100, Math.round((infoCat.emis / infoCat.quotaInitial) * 100))
+                      : 0;
                   return (
                     <div
                       key={tkt.id}
                       className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3.5 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-black uppercase text-white">{tkt.nom}</span>
-                        <span className="px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 text-[9px] font-black uppercase">
+                        <span className="font-black uppercase text-white truncate">{tkt.nom}</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 text-[9px] font-black uppercase shrink-0">
                           {catNom}
                         </span>
                       </div>
-                      <div className="text-base font-black text-emerald-300">
-                        {Number(tkt.prix_xaf || 0) === 0 ? 'GRATUIT' : formaterFcfa(tkt.prix_xaf)}
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-base font-black text-emerald-300">
+                          {Number(tkt.prix_xaf || 0) === 0 ? 'GRATUIT' : formaterFcfa(tkt.prix_xaf)}
+                        </span>
+                        <span className={`text-[9px] font-black uppercase ${tkt.en_vente ? 'text-emerald-300' : 'text-slate-400'}`}>
+                          {tkt.en_vente ? '● EN VENTE' : '● PAUSE'}
+                        </span>
                       </div>
-                      <div className="text-[10px] text-slate-400">
-                        Quota : {tkt.quota_max || 'Illimité'} • {tkt.en_vente ? 'En vente' : 'En pause'}
-                      </div>
-                      {infoCat && (infoCat.quotaInitial > 0 || infoCat.tables.length > 0) && (
-                        <div className="text-[10px] text-amber-200/90 space-y-0.5">
-                          {infoCat.quotaInitial > 0 && (
-                            <div>
-                              Compteur catégorie : {infoCat.emis}/{infoCat.quotaInitial} émis (reste{' '}
-                              {infoCat.restants})
-                            </div>
-                          )}
-                          {infoCat.tables.length > 0 && (
-                            <div className="truncate">Tables : {infoCat.tables.join(', ')}</div>
-                          )}
+
+                      {infoCat?.quotaInitial > 0 ? (
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] text-slate-300">
+                            <span>{infoCat.emis} / {infoCat.quotaInitial} émis</span>
+                            <span>reste {infoCat.restants}</span>
+                          </div>
+                          <div className="h-1.5 bg-[#08162b] rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-amber-400 transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400">
+                          Quota : {tkt.quota_max || 'Illimité'}
                         </div>
                       )}
-                      {tkt.description && (
-                        <div className="text-[10px] text-slate-300 break-words">{tkt.description}</div>
+
+                      {infoCat?.tables?.length > 0 && (
+                        <div className="text-[10px] text-amber-200/80 truncate">
+                          Tables : {infoCat.tables.join(', ')}
+                        </div>
                       )}
+
                       <div className="grid grid-cols-2 gap-1.5 pt-1">
                         <button
                           type="button"
@@ -1981,18 +2098,16 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       )}
 
-      {/* Onglet INVITÉS */}
+      {/* ONGLET 4 : INVITÉS (ÉPURÉ + FICHE DÉTAILS AU CLIC) */}
       {onglet === 'invites' && (
         <div className="space-y-3">
           {evenements.length > 0 ? (
             <>
-              <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3 sm:p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <label className="block text-[9px] font-black uppercase text-amber-300">
-                      ÉVÉNEMENT SÉLECTIONNÉ {estModeInvitationUniquement ? '• INVITATIONS UNIQUEMENT' : ''}
-                    </label>
+              <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <div className="min-w-0 flex-1">
                     <BoutonListeModale
+                      label="ÉVT"
                       valueLabel={
                         evenementCible
                           ? `${evenementCible.titre} (${formaterDateHeureBillet(evenementCible.date_evenement)})`
@@ -2018,53 +2133,31 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                       }
                     />
                   </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full sm:w-auto">
-                    {evenementCible && (
-                      <button
-                        type="button"
-                        disabled={licenceExpiree}
-                        onClick={() => ouvrirEditionEvenement(evenementCible)}
-                        className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        MODIF. ÉVT
-                      </button>
-                    )}
+                  <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={copierTousLiensFiltres}
-                      className="bg-[#152947] hover:bg-[#1e3961] text-emerald-200 border border-emerald-400/40 font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95"
+                      onClick={() => setModalActionsInvitesOuvert(true)}
+                      className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/40 font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95"
                     >
-                      COPIER LIENS
-                    </button>
-                    <button
-                      type="button"
-                      disabled={licenceExpiree}
-                      onClick={() => {
-                        if (bloquerSiExpire('import invités')) return;
-                        setModalImportOuvert(true);
-                      }}
-                      className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/40 font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      + IMPORT
+                      ACTIONS ▾
                     </button>
                     <button
                       type="button"
                       disabled={licenceExpiree}
                       onClick={() => ouvrirCreationInvite(evenementCible?.id || '')}
-                      className={`font-black uppercase px-3 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${BTN_EVENT_DEGRADE}`}
+                      className={`font-black uppercase px-3.5 py-2 rounded-xl text-[10px] sm:text-xs transition active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${BTN_EVENT_DEGRADE}`}
                     >
                       + INVITÉ
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-slate-700/60">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1.5 border-t border-slate-700/60">
                   <div className="grid grid-cols-4 gap-1 sm:col-span-2">
                     <button
                       type="button"
                       onClick={() => setFiltreStatut('TOUS')}
-                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border ${
+                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border transition ${
                         filtreStatut === 'TOUS'
                           ? 'bg-amber-400/20 border-amber-400 text-amber-200'
                           : 'bg-[#08162b] border-slate-700 text-slate-300'
@@ -2075,7 +2168,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                     <button
                       type="button"
                       onClick={() => setFiltreStatut('VALIDE')}
-                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border ${
+                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border transition ${
                         filtreStatut === 'VALIDE'
                           ? 'bg-amber-400/20 border-amber-400 text-amber-200'
                           : 'bg-[#08162b] border-slate-700 text-slate-300'
@@ -2086,7 +2179,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                     <button
                       type="button"
                       onClick={() => setFiltreStatut('CONSOMME')}
-                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border ${
+                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border transition ${
                         filtreStatut === 'CONSOMME'
                           ? 'bg-amber-400/20 border-amber-400 text-amber-200'
                           : 'bg-[#08162b] border-slate-700 text-slate-300'
@@ -2097,7 +2190,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                     <button
                       type="button"
                       onClick={() => setFiltreStatut('PRESENT')}
-                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border ${
+                      className={`py-1.5 px-1.5 rounded-lg font-extrabold uppercase text-[10px] border transition ${
                         filtreStatut === 'PRESENT'
                           ? 'bg-amber-400/20 border-amber-400 text-amber-200'
                           : 'bg-[#08162b] border-slate-700 text-slate-300'
@@ -2112,111 +2205,59 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                     onChange={(e) => setRechercheInvite(e.target.value)}
                     onFocus={(e) => e.target.select()}
                     placeholder="RECHERCHE NOM / QR..."
-                    className="bg-[#08162b] border border-slate-600 rounded-lg px-2.5 py-1.5 text-white placeholder-slate-400 text-[10px] font-bold"
+                    className="bg-[#08162b] border border-slate-600 rounded-lg px-2.5 py-1.5 text-white placeholder-slate-400 text-[10px] font-bold focus:outline-none focus:border-amber-400"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {invitesFiltres.map((inv) => (
-                  <div
-                    key={inv.id}
-                    className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-3 space-y-2 min-w-0"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-black uppercase text-white flex flex-wrap items-center gap-1.5 break-words">
-                        <span>
-                          {inv.prenom ? `${inv.prenom} ` : ''}
-                          {inv.nom}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
-                            inv.est_present
-                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-400/40'
-                              : inv.statut === 'CONSOMME'
-                              ? 'bg-rose-950 text-rose-200 border border-rose-500/40'
-                              : inv.statut === 'CONFIRME'
-                              ? 'bg-sky-950 text-sky-200 border border-sky-400/40'
-                              : inv.statut === 'DECLINE'
-                              ? 'bg-slate-900 text-slate-400 border border-slate-600'
-                              : 'bg-[#152947] text-amber-200 border border-amber-400/40'
-                          }`}
-                        >
-                          {inv.est_present
-                            ? 'PRÉSENT'
-                            : inv.statut === 'CONSOMME'
-                            ? 'CONSOMMÉ'
-                            : inv.statut === 'CONFIRME'
-                            ? 'CONFIRMÉ'
-                            : inv.statut === 'DECLINE'
-                            ? 'DÉCLINÉ'
-                            : estModeInvitationUniquement
-                            ? 'INVITATION'
-                            : 'VALIDE'}
-                        </span>
-                        {inv.categorie_billet && inv.categorie_billet !== 'STANDARD' && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[9px] font-black">
-                            {inv.categorie_billet}
+              {invitesFiltres.length === 0 ? (
+                <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-6 text-center text-slate-400 font-bold uppercase">
+                  AUCUN INVITÉ TROUVÉ
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {invitesFiltres.map((inv) => (
+                    <div
+                      key={inv.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setInviteSelectionne(inv)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setInviteSelectionne(inv);
+                        }
+                      }}
+                      className="cursor-pointer bg-[#0f2544] hover:bg-[#132d54] border border-slate-700/80 hover:border-amber-400/60 rounded-2xl px-3.5 py-3 transition flex items-center justify-between gap-3 active:scale-[0.99]"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="font-black uppercase text-white flex flex-wrap items-center gap-1.5">
+                          <span className="truncate">
+                            {inv.prenom ? `${inv.prenom} ` : ''}
+                            {inv.nom}
                           </span>
-                        )}
+                          <BadgeStatutInvite
+                            inv={inv}
+                            estModeInvitationUniquement={estModeInvitationUniquement}
+                          />
+                          {inv.categorie_billet && inv.categorie_billet !== 'STANDARD' && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[9px] font-black">
+                              {inv.categorie_billet}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-300 uppercase truncate">
+                          {inv.token_qr}
+                          {inv.telephone ? ` • ${inv.telephone}` : ''}
+                          {inv.info_complementaire ? ` • ${inv.info_complementaire}` : ''}
+                          {Number(inv.accompagnants_max || 0) > 0 ? ` • +${inv.accompagnants_max}` : ''}
+                        </div>
                       </div>
-                      <div className="text-slate-300 uppercase break-words">
-                        {inv.token_qr}
-                        {inv.telephone ? ` • ${inv.telephone}` : ''}
-                        {inv.info_complementaire ? ` • ${inv.info_complementaire}` : ''}
-                        {Number(inv.accompagnants_max || 0) > 0 ? ` • +${inv.accompagnants_max}` : ''}
-                      </div>
+                      <span className="text-amber-300 font-black text-base shrink-0">›</span>
                     </div>
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => telechargerPdf(inv)}
-                        className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
-                      >
-                        PDF
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => envoyerWhatsApp(inv)}
-                        className="bg-[#152947] hover:bg-[#1e3961] text-slate-100 border border-slate-500/40 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
-                      >
-                        WA
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copierLienBillet(inv)}
-                        className="bg-[#152947] hover:bg-[#1e3961] text-amber-300 border border-amber-400/35 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95"
-                      >
-                        LIEN
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!inv.email_invite || envoiEmailId === inv.id}
-                        onClick={() => envoyerEmail(inv)}
-                        className="bg-[#152947] hover:bg-[#1e3961] text-sky-200 border border-sky-400/35 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
-                      >
-                        {envoiEmailId === inv.id ? '...' : 'MAIL'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={licenceExpiree}
-                        onClick={() => ouvrirEditionInvite(inv)}
-                        className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/35 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        MODIF.
-                      </button>
-                      <button
-                        type="button"
-                        disabled={licenceExpiree}
-                        onClick={() => supprimerInvite(inv)}
-                        className="bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/35 font-extrabold uppercase py-1.5 rounded-lg text-[10px] transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        SUPPR.
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <div className="bg-[#0f2544] border border-slate-700/80 rounded-2xl p-6 text-center space-y-3">
@@ -2238,7 +2279,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       )}
 
-      {/* Onglet CONTRÔLEUR QR */}
+      {/* ONGLET 5 : CONTRÔLE QR */}
       {onglet === 'scanner' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div className="bg-[#0f2544] border border-slate-700/80 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3">
@@ -2246,7 +2287,14 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300">CONTRÔLE QR</h3>
               <button
                 type="button"
-                onClick={scanActif ? arreterScanner : demarrerScanner}
+                onClick={() => {
+                  if (scanActif) {
+                    setErreurCamera('');
+                    arreterScanner();
+                  } else {
+                    demarrerScanner();
+                  }
+                }}
                 className={`font-black uppercase px-3 py-1.5 rounded-xl text-[10px] transition active:scale-95 ${BTN_EVENT_DEGRADE}`}
               >
                 {scanActif ? 'STOP CAMÉRA' : 'ACTIVER CAMÉRA'}
@@ -2257,7 +2305,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               <button
                 type="button"
                 onClick={() => setSensScan('ENTREE')}
-                className={`py-2 rounded-xl font-black uppercase text-[10px] border ${
+                className={`py-2 rounded-xl font-black uppercase text-[10px] border transition ${
                   sensScan === 'ENTREE'
                     ? 'bg-emerald-600 border-emerald-400 text-white'
                     : 'bg-[#08162b] border-slate-700 text-slate-300'
@@ -2268,7 +2316,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               <button
                 type="button"
                 onClick={() => setSensScan('SORTIE')}
-                className={`py-2 rounded-xl font-black uppercase text-[10px] border ${
+                className={`py-2 rounded-xl font-black uppercase text-[10px] border transition ${
                   sensScan === 'SORTIE'
                     ? 'bg-amber-600 border-amber-400 text-white'
                     : 'bg-[#08162b] border-slate-700 text-slate-300'
@@ -2294,6 +2342,19 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
               />
             </div>
+
+            {erreurCamera && (
+              <div className="p-2.5 rounded-xl bg-amber-950/70 border border-amber-400/50 text-amber-200 text-[10px] font-bold uppercase flex items-center justify-between gap-2">
+                <span className="min-w-0">{erreurCamera}</span>
+                <button
+                  type="button"
+                  onClick={demarrerScanner}
+                  className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white px-2.5 py-1 rounded-lg text-[9px] font-black uppercase shrink-0"
+                >
+                  RÉESSAYER
+                </button>
+              </div>
+            )}
 
             <div id="reader-qr-billet" className="w-full rounded-2xl overflow-hidden bg-[#08162b] min-h-[210px]" />
 
@@ -2336,7 +2397,9 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
           <div className="bg-[#0f2544] border border-slate-700/80 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
               <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300">HISTORIQUE DES SCANS</h3>
-              <span className="text-[10px] font-bold text-emerald-300">{statsEmargement.presents} PRÉSENTS</span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-400/40 text-[10px] font-black text-emerald-300">
+                {statsEmargement.presents} PRÉSENTS
+              </span>
             </div>
             <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
               {scans.length === 0 && (
@@ -2345,7 +2408,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
               {scans.map((s) => (
                 <div
                   key={s.id}
-                  className="bg-[#08162b] border border-slate-700/70 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                  className="bg-[#08162b] border border-slate-700/70 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
                     <div className="font-mono font-bold text-white truncate">{s.token_qr}</div>
@@ -2362,6 +2425,181 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                   </span>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE : ACTIONS GROUPEES ONGLET INVITES */}
+      {modalActionsInvitesOuvert && (
+        <div
+          className="fixed inset-0 z-[85] bg-[#040a14]/85 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={() => setModalActionsInvitesOuvert(false)}
+        >
+          <div
+            className="animate-modal-pop w-full max-w-xs bg-[#0f2544] border border-amber-400/60 rounded-3xl p-4 shadow-2xl space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-700/80 pb-2">
+              <h3 className="text-xs font-black uppercase text-amber-300">ACTIONS INVITÉS</h3>
+              <button
+                type="button"
+                onClick={() => setModalActionsInvitesOuvert(false)}
+                className="w-7 h-7 rounded-lg bg-[#08162b] text-slate-300 hover:text-white font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={!evenementCible || licenceExpiree}
+              onClick={() => {
+                setModalActionsInvitesOuvert(false);
+                if (evenementCible) ouvrirEditionEvenement(evenementCible);
+              }}
+              className="w-full text-left bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase px-3.5 py-2.5 rounded-xl text-[11px] disabled:opacity-40"
+            >
+              MODIFIER L&apos;ÉVÉNEMENT
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setModalActionsInvitesOuvert(false);
+                copierTousLiensFiltres();
+              }}
+              className="w-full text-left bg-[#152947] hover:bg-[#1e3961] text-emerald-200 border border-emerald-400/40 font-black uppercase px-3.5 py-2.5 rounded-xl text-[11px]"
+            >
+              COPIER TOUS LES LIENS
+            </button>
+            <button
+              type="button"
+              disabled={licenceExpiree}
+              onClick={() => {
+                setModalActionsInvitesOuvert(false);
+                if (bloquerSiExpire('import invités')) return;
+                setModalImportOuvert(true);
+              }}
+              className="w-full text-left bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/40 font-black uppercase px-3.5 py-2.5 rounded-xl text-[11px] disabled:opacity-40"
+            >
+              + IMPORT EN LOT (EXCEL / CSV)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE : FICHE DÉTAILS & ACTIONS INVITÉ */}
+      {inviteSelectionne && (
+        <div
+          className="fixed inset-0 z-[88] bg-[#050d1a]/85 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={() => setInviteSelectionne(null)}
+        >
+          <div
+            className="animate-modal-pop w-full max-w-md bg-[#0f2544] border border-amber-400/60 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-700/80 pb-2.5">
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300 truncate">
+                  {inviteSelectionne.prenom ? `${inviteSelectionne.prenom} ` : ''}
+                  {inviteSelectionne.nom}
+                </h3>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-mono text-slate-300">{inviteSelectionne.token_qr}</span>
+                  <BadgeStatutInvite
+                    inv={inviteSelectionne}
+                    estModeInvitationUniquement={estModeInvitationUniquement}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteSelectionne(null)}
+                className="w-8 h-8 rounded-xl bg-[#09182e] text-slate-300 hover:text-white font-bold shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-[#08162b] border border-slate-700/80 rounded-2xl p-3 grid grid-cols-2 gap-y-1.5 gap-x-3 text-[11px] text-slate-200">
+              <div>
+                <span className="text-slate-400 block text-[9px] uppercase font-bold">Catégorie</span>
+                <strong>{inviteSelectionne.categorie_billet || 'STANDARD'}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[9px] uppercase font-bold">Table / Info</span>
+                <strong>{inviteSelectionne.info_complementaire || '-'}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[9px] uppercase font-bold">Téléphone</span>
+                <strong>{inviteSelectionne.telephone || '-'}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[9px] uppercase font-bold">Accompagnants</span>
+                <strong>+{Number(inviteSelectionne.accompagnants_max || 0)}</strong>
+              </div>
+              <div className="col-span-2">
+                <span className="text-slate-400 block text-[9px] uppercase font-bold">E-mail</span>
+                <strong className="truncate block">{inviteSelectionne.email_invite || '-'}</strong>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => telechargerPdf(inviteSelectionne)}
+                className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase py-2.5 rounded-xl text-[10px]"
+              >
+                TÉLÉCHARGER PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => envoyerWhatsApp(inviteSelectionne)}
+                className="bg-[#152947] hover:bg-[#1e3961] text-emerald-200 border border-emerald-400/40 font-black uppercase py-2.5 rounded-xl text-[10px]"
+              >
+                ENVOYER WHATSAPP
+              </button>
+              <button
+                type="button"
+                onClick={() => copierLienBillet(inviteSelectionne)}
+                className="bg-[#152947] hover:bg-[#1e3961] text-amber-300 border border-amber-400/40 font-black uppercase py-2.5 rounded-xl text-[10px]"
+              >
+                COPIER LE LIEN
+              </button>
+              <button
+                type="button"
+                disabled={!inviteSelectionne.email_invite || envoiEmailId === inviteSelectionne.id}
+                onClick={() => envoyerEmail(inviteSelectionne)}
+                className="bg-[#152947] hover:bg-[#1e3961] text-sky-200 border border-sky-400/40 font-black uppercase py-2.5 rounded-xl text-[10px] disabled:opacity-35 disabled:cursor-not-allowed"
+              >
+                {envoiEmailId === inviteSelectionne.id ? 'ENVOI...' : 'ENVOYER MAIL'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-700/70">
+              <button
+                type="button"
+                disabled={licenceExpiree}
+                onClick={() => {
+                  const cible = inviteSelectionne;
+                  setInviteSelectionne(null);
+                  ouvrirEditionInvite(cible);
+                }}
+                className="bg-[#152947] hover:bg-[#1e3961] text-amber-200 border border-amber-400/35 font-extrabold uppercase py-2 rounded-xl text-[10px] disabled:opacity-40"
+              >
+                MODIFIER
+              </button>
+              <button
+                type="button"
+                disabled={licenceExpiree}
+                onClick={() => {
+                  const cible = inviteSelectionne;
+                  setInviteSelectionne(null);
+                  supprimerInvite(cible);
+                }}
+                className="bg-[#152947] hover:bg-rose-950 text-rose-200 border border-rose-400/35 font-extrabold uppercase py-2 rounded-xl text-[10px] disabled:opacity-40"
+              >
+                SUPPRIMER
+              </button>
             </div>
           </div>
         </div>
@@ -2536,7 +2774,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
 
       {/* MODALE : CONFIRMATION STYLISÉE */}
       {modaleConfirm && (
-        <div className="fixed inset-0 z-[70] bg-[#040a14]/85 backdrop-blur-sm flex items-center justify-center p-3">
+        <div className="fixed inset-0 z-[92] bg-[#040a14]/85 backdrop-blur-sm flex items-center justify-center p-3">
           <div className="animate-modal-pop w-full max-w-sm bg-[#0f2544] border border-amber-400/50 rounded-3xl p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
               <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300">{modaleConfirm.titre}</h3>
@@ -2571,7 +2809,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
 
       {/* MODALE : NOTIFICATION STYLISÉE */}
       {modaleNotif && (
-        <div className="fixed inset-0 z-[80] bg-[#040a14]/85 backdrop-blur-sm flex items-center justify-center p-3">
+        <div className="fixed inset-0 z-[96] bg-[#040a14]/85 backdrop-blur-sm flex items-center justify-center p-3">
           <div
             className={`animate-modal-pop w-full max-w-md bg-[#0f2544] rounded-3xl p-5 shadow-2xl space-y-4 border ${
               modaleNotif.type === 'error'
@@ -2965,7 +3203,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
 
             <div className="space-y-1">
               <label className="block text-[10px] font-extrabold uppercase text-slate-300">
-                COMMENTAIRE (MINUSCULÉS)
+                COMMENTAIRE (MINUSCULES)
               </label>
               <textarea
                 rows={4}
