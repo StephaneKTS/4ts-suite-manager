@@ -129,6 +129,15 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           bc.close();
         } catch {}
       }
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(
+            new CustomEvent('4ts:stock-updated', {
+              detail: { idEntreprise: entrepriseId, module: moduleActuel, articles: listeArticles },
+            })
+          );
+        } catch {}
+      }
     },
     [cleCacheArticles, entrepriseId, moduleActuel, nomCanalSyncArticles]
   );
@@ -715,7 +724,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
   useEffect(() => {
     setPageActuelle(1);
-    chargerDonneesReference();
+    chargerDonneesReference({ forcerReseau: true });
     chargerArticles();
     if (typeof window !== 'undefined') {
       nettoyerFileAttenteSync();
@@ -730,11 +739,12 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     viderFileAttenteArticlesStock,
   ]);
 
-  // 📡 Écoute directe de cleCacheArticles, BroadcastChannel (ARTICLES_STOCK_UPDATED) et file d'attente locale
+  // 📡 Écoute directe de cleCacheArticles, BroadcastChannel (ARTICLES_STOCK_UPDATED), événements même-onglet et file d'attente locale
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     let actif = true;
+    let timerSynchroLocale = null;
 
     const appliquerArticlesDistants = (nouveauxArticles) => {
       if (!actif || !Array.isArray(nouveauxArticles) || nouveauxArticles.length === 0) return;
@@ -746,6 +756,24 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       }
     };
 
+    const declencherResyncComplete = (event) => {
+      if (!actif) return;
+      const detail = event?.detail || {};
+      const detailTenant = detail.idEntreprise ?? detail.entrepriseId;
+      if (detailTenant && String(detailTenant) !== String(entrepriseId)) return;
+
+      if (Array.isArray(detail.articles) && detail.articles.length > 0) {
+        appliquerArticlesDistants(detail.articles);
+      }
+
+      if (timerSynchroLocale) clearTimeout(timerSynchroLocale);
+      timerSynchroLocale = setTimeout(() => {
+        if (!actif) return;
+        chargerDonneesReference({ forcerReseau: true });
+        chargerArticles();
+      }, 120);
+    };
+
     let bc = null;
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -753,6 +781,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         bc.onmessage = (event) => {
           if (event?.data?.type === 'ARTICLES_STOCK_UPDATED' && Array.isArray(event.data.articles)) {
             appliquerArticlesDistants(event.data.articles);
+            if (actif) {
+              chargerDonneesReference({ forcerReseau: true });
+            }
           }
         };
       } catch {}
@@ -760,6 +791,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
     const gererStorageExterne = (e) => {
       if (!e || !e.key) return;
+      const cleMouvCourante = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
+      const cleApproCourante = `approvisionnements_${entrepriseId}_${moduleActuel}`;
+
       if (e.key === cleCacheArticles) {
         const maj =
           localSync && typeof localSync.recupererDonneesLocales === 'function'
@@ -792,21 +826,52 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         const reFusion = fusionnerArticlesAvecFileAttente(articlesRef.current || []);
         articlesRef.current = reFusion;
         setArticles(reFusion);
+      } else if (e.key === cleMouvCourante || e.key === cleApproCourante) {
+        chargerDonneesReference({ forcerReseau: true });
       }
     };
 
     const gererRetourConnexionQueue = () => {
       if (!actif) return;
       viderFileAttenteArticlesStock();
+      chargerDonneesReference({ forcerReseau: true });
+      chargerArticles();
     };
+
+    const gererVisibiliteOuFocus = () => {
+      if (!actif) return;
+      if (document.visibilityState === 'visible') {
+        chargerDonneesReference({ forcerReseau: true });
+        chargerArticles();
+      }
+    };
+
+    const evenementsStockLocaux = [
+      '4ts:stock-updated',
+      '4ts:mouvements-updated',
+      '4ts:vente-validee',
+      '4ts:facturation-updated',
+      '4ts:approvisionnements-updated',
+    ];
 
     window.addEventListener('storage', gererStorageExterne);
     window.addEventListener('online', gererRetourConnexionQueue);
+    window.addEventListener('focus', gererVisibiliteOuFocus);
+    document.addEventListener('visibilitychange', gererVisibiliteOuFocus);
+    for (const evtName of evenementsStockLocaux) {
+      window.addEventListener(evtName, declencherResyncComplete);
+    }
 
     return () => {
       actif = false;
+      if (timerSynchroLocale) clearTimeout(timerSynchroLocale);
       window.removeEventListener('storage', gererStorageExterne);
       window.removeEventListener('online', gererRetourConnexionQueue);
+      window.removeEventListener('focus', gererVisibiliteOuFocus);
+      document.removeEventListener('visibilitychange', gererVisibiliteOuFocus);
+      for (const evtName of evenementsStockLocaux) {
+        window.removeEventListener(evtName, declencherResyncComplete);
+      }
       if (bc) bc.close();
     };
   }, [
@@ -817,6 +882,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     nomCanalSyncArticles,
     fusionnerArticlesAvecFileAttente,
     viderFileAttenteArticlesStock,
+    chargerDonneesReference,
+    chargerArticles,
   ]);
 
   // 🔄 Synchronisation temps réel (Supabase postgres_changes) + écoute de fin de synchro hors-ligne
@@ -833,7 +900,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         if (!actif) return;
         chargerArticles();
         chargerDonneesReference({ forcerReseau: true });
-      }, 250);
+      }, 200);
     };
 
     const tablesSurveillees = [
@@ -2791,6 +2858,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           onClick={() => {
             setModeVue('catalogue');
             annulerForm();
+            chargerDonneesReference({ forcerReseau: true });
+            chargerArticles();
           }}
           className={`py-1 px-0.5 rounded-lg font-black transition text-center text-[9px] uppercase border cursor-pointer truncate ${
             modeVue === 'catalogue'
@@ -2807,6 +2876,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           onClick={() => {
             setModeVue('statistiques');
             annulerForm();
+            chargerDonneesReference({ forcerReseau: true });
           }}
           className={`py-1 px-0.5 rounded-lg font-black transition text-center text-[9px] uppercase border cursor-pointer truncate ${
             modeVue === 'statistiques'
@@ -2823,6 +2893,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           onClick={() => {
             setModeVue('rapport');
             annulerForm();
+            chargerDonneesReference({ forcerReseau: true });
           }}
           className={`py-1 px-0.5 rounded-lg font-black transition text-center text-[8.5px] uppercase border cursor-pointer truncate ${
             modeVue === 'rapport'
