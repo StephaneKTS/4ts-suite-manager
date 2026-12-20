@@ -53,6 +53,14 @@ function versDatetimeLocal(valeur) {
   return String(valeur).slice(0, 16);
 }
 
+function obtenirDatetimeLocalMaintenant() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(
+    now.getHours()
+  )}:${pad(now.getMinutes())}`;
+}
+
 function formaterFcfa(montant) {
   return `${Number(montant || 0).toLocaleString('fr-FR')} FCFA`;
 }
@@ -272,9 +280,13 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
   const [modaleNotif, setModaleNotif] = useState(null);
   const [modaleConfirm, setModaleConfirm] = useState(null);
 
-  // Nouvelles modales UX épurées
   const [inviteSelectionne, setInviteSelectionne] = useState(null);
   const [modalActionsInvitesOuvert, setModalActionsInvitesOuvert] = useState(false);
+
+  // Modales contrôle QR (validation au scan + historique détaillé par ticket)
+  const [modaleValidationScan, setModaleValidationScan] = useState(null);
+  const [validationScanEnCours, setValidationScanEnCours] = useState(false);
+  const [ticketScanSelectionne, setTicketScanSelectionne] = useState(null);
 
   const notifier = useCallback((type, message, titre = '') => {
     const titresDefaut = {
@@ -427,11 +439,17 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     }
   }, [onglet, estModeInvitationUniquement]);
 
-  const bloquerSiExpire = (actionLabel = 'cette action') => {
-    if (!licenceExpiree) return false;
-    notifier('error', `LICENCE EXPIRÉE — MODE LECTURE SEULE (${actionLabel.toUpperCase()} BLOQUÉE)`);
-    return true;
-  };
+  const bloquerSiExpire = useCallback(
+    (actionLabel = 'cette action') => {
+      if (!licenceExpiree) return false;
+      notifier(
+        'error',
+        `LICENCE EXPIRÉE — MODE LECTURE SEULE (${actionLabel.toUpperCase()} BLOQUÉE)`
+      );
+      return true;
+    },
+    [licenceExpiree, notifier]
+  );
 
   const reinitialiserFormulaireTicket = () => {
     setTicketEnEdition(null);
@@ -687,7 +705,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
           .select('*')
           .eq('evenement_id', evenementId)
           .order('cree_le', { ascending: false })
-          .limit(40),
+          .limit(200),
       ]);
 
       if (resInv.error) notifier('error', resInv.error.message);
@@ -1541,38 +1559,107 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     }
   };
 
-  const verifierToken = useCallback(
-    async (token) => {
+  // Ouvre la modale de validation au scan avec pré-sélection intelligente ENTRÉE / SORTIE
+  const ouvrirModaleValidationScan = useCallback(
+    (token) => {
       if (bloquerSiExpire('validation QR')) return;
       const propre = String(token || '').trim().toUpperCase();
       if (!propre) return;
 
+      const inviteTrouve =
+        invites.find((inv) => String(inv.token_qr || '').trim().toUpperCase() === propre) || null;
+      const scansTicket = scans.filter(
+        (s) => String(s.token_qr || '').trim().toUpperCase() === propre
+      );
+      const dernierScanValide = scansTicket.find((s) => s.resultat === 'VALIDE') || null;
+
+      const dejaPresent =
+        typeof inviteTrouve?.est_present === 'boolean'
+          ? inviteTrouve.est_present
+          : dernierScanValide?.sens === 'ENTREE';
+
+      const sensDefaut = dejaPresent ? 'SORTIE' : 'ENTREE';
+      setSensScan(sensDefaut);
+
+      const nomComplet = inviteTrouve
+        ? `${inviteTrouve.prenom ? `${inviteTrouve.prenom} ` : ''}${inviteTrouve.nom}`.trim()
+        : '';
+
+      setModaleValidationScan({
+        token: propre,
+        invite: inviteTrouve,
+        nomInvite: nomComplet || 'INVITÉ NON RÉPERTORIÉ',
+        dejaPresent,
+        nombreScansPrecedents: scansTicket.length,
+        sensChoisi: sensDefaut,
+        heureScan: obtenirDatetimeLocalMaintenant(),
+        porte: porteEntree.trim() || 'PORTE PRINCIPALE',
+        agent: agentScan.trim() || '',
+      });
+    },
+    [agentScan, bloquerSiExpire, invites, porteEntree, scans]
+  );
+
+  const confirmerValidationScan = useCallback(async () => {
+    if (!modaleValidationScan) return;
+    if (bloquerSiExpire('validation QR')) return;
+
+    const { token, sensChoisi, heureScan, porte, agent } = modaleValidationScan;
+    const porteNet = String(porte || '').trim().toUpperCase() || null;
+    const agentNet = String(agent || '').trim().toUpperCase() || null;
+    const sensNet = sensChoisi === 'SORTIE' ? 'SORTIE' : 'ENTREE';
+
+    setValidationScanEnCours(true);
+    try {
       const { data, error } = await supabase.rpc('valider_billet_qr', {
-        p_token: propre,
-        p_porte: porteEntree.trim() || null,
-        p_agent: agentScan.trim() || null,
-        p_sens: sensScan,
+        p_token: token,
+        p_porte: porteNet,
+        p_agent: agentNet,
+        p_sens: sensNet,
       });
 
       if (error) {
-        setResultatScan({ resultat: 'INCONNU', message: error.message });
+        const resErr = { resultat: 'INCONNU', message: error.message };
+        setResultatScan(resErr);
+        notifier('error', error.message);
         return;
       }
-      setResultatScan(data);
+
+      if (porteNet) setPorteEntree(porteNet);
+      if (agentNet) setAgentScan(agentNet);
+      setSensScan(sensNet);
+
+      const payloadRes = {
+        ...(typeof data === 'object' && data !== null ? data : {}),
+        sens: sensNet,
+        heure_scan: heureScan,
+      };
+      setResultatScan(payloadRes);
       setCodeManuel('');
+      setModaleValidationScan(null);
+
       if (evenementActif?.id && estUuidValide(evenementActif.id)) {
-        chargerDetailsEvenement(evenementActif.id);
+        await chargerDetailsEvenement(evenementActif.id);
       }
-    },
-    [
-      agentScan,
-      bloquerSiExpire,
-      chargerDetailsEvenement,
-      evenementActif?.id,
-      porteEntree,
-      sensScan,
-    ]
-  );
+
+      if (payloadRes.resultat === 'VALIDE') {
+        notifier(
+          'success',
+          `${sensNet} VALIDÉE — ${token} (${formaterDateHeureBillet(heureScan)})`
+        );
+      } else {
+        notifier('error', payloadRes.message || `SCAN ${payloadRes.resultat || 'REFUSÉ'}`);
+      }
+    } finally {
+      setValidationScanEnCours(false);
+    }
+  }, [
+    bloquerSiExpire,
+    chargerDetailsEvenement,
+    evenementActif?.id,
+    modaleValidationScan,
+    notifier,
+  ]);
 
   const demarrerScanner = useCallback(async () => {
     if (demarrageScannerRef.current) return;
@@ -1609,7 +1696,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
             } catch {}
             scannerRef.current = null;
             setScanActif(false);
-            await verifierToken(decodedText);
+            ouvrirModaleValidationScan(decodedText);
           },
           () => {}
         );
@@ -1628,7 +1715,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         notifier('error', msg);
       }
     }, 140);
-  }, [arreterScanner, notifier, verifierToken]);
+  }, [arreterScanner, notifier, ouvrirModaleValidationScan]);
 
   const statsEmargement = useMemo(() => {
     const total = invites.length;
@@ -1642,6 +1729,48 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
     const revenuEstime = invites.reduce((acc, inv) => acc + (prixParId[inv.type_billet_id] || 0), 0);
     return { total, consommes, confirmes, presents, valides, tauxPresence, totalQuotas, revenuEstime };
   }, [invites, typesBillets]);
+
+  // Regroupement de l'historique des scans par ticket (token_qr)
+  const ticketsScannes = useMemo(() => {
+    const invitesParToken = new Map(
+      invites.map((inv) => [String(inv.token_qr || '').trim().toUpperCase(), inv])
+    );
+    const groupes = new Map();
+
+    scans.forEach((s) => {
+      const token = String(s.token_qr || '').trim().toUpperCase() || 'INCONNU';
+      if (!groupes.has(token)) {
+        groupes.set(token, {
+          token_qr: token,
+          invite: invitesParToken.get(token) || null,
+          historique: [],
+          dernierScan: s,
+        });
+      }
+      groupes.get(token).historique.push(s);
+    });
+
+    return Array.from(groupes.values()).map((grp) => {
+      const histo = [...grp.historique].sort(
+        (a, b) => new Date(b.cree_le || 0) - new Date(a.cree_le || 0)
+      );
+      const dernier = histo[0] || grp.dernierScan;
+      const nbValides = histo.filter((h) => h.resultat === 'VALIDE').length;
+      const estPresent =
+        typeof grp.invite?.est_present === 'boolean'
+          ? grp.invite.est_present
+          : histo.find((h) => h.resultat === 'VALIDE')?.sens === 'ENTREE';
+
+      return {
+        ...grp,
+        historique: histo,
+        dernierScan: dernier,
+        totalScans: histo.length,
+        nbValides,
+        estPresent,
+      };
+    });
+  }, [invites, scans]);
 
   const invitesFiltres = useMemo(() => {
     const q = rechercheInvite.trim().toLowerCase();
@@ -2098,7 +2227,7 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
         </div>
       )}
 
-      {/* ONGLET 4 : INVITÉS (ÉPURÉ + FICHE DÉTAILS AU CLIC) */}
+      {/* ONGLET 4 : INVITÉS */}
       {onglet === 'invites' && (
         <div className="space-y-3">
           {evenements.length > 0 ? (
@@ -2364,12 +2493,18 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
                 value={codeManuel}
                 onChange={(e) => setCodeManuel(e.target.value.toUpperCase())}
                 onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    ouvrirModaleValidationScan(codeManuel);
+                  }
+                }}
                 className="col-span-2 bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white placeholder-slate-400 uppercase font-bold"
               />
               <button
                 type="button"
                 disabled={licenceExpiree}
-                onClick={() => verifierToken(codeManuel)}
+                onClick={() => ouvrirModaleValidationScan(codeManuel)}
                 className="bg-[#1b3c6b] hover:bg-[#244e8a] text-white font-black uppercase px-2 py-2 rounded-xl transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 VÉRIFIER
@@ -2394,38 +2529,312 @@ export default function BilletterieModule({ entrepriseId = null, licenceExpiree 
             )}
           </div>
 
+          {/* HISTORIQUE GROUPÉ PAR TICKET */}
           <div className="bg-[#0f2544] border border-slate-700/80 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
-              <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300">HISTORIQUE DES SCANS</h3>
+              <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300">
+                TICKETS SCANNÉS ({ticketsScannes.length})
+              </h3>
               <span className="px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-400/40 text-[10px] font-black text-emerald-300">
                 {statsEmargement.presents} PRÉSENTS
               </span>
             </div>
             <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
-              {scans.length === 0 && (
-                <div className="text-slate-400 text-center py-6">Aucun scan enregistré.</div>
+              {ticketsScannes.length === 0 && (
+                <div className="text-slate-400 text-center py-6">Aucun ticket scanné.</div>
               )}
-              {scans.map((s) => (
-                <div
-                  key={s.id}
-                  className="bg-[#08162b] border border-slate-700/70 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+              {ticketsScannes.map((grp) => {
+                const dernier = grp.dernierScan;
+                const nomAffiche = grp.invite
+                  ? `${grp.invite.prenom ? `${grp.invite.prenom} ` : ''}${grp.invite.nom}`.trim()
+                  : grp.token_qr;
+                return (
+                  <button
+                    key={grp.token_qr}
+                    type="button"
+                    onClick={() => setTicketScanSelectionne(grp)}
+                    className="w-full text-left bg-[#08162b] hover:bg-[#122a4d] border border-slate-700/70 hover:border-amber-400/60 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 transition active:scale-[0.99]"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-black uppercase text-white truncate flex items-center gap-1.5">
+                        <span className="truncate">{nomAffiche}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 text-[9px] font-black shrink-0">
+                          {grp.totalScans} SCAN{grp.totalScans > 1 ? 'S' : ''}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-mono truncate">
+                        {grp.token_qr} • {dernier?.sens || '-'} • {dernier?.porte_entree || '-'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                          grp.estPresent
+                            ? 'bg-emerald-950 text-emerald-300 border-emerald-400/40'
+                            : dernier?.resultat === 'VALIDE'
+                            ? 'bg-sky-950 text-sky-200 border-sky-400/40'
+                            : 'bg-rose-950 text-rose-300 border-rose-500/40'
+                        }`}
+                      >
+                        {grp.estPresent ? 'PRÉSENT' : dernier?.resultat || 'SORTI'}
+                      </span>
+                      <span className="text-amber-300 font-black text-sm">›</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE : VALIDATION AU SCAN (ENTRÉE / SORTIE + HEURE + NOM) */}
+      {modaleValidationScan && (
+        <div
+          className="fixed inset-0 z-[94] bg-[#040a14]/88 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={() => !validationScanEnCours && setModaleValidationScan(null)}
+        >
+          <div
+            className="animate-modal-pop w-full max-w-md bg-[#0f2544] border border-amber-400/70 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-700/80 pb-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-[10px] font-black uppercase text-amber-300">
+                  VALIDATION DU BILLET
+                </div>
+                <h3 className="text-sm font-black uppercase text-white truncate">
+                  {modaleValidationScan.nomInvite}
+                </h3>
+                <div className="text-[10px] font-mono text-slate-300 flex items-center gap-2 flex-wrap">
+                  <span>{modaleValidationScan.token}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                      modaleValidationScan.dejaPresent
+                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-400/40'
+                        : 'bg-sky-950 text-sky-200 border border-sky-400/40'
+                    }`}
+                  >
+                    {modaleValidationScan.dejaPresent ? 'DÉJÀ À L’INTÉRIEUR' : 'PREMIER PASSAGE'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={validationScanEnCours}
+                onClick={() => setModaleValidationScan(null)}
+                className="w-8 h-8 rounded-xl bg-[#08162b] text-slate-300 hover:text-white font-bold shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            {modaleValidationScan.invite && (
+              <div className="bg-[#08162b] border border-slate-700/80 rounded-2xl px-3 py-2 grid grid-cols-2 gap-2 text-[10px]">
+                <div>
+                  <span className="text-slate-400 uppercase font-bold block">Catégorie</span>
+                  <strong className="text-amber-200">
+                    {modaleValidationScan.invite.categorie_billet || 'STANDARD'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 uppercase font-bold block">Table / Info</span>
+                  <strong className="text-white">
+                    {modaleValidationScan.invite.info_complementaire || '-'}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="block text-[10px] font-extrabold uppercase text-amber-200">
+                SENS DU MOUVEMENT
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModaleValidationScan((prev) => ({ ...prev, sensChoisi: 'ENTREE' }))
+                  }
+                  className={`py-2.5 rounded-xl font-black uppercase text-[11px] border transition active:scale-95 ${
+                    modaleValidationScan.sensChoisi === 'ENTREE'
+                      ? 'bg-emerald-600 border-emerald-300 text-white shadow-lg shadow-emerald-600/25'
+                      : 'bg-[#08162b] border-slate-700 text-slate-300 hover:border-slate-500'
+                  }`}
                 >
-                  <div className="min-w-0">
-                    <div className="font-mono font-bold text-white truncate">{s.token_qr}</div>
+                  → ENTRÉE
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModaleValidationScan((prev) => ({ ...prev, sensChoisi: 'SORTIE' }))
+                  }
+                  className={`py-2.5 rounded-xl font-black uppercase text-[11px] border transition active:scale-95 ${
+                    modaleValidationScan.sensChoisi === 'SORTIE'
+                      ? 'bg-amber-600 border-amber-300 text-white shadow-lg shadow-amber-600/25'
+                      : 'bg-[#08162b] border-slate-700 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  ← SORTIE
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[10px] font-extrabold uppercase text-slate-300">
+                HEURE DU SCAN
+              </label>
+              <input
+                type="datetime-local"
+                value={modaleValidationScan.heureScan}
+                onChange={(e) =>
+                  setModaleValidationScan((prev) => ({ ...prev, heureScan: e.target.value }))
+                }
+                className="input-date-sombre w-full bg-[#08162b] border border-slate-600 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-amber-400"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                placeholder="PORTE"
+                value={modaleValidationScan.porte}
+                onChange={(e) =>
+                  setModaleValidationScan((prev) => ({
+                    ...prev,
+                    porte: e.target.value.toUpperCase(),
+                  }))
+                }
+                onFocus={(e) => e.target.select()}
+                className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white uppercase font-bold"
+              />
+              <input
+                placeholder="AGENT / HÔTESSE"
+                value={modaleValidationScan.agent}
+                onChange={(e) =>
+                  setModaleValidationScan((prev) => ({
+                    ...prev,
+                    agent: e.target.value.toUpperCase(),
+                  }))
+                }
+                onFocus={(e) => e.target.select()}
+                className="bg-[#08162b] border border-slate-600 rounded-xl px-2.5 py-2 text-white uppercase font-bold"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                disabled={validationScanEnCours}
+                onClick={() => setModaleValidationScan(null)}
+                className="bg-[#08162b] hover:bg-[#102647] text-slate-300 border border-slate-700 font-extrabold uppercase py-2.5 rounded-xl"
+              >
+                ANNULER
+              </button>
+              <button
+                type="button"
+                disabled={validationScanEnCours}
+                onClick={confirmerValidationScan}
+                className={`font-black uppercase py-2.5 rounded-xl transition active:scale-95 disabled:opacity-50 ${
+                  modaleValidationScan.sensChoisi === 'SORTIE'
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white border border-amber-300/60'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-300/60'
+                }`}
+              >
+                {validationScanEnCours
+                  ? 'VALIDATION...'
+                  : modaleValidationScan.sensChoisi === 'SORTIE'
+                  ? 'VALIDER SORTIE'
+                  : 'VALIDER ENTRÉE'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE : HISTORIQUE DÉTAILLÉ D'UN TICKET SCANNÉ */}
+      {ticketScanSelectionne && (
+        <div
+          className="fixed inset-0 z-[93] bg-[#040a14]/88 backdrop-blur-sm flex items-center justify-center p-3"
+          onClick={() => setTicketScanSelectionne(null)}
+        >
+          <div
+            className="animate-modal-pop w-full max-w-md bg-[#0f2544] border border-amber-400/60 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-slate-700/80 pb-2.5 shrink-0">
+              <div className="min-w-0 space-y-0.5">
+                <h3 className="text-xs sm:text-sm font-black uppercase text-amber-300 truncate">
+                  {ticketScanSelectionne.invite
+                    ? `${
+                        ticketScanSelectionne.invite.prenom
+                          ? `${ticketScanSelectionne.invite.prenom} `
+                          : ''
+                      }${ticketScanSelectionne.invite.nom}`
+                    : ticketScanSelectionne.token_qr}
+                </h3>
+                <div className="text-[10px] font-mono text-slate-300 flex items-center gap-2 flex-wrap">
+                  <span>{ticketScanSelectionne.token_qr}</span>
+                  <span>• {ticketScanSelectionne.totalScans} scan(s)</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                      ticketScanSelectionne.estPresent
+                        ? 'bg-emerald-950 text-emerald-300'
+                        : 'bg-slate-800 text-amber-200'
+                    }`}
+                  >
+                    {ticketScanSelectionne.estPresent ? 'PRÉSENT' : 'HORS SALLE'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTicketScanSelectionne(null)}
+                className="w-8 h-8 rounded-xl bg-[#08162b] text-slate-300 hover:text-white font-bold shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="overflow-y-auto space-y-1.5 pr-0.5">
+              {ticketScanSelectionne.historique.map((h, idx) => (
+                <div
+                  key={h.id || `${ticketScanSelectionne.token_qr}-${idx}`}
+                  className="bg-[#08162b] border border-slate-700/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-black uppercase text-white text-[10px]">
+                      {h.sens || 'SCAN'} • {h.porte_entree || 'PORTE PRINCIPALE'}
+                    </div>
                     <div className="text-[10px] text-slate-400 truncate">
-                      {s.sens} • {s.porte_entree || '-'} • {s.scanne_par || '-'}
+                      {h.cree_le ? formaterDateHeureBillet(h.cree_le) : 'Horodatage indisponible'}
+                      {h.scanne_par ? ` • ${h.scanne_par}` : ''}
                     </div>
                   </div>
                   <span
                     className={`px-2 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${
-                      s.resultat === 'VALIDE' ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'
+                      h.resultat === 'VALIDE'
+                        ? 'bg-emerald-950 text-emerald-300'
+                        : 'bg-rose-950 text-rose-300'
                     }`}
                   >
-                    {s.resultat}
+                    {h.resultat}
                   </span>
                 </div>
               ))}
             </div>
+
+            <button
+              type="button"
+              disabled={licenceExpiree}
+              onClick={() => {
+                const token = ticketScanSelectionne.token_qr;
+                setTicketScanSelectionne(null);
+                ouvrirModaleValidationScan(token);
+              }}
+              className={`w-full font-black uppercase py-2.5 rounded-xl text-[10px] shrink-0 disabled:opacity-40 ${BTN_EVENT_DEGRADE}`}
+            >
+              NOUVEAU SCAN (ENTRÉE / SORTIE)
+            </button>
           </div>
         </div>
       )}
