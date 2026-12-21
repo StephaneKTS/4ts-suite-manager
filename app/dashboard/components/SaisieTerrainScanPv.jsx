@@ -1,9 +1,125 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 import { jsPDF } from 'jspdf';
+
+const CLES_PERMISSION_SAISIE_PV = [
+  'electorat_saisie_pv',
+  'saisie_terrain_scan_pv',
+  'saisie_pv',
+  'scan_pv',
+];
+
+const ROLES_PLEIN_ACCES = new Set([
+  'ADMINISTRATEUR',
+  'ADMIN',
+  'SUPER_ADMIN',
+  'SUPERADMIN',
+  'DIRECTEUR',
+]);
+
+const parserJsonSafe = (valeur) => {
+  if (!valeur) return null;
+  if (typeof valeur === 'object') return valeur;
+  if (typeof valeur === 'string') {
+    try {
+      return JSON.parse(valeur);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
+const lireDroitsSaisiePv = () => {
+  const defaut = { lecture: true, creation: true, modification: true, suppression: true };
+  const aucun = { lecture: false, creation: false, modification: false, suppression: false };
+  if (typeof window === 'undefined') return defaut;
+
+  try {
+    const clesUser = [
+      'utilisateur_connecte',
+      'user_session',
+      '4ts_user',
+      'utilisateur',
+      'currentUser',
+    ];
+    let user = null;
+
+    for (const cle of clesUser) {
+      const raw = localStorage.getItem(cle) || sessionStorage.getItem(cle);
+      const parsed = parserJsonSafe(raw);
+      const candidat = parsed?.utilisateur || parsed?.user || parsed;
+      if (candidat && typeof candidat === 'object' && !Array.isArray(candidat)) {
+        user = candidat;
+        break;
+      }
+    }
+
+    const permsSession = parserJsonSafe(
+      localStorage.getItem('permissions_utilisateur') ||
+        sessionStorage.getItem('permissions_utilisateur')
+    );
+    const permsUser = parserJsonSafe(user?.permissions);
+    const perms =
+      permsSession && typeof permsSession === 'object' && Object.keys(permsSession).length > 0
+        ? permsSession
+        : permsUser;
+
+    const email = String(
+      user?.email || localStorage.getItem('emailConnecte') || ''
+    )
+      .trim()
+      .toLowerCase();
+    const role = String(user?.nom_role || user?.role || '')
+      .trim()
+      .toUpperCase();
+
+    if (
+      email === 'stephs7352@gmail.com' ||
+      ROLES_PLEIN_ACCES.has(role) ||
+      perms?._plein_acces === true ||
+      user?._plein_acces === true
+    ) {
+      return defaut;
+    }
+
+    if (!perms || typeof perms !== 'object') return defaut;
+    if (perms._aucun_acces === true) return aucun;
+
+    const cleTrouvee = CLES_PERMISSION_SAISIE_PV.find((c) =>
+      Object.prototype.hasOwnProperty.call(perms, c)
+    );
+    if (!cleTrouvee) {
+      return perms._strict === true ? aucun : defaut;
+    }
+
+    const p = perms[cleTrouvee];
+    if (typeof p === 'boolean') {
+      return { lecture: p, creation: p, modification: p, suppression: p };
+    }
+    if (!p || typeof p !== 'object') return aucun;
+
+    const lecture = Boolean(p.lecture ?? p.voir ?? p.acces ?? false);
+    return {
+      lecture,
+      creation: Boolean(p.creation ?? p.ajouter ?? false),
+      modification: Boolean(p.modification ?? p.modifier ?? false),
+      suppression: Boolean(p.suppression ?? p.supprimer ?? false),
+    };
+  } catch (e) {
+    return defaut;
+  }
+};
+
+const verifierLicenceExpiree = () => {
+  if (typeof window === 'undefined') return false;
+  const flag =
+    localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+  return flag === 'true' || flag === '1';
+};
 
 const normaliserTel = (val) => {
   const digits = String(val || '').replace(/[^0-9]/g, '');
@@ -68,9 +184,51 @@ const lireSessionLocaleUtilisateur = () => {
   return null;
 };
 
+const extraireBureauxAffectesUtilisateur = (u, entrepriseId = '') => {
+  const ids = [];
+  let raw = u?.bureaux_vote_autorises ?? u?.bureaux_autorises;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = raw ? raw.split(',') : [];
+    }
+  }
+  if (Array.isArray(raw)) {
+    raw.forEach((v) => {
+      if (v !== null && v !== undefined && String(v).trim() !== '') {
+        ids.push(String(v).trim());
+      }
+    });
+  }
+  const def = u?.id_bureau_vote_defaut || u?.id_bureau_defaut;
+  if (def !== null && def !== undefined && String(def).trim() !== '') {
+    ids.push(String(def).trim());
+  }
+  if (ids.length > 0) return [...new Set(ids)];
+
+  if (typeof window !== 'undefined' && entrepriseId) {
+    try {
+      const rawReg = localStorage.getItem(`4ts_bureaux_users_${String(entrepriseId).trim()}_ELECTORAT`);
+      const reg = rawReg ? JSON.parse(rawReg) : {};
+      const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
+      const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
+      const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
+      const entree = (cleId && reg[cleId]) || (cleEmail && reg[cleEmail]) || reg[cleNom];
+      if (entree && Array.isArray(entree.bureaux_vote_autorises)) {
+        return [...new Set(entree.bureaux_vote_autorises.map(String).filter(Boolean))];
+      }
+    } catch {}
+  }
+  return [];
+};
+
 export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
   const moduleActuel = 'ELECTORAT';
+
+  const [droits, setDroits] = useState(() => lireDroitsSaisiePv());
+  const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpiree());
 
   const [scrutins, setScrutins] = useState([]);
   const [typeScrutinActif, setTypeScrutinActif] = useState('');
@@ -80,8 +238,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [mesPvTransmis, setMesPvTransmis] = useState([]);
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
-
-  const [estAdminOuSuperAdmin] = useState(true);
 
   const [modaleConfirmationOuverte, setModaleConfirmationOuverte] = useState(false);
   const [raisonAbsenceScan, setRaisonAbsenceScan] = useState('');
@@ -137,6 +293,62 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
     }
   }, [propEntrepriseId]);
+
+  const roleConnecte = useMemo(
+    () =>
+      String(utilisateurConnecte?.nom_role || utilisateurConnecte?.role || '')
+        .trim()
+        .toUpperCase(),
+    [utilisateurConnecte]
+  );
+
+  const emailConnecte = useMemo(
+    () => String(utilisateurConnecte?.email || '').trim().toLowerCase(),
+    [utilisateurConnecte]
+  );
+
+  const estAdminOuSuperAdmin = useMemo(
+    () =>
+      emailConnecte === 'stephs7352@gmail.com' ||
+      ROLES_PLEIN_ACCES.has(roleConnecte) ||
+      utilisateurConnecte?._plein_acces === true ||
+      utilisateurConnecte?.permissions?._plein_acces === true,
+    [emailConnecte, roleConnecte, utilisateurConnecte]
+  );
+
+  const idsBureauxAffectes = useMemo(
+    () => extraireBureauxAffectesUtilisateur(utilisateurConnecte, entrepriseId),
+    [utilisateurConnecte, entrepriseId]
+  );
+
+  const bureauxAutorises = useMemo(() => {
+    if (estAdminOuSuperAdmin) return bureaux;
+    if (idsBureauxAffectes.length === 0) return [];
+    const setIds = new Set(idsBureauxAffectes.map(String));
+    return bureaux.filter((b) => setIds.has(String(b.id)));
+  }, [estAdminOuSuperAdmin, bureaux, idsBureauxAffectes]);
+
+  useEffect(() => {
+    if (estAdminOuSuperAdmin || bureauxAutorises.length === 0) return;
+    if (!bureauSelectionneId) {
+      const defId = utilisateurConnecte?.id_bureau_vote_defaut;
+      const defExiste = defId && bureauxAutorises.some((b) => String(b.id) === String(defId));
+      const candidat = defExiste ? bureauxAutorises.find((b) => String(b.id) === String(defId)) : bureauxAutorises[0];
+      if (candidat && !pvDejaTransmisPourCeBureau(candidat.id)) {
+        setBureauSelectionneId(candidat.id);
+      }
+    }
+  }, [estAdminOuSuperAdmin, bureauxAutorises, utilisateurConnecte, typeScrutinActif, mesPvTransmis]);
+
+  const peutTransmettre = useMemo(
+    () => !licenceExpiree && (droits.creation || droits.modification),
+    [licenceExpiree, droits.creation, droits.modification]
+  );
+
+  const peutSupprimer = useMemo(
+    () => !licenceExpiree && estAdminOuSuperAdmin && droits.suppression,
+    [licenceExpiree, estAdminOuSuperAdmin, droits.suppression]
+  );
 
   const chargerCoordonneesUtilisateurConnecte = async (currentEntId) => {
     const sessionLocale = lireSessionLocaleUtilisateur();
@@ -290,16 +502,18 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   };
 
   useEffect(() => {
-    if (entrepriseId) {
+    if (entrepriseId && droits.lecture) {
       localSync.synchroniserVersCloud(supabase).then(() => {
         chargerReferentiels();
       });
     }
-  }, [entrepriseId]);
+  }, [entrepriseId, droits.lecture]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const synchroniserSession = () => {
+      setDroits(lireDroitsSaisiePv());
+      setLicenceExpiree(verifierLicenceExpiree());
       const courant = lireSessionLocaleUtilisateur();
       if (courant) {
         setUtilisateurConnecte(courant);
@@ -310,7 +524,11 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       }
     };
     window.addEventListener('storage', synchroniserSession);
-    return () => window.removeEventListener('storage', synchroniserSession);
+    window.addEventListener('4ts_personnel_updated', synchroniserSession);
+    return () => {
+      window.removeEventListener('storage', synchroniserSession);
+      window.removeEventListener('4ts_personnel_updated', synchroniserSession);
+    };
   }, []);
 
   const scrutinCourant = scrutins.find((s) => s.code_scrutin === typeScrutinActif) || null;
@@ -324,7 +542,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     );
   };
 
-  const bureauActif = bureaux.find((b) => String(b.id) === String(bureauSelectionneId)) || null;
+  const bureauActif =
+    bureauxAutorises.find((b) => String(b.id) === String(bureauSelectionneId)) || null;
 
   useEffect(() => {
     if (bureauActif) {
@@ -477,13 +696,26 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
   const verifierAvantEnvoi = (e) => {
     e.preventDefault();
+    if (!peutTransmettre) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : transmission désactivée (mode lecture seule).'
+          : "Vous n'avez pas le droit de transmettre un PV.",
+      });
+    }
     if (!typeScrutinActif)
       return setNotificationMsg({
         type: 'erreur',
         texte: 'Aucun scrutin actif disponible. Créez un scrutin dans Scrutins Électoraux.',
       });
     if (!bureauActif)
-      return setNotificationMsg({ type: 'erreur', texte: 'Veuillez sélectionner votre bureau de vote.' });
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: estAdminOuSuperAdmin
+          ? 'Veuillez sélectionner votre bureau de vote.'
+          : 'Aucun bureau de vote affecté à votre compte. Contactez l’administrateur.',
+      });
     if (pvDejaTransmisPourCeBureau(bureauActif.id)) {
       return setNotificationMsg({
         type: 'erreur',
@@ -534,6 +766,15 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   };
 
   const envoyerPvAuQg = async () => {
+    if (!peutTransmettre) {
+      setModaleConfirmationOuverte(false);
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : transmission désactivée (mode lecture seule).'
+          : "Vous n'avez pas le droit de transmettre un PV.",
+      });
+    }
     if (pagesScannees.length === 0) {
       if (!certifieAbsenceScan) {
         return alert("Veuillez cocher la case certifiant l'impossibilité de scanner le PV.");
@@ -695,12 +936,20 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     if (!estAdminOuSuperAdmin) {
       return alert('Action réservée aux Administrateurs et Super Administrateurs.');
     }
+    if (licenceExpiree || !droits.suppression) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : suppression désactivée (mode lecture seule).'
+          : "Vous n'avez pas le droit de supprimer un PV.",
+      });
+    }
     setPvASupprimer(pv);
     setModaleConfirmationSuppressionOuverte(true);
   };
 
   const confirmerSuppressionPv = async () => {
-    if (!pvASupprimer) return;
+    if (!pvASupprimer || !peutSupprimer) return;
     const pvId = pvASupprimer.id;
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
 
@@ -726,7 +975,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     }
   };
 
-  const bureauxFiltresModal = bureaux.filter((b) => {
+  const bureauxFiltresModal = bureauxAutorises.filter((b) => {
     const q = rechercheBureauInput.toLowerCase();
     return (
       (b.nom_bureau || '').toLowerCase().includes(q) ||
@@ -735,6 +984,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     );
   });
 
+  const pvVisibles = useMemo(() => {
+    if (estAdminOuSuperAdmin) return mesPvTransmis;
+    const setIds = new Set(idsBureauxAffectes.map(String));
+    return mesPvTransmis.filter((pv) => setIds.has(String(pv.id_bureau)));
+  }, [estAdminOuSuperAdmin, mesPvTransmis, idsBureauxAffectes]);
+
   const bureauPvConsulte = pvConsulte
     ? bureaux.find((bx) => String(bx.id) === String(pvConsulte.id_bureau))
     : null;
@@ -742,8 +997,32 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const detailVoixConsulte =
     pvConsulte && Array.isArray(pvConsulte.detail_voix) ? pvConsulte.detail_voix : [];
 
+  if (!droits.lecture) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-200 p-6 text-center space-y-2 text-slate-900 shadow-sm">
+        <div className="text-2xl">🔒</div>
+        <h4 className="font-black uppercase text-xs text-rose-700">
+          Accès refusé — Saisie Terrain &amp; Scan PV
+        </h4>
+        <p className="text-xs text-slate-600">
+          Votre profil ne dispose pas du droit de lecture sur le module{' '}
+          <strong>electorat_saisie_pv</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 text-xs font-sans text-slate-900">
+      {licenceExpiree && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2">
+          <span>🔒</span>
+          <span>
+            Licence expirée : consultation active, transmission et suppression désactivées.
+          </span>
+        </div>
+      )}
+
       <div className="bg-white px-4 py-3.5 rounded-xl border border-slate-300 shadow-md flex flex-wrap justify-between items-center gap-3">
         <div className="flex items-center gap-2.5">
           <span className="text-xl">📱</span>
@@ -800,7 +1079,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               <span>📍</span> 1. IDENTIFICATION DU BUREAU ({labelScrutinActif})
             </span>
             <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 px-2.5 py-0.5 rounded-full text-[9px] font-black">
-              Hors-ligne prêt ✓
+              {estAdminOuSuperAdmin
+                ? 'Tous bureaux (Admin)'
+                : `${bureauxAutorises.length} bureau(x) affecté(s)`}
             </span>
           </div>
 
@@ -810,7 +1091,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             </label>
             <button
               type="button"
-              disabled={!typeScrutinActif}
+              disabled={!typeScrutinActif || (!estAdminOuSuperAdmin && bureauxAutorises.length === 0)}
               onClick={() => {
                 setRechercheBureauInput('');
                 setModalBureauOuverte(true);
@@ -820,14 +1101,22 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               <span className="truncate">
                 {!typeScrutinActif
                   ? '-- Créez d’abord un scrutin dans Scrutins Électoraux --'
-                  : bureauActif
-                    ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau}) ${
-                        pvDejaTransmisPourCeBureau(bureauActif.id) ? ' [✅ PV DÉJÀ TRANSMIS]' : ''
-                      }`
-                    : '-- Cliquez pour sélectionner votre bureau de vote --'}
+                  : !estAdminOuSuperAdmin && bureauxAutorises.length === 0
+                    ? '-- Aucun bureau de vote affecté à ce scrutateur --'
+                    : bureauActif
+                      ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau}) ${
+                          pvDejaTransmisPourCeBureau(bureauActif.id) ? ' [✅ PV DÉJÀ TRANSMIS]' : ''
+                        }`
+                      : '-- Cliquez pour sélectionner votre bureau de vote --'}
               </span>
               <span className="text-red-600 shrink-0">🔍</span>
             </button>
+            {!estAdminOuSuperAdmin && bureauxAutorises.length === 0 && (
+              <p className="text-[10px] text-rose-600 font-bold mt-1">
+                ⚠️ Aucun bureau de vote ne vous est affecté. Demandez à l’administrateur de vous
+                affecter un bureau dans Gestion du personnel.
+              </p>
+            )}
             {bureauActif && pvDejaTransmisPourCeBureau(bureauActif.id) && (
               <p className="text-[10px] text-red-600 font-bold mt-1">
                 ⚠️ Ce bureau a déjà transmis son PV pour le scrutin {labelScrutinActif}. La saisie est
@@ -928,13 +1217,19 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 type="number"
                 min="0"
                 max={numInscrits > 0 ? numInscrits : undefined}
-                disabled={!bureauActif || pvDejaTransmisPourCeBureau(bureauActif?.id)}
+                disabled={
+                  !bureauActif ||
+                  !peutTransmettre ||
+                  pvDejaTransmisPourCeBureau(bureauActif?.id)
+                }
                 required
                 value={votantsPv}
                 onChange={(e) => handleChangeVotants(e.target.value)}
                 placeholder="0"
                 className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
-                  !bureauActif || pvDejaTransmisPourCeBureau(bureauActif?.id)
+                  !bureauActif ||
+                  !peutTransmettre ||
+                  pvDejaTransmisPourCeBureau(bureauActif?.id)
                     ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                     : depassementInscrits
                       ? 'bg-red-50 border-red-600 text-red-700'
@@ -955,13 +1250,19 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 min="0"
                 max={numVotants}
                 disabled={
-                  !bureauActif || numVotants === 0 || pvDejaTransmisPourCeBureau(bureauActif?.id)
+                  !bureauActif ||
+                  !peutTransmettre ||
+                  numVotants === 0 ||
+                  pvDejaTransmisPourCeBureau(bureauActif?.id)
                 }
                 value={bulletinsNuls}
                 onChange={(e) => handleChangeNuls(e.target.value)}
                 placeholder="0"
                 className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
-                  !bureauActif || numVotants === 0 || pvDejaTransmisPourCeBureau(bureauActif?.id)
+                  !bureauActif ||
+                  !peutTransmettre ||
+                  numVotants === 0 ||
+                  pvDejaTransmisPourCeBureau(bureauActif?.id)
                     ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                     : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-red-600'
                 }`}
@@ -1024,6 +1325,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                         min="0"
                         max={maxPourCetteListe}
                         disabled={
+                          !peutTransmettre ||
                           suffragesExprimesCalcules === 0 ||
                           pvDejaTransmisPourCeBureau(bureauActif?.id)
                         }
@@ -1031,6 +1333,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                         value={voixParListe[liste.id] || ''}
                         onChange={(e) => handleChangeVoixListe(liste.id, e.target.value)}
                         className={`w-24 border rounded-lg p-2 font-mono font-black text-right text-xs focus:outline-none shadow-xs ${
+                          !peutTransmettre ||
                           suffragesExprimesCalcules === 0 ||
                           pvDejaTransmisPourCeBureau(bureauActif?.id)
                             ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -1074,12 +1377,18 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           <div className="flex gap-2 flex-wrap">
             <button
               type="button"
-              disabled={traitementScanEnCours || pvDejaTransmisPourCeBureau(bureauActif?.id)}
+              disabled={
+                !peutTransmettre ||
+                traitementScanEnCours ||
+                pvDejaTransmisPourCeBureau(bureauActif?.id)
+              }
               onClick={() => fileInputScanRef.current?.click()}
-              className={`flex-1 font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 cursor-pointer ${
-                pagesScannees.length > 0
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                  : 'bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white'
+              className={`flex-1 font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 ${
+                !peutTransmettre
+                  ? 'bg-slate-400 text-slate-100 cursor-not-allowed'
+                  : pagesScannees.length > 0
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                    : 'bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white cursor-pointer'
               }`}
             >
               <span>{pagesScannees.length > 0 ? '✅' : '📷'}</span>
@@ -1133,6 +1442,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         <button
           type="submit"
           disabled={
+            !peutTransmettre ||
             sauvegardeEnCours ||
             !typeScrutinActif ||
             !bureauActif ||
@@ -1140,18 +1450,22 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           }
           className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer"
         >
-          {sauvegardeEnCours
-            ? 'Transmission au QG...'
-            : pvDejaTransmisPourCeBureau(bureauActif?.id)
-              ? '🔒 PV DÉJÀ TRANSMIS POUR CE BUREAU'
-              : '🚀 Transmettre le PV et les Résultats au QG'}
+          {licenceExpiree
+            ? '🔒 LICENCE EXPIRÉE (LECTURE SEULE)'
+            : !peutTransmettre
+              ? '🔒 TRANSMISSION NON AUTORISÉE'
+              : sauvegardeEnCours
+                ? 'Transmission au QG...'
+                : pvDejaTransmisPourCeBureau(bureauActif?.id)
+                  ? '🔒 PV DÉJÀ TRANSMIS POUR CE BUREAU'
+                  : '🚀 Transmettre le PV et les Résultats au QG'}
         </button>
       </form>
 
       <div className="bg-white rounded-xl border border-slate-300 overflow-hidden shadow-xl text-slate-900 mt-6">
         <div className="p-3.5 bg-slate-100 border-b border-slate-200 flex justify-between items-center">
           <span className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
-            <span>📋</span> PV TRANSMIS ({mesPvTransmis.length})
+            <span>📋</span> PV TRANSMIS ({pvVisibles.length})
           </span>
           <span className="text-[10px] text-red-600 font-extrabold uppercase bg-red-50 px-2 py-0.5 rounded border border-red-200">
             Cliquer pour consulter
@@ -1159,12 +1473,12 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         </div>
 
         <div className="divide-y divide-slate-200 max-h-64 overflow-y-auto">
-          {mesPvTransmis.length === 0 ? (
+          {pvVisibles.length === 0 ? (
             <div className="p-6 text-center text-slate-500 font-bold text-xs">
               Aucun PV transmis pour le moment.
             </div>
           ) : (
-            mesPvTransmis.map((pv) => {
+            pvVisibles.map((pv) => {
               const b = bureaux.find((bx) => String(bx.id) === String(pv.id_bureau));
               const scr = scrutins.find((s) => s.code_scrutin === pv.type_scrutin);
               const estLocalUniquement = String(pv.id).startsWith('local_');
@@ -1409,11 +1723,16 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
             <div className="bg-slate-100 px-4 py-3 border-t border-slate-200 flex justify-between items-center">
               <div>
-                {estAdminOuSuperAdmin && (
+                {estAdminOuSuperAdmin && droits.suppression && (
                   <button
                     type="button"
+                    disabled={licenceExpiree}
                     onClick={() => demanderSuppressionPv(pvConsulte)}
-                    className="bg-red-600 hover:bg-red-500 text-white font-black px-3 py-2 rounded-xl text-[10px] uppercase shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                    className={`font-black px-3 py-2 rounded-xl text-[10px] uppercase shadow-xs transition flex items-center gap-1.5 ${
+                      licenceExpiree
+                        ? 'bg-slate-400 text-slate-100 cursor-not-allowed'
+                        : 'bg-red-600 hover:bg-red-500 text-white cursor-pointer'
+                    }`}
                   >
                     <span>🗑️</span>
                     <span>Supprimer (Test)</span>
@@ -1462,8 +1781,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               </button>
               <button
                 type="button"
+                disabled={!peutSupprimer}
                 onClick={confirmerSuppressionPv}
-                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                className="flex-1 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
               >
                 Oui, Supprimer ✓
               </button>
@@ -1579,7 +1899,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 type="button"
                 onClick={envoyerPvAuQg}
                 disabled={
-                  pagesScannees.length === 0 && (!certifieAbsenceScan || !raisonAbsenceScan.trim())
+                  !peutTransmettre ||
+                  (pagesScannees.length === 0 && (!certifieAbsenceScan || !raisonAbsenceScan.trim()))
                 }
                 className="flex-1 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
               >
@@ -1620,7 +1941,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             <div className="overflow-y-auto divide-y divide-slate-100 p-2 flex-1 space-y-1">
               {bureauxFiltresModal.length === 0 ? (
                 <p className="text-center text-slate-500 italic py-8 text-xs font-bold">
-                  Aucun bureau trouvé.
+                  {estAdminOuSuperAdmin
+                    ? 'Aucun bureau trouvé.'
+                    : 'Aucun bureau de vote affecté à votre compte.'}
                 </p>
               ) : (
                 bureauxFiltresModal.map((b) => {

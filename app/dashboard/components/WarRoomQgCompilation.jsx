@@ -1,11 +1,62 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
+const CLE_PERMISSION_WAR_ROOM = 'electorat_war_room';
+
+const lireDroitsWarRoom = () => {
+  const defaut = { lecture: true, creation: true, modification: true, suppression: true };
+  if (typeof window === 'undefined') return defaut;
+
+  try {
+    const rawUser =
+      localStorage.getItem('utilisateur_connecte') ||
+      localStorage.getItem('user_session') ||
+      localStorage.getItem('4ts_user') ||
+      localStorage.getItem('utilisateur');
+    if (!rawUser) return defaut;
+
+    const user = JSON.parse(rawUser);
+    if (!user || typeof user !== 'object') return defaut;
+
+    const role = String(user.nom_role || user.role || '').trim().toUpperCase();
+    const perms = user.permissions;
+    if (role === 'ADMINISTRATEUR' || perms?._plein_acces === true) {
+      return defaut;
+    }
+
+    if (!perms || typeof perms !== 'object') return defaut;
+
+    const p = perms[CLE_PERMISSION_WAR_ROOM];
+    if (!p || typeof p !== 'object') {
+      return { lecture: false, creation: false, modification: false, suppression: false };
+    }
+
+    return {
+      lecture: Boolean(p.lecture),
+      creation: Boolean(p.creation),
+      modification: Boolean(p.modification),
+      suppression: Boolean(p.suppression),
+    };
+  } catch (e) {
+    return defaut;
+  }
+};
+
+const verifierLicenceExpiree = () => {
+  if (typeof window === 'undefined') return false;
+  const flag =
+    localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+  return flag === 'true' || flag === '1';
+};
+
 export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
+
+  const [droits, setDroits] = useState(() => lireDroitsWarRoom());
+  const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpiree());
 
   const [scrutins, setScrutins] = useState([]);
   const [typeScrutinActif, setTypeScrutinActif] = useState('');
@@ -27,28 +78,44 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   const [motifContestationInput, setMotifContestationInput] = useState('');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const entParam = params.get('entreprise');
+    if (typeof window === 'undefined') return;
 
-      let sessionEntId = null;
-      try {
-        const userStr =
-          localStorage.getItem('user_session') ||
-          localStorage.getItem('4ts_user') ||
-          localStorage.getItem('utilisateur');
-        if (userStr) {
-          const parsed = JSON.parse(userStr);
-          sessionEntId = parsed.id_entreprise || parsed.entreprise_id;
-        }
-      } catch (e) {}
+    const synchroniserContexte = () => {
+      setDroits(lireDroitsWarRoom());
+      setLicenceExpiree(verifierLicenceExpiree());
+    };
 
-      if (entParam) setEntrepriseId(entParam);
-      else if (sessionEntId && (!propEntrepriseId || propEntrepriseId === '4TS-234321'))
-        setEntrepriseId(sessionEntId);
-      else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
-    }
+    const params = new URLSearchParams(window.location.search);
+    const entParam = params.get('entreprise');
+
+    let sessionEntId = null;
+    try {
+      const userStr =
+        localStorage.getItem('utilisateur_connecte') ||
+        localStorage.getItem('user_session') ||
+        localStorage.getItem('4ts_user') ||
+        localStorage.getItem('utilisateur');
+      if (userStr) {
+        const parsed = JSON.parse(userStr);
+        sessionEntId = parsed.id_entreprise || parsed.entreprise_id;
+      }
+    } catch (e) {}
+
+    if (entParam) setEntrepriseId(entParam);
+    else if (sessionEntId && (!propEntrepriseId || propEntrepriseId === '4TS-234321'))
+      setEntrepriseId(sessionEntId);
+    else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
+
+    synchroniserContexte();
+    window.addEventListener('storage', synchroniserContexte);
+    window.addEventListener('4ts_personnel_updated', synchroniserContexte);
+    return () => {
+      window.removeEventListener('storage', synchroniserContexte);
+      window.removeEventListener('4ts_personnel_updated', synchroniserContexte);
+    };
   }, [propEntrepriseId]);
+
+  const peutAuditerPv = useMemo(() => !licenceExpiree && droits.modification, [licenceExpiree, droits.modification]);
 
   const chargerDonneesQg = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
@@ -126,12 +193,12 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   };
 
   useEffect(() => {
-    if (entrepriseId) {
+    if (entrepriseId && droits.lecture) {
       localSync.synchroniserVersCloud(supabase, { idEntreprise: entrepriseId }).then(() => {
         chargerDonneesQg();
       });
     }
-  }, [entrepriseId]);
+  }, [entrepriseId, droits.lecture]);
 
   const scrutinCourant = scrutins.find((s) => s.code_scrutin === typeScrutinActif) || null;
   const labelScrutinActif = scrutinCourant ? scrutinCourant.nom_scrutin : 'AUCUN SCRUTIN';
@@ -147,7 +214,17 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
   };
 
   const changerStatutPvQg = async (pvObj, nouveauStatut) => {
-    if (sauvegardeEnCours) return;
+    if (sauvegardeEnCours || !peutAuditerPv) {
+      if (!peutAuditerPv) {
+        setNotificationMsg({
+          type: 'erreur',
+          texte: licenceExpiree
+            ? 'Licence expirée : validation/contestation désactivée.'
+            : "Vous n'avez pas le droit de valider ou contester un PV.",
+        });
+      }
+      return;
+    }
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
 
@@ -284,8 +361,27 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
       ? ((totalVotantsCompiles / totalInscritsCompiles) * 100).toFixed(2)
       : '0.00';
 
+  if (!droits.lecture) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-200 p-6 text-center space-y-2 text-slate-900 shadow-sm">
+        <div className="text-2xl">🔒</div>
+        <h4 className="font-black uppercase text-xs text-rose-700">Accès refusé — War Room QG</h4>
+        <p className="text-xs text-slate-600">
+          Votre profil ne dispose pas du droit de lecture sur le module <strong>electorat_war_room</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 text-xs font-sans text-slate-900">
+      {licenceExpiree && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2">
+          <span>🔒</span>
+          <span>Licence expirée : consultation active, validation et contestation de PV désactivées.</span>
+        </div>
+      )}
+
       <div className="bg-white px-4 py-3.5 rounded-xl border border-slate-300 shadow-md flex flex-wrap justify-between items-center gap-3">
         <div className="flex items-center gap-2.5">
           <span className="text-xl">🏛️</span>
@@ -721,7 +817,7 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
                           onClick={() => ouvrirAuditPv(pv)}
                           className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-black px-3 py-1.5 rounded-lg text-[10px] uppercase transition shadow-xs cursor-pointer"
                         >
-                          📄 Vérifier le PV
+                          📄 {peutAuditerPv ? 'Vérifier le PV' : 'Consulter le PV'}
                         </button>
                       </td>
                     </tr>
@@ -831,10 +927,11 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
                     </label>
                     <input
                       type="text"
+                      disabled={!peutAuditerPv}
                       value={motifContestationInput}
                       onChange={(e) => setMotifContestationInput(e.target.value)}
                       placeholder="Précisez l'anomalie constatée..."
-                      className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-red-600"
+                      className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-red-600 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -874,22 +971,34 @@ export default function WarRoomQgCompilation({ entrepriseId: propEntrepriseId = 
             </div>
 
             <div className="bg-slate-100 p-3.5 border-t border-slate-200 flex gap-2.5">
-              <button
-                type="button"
-                disabled={sauvegardeEnCours}
-                onClick={() => changerStatutPvQg(pvEnAudit, 'CONTESTE')}
-                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
-              >
-                🚨 Contester / Rejeter
-              </button>
-              <button
-                type="button"
-                disabled={sauvegardeEnCours}
-                onClick={() => changerStatutPvQg(pvEnAudit, 'VALIDE')}
-                className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
-              >
-                ✅ Valider le PV
-              </button>
+              {peutAuditerPv ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={() => changerStatutPvQg(pvEnAudit, 'CONTESTE')}
+                    className="flex-1 bg-red-600 hover:bg-red-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                  >
+                    🚨 Contester / Rejeter
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sauvegardeEnCours}
+                    onClick={() => changerStatutPvQg(pvEnAudit, 'VALIDE')}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                  >
+                    ✅ Valider le PV
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={fermerAuditPv}
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                >
+                  Fermer (Lecture seule)
+                </button>
+              )}
             </div>
           </div>
         </div>

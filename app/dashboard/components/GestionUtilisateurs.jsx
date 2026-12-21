@@ -32,6 +32,58 @@ const MODULES_DISPONIBLES = [
 
 const IDS_MODULES_VALIDES = MODULES_DISPONIBLES.map((m) => m.id);
 
+const MODULES_BOUTIQUE = [
+  { id: 'commandes_clients_qr', nom: '📱 Commandes QR Code' },
+  { id: 'caisse', nom: '🛒 Caisse & Vente' },
+  { id: 'articles_stock', nom: '📦 Articles & Stock' },
+  { id: 'tarifs_articles_caisses', nom: '🏷️ Tarifs par Caisse' },
+  { id: 'gestion_tables', nom: '🪑 Gestion des Tables' },
+  { id: 'depots_stock', nom: '🏢 Dépôts & Magasins' },
+  { id: 'emplacements_stock', nom: '📍 Emplacements & Zones' },
+  { id: 'familles_articles', nom: '🏷️ Familles & Catégories' },
+  { id: 'mouvements_stock', nom: '🔄 Mouvements Stock' },
+  { id: 'approvisionnements', nom: '📥 Approvisionnements' },
+  { id: 'clients', nom: '👥 Fichier Clients' },
+  { id: 'categories_clients', nom: '🏷️ Catégories Clients' },
+  { id: 'fournisseurs', nom: '🤝 Fournisseurs' },
+  { id: 'caisses', nom: '💵 Gestion Caisses' },
+  { id: 'ventes_historiques', nom: '📊 Historique Ventes & Rapports' },
+  { id: 'journal', nom: '📝 Journal de Caisse & Saisie' },
+  { id: 'grand_livre', nom: '📚 Grand Livre & Rapports' },
+  { id: 'controle', nom: '🔍 Contrôle & Clôture' },
+  { id: 'commandes_livraison', nom: '📦 Commandes & Livraisons' },
+  { id: 'grille_tarifaire', nom: '🗺️ Grille Tarifaire Livraison' },
+  { id: 'challenges_commerciaux', nom: '🏆 Challenges Commerciaux' },
+  { id: 'plan_comptable', nom: '📚 Plan Comptable' },
+  { id: 'taxes_ristournes', nom: '🏷️ Taxes & Promos' },
+  { id: 'roles_utilisateurs', nom: '🔑 Rôles & Personnel' },
+];
+
+const MODULES_TONTINE = [
+  { id: 'tontine_participants', nom: '👥 Participants & Membres' },
+  { id: 'tontine_cycles', nom: '🔄 Cycles & Sessions' },
+  { id: 'tontine_cotisations', nom: '💰 Suivi des Cotisations' },
+  { id: 'tontine_attributions', nom: '🏆 Attributions & Cagnottes' },
+];
+
+const MODULES_ELECTORAT = [
+  { id: 'electorat_scrutins', nom: '🗳️ Scrutins Électoraux' },
+  { id: 'electorat_terrain_pv', nom: '📱 Saisie Terrain & Scan PV' },
+  { id: 'electorat_war_room', nom: '🏛️ War Room QG & Compilation' },
+  { id: 'electorat_bureaux_vote', nom: '📍 Bureaux de Vote' },
+  { id: 'electorat_listes_candidates', nom: '🏳️ Partis & Listes' },
+  { id: 'electorat_cartographie', nom: '🗺️ Cartographie Cameroun' },
+  { id: 'electorat_pv_resultats', nom: '📊 Procès-Verbaux & Résultats (PV)' },
+  { id: 'roles_utilisateurs', nom: '👥 Scrutateurs & Rôles' },
+];
+
+const obtenirModulesAppPourModule = (mod) => {
+  const code = String(mod || '').trim().toUpperCase();
+  if (code === 'TONTINE') return MODULES_TONTINE;
+  if (code === 'ELECTORAT') return MODULES_ELECTORAT;
+  return MODULES_BOUTIQUE;
+};
+
 const normaliserCodeModule = (val) =>
   String(val || '')
     .trim()
@@ -48,6 +100,22 @@ const normaliserTelephoneCanonique = (valeur) => {
     return `237${digits}`;
   }
   return digits;
+};
+
+const verifierLicenceExpiree = (entrepriseInfo) => {
+  if (typeof window !== 'undefined') {
+    const flagLocal = localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+    if (flagLocal === 'true' || flagLocal === '1') return true;
+  }
+  if (!entrepriseInfo) return false;
+  const statut = String(entrepriseInfo.statut_licence || entrepriseInfo.statut || '').toUpperCase();
+  if (['EXPIREE', 'EXPIRED', 'SUSPENDUE', 'BLOQUEE'].includes(statut)) return true;
+  const dateFin = entrepriseInfo.date_expiration || entrepriseInfo.date_fin_licence || entrepriseInfo.expiration_licence;
+  if (dateFin) {
+    const ts = Date.parse(dateFin);
+    if (!Number.isNaN(ts) && ts < Date.now()) return true;
+  }
+  return false;
 };
 
 const cleRegistreDepotsUser = (entrepriseId, moduleActuel) =>
@@ -96,6 +164,54 @@ const enregistrerDansRegistreDepotsLocal = (
     }
 
     localStorage.setItem(cleRegistreDepotsUser(entrepriseId, moduleActuel), JSON.stringify(registre));
+  } catch (e) {}
+};
+
+const cleRegistreBureauxUser = (entrepriseId) =>
+  `4ts_bureaux_users_${String(entrepriseId || '').trim()}_ELECTORAT`;
+
+const lireRegistreBureauxLocal = (entrepriseId) => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(cleRegistreBureauxUser(entrepriseId));
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+};
+
+const enregistrerDansRegistreBureauxLocal = (
+  entrepriseId,
+  userObj,
+  bureauxAutorises,
+  idBureauDefaut
+) => {
+  if (typeof window === 'undefined' || !userObj) return;
+  try {
+    const registre = lireRegistreBureauxLocal(entrepriseId);
+    const listeIds = [...new Set((bureauxAutorises || []).map(String).filter(Boolean))];
+    const defautId = idBureauDefaut ? String(idBureauDefaut).trim() : listeIds[0] || '';
+    const entree = {
+      bureaux_vote_autorises: listeIds,
+      id_bureau_vote_defaut: defautId || null,
+      updated_at: Date.now(),
+    };
+
+    if (userObj.id !== null && userObj.id !== undefined && String(userObj.id).trim() !== '') {
+      registre[`ID:${String(userObj.id).trim()}`] = entree;
+    }
+    const email = String(userObj.email || '').trim().toLowerCase();
+    if (email) {
+      registre[`EMAIL:${email}`] = entree;
+    }
+    const nom = String(userObj.nom_complet || '').trim().toUpperCase();
+    const prenom = String(userObj.prenom || '').trim().toUpperCase();
+    if (nom || prenom) {
+      registre[`NOM:${nom}_${prenom}`] = entree;
+    }
+
+    localStorage.setItem(cleRegistreBureauxUser(entrepriseId), JSON.stringify(registre));
   } catch (e) {}
 };
 
@@ -215,6 +331,61 @@ const extraireDepotDefautUtilisateur = (
   return depotsAutorises[0] || '';
 };
 
+const extraireBureauxAutorisesUtilisateur = (u, entrepriseId = '') => {
+  const ids = [];
+  let raw = u?.bureaux_vote_autorises ?? u?.bureaux_autorises;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch (e) {
+      raw = raw ? raw.split(',') : [];
+    }
+  }
+  if (Array.isArray(raw)) {
+    raw.forEach((idVal) => {
+      if (idVal !== null && idVal !== undefined && String(idVal).trim() !== '') {
+        ids.push(String(idVal).trim());
+      }
+    });
+  }
+  const defautId = u?.id_bureau_vote_defaut || u?.id_bureau_defaut;
+  if (defautId !== null && defautId !== undefined && String(defautId).trim() !== '') {
+    ids.push(String(defautId).trim());
+  }
+
+  if (ids.length > 0) {
+    return [...new Set(ids)];
+  }
+
+  const registre = lireRegistreBureauxLocal(entrepriseId);
+  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
+  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
+  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
+  const entreeLocale = (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom];
+
+  if (entreeLocale && Array.isArray(entreeLocale.bureaux_vote_autorises)) {
+    return [...new Set(entreeLocale.bureaux_vote_autorises.map(String).filter(Boolean))];
+  }
+  return [];
+};
+
+const extraireBureauDefautUtilisateur = (u, bureauxAutorises = [], entrepriseId = '') => {
+  const rawDef = u?.id_bureau_vote_defaut || u?.id_bureau_defaut;
+  if (rawDef !== null && rawDef !== undefined && String(rawDef).trim() !== '') {
+    return String(rawDef).trim();
+  }
+  const registre = lireRegistreBureauxLocal(entrepriseId);
+  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
+  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
+  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
+  const entreeLocale = (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom];
+
+  if (entreeLocale?.id_bureau_vote_defaut) {
+    return String(entreeLocale.id_bureau_vote_defaut).trim();
+  }
+  return bureauxAutorises[0] || '';
+};
+
 const estDepotFacturationVente = (d) =>
   Boolean(
     d?.est_depot_vente ??
@@ -267,6 +438,8 @@ const notifierChangementPersonnel = (entrepriseId, action = 'UPDATE', utilisateu
     nomRole: (utilisateur?.nom_role || '').trim().toUpperCase(),
     depotsAutorises: utilisateur?.depots_autorises || [],
     idDepotDefaut: utilisateur?.id_depot_defaut || null,
+    bureauxVoteAutorises: utilisateur?.bureaux_vote_autorises || [],
+    idBureauVoteDefaut: utilisateur?.id_bureau_vote_defaut || null,
     timestamp: Date.now(),
   };
 
@@ -329,11 +502,15 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const moduleActuel = obtenirModuleActuel();
   const estTontine = moduleActuel === 'TONTINE';
   const estElectorat = moduleActuel === 'ELECTORAT';
+  const modulesApp = useMemo(() => obtenirModulesAppPourModule(moduleActuel), [moduleActuel]);
+  const estModeLivraison = moduleActuel === 'LIVRAISON';
+  const masquerCaissesEtDepots = estModeLivraison || estElectorat;
 
   const cleCacheUtilisateurs = `utilisateurs_${entrepriseId}_${moduleActuel}`;
   const cleCacheRoles = `roles_${entrepriseId}_${moduleActuel}`;
   const cleCacheCaisses = `caisses_${entrepriseId}_${moduleActuel}`;
   const cleCacheDepots = `depots_${entrepriseId}_${moduleActuel}`;
+  const cleCacheBureaux = `electorat_bv_${entrepriseId}`;
 
   const [utilisateurs, setUtilisateurs] = useState(() => {
     const cached = lireCacheSecurise(cleCacheUtilisateurs);
@@ -352,6 +529,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   });
   const [caisses, setCaisses] = useState(() => lireCacheSecurise(cleCacheCaisses));
   const [depots, setDepots] = useState(() => lireCacheSecurise(cleCacheDepots));
+  const [bureauxVote, setBureauxVote] = useState(() => lireCacheSecurise(cleCacheBureaux));
 
   const [emplacements, setEmplacements] = useState([]);
   const [entrepriseInfo, setEntrepriseInfo] = useState(null);
@@ -383,6 +561,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const [rechercheDepotModale, setRechercheDepotModale] = useState('');
   const [chargementDepotsModale, setChargementDepotsModale] = useState(false);
 
+  const [afficherModaleBureaux, setAfficherModaleBureaux] = useState(false);
+  const [rechercheBureauModale, setRechercheBureauModale] = useState('');
+  const [chargementBureauxModale, setChargementBureauxModale] = useState(false);
+
   const [etatModale, setEtatModale] = useState({
     ouverte: false,
     titre: '',
@@ -396,53 +578,11 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const [triCol, setTriCol] = useState('nom_complet');
   const [triOrdre, setTriOrdre] = useState('asc');
 
-  const modulesBoutique = [
-    { id: 'commandes_clients_qr', nom: '📱 Commandes QR Code' },
-    { id: 'caisse', nom: '🛒 Caisse & Vente' },
-    { id: 'articles_stock', nom: '📦 Articles & Stock' },
-    { id: 'tarifs_articles_caisses', nom: '🏷️ Tarifs par Caisse' },
-    { id: 'gestion_tables', nom: '🪑 Gestion des Tables' },
-    { id: 'depots_stock', nom: '🏢 Dépôts & Magasins' },
-    { id: 'emplacements_stock', nom: '📍 Emplacements & Zones' },
-    { id: 'familles_articles', nom: '🏷️ Familles & Catégories' },
-    { id: 'mouvements_stock', nom: '🔄 Mouvements Stock' },
-    { id: 'approvisionnements', nom: '📥 Approvisionnements' },
-    { id: 'clients', nom: '👥 Fichier Clients' },
-    { id: 'categories_clients', nom: '🏷️ Catégories Clients' },
-    { id: 'fournisseurs', nom: '🤝 Fournisseurs' },
-    { id: 'caisses', nom: '💵 Gestion Caisses' },
-    { id: 'ventes_historiques', nom: '📊 Historique Ventes & Rapports' },
-    { id: 'journal', nom: '📝 Journal de Caisse & Saisie' },
-    { id: 'grand_livre', nom: '📚 Grand Livre & Rapports' },
-    { id: 'controle', nom: '🔍 Contrôle & Clôture' },
-    { id: 'commandes_livraison', nom: '📦 Commandes & Livraisons' },
-    { id: 'grille_tarifaire', nom: '🗺️ Grille Tarifaire Livraison' },
-    { id: 'challenges_commerciaux', nom: '🏆 Challenges Commerciaux' },
-    { id: 'plan_comptable', nom: '📚 Plan Comptable' },
-    { id: 'taxes_ristournes', nom: '🏷️ Taxes & Promos' },
-    { id: 'roles_utilisateurs', nom: '🔑 Rôles & Personnel' },
-  ];
+  const estLectureSeule = useMemo(() => verifierLicenceExpiree(entrepriseInfo), [entrepriseInfo]);
 
-  const modulesTontine = [
-    { id: 'tontine_participants', nom: '👥 Participants & Membres' },
-    { id: 'tontine_cycles', nom: '🔄 Cycles & Sessions' },
-    { id: 'tontine_cotisations', nom: '💰 Suivi des Cotisations' },
-    { id: 'tontine_attributions', nom: '🏆 Attributions & Cagnottes' },
-  ];
-
-  const modulesElectorat = [
-    { id: 'electorat_bureaux_vote', nom: '📍 Bureaux de Vote' },
-    { id: 'electorat_listes_candidates', nom: '🏳️ Partis & Listes' },
-    { id: 'electorat_pv_resultats', nom: '📊 Procès-Verbaux & Résultats (PV)' },
-    { id: 'roles_utilisateurs', nom: '👥 Scrutateurs & Rôles' },
-  ];
-
-  const modulesApp = estTontine ? modulesTontine : estElectorat ? modulesElectorat : modulesBoutique;
-  const estModeLivraison = moduleActuel === 'LIVRAISON';
-
-  const initialiserPermissionsDefaut = () => {
+  const initialiserPermissionsDefaut = (listeMods = modulesApp) => {
     const perms = {};
-    modulesApp.forEach((m) => {
+    listeMods.forEach((m) => {
       perms[m.id] = { lecture: false, creation: false, modification: false, suppression: false };
     });
     return perms;
@@ -471,12 +611,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     caisses_autorisees: [],
     id_depot_defaut: '',
     depots_autorises: [],
+    id_bureau_vote_defaut: '',
+    bureaux_vote_autorises: [],
     id_emplacement: '',
     photo: '',
     statut: 'ACTIF',
     acces_application: false,
     modules_cibles: [moduleActuel],
-    permissions: initialiserPermissionsDefaut(),
+    permissions: initialiserPermissionsDefaut(modulesApp),
   });
 
   const [nouveauUser, setNouveauUser] = useState(creerEtatUtilisateurVide);
@@ -492,14 +634,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     nouveauUser.type_collaborateur === 'LIVREUR' ||
     nouveauUser.type_collaborateur === 'CHAUFFEUR';
 
-  const construirePermissionsFusionnees = (roleObj, permsPerso = {}) => {
-    const base = initialiserPermissionsDefaut();
+  const construirePermissionsFusionnees = (roleObj, permsPerso = {}, listeMods = modulesApp) => {
+    const base = initialiserPermissionsDefaut(listeMods);
     const rolePerms = roleObj?.permissions || {};
     const estPleinAcces =
       rolePerms._plein_acces === true ||
       (roleObj?.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR';
 
-    modulesApp.forEach((m) => {
+    listeMods.forEach((m) => {
       if (estPleinAcces) {
         base[m.id] = { lecture: true, creation: true, modification: true, suppression: true };
       } else {
@@ -577,6 +719,32 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     return depots;
   };
 
+  const rafraichirBureauxDepuisBase = async () => {
+    if (!entrepriseId) return [];
+    setChargementBureauxModale(true);
+    try {
+      const { data: dataBureaux } = await supabase
+        .from('electorat_bureaux_vote')
+        .select('*')
+        .eq('id_entreprise', entrepriseId)
+        .order('commune', { ascending: true });
+
+      if (Array.isArray(dataBureaux)) {
+        const bureauxEntreprise = dataBureaux.filter(
+          (b) => String(b.id_entreprise || '').trim() === String(entrepriseId).trim()
+        );
+        setBureauxVote(bureauxEntreprise);
+        ecrireCacheSecurise(cleCacheBureaux, bureauxEntreprise);
+        return bureauxEntreprise;
+      }
+    } catch (err) {
+      console.error('Erreur chargement bureaux de vote :', err.message);
+    } finally {
+      setChargementBureauxModale(false);
+    }
+    return bureauxVote;
+  };
+
   const normaliserListeUtilisateurs = (
     rawUsersModule,
     rolesNettoyes,
@@ -595,7 +763,11 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           (u.nom_role &&
             (r.nom_role || '').trim().toUpperCase() === String(u.nom_role).trim().toUpperCase())
       );
-      const permissionsFinal = construirePermissionsFusionnees(roleAssocie, u.permissions || {});
+      const permissionsFinal = construirePermissionsFusionnees(
+        roleAssocie,
+        u.permissions || {},
+        modulesApp
+      );
       const caissesAutoriseesFinal = extraireCaissesAutoriseesUtilisateur(u);
       const caisseDefautFinal =
         u.id_caisse_defaut || u.id_caisse || caissesAutoriseesFinal[0] || '';
@@ -605,6 +777,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         depotsAutorisesFinal,
         entrepriseId,
         moduleActuel
+      );
+      const bureauxAutorisesFinal = extraireBureauxAutorisesUtilisateur(u, entrepriseId);
+      const bureauDefautFinal = extraireBureauDefautUtilisateur(
+        u,
+        bureauxAutorisesFinal,
+        entrepriseId
       );
 
       const cleUnique = u.id
@@ -622,6 +800,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           caisses_autorisees: caissesAutoriseesFinal,
           id_depot_defaut: depotDefautFinal || null,
           depots_autorises: depotsAutorisesFinal,
+          id_bureau_vote_defaut: bureauDefautFinal || null,
+          bureaux_vote_autorises: bureauxAutorisesFinal,
           acces_application: aDroitAppli,
           mot_de_passe: aDroitAppli ? u.mot_de_passe || '' : null,
           permissions: permissionsFinal,
@@ -634,7 +814,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   const chargerDonnees = async () => {
     if (!entrepriseId) return;
 
-    // Affichage immédiat depuis le cache local si disponible
     const cacheInitial = lireCacheSecurise(cleCacheUtilisateurs).filter((u) =>
       appartientStrictementEntrepriseEtModule(u, entrepriseId, moduleActuel)
     );
@@ -650,6 +829,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         { data: dataRoles },
         { data: dataCaisses },
         { data: dataDepots },
+        { data: dataBureaux },
         { data: dataEmplacements },
         { data: dataUsers, error },
       ] = await Promise.all([
@@ -661,6 +841,11 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         supabase.from('roles').select('*').eq('id_entreprise', entrepriseId),
         supabase.from('caisses').select('*').eq('id_entreprise', entrepriseId),
         supabase.from('depots_stock').select('*').eq('id_entreprise', entrepriseId),
+        supabase
+          .from('electorat_bureaux_vote')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .order('commune', { ascending: true }),
         supabase.from('emplacements_stock').select('*').eq('id_entreprise', entrepriseId),
         supabase
           .from('utilisateurs')
@@ -718,6 +903,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         const listeDepotsFiltres = depotsModule.length > 0 ? depotsModule : depotsEntreprise;
         setDepots(listeDepotsFiltres);
         ecrireCacheSecurise(cleCacheDepots, listeDepotsFiltres);
+      }
+
+      if (dataBureaux) {
+        const bureauxEntreprise = dataBureaux.filter(
+          (b) => String(b.id_entreprise || '').trim() === String(entrepriseId).trim()
+        );
+        setBureauxVote(bureauxEntreprise);
+        ecrireCacheSecurise(cleCacheBureaux, bureauxEntreprise);
       }
 
       if (dataEmplacements) {
@@ -823,7 +1016,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     chargerDonnees();
   }, [entrepriseId, moduleActuel]);
 
-  // Écoute des mises à jour externes (ex: nettoyage de quota depuis le Super Admin) sans casser l'existant
   useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
 
@@ -963,6 +1155,47 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     });
   };
 
+  const basculerBureauAutorise = (bureauIdVal) => {
+    const idStr = String(bureauIdVal);
+    setNouveauUser((prev) => {
+      const actuels = (prev.bureaux_vote_autorises || []).map(String);
+      const existe = actuels.includes(idStr);
+      let prochains = [];
+      let prochainDefaut = prev.id_bureau_vote_defaut ? String(prev.id_bureau_vote_defaut) : '';
+
+      if (existe) {
+        prochains = actuels.filter((id) => id !== idStr);
+        if (prochainDefaut === idStr) {
+          prochainDefaut = prochains[0] || '';
+        }
+      } else {
+        prochains = [...actuels, idStr];
+        if (!prochainDefaut) {
+          prochainDefaut = idStr;
+        }
+      }
+
+      return {
+        ...prev,
+        bureaux_vote_autorises: prochains,
+        id_bureau_vote_defaut: prochainDefaut,
+      };
+    });
+  };
+
+  const definirBureauParDefaut = (bureauIdVal) => {
+    const idStr = String(bureauIdVal);
+    setNouveauUser((prev) => {
+      const actuels = (prev.bureaux_vote_autorises || []).map(String);
+      const prochains = actuels.includes(idStr) ? actuels : [...actuels, idStr];
+      return {
+        ...prev,
+        bureaux_vote_autorises: prochains,
+        id_bureau_vote_defaut: idStr,
+      };
+    });
+  };
+
   const basculerModuleCible = (modId) => {
     if (!modulesSouscrits.includes(modId)) {
       setEtatModale({
@@ -1054,14 +1287,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       ...prev,
       id_role: roleObj ? String(roleObj.id) : '',
       nom_role: roleObj ? roleObj.nom_role : '',
-      permissions: construirePermissionsFusionnees(roleObj, {}),
+      permissions: construirePermissionsFusionnees(roleObj, {}, modulesApp),
     }));
     setAfficherModaleRoles(false);
   };
 
   const preparerEnregistrement = (e) => {
     e.preventDefault();
-    if (enTrainDeSauvegarder) return;
+    if (enTrainDeSauvegarder || estLectureSeule) return;
 
     if (!nouveauUser.nom_complet.trim()) {
       setEtatModale({
@@ -1192,6 +1425,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       msgErr.includes('id_caisse_defaut') ||
       msgErr.includes('depots_autorises') ||
       msgErr.includes('id_depot_defaut') ||
+      msgErr.includes('bureaux_vote_autorises') ||
+      msgErr.includes('id_bureau_vote_defaut') ||
       msgErr.includes('column') ||
       tentativePrincipale.error.code === 'PGRST204'
     ) {
@@ -1200,6 +1435,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       delete payloadSansColonnesAdditionnelles.id_caisse_defaut;
       delete payloadSansColonnesAdditionnelles.depots_autorises;
       delete payloadSansColonnesAdditionnelles.id_depot_defaut;
+      delete payloadSansColonnesAdditionnelles.bureaux_vote_autorises;
+      delete payloadSansColonnesAdditionnelles.id_bureau_vote_defaut;
 
       return mode === 'update'
         ? await supabase
@@ -1215,7 +1452,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   };
 
   const enregistrerUtilisateurDefinitif = async () => {
-    if (enTrainDeSauvegarder) return;
+    if (enTrainDeSauvegarder || estLectureSeule) return;
 
     const emailNettoye = (nouveauUser.email || '').trim().toLowerCase();
     const paysObj = LISTE_PAYS.find((p) => p.code === nouveauUser.pays) || LISTE_PAYS[0];
@@ -1248,36 +1485,50 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
     const permissionsEffectives = isRoleAdmin
       ? { _plein_acces: true }
-      : construirePermissionsFusionnees(selectedRoleObj, nouveauUser.permissions);
+      : construirePermissionsFusionnees(selectedRoleObj, nouveauUser.permissions, modulesApp);
 
-    const caissesAutoriseesNettoyees = estModeLivraison
+    const caissesAutoriseesNettoyees = masquerCaissesEtDepots
       ? []
       : [...new Set((nouveauUser.caisses_autorisees || []).map(String).filter(Boolean))];
-    const caisseDefautNettoyee = estModeLivraison
+    const caisseDefautNettoyee = masquerCaissesEtDepots
       ? null
       : nouveauUser.id_caisse_defaut
         ? String(nouveauUser.id_caisse_defaut)
         : caissesAutoriseesNettoyees[0] ||
           (nouveauUser.id_caisse ? String(nouveauUser.id_caisse) : null);
-    const listeCaissesFinale = estModeLivraison
+    const listeCaissesFinale = masquerCaissesEtDepots
       ? []
       : caisseDefautNettoyee && !caissesAutoriseesNettoyees.includes(String(caisseDefautNettoyee))
         ? [String(caisseDefautNettoyee), ...caissesAutoriseesNettoyees]
         : caissesAutoriseesNettoyees;
 
-    const depotsAutorisesNettoyes = estModeLivraison
+    const depotsAutorisesNettoyes = masquerCaissesEtDepots
       ? []
       : [...new Set((nouveauUser.depots_autorises || []).map(String).filter(Boolean))];
-    const depotDefautNettoye = estModeLivraison
+    const depotDefautNettoye = masquerCaissesEtDepots
       ? null
       : nouveauUser.id_depot_defaut
         ? String(nouveauUser.id_depot_defaut)
         : depotsAutorisesNettoyes[0] || null;
-    const listeDepotsFinale = estModeLivraison
+    const listeDepotsFinale = masquerCaissesEtDepots
       ? []
       : depotDefautNettoye && !depotsAutorisesNettoyes.includes(String(depotDefautNettoye))
         ? [String(depotDefautNettoye), ...depotsAutorisesNettoyes]
         : depotsAutorisesNettoyes;
+
+    const bureauxAutorisesNettoyes = estElectorat
+      ? [...new Set((nouveauUser.bureaux_vote_autorises || []).map(String).filter(Boolean))]
+      : [];
+    const bureauDefautNettoye = estElectorat
+      ? nouveauUser.id_bureau_vote_defaut
+        ? String(nouveauUser.id_bureau_vote_defaut)
+        : bureauxAutorisesNettoyes[0] || null
+      : null;
+    const listeBureauxFinale = estElectorat
+      ? bureauDefautNettoye && !bureauxAutorisesNettoyes.includes(String(bureauDefautNettoye))
+        ? [String(bureauDefautNettoye), ...bureauxAutorisesNettoyes]
+        : bureauxAutorisesNettoyes
+      : [];
 
     setEnTrainDeSauvegarder(true);
     try {
@@ -1332,6 +1583,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         caisses_autorisees: listeCaissesFinale,
         id_depot_defaut: depotDefautNettoye,
         depots_autorises: listeDepotsFinale,
+        id_bureau_vote_defaut: bureauDefautNettoye,
+        bureaux_vote_autorises: listeBureauxFinale,
         id_emplacement: estRoleLivreurStrict ? emplacementIdFinal || null : null,
         photo: nouveauUser.photo || null,
         statut: nouveauUser.statut,
@@ -1393,6 +1646,15 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         );
       });
 
+      if (estElectorat) {
+        enregistrerDansRegistreBureauxLocal(
+          entrepriseId,
+          savedUser,
+          listeBureauxFinale,
+          bureauDefautNettoye
+        );
+      }
+
       if (typeof window !== 'undefined') {
         Object.keys(localStorage).forEach((key) => {
           if (
@@ -1422,6 +1684,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   caisses_autorisees: listeCaissesFinale,
                   id_depot_defaut: depotDefautNettoye,
                   depots_autorises: listeDepotsFinale,
+                  id_bureau_vote_defaut: bureauDefautNettoye,
+                  bureaux_vote_autorises: listeBureauxFinale,
                   nom_role: nomRoleFinal,
                   role: nomRoleFinal,
                   permissions: permissionsEffectives,
@@ -1446,6 +1710,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         caisses_autorisees: listeCaissesFinale,
         id_depot_defaut: depotDefautNettoye || null,
         depots_autorises: listeDepotsFinale,
+        id_bureau_vote_defaut: bureauDefautNettoye || null,
+        bureaux_vote_autorises: listeBureauxFinale,
         acces_application: aDroitAppli,
         mot_de_passe: aDroitAppli ? savedUser.mot_de_passe || '' : null,
         permissions: permissionsEffectives,
@@ -1478,7 +1744,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       setEtatModale({
         ouverte: true,
         titre: 'Opération réussie',
-        message: 'Collaborateur enregistré et synchronisé en temps réel avec les challenges !',
+        message: 'Collaborateur enregistré et synchronisé en temps réel !',
         type: 'succes',
         onConfirmer: null,
       });
@@ -1527,12 +1793,18 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     const caissesAutoriseesDetectees = extraireCaissesAutoriseesUtilisateur(user);
     const caisseDefautDetectee =
       user.id_caisse_defaut || user.id_caisse || caissesAutoriseesDetectees[0] || '';
-    const depotsAutorisesDetectes = extraireDepotsAutorisesUtilisateur(user, entrepriseId, moduleActuel);
+    const depotsAutorisesDetectees = extraireDepotsAutorisesUtilisateur(user, entrepriseId, moduleActuel);
     const depotDefautDetecte = extraireDepotDefautUtilisateur(
       user,
-      depotsAutorisesDetectes,
+      depotsAutorisesDetectees,
       entrepriseId,
       moduleActuel
+    );
+    const bureauxAutorisesDetectes = extraireBureauxAutorisesUtilisateur(user, entrepriseId);
+    const bureauDefautDetecte = extraireBureauDefautUtilisateur(
+      user,
+      bureauxAutorisesDetectes,
+      entrepriseId
     );
 
     setNouveauUser({
@@ -1557,13 +1829,15 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       id_caisse_defaut: caisseDefautDetectee ? String(caisseDefautDetectee) : '',
       caisses_autorisees: caissesAutoriseesDetectees.map(String),
       id_depot_defaut: depotDefautDetecte ? String(depotDefautDetecte) : '',
-      depots_autorises: depotsAutorisesDetectes.map(String),
+      depots_autorises: depotsAutorisesDetectees.map(String),
+      id_bureau_vote_defaut: bureauDefautDetecte ? String(bureauDefautDetecte) : '',
+      bureaux_vote_autorises: bureauxAutorisesDetectes.map(String),
       id_emplacement: user.id_emplacement || '',
       photo: user.photo || '',
       statut: user.statut || 'ACTIF',
       acces_application: aDroitAppli,
       modules_cibles: modulesDetectes.length > 0 ? modulesDetectes : [moduleActuel],
-      permissions: construirePermissionsFusionnees(roleObjMatch, user.permissions || {}),
+      permissions: construirePermissionsFusionnees(roleObjMatch, user.permissions || {}, modulesApp),
     });
     setAfficherForm(true);
   };
@@ -1577,7 +1851,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
   };
 
   const supprimerUtilisateur = async () => {
-    if (enTrainDeSauvegarder || !userEnEdition) return;
+    if (enTrainDeSauvegarder || estLectureSeule || !userEnEdition) return;
 
     setEtatModale({
       ouverte: true,
@@ -1722,6 +1996,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           const rB = roles.find((r) => String(r.id) === String(b.id_role));
           valA = (rA ? rA.nom_role : a.nom_role) || '';
           valB = (rB ? rB.nom_role : b.nom_role) || '';
+        } else if (triCol === 'bureaux') {
+          valA = String(extraireBureauxAutorisesUtilisateur(a, entrepriseId).length);
+          valB = String(extraireBureauxAutorisesUtilisateur(b, entrepriseId).length);
         } else if (triCol === 'acces') {
           valA = String(Boolean(a.acces_application));
           valB = String(Boolean(b.acces_application));
@@ -1731,7 +2008,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         if (valA > valB) return triOrdre === 'asc' ? 1 : -1;
         return 0;
       });
-  }, [utilisateursStricts, recherche, triCol, triOrdre, mapIdStables, roles]);
+  }, [utilisateursStricts, recherche, triCol, triOrdre, mapIdStables, roles, entrepriseId]);
 
   const paysActuelObj = LISTE_PAYS.find((p) => p.code === nouveauUser.pays) || LISTE_PAYS[0];
 
@@ -1787,8 +2064,35 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     return nom.includes(q) || loc.includes(q);
   });
 
+  const bureauxAutorisesIdsSet = new Set((nouveauUser.bureaux_vote_autorises || []).map(String));
+  const bureauDefautIdStr = nouveauUser.id_bureau_vote_defaut
+    ? String(nouveauUser.id_bureau_vote_defaut)
+    : '';
+  const bureauDefautObj = bureauxVote.find((b) => String(b.id) === bureauDefautIdStr);
+  const resumeBureauxAffectes =
+    bureauxAutorisesIdsSet.size === 0
+      ? 'Affecter 1 ou plusieurs bureaux de vote...'
+      : `${bureauDefautObj ? `Défaut : ${bureauDefautObj.nom_bureau || bureauDefautObj.code_bureau}` : 'Bureau par défaut'} (${bureauxAutorisesIdsSet.size} affecté${bureauxAutorisesIdsSet.size > 1 ? 's' : ''})`;
+
+  const bureauxFiltresModale = bureauxVote.filter((b) => {
+    const q = rechercheBureauModale.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (b.nom_bureau || '').toLowerCase().includes(q) ||
+      (b.code_bureau || '').toLowerCase().includes(q) ||
+      (b.commune || '').toLowerCase().includes(q) ||
+      (b.centre_vote || '').toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="space-y-2 font-sans text-[10px]">
+      {estLectureSeule && (
+        <div className="p-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 font-bold text-[9.5px] flex items-center justify-between gap-2">
+          <span>🔒 Licence expirée : consultation active, création/modification/suppression désactivées.</span>
+        </div>
+      )}
+
       <div className={`flex justify-between items-center p-2 gap-2 flex-wrap ${cardStyle}`}>
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
           <span className="font-extrabold uppercase text-slate-900 text-[10.5px] truncate">
@@ -1810,19 +2114,24 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         </div>
         <button
           type="button"
-          disabled={enTrainDeSauvegarder}
+          disabled={enTrainDeSauvegarder || (estLectureSeule && !afficherForm)}
           onClick={() => {
             if (enTrainDeSauvegarder) return;
             if (afficherForm) {
               annulerForm();
             } else {
+              if (estLectureSeule) return;
               setNouveauUser(creerEtatUtilisateurVide());
               setUserEnEdition(null);
               setOngletFicheActif('infos');
               setAfficherForm(true);
             }
           }}
-          className="py-1.5 px-3 rounded-lg font-black transition text-center text-[10px] uppercase flex items-center justify-center gap-1 border bg-orange-600 hover:bg-orange-700 text-white border-orange-700 shadow-xs cursor-pointer"
+          className={`py-1.5 px-3 rounded-lg font-black transition text-center text-[10px] uppercase flex items-center justify-center gap-1 border shadow-xs ${
+            estLectureSeule && !afficherForm
+              ? 'bg-slate-200 text-slate-500 border-slate-300 cursor-not-allowed'
+              : 'bg-orange-600 hover:bg-orange-700 text-white border-orange-700 cursor-pointer'
+          }`}
         >
           <span>{afficherForm ? '✖' : '＋'}</span> {afficherForm ? 'Fermer' : 'Nouveau'}
         </button>
@@ -1922,7 +2231,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || estLectureSeule}
                       checked={Boolean(nouveauUser.acces_application)}
                       onChange={(e) => {
                         const coche = e.target.checked;
@@ -1949,7 +2258,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                 <div className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50">
                   <div
                     onClick={() =>
-                      !enTrainDeSauvegarder && fileInputRef.current && fileInputRef.current.click()
+                      !enTrainDeSauvegarder &&
+                      !estLectureSeule &&
+                      fileInputRef.current &&
+                      fileInputRef.current.click()
                     }
                     className="w-12 h-12 rounded-full bg-slate-800 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0 shadow-2xs cursor-pointer hover:opacity-80 transition"
                   >
@@ -1973,7 +2285,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     <input
                       type="text"
                       required
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.nom_complet}
                       onChange={(e) =>
                         setNouveauUser({ ...nouveauUser, nom_complet: e.target.value.toUpperCase() })
@@ -1988,7 +2300,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     </label>
                     <input
                       type="text"
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.prenom}
                       onChange={(e) =>
                         setNouveauUser({ ...nouveauUser, prenom: e.target.value.toUpperCase() })
@@ -2000,7 +2312,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                 </div>
 
                 <div
-                  className={`grid gap-2 ${!estModeLivraison ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}
+                  className={`grid gap-2 ${
+                    estElectorat || !estModeLivraison ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                  }`}
                 >
                   <div>
                     <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
@@ -2008,7 +2322,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     </label>
                     <button
                       type="button"
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || estLectureSeule}
                       onClick={() => {
                         setRechercheRoleModale('');
                         setAfficherModaleRoles(true);
@@ -2020,7 +2334,28 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     </button>
                   </div>
 
-                  {!estModeLivraison && (
+                  {estElectorat && (
+                    <div>
+                      <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
+                        Bureaux de vote affectés (1 ou plusieurs)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={enTrainDeSauvegarder || estLectureSeule}
+                        onClick={async () => {
+                          setRechercheBureauModale('');
+                          setAfficherModaleBureaux(true);
+                          await rafraichirBureauxDepuisBase();
+                        }}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] text-left flex justify-between items-center cursor-pointer hover:bg-slate-100 transition"
+                      >
+                        <span className="truncate">{resumeBureauxAffectes}</span>
+                        <span className="text-slate-400 shrink-0 ml-1">📍</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {!masquerCaissesEtDepots && (
                     <>
                       <div>
                         <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
@@ -2028,7 +2363,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                         </label>
                         <button
                           type="button"
-                          disabled={enTrainDeSauvegarder}
+                          disabled={enTrainDeSauvegarder || estLectureSeule}
                           onClick={async () => {
                             setRechercheCaisseModale('');
                             setAfficherModaleCaisses(true);
@@ -2047,7 +2382,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                         </label>
                         <button
                           type="button"
-                          disabled={enTrainDeSauvegarder}
+                          disabled={enTrainDeSauvegarder || estLectureSeule}
                           onClick={async () => {
                             setRechercheDepotModale('');
                             setAfficherModaleDepots(true);
@@ -2072,7 +2407,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       <div className="relative flex items-center">
                         <input
                           type={afficherMotDePasse ? 'text' : 'password'}
-                          disabled={enTrainDeSauvegarder}
+                          disabled={enTrainDeSauvegarder || estLectureSeule}
                           required={nouveauUser.acces_application}
                           value={nouveauUser.mot_de_passe}
                           onChange={(e) =>
@@ -2097,7 +2432,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       </label>
                       <input
                         type="email"
-                        disabled={enTrainDeSauvegarder}
+                        disabled={enTrainDeSauvegarder || estLectureSeule}
                         value={nouveauUser.email}
                         onChange={(e) =>
                           setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })
@@ -2115,7 +2450,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       Pays
                     </label>
                     <select
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.pays}
                       onChange={(e) => setNouveauUser({ ...nouveauUser, pays: e.target.value })}
                       className={inputStyle}
@@ -2137,7 +2472,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       </span>
                       <input
                         type="text"
-                        disabled={enTrainDeSauvegarder}
+                        disabled={enTrainDeSauvegarder || estLectureSeule}
                         maxLength={paysActuelObj.longueur}
                         value={nouveauUser.telephone}
                         onChange={gererSaisieTelephone}
@@ -2154,7 +2489,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     </label>
                     <input
                       type="email"
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.email}
                       onChange={(e) =>
                         setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })
@@ -2181,9 +2516,9 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       return (
                         <div
                           key={mod.id}
-                          onClick={() => estSouscrit && basculerModuleCible(mod.id)}
+                          onClick={() => estSouscrit && !estLectureSeule && basculerModuleCible(mod.id)}
                           className={`flex items-center justify-between p-2 rounded-lg border transition select-none ${
-                            !estSouscrit
+                            !estSouscrit || estLectureSeule
                               ? 'bg-slate-100 border-slate-200 text-slate-400 opacity-60 cursor-not-allowed'
                               : estCoche
                                 ? 'bg-orange-50 border-orange-300 text-slate-900 font-black cursor-pointer shadow-2xs'
@@ -2193,7 +2528,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                           <div className="flex items-center gap-2 truncate">
                             <input
                               type="checkbox"
-                              disabled={!estSouscrit}
+                              disabled={!estSouscrit || estLectureSeule}
                               checked={estCoche}
                               onChange={() => {}}
                               className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer disabled:cursor-not-allowed"
@@ -2253,33 +2588,37 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                             <td className="p-2 text-center">
                               <input
                                 type="checkbox"
+                                disabled={estLectureSeule}
                                 checked={p.lecture}
                                 onChange={() => togglePermissionUser(m.id, 'lecture')}
-                                className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer"
+                                className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="p-2 text-center">
                               <input
                                 type="checkbox"
+                                disabled={estLectureSeule}
                                 checked={p.creation}
                                 onChange={() => togglePermissionUser(m.id, 'creation')}
-                                className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+                                className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="p-2 text-center">
                               <input
                                 type="checkbox"
+                                disabled={estLectureSeule}
                                 checked={p.modification}
                                 onChange={() => togglePermissionUser(m.id, 'modification')}
-                                className="w-3.5 h-3.5 accent-blue-600 rounded cursor-pointer"
+                                className="w-3.5 h-3.5 accent-blue-600 rounded cursor-pointer disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="p-2 text-center">
                               <input
                                 type="checkbox"
+                                disabled={estLectureSeule}
                                 checked={p.suppression}
                                 onChange={() => togglePermissionUser(m.id, 'suppression')}
-                                className="w-3.5 h-3.5 accent-rose-600 rounded cursor-pointer"
+                                className="w-3.5 h-3.5 accent-rose-600 rounded cursor-pointer disabled:cursor-not-allowed"
                               />
                             </td>
                           </tr>
@@ -2295,9 +2634,13 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               {userEnEdition ? (
                 <button
                   type="button"
-                  disabled={enTrainDeSauvegarder}
+                  disabled={enTrainDeSauvegarder || estLectureSeule}
                   onClick={supprimerUtilisateur}
-                  className="bg-red-600 hover:bg-red-700 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] shadow-2xs transition cursor-pointer"
+                  className={`font-bold px-3 py-1.5 rounded-lg text-[10px] shadow-2xs transition ${
+                    estLectureSeule
+                      ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                      : 'bg-red-600 hover:bg-red-700 text-white cursor-pointer'
+                  }`}
                 >
                   🗑️ Supprimer
                 </button>
@@ -2315,8 +2658,12 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                 </button>
                 <button
                   type="submit"
-                  disabled={enTrainDeSauvegarder}
-                  className="font-black px-4 py-1.5 rounded-lg text-[10px] shadow-2xs transition cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white"
+                  disabled={enTrainDeSauvegarder || estLectureSeule}
+                  className={`font-black px-4 py-1.5 rounded-lg text-[10px] shadow-2xs transition ${
+                    estLectureSeule
+                      ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                  }`}
                 >
                   {enTrainDeSauvegarder
                     ? 'Enregistrement...'
@@ -2327,6 +2674,134 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {afficherModaleBureaux && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[82vh] p-4 flex flex-col space-y-3">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2 shrink-0">
+              <div>
+                <h4 className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
+                  <span>📍</span> Bureaux de vote affectés & Bureau par défaut
+                </h4>
+                <p className="text-[8.5px] font-semibold text-slate-500">
+                  Cochez 1 ou plusieurs bureaux pour ce scrutateur, puis choisissez le défaut.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAfficherModaleBureaux(false)}
+                className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="shrink-0">
+              <input
+                type="text"
+                value={rechercheBureauModale}
+                onChange={(e) => setRechercheBureauModale(e.target.value.toUpperCase())}
+                placeholder="Rechercher un bureau, commune ou centre..."
+                autoFocus
+                className={inputStyle}
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-1.5">
+              {chargementBureauxModale && bureauxFiltresModale.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 font-bold">
+                  Chargement des bureaux de vote...
+                </div>
+              ) : bureauxFiltresModale.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 font-bold">
+                  Aucun bureau de vote trouvé pour {entrepriseId}.
+                </div>
+              ) : (
+                bureauxFiltresModale.map((b) => {
+                  const idBureauStr = String(b.id);
+                  const estAutorise = bureauxAutorisesIdsSet.has(idBureauStr);
+                  const estDefaut = bureauDefautIdStr === idBureauStr;
+
+                  return (
+                    <div
+                      key={b.id}
+                      onClick={() => !estLectureSeule && basculerBureauAutorise(idBureauStr)}
+                      className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-2 ${
+                        estLectureSeule ? 'cursor-not-allowed opacity-75 ' : 'cursor-pointer '
+                      }${
+                        estDefaut
+                          ? 'bg-emerald-50/80 border-emerald-400 text-slate-900 shadow-2xs'
+                          : estAutorise
+                            ? 'bg-orange-50/70 border-orange-300 text-slate-900'
+                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          disabled={estLectureSeule}
+                          checked={estAutorise}
+                          onChange={() => {}}
+                          className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-black uppercase text-[10px] text-slate-900 truncate">
+                            {b.commune ? `${b.commune} — ` : ''}
+                            {b.nom_bureau || b.code_bureau || 'BUREAU'}
+                          </p>
+                          <span className="text-[8px] font-bold text-slate-500 uppercase truncate block">
+                            {b.centre_vote || ''} {b.code_bureau ? `• ${b.code_bureau}` : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={estLectureSeule}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          definirBureauParDefaut(idBureauStr);
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[8.5px] font-black shrink-0 transition cursor-pointer ${
+                          estDefaut
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'bg-slate-100 hover:bg-orange-100 text-slate-700 hover:text-orange-800 border border-slate-200'
+                        }`}
+                      >
+                        {estDefaut ? '★ Par défaut' : 'Définir défaut'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pt-2 flex justify-between items-center border-t border-slate-100 shrink-0">
+              <button
+                type="button"
+                disabled={estLectureSeule}
+                onClick={() =>
+                  setNouveauUser((prev) => ({
+                    ...prev,
+                    bureaux_vote_autorises: [],
+                    id_bureau_vote_defaut: '',
+                  }))
+                }
+                className="text-[9px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+              >
+                Effacer la sélection
+              </button>
+              <button
+                type="button"
+                onClick={() => setAfficherModaleBureaux(false)}
+                className="bg-orange-600 hover:bg-orange-700 text-white font-black px-4 py-1.5 rounded-lg text-[10px] shadow-2xs transition cursor-pointer"
+              >
+                Valider ({bureauxAutorisesIdsSet.size})
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2381,8 +2856,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   return (
                     <div
                       key={c.id}
-                      onClick={() => basculerCaisseAutorisee(idCaisseStr)}
-                      className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
+                      onClick={() => !estLectureSeule && basculerCaisseAutorisee(idCaisseStr)}
+                      className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-2 ${
+                        estLectureSeule ? 'cursor-not-allowed opacity-75 ' : 'cursor-pointer '
+                      }${
                         estDefaut
                           ? 'bg-emerald-50/80 border-emerald-400 text-slate-900 shadow-2xs'
                           : estAutorisee
@@ -2393,6 +2870,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       <div className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
+                          disabled={estLectureSeule}
                           checked={estAutorisee}
                           onChange={() => {}}
                           className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer shrink-0"
@@ -2412,6 +2890,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
                       <button
                         type="button"
+                        disabled={estLectureSeule}
                         onClick={(e) => {
                           e.stopPropagation();
                           definirCaisseParDefaut(idCaisseStr);
@@ -2433,6 +2912,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
             <div className="pt-2 flex justify-between items-center border-t border-slate-100 shrink-0">
               <button
                 type="button"
+                disabled={estLectureSeule}
                 onClick={() =>
                   setNouveauUser((prev) => ({
                     ...prev,
@@ -2441,7 +2921,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     id_caisse: '',
                   }))
                 }
-                className="text-[9px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                className="text-[9px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer disabled:opacity-50"
               >
                 Effacer la sélection
               </button>
@@ -2509,8 +2989,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   return (
                     <div
                       key={idDepotStr}
-                      onClick={() => basculerDepotAutorise(idDepotStr)}
-                      className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
+                      onClick={() => !estLectureSeule && basculerDepotAutorise(idDepotStr)}
+                      className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-2 ${
+                        estLectureSeule ? 'cursor-not-allowed opacity-75 ' : 'cursor-pointer '
+                      }${
                         estDefaut
                           ? 'bg-emerald-50/80 border-emerald-400 text-slate-900 shadow-2xs'
                           : estAutorise
@@ -2521,6 +3003,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       <div className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
+                          disabled={estLectureSeule}
                           checked={estAutorise}
                           onChange={() => {}}
                           className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer shrink-0"
@@ -2543,6 +3026,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
                       <button
                         type="button"
+                        disabled={estLectureSeule}
                         onClick={(e) => {
                           e.stopPropagation();
                           definirDepotParDefaut(idDepotStr);
@@ -2564,6 +3048,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
             <div className="pt-2 flex justify-between items-center border-t border-slate-100 shrink-0">
               <button
                 type="button"
+                disabled={estLectureSeule}
                 onClick={() =>
                   setNouveauUser((prev) => ({
                     ...prev,
@@ -2571,7 +3056,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     id_depot_defaut: '',
                   }))
                 }
-                className="text-[9px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                className="text-[9px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer disabled:opacity-50"
               >
                 Effacer la sélection
               </button>
@@ -2623,8 +3108,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   return (
                     <div
                       key={r.id}
-                      onClick={() => selectionnerRoleModale(r)}
-                      className={`p-2.5 rounded-xl border transition cursor-pointer flex justify-between items-center ${
+                      onClick={() => !estLectureSeule && selectionnerRoleModale(r)}
+                      className={`p-2.5 rounded-xl border transition flex justify-between items-center ${
+                        estLectureSeule ? 'cursor-not-allowed opacity-75 ' : 'cursor-pointer '
+                      }${
                         estActif
                           ? 'bg-orange-50 border-orange-500 text-orange-900 font-black shadow-2xs'
                           : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800 font-bold'
@@ -2673,25 +3160,25 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                   <tr>
                     <th className="p-2">Module / Table</th>
                     <th
-                      onClick={() => basculerColonneGlobale('lecture')}
+                      onClick={() => !estLectureSeule && basculerColonneGlobale('lecture')}
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
                     >
                       Lecture ↕
                     </th>
                     <th
-                      onClick={() => basculerColonneGlobale('creation')}
+                      onClick={() => !estLectureSeule && basculerColonneGlobale('creation')}
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
                     >
                       Création ↕
                     </th>
                     <th
-                      onClick={() => basculerColonneGlobale('modification')}
+                      onClick={() => !estLectureSeule && basculerColonneGlobale('modification')}
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
                     >
                       Modif. ↕
                     </th>
                     <th
-                      onClick={() => basculerColonneGlobale('suppression')}
+                      onClick={() => !estLectureSeule && basculerColonneGlobale('suppression')}
                       className="p-2 text-center cursor-pointer hover:bg-orange-100 transition select-none text-orange-800"
                     >
                       Suppr. ↕
@@ -2715,40 +3202,45 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                         <td className="p-2 text-center">
                           <input
                             type="checkbox"
+                            disabled={estLectureSeule}
                             checked={p.lecture}
                             onChange={() => togglePermissionUser(m.id, 'lecture')}
-                            className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer"
+                            className="w-3.5 h-3.5 accent-orange-600 rounded cursor-pointer disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="p-2 text-center">
                           <input
                             type="checkbox"
+                            disabled={estLectureSeule}
                             checked={p.creation}
                             onChange={() => togglePermissionUser(m.id, 'creation')}
-                            className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+                            className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="p-2 text-center">
                           <input
                             type="checkbox"
+                            disabled={estLectureSeule}
                             checked={p.modification}
                             onChange={() => togglePermissionUser(m.id, 'modification')}
-                            className="w-3.5 h-3.5 accent-blue-600 rounded cursor-pointer"
+                            className="w-3.5 h-3.5 accent-blue-600 rounded cursor-pointer disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="p-2 text-center">
                           <input
                             type="checkbox"
+                            disabled={estLectureSeule}
                             checked={p.suppression}
                             onChange={() => togglePermissionUser(m.id, 'suppression')}
-                            className="w-3.5 h-3.5 accent-rose-600 rounded cursor-pointer"
+                            className="w-3.5 h-3.5 accent-rose-600 rounded cursor-pointer disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="p-2 text-center">
                           <button
                             type="button"
+                            disabled={estLectureSeule}
                             onClick={() => accorderToutModuleUser(m.id, !estToutAccorde)}
-                            className={`px-2 py-0.5 rounded font-black text-[8.5px] cursor-pointer ${
+                            className={`px-2 py-0.5 rounded font-black text-[8.5px] cursor-pointer disabled:opacity-50 ${
                               estToutAccorde
                                 ? 'bg-rose-50 text-rose-700 border border-rose-200'
                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -2891,6 +3383,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                     >
                       Rôle {rendreFlecheTri('role')}
                     </th>
+                    {estElectorat && (
+                      <th
+                        onClick={() => !enTrainDeSauvegarder && gererTri('bureaux')}
+                        className="p-2 cursor-pointer hover:text-orange-600"
+                      >
+                        Bureaux affectés {rendreFlecheTri('bureaux')}
+                      </th>
+                    )}
                     <th
                       onClick={() => !enTrainDeSauvegarder && gererTri('acces')}
                       className="p-2 text-center cursor-pointer hover:text-orange-600"
@@ -2906,6 +3406,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                       (roleTrouve ? roleTrouve.nom_role : u.nom_role) || 'NON DÉFINI';
                     const aAcces = Boolean(u.acces_application);
                     const idAffichageLisible = mapIdStables.get(u.id) || `${entrepriseId}-01`;
+
+                    const idsBureauxUser = extraireBureauxAutorisesUtilisateur(u, entrepriseId);
+                    const bureauxLabels = idsBureauxUser.map((idB) => {
+                      const found = bureauxVote.find((b) => String(b.id) === String(idB));
+                      return found
+                        ? found.nom_bureau || found.code_bureau || `BV #${idB}`
+                        : `BV #${idB}`;
+                    });
 
                     return (
                       <tr
@@ -2945,6 +3453,35 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
                             🛡️ {libelleRole}
                           </span>
                         </td>
+                        {estElectorat && (
+                          <td className="p-2">
+                            {bureauxLabels.length === 0 ? (
+                              <span className="inline-block px-1.5 py-0.5 rounded text-[8.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Aucun bureau
+                              </span>
+                            ) : (
+                              <div className="flex flex-wrap gap-1 max-w-[240px]">
+                                {bureauxLabels.slice(0, 2).map((lbl, idx) => (
+                                  <span
+                                    key={`${u.id}_bv_${idx}`}
+                                    className="inline-block px-1.5 py-0.5 rounded text-[8.5px] font-bold bg-blue-50 text-blue-800 border border-blue-200 truncate max-w-[115px]"
+                                    title={bureauxLabels.join(', ')}
+                                  >
+                                    📍 {lbl}
+                                  </span>
+                                ))}
+                                {bureauxLabels.length > 2 && (
+                                  <span
+                                    className="inline-block px-1.5 py-0.5 rounded text-[8.5px] font-black bg-slate-100 text-slate-700 border border-slate-200"
+                                    title={bureauxLabels.join(', ')}
+                                  >
+                                    +{bureauxLabels.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        )}
                         <td className="p-2 text-center">
                           <span
                             className={`inline-block px-2 py-0.5 rounded font-black text-[9px] border whitespace-nowrap ${

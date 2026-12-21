@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
+
+const CLE_PERMISSION_SCRUTINS = 'electorat_scrutins';
 
 const genererCodeScrutin = (nom) => {
   return String(nom || '')
@@ -14,9 +16,58 @@ const genererCodeScrutin = (nom) => {
     .replace(/^_+|_+$/g, '');
 };
 
+const lireDroitsScrutins = () => {
+  const defaut = { lecture: true, creation: true, modification: true, suppression: true };
+  if (typeof window === 'undefined') return defaut;
+
+  try {
+    const rawUser =
+      localStorage.getItem('utilisateur_connecte') ||
+      localStorage.getItem('user_session') ||
+      localStorage.getItem('4ts_user') ||
+      localStorage.getItem('utilisateur');
+    if (!rawUser) return defaut;
+
+    const user = JSON.parse(rawUser);
+    if (!user || typeof user !== 'object') return defaut;
+
+    const role = String(user.nom_role || user.role || '').trim().toUpperCase();
+    const perms = user.permissions;
+    if (role === 'ADMINISTRATEUR' || perms?._plein_acces === true) {
+      return defaut;
+    }
+
+    if (!perms || typeof perms !== 'object') return defaut;
+
+    const p = perms[CLE_PERMISSION_SCRUTINS];
+    if (!p || typeof p !== 'object') {
+      return { lecture: false, creation: false, modification: false, suppression: false };
+    }
+
+    return {
+      lecture: Boolean(p.lecture),
+      creation: Boolean(p.creation),
+      modification: Boolean(p.modification),
+      suppression: Boolean(p.suppression),
+    };
+  } catch (e) {
+    return defaut;
+  }
+};
+
+const verifierLicenceExpiree = () => {
+  if (typeof window === 'undefined') return false;
+  const flag =
+    localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+  return flag === 'true' || flag === '1';
+};
+
 export default function GestionScrutinsElectoraux({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
   const moduleActuel = 'ELECTORAT';
+
+  const [droits, setDroits] = useState(() => lireDroitsScrutins());
+  const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpiree());
 
   const [scrutins, setScrutins] = useState([]);
   const [recherche, setRecherche] = useState('');
@@ -37,26 +88,40 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
   });
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const entParam = params.get('entreprise');
-      let sessionEntId = null;
-      try {
-        const userStr =
-          localStorage.getItem('user_session') ||
-          localStorage.getItem('4ts_user') ||
-          localStorage.getItem('utilisateur');
-        if (userStr) {
-          const parsed = JSON.parse(userStr);
-          sessionEntId = parsed.id_entreprise || parsed.entreprise_id;
-        }
-      } catch (e) {}
+    if (typeof window === 'undefined') return;
 
-      if (entParam) setEntrepriseId(entParam);
-      else if (sessionEntId && (!propEntrepriseId || propEntrepriseId === '4TS-234321'))
-        setEntrepriseId(sessionEntId);
-      else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
-    }
+    const synchroniserContexte = () => {
+      setDroits(lireDroitsScrutins());
+      setLicenceExpiree(verifierLicenceExpiree());
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const entParam = params.get('entreprise');
+    let sessionEntId = null;
+    try {
+      const userStr =
+        localStorage.getItem('utilisateur_connecte') ||
+        localStorage.getItem('user_session') ||
+        localStorage.getItem('4ts_user') ||
+        localStorage.getItem('utilisateur');
+      if (userStr) {
+        const parsed = JSON.parse(userStr);
+        sessionEntId = parsed.id_entreprise || parsed.entreprise_id;
+      }
+    } catch (e) {}
+
+    if (entParam) setEntrepriseId(entParam);
+    else if (sessionEntId && (!propEntrepriseId || propEntrepriseId === '4TS-234321'))
+      setEntrepriseId(sessionEntId);
+    else if (propEntrepriseId) setEntrepriseId(propEntrepriseId);
+
+    synchroniserContexte();
+    window.addEventListener('storage', synchroniserContexte);
+    window.addEventListener('4ts_personnel_updated', synchroniserContexte);
+    return () => {
+      window.removeEventListener('storage', synchroniserContexte);
+      window.removeEventListener('4ts_personnel_updated', synchroniserContexte);
+    };
   }, [propEntrepriseId]);
 
   const chargerScrutins = async () => {
@@ -83,10 +148,29 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
   };
 
   useEffect(() => {
-    if (entrepriseId) chargerScrutins();
-  }, [entrepriseId]);
+    if (entrepriseId && droits.lecture) chargerScrutins();
+  }, [entrepriseId, droits.lecture]);
+
+  const peutModifierActuel = useMemo(() => {
+    if (licenceExpiree) return false;
+    return scrutinEnEdition ? droits.modification : droits.creation;
+  }, [licenceExpiree, scrutinEnEdition, droits.modification, droits.creation]);
+
+  const peutSupprimerActuel = useMemo(() => {
+    if (licenceExpiree || !scrutinEnEdition) return false;
+    return droits.suppression;
+  }, [licenceExpiree, scrutinEnEdition, droits.suppression]);
 
   const ouvrirModalAjout = () => {
+    if (!droits.creation || licenceExpiree) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : création désactivée (mode lecture seule).'
+          : "Vous n'avez pas le droit de créer un scrutin.",
+      });
+      return;
+    }
     setScrutinEnEdition(null);
     setFormScrutin({
       nom_scrutin: '',
@@ -114,7 +198,7 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
 
   const sauvegarderScrutin = async (e) => {
     e.preventDefault();
-    if (!formScrutin.nom_scrutin.trim()) return;
+    if (!formScrutin.nom_scrutin.trim() || !peutModifierActuel) return;
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
 
@@ -169,6 +253,15 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
   };
 
   const supprimerScrutin = async (idScrutin) => {
+    if (!droits.suppression || licenceExpiree) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : suppression désactivée.'
+          : "Vous n'avez pas le droit de supprimer un scrutin.",
+      });
+      return;
+    }
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     try {
       const { error } = await supabase
@@ -196,8 +289,27 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
     );
   });
 
+  if (!droits.lecture) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-200 p-6 text-center space-y-2 text-slate-900 shadow-sm">
+        <div className="text-2xl">🔒</div>
+        <h4 className="font-black uppercase text-xs text-rose-700">Accès refusé — Scrutins Électoraux</h4>
+        <p className="text-xs text-slate-600">
+          Votre profil ne dispose pas du droit de lecture sur le module <strong>electorat_scrutins</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 text-xs font-sans text-white">
+      {licenceExpiree && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2">
+          <span>🔒</span>
+          <span>Licence expirée : consultation active, création, modification et suppression désactivées.</span>
+        </div>
+      )}
+
       {/* EN-TÊTE */}
       <div className="bg-[#0b1329] px-4 py-3.5 rounded-xl border border-slate-700 shadow-md flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -212,13 +324,20 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={ouvrirModalAjout}
-          className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-4 py-2 rounded-lg text-xs uppercase shadow-md transition cursor-pointer flex items-center gap-1.5"
-        >
-          <span>➕</span> NOUVEAU SCRUTIN
-        </button>
+        {droits.creation && (
+          <button
+            type="button"
+            disabled={licenceExpiree}
+            onClick={ouvrirModalAjout}
+            className={`font-black px-4 py-2 rounded-lg text-xs uppercase shadow-md transition flex items-center gap-1.5 ${
+              licenceExpiree
+                ? 'bg-slate-600 text-slate-300 cursor-not-allowed'
+                : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white cursor-pointer'
+            }`}
+          >
+            <span>➕</span> NOUVEAU SCRUTIN
+          </button>
+        )}
       </div>
 
       {/* LISTE DES SCRUTINS */}
@@ -239,7 +358,8 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
         <div className="divide-y divide-slate-200 max-h-[65vh] overflow-y-auto">
           {scrutinsFiltres.length === 0 ? (
             <div className="p-8 text-center text-slate-500 font-bold">
-              Aucun scrutin créé pour le moment. Cliquez sur « ➕ NOUVEAU SCRUTIN » pour commencer.
+              Aucun scrutin créé pour le moment.
+              {droits.creation && !licenceExpiree ? ' Cliquez sur « ➕ NOUVEAU SCRUTIN » pour commencer.' : ''}
             </div>
           ) : (
             scrutinsFiltres.map((s) => (
@@ -247,7 +367,7 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                 key={s.id}
                 onClick={() => ouvrirModalEdition(s)}
                 className="p-3.5 flex flex-wrap justify-between items-center gap-3 hover:bg-amber-50/70 transition cursor-pointer"
-                title="Cliquer pour modifier ce scrutin"
+                title={droits.modification && !licenceExpiree ? 'Cliquer pour modifier ce scrutin' : 'Cliquer pour consulter ce scrutin'}
               >
                 <div>
                   <span className="font-black text-slate-900 uppercase text-xs block">
@@ -269,7 +389,9 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                   >
                     {s.est_actif ? 'Actif' : 'Clôturé'}
                   </span>
-                  <span className="text-slate-400 text-xs">✏️</span>
+                  <span className="text-slate-400 text-xs">
+                    {droits.modification && !licenceExpiree ? '✏️' : '👁️'}
+                  </span>
                 </div>
               </div>
             ))
@@ -277,14 +399,18 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
         </div>
       </div>
 
-      {/* MODALE AJOUT / MODIFICATION */}
+      {/* MODALE AJOUT / MODIFICATION / CONSULTATION */}
       {modaleAjoutOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden">
             <div className="bg-slate-100 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider flex items-center gap-2">
-                <span>{scrutinEnEdition ? '✏️' : '➕'}</span>{' '}
-                {scrutinEnEdition ? 'MODIFIER LE SCRUTIN' : 'CRÉER UN SCRUTIN ÉLECTORAL'}
+                <span>{scrutinEnEdition ? (peutModifierActuel ? '✏️' : '👁️') : '➕'}</span>{' '}
+                {scrutinEnEdition
+                  ? peutModifierActuel
+                    ? 'MODIFIER LE SCRUTIN'
+                    : 'CONSULTER LE SCRUTIN'
+                  : 'CRÉER UN SCRUTIN ÉLECTORAL'}
               </h4>
               <button
                 type="button"
@@ -306,6 +432,7 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                 <input
                   type="text"
                   required
+                  disabled={!peutModifierActuel}
                   placeholder="EX: PRÉSIDENTIELLE 2026, MUNICIPALES, LÉGISLATIVES..."
                   value={formScrutin.nom_scrutin}
                   onChange={(e) => {
@@ -316,7 +443,7 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                       code_scrutin: scrutinEnEdition ? prev.code_scrutin : genererCodeScrutin(val)
                     }));
                   }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-black uppercase text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-black uppercase text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 disabled:opacity-70"
                 />
               </div>
 
@@ -328,12 +455,13 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                   <input
                     type="text"
                     required
+                    disabled={!peutModifierActuel}
                     placeholder="EX: PRESIDENTIELLE_2026"
                     value={formScrutin.code_scrutin}
                     onChange={(e) =>
                       setFormScrutin({ ...formScrutin, code_scrutin: genererCodeScrutin(e.target.value) })
                     }
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold uppercase text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold uppercase text-xs text-slate-900 focus:outline-none focus:border-amber-500 disabled:opacity-70"
                   />
                 </div>
                 <div>
@@ -342,9 +470,10 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                   </label>
                   <input
                     type="date"
+                    disabled={!peutModifierActuel}
                     value={formScrutin.date_scrutin}
                     onChange={(e) => setFormScrutin({ ...formScrutin, date_scrutin: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold text-xs text-slate-900 focus:outline-none focus:border-amber-500 disabled:opacity-70"
                   />
                 </div>
               </div>
@@ -355,19 +484,21 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                 </label>
                 <textarea
                   rows="2"
+                  disabled={!peutModifierActuel}
                   placeholder="Précisions éventuelles sur ce scrutin..."
                   value={formScrutin.description}
                   onChange={(e) => setFormScrutin({ ...formScrutin, description: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-medium text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-medium text-xs text-slate-900 focus:outline-none focus:border-amber-500 disabled:opacity-70"
                 />
               </div>
 
               <label className="flex items-center gap-2 bg-slate-50 border border-slate-300 px-3.5 py-2.5 rounded-xl cursor-pointer">
                 <input
                   type="checkbox"
+                  disabled={!peutModifierActuel}
                   checked={formScrutin.est_actif}
                   onChange={(e) => setFormScrutin({ ...formScrutin, est_actif: e.target.checked })}
-                  className="accent-emerald-600 w-4 h-4"
+                  className="accent-emerald-600 w-4 h-4 disabled:opacity-70"
                 />
                 <span className="font-bold text-slate-800 text-xs uppercase">
                   Scrutin actif (visible pour la saisie terrain et la War Room)
@@ -375,11 +506,16 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
               </label>
 
               <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2.5">
-                {scrutinEnEdition ? (
+                {scrutinEnEdition && droits.suppression ? (
                   <button
                     type="button"
+                    disabled={!peutSupprimerActuel}
                     onClick={() => supprimerScrutin(scrutinEnEdition.id)}
-                    className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase shadow-md transition cursor-pointer"
+                    className={`px-4 py-2.5 rounded-xl font-black text-xs uppercase shadow-md transition ${
+                      peutSupprimerActuel
+                        ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    }`}
                   >
                     Supprimer 🗑️
                   </button>
@@ -396,19 +532,21 @@ export default function GestionScrutinsElectoraux({ entrepriseId: propEntreprise
                     }}
                     className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs uppercase border border-slate-300 transition cursor-pointer"
                   >
-                    Annuler
+                    {peutModifierActuel ? 'Annuler' : 'Fermer'}
                   </button>
-                  <button
-                    type="submit"
-                    disabled={sauvegardeEnCours}
-                    className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
-                  >
-                    {sauvegardeEnCours
-                      ? 'Enregistrement...'
-                      : scrutinEnEdition
-                      ? 'Modifier ✓'
-                      : 'Créer le scrutin ✓'}
-                  </button>
+                  {peutModifierActuel && (
+                    <button
+                      type="submit"
+                      disabled={sauvegardeEnCours}
+                      className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                    >
+                      {sauvegardeEnCours
+                        ? 'Enregistrement...'
+                        : scrutinEnEdition
+                        ? 'Modifier ✓'
+                        : 'Créer le scrutin ✓'}
+                    </button>
+                  )}
                 </div>
               </div>
             </form>

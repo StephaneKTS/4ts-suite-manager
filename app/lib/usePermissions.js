@@ -3,14 +3,110 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 
+const CLES_USER_STORAGE = [
+  'utilisateur_connecte',
+  'user_session',
+  '4ts_user',
+  'utilisateur',
+];
+
+const ROLES_PLEIN_ACCES = new Set([
+  'ADMINISTRATEUR',
+  'ADMIN',
+  'SUPER_ADMIN',
+  'SUPERADMIN',
+  'DIRECTEUR',
+]);
+
+const EQUIVALENTS_MODULES = {
+  articles: 'articles_stock',
+  stock: 'articles_stock',
+  articles_stock: 'articles_stock',
+  tarifs_caisses: 'tarifs_articles_caisses',
+  tarifs_articles_caisses: 'tarifs_articles_caisses',
+  depots: 'depots_stock',
+  depots_stock: 'depots_stock',
+  emplacements: 'emplacements_stock',
+  emplacements_stock: 'emplacements_stock',
+  familles: 'familles_articles',
+  familles_articles: 'familles_articles',
+  mouvements: 'mouvements_stock',
+  mouvements_stock: 'mouvements_stock',
+  caisse: 'caisse',
+  caisses: 'caisses',
+  ventes: 'caisse',
+  ventes_historiques: 'caisse',
+  clients: 'clients',
+  categories_clients: 'categories_clients',
+  fournisseurs: 'fournisseurs',
+  approvisionnements: 'approvisionnements',
+  commandes_livraison: 'commandes_livraison',
+  commandes_livraison_en_tete: 'commandes_livraison',
+  grille_tarifaire: 'grille_tarifaire',
+  grille_tarifaire_livraison: 'grille_tarifaire',
+  challenges_commerciaux: 'challenges_commerciaux',
+  plan_comptable: 'plan_comptable',
+  journal: 'plan_comptable',
+  roles: 'roles_utilisateurs',
+  utilisateurs: 'roles_utilisateurs',
+  roles_utilisateurs: 'roles_utilisateurs',
+  gestion_tables: 'gestion_tables',
+  // Module Électorat
+  saisie_pv: 'electorat_saisie_pv',
+  scan_pv: 'electorat_saisie_pv',
+  saisie_terrain_scan_pv: 'electorat_saisie_pv',
+  electorat_saisie_pv: 'electorat_saisie_pv',
+  bureaux_vote: 'electorat_bureaux_vote',
+  electorat_bureaux_vote: 'electorat_bureaux_vote',
+  cartographie: 'electorat_cartographie',
+  electorat_cartographie: 'electorat_cartographie',
+};
+
+const parserJsonSafe = (valeur, fallback = null) => {
+  if (!valeur) return fallback;
+  if (typeof valeur === 'object') return valeur;
+  if (typeof valeur === 'string') {
+    try {
+      return JSON.parse(valeur);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+};
+
 const lireUtilisateurConnecteLocal = () => {
   if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem('utilisateur_connecte');
-    return raw ? JSON.parse(raw) : null;
-  } catch (e) {
-    return null;
+  for (const cle of CLES_USER_STORAGE) {
+    const parsed = parserJsonSafe(localStorage.getItem(cle), null);
+    if (parsed && typeof parsed === 'object') return parsed;
   }
+  return null;
+};
+
+const estRoleAdmin = (user) => {
+  if (!user || typeof user !== 'object') return false;
+  const role = String(user.nom_role || user.role || '').trim().toUpperCase();
+  if (ROLES_PLEIN_ACCES.has(role)) return true;
+  const perms = parserJsonSafe(user.permissions, null);
+  return Boolean(perms?._plein_acces === true || user._plein_acces === true);
+};
+
+const normaliserObjetPerm = (perm) => {
+  if (typeof perm === 'boolean') {
+    return { lecture: perm, creation: perm, modification: perm, suppression: perm };
+  }
+  if (perm && typeof perm === 'object') {
+    const lecture = Boolean(perm.lecture ?? perm.voir ?? perm.acces ?? false);
+    return {
+      ...perm,
+      lecture,
+      creation: Boolean(perm.creation ?? perm.ajouter ?? false),
+      modification: Boolean(perm.modification ?? perm.modifier ?? false),
+      suppression: Boolean(perm.suppression ?? perm.supprimer ?? false),
+    };
+  }
+  return { lecture: false, creation: false, modification: false, suppression: false };
 };
 
 const lirePermissionsInitiales = (utilisateurConnecte, emailConnecte) => {
@@ -23,51 +119,44 @@ const lirePermissionsInitiales = (utilisateurConnecte, emailConnecte) => {
     .trim()
     .toLowerCase();
 
-  if (emailEffectif === 'stephs7352@gmail.com') {
+  if (emailEffectif === 'stephs7352@gmail.com' || estRoleAdmin(userLocal)) {
     return { _plein_acces: true };
   }
 
-  try {
-    const sessionPerms = localStorage.getItem('permissions_utilisateur');
-    if (sessionPerms) {
-      const parsed = JSON.parse(sessionPerms);
-      if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) {}
+  const sessionPerms = parserJsonSafe(localStorage.getItem('permissions_utilisateur'), null);
+  if (sessionPerms && typeof sessionPerms === 'object' && Object.keys(sessionPerms).length > 0) {
+    return sessionPerms;
+  }
 
-  if (
-    userLocal?.permissions &&
-    typeof userLocal.permissions === 'object' &&
-    Object.keys(userLocal.permissions).length > 0
-  ) {
-    return userLocal.permissions;
+  const userPerms = parserJsonSafe(userLocal?.permissions, null);
+  if (userPerms && typeof userPerms === 'object' && Object.keys(userPerms).length > 0) {
+    return userPerms;
   }
 
   return { _aucun_acces: true };
+};
+
+const extraireListeIds = (record, champListe, champDefaut, champSec) => {
+  const raw = record?.[champListe];
+  if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+  const parsed = parserJsonSafe(raw, null);
+  if (Array.isArray(parsed)) return parsed.map(String).filter(Boolean);
+  const unique = record?.[champDefaut] || record?.[champSec];
+  return unique ? [String(unique)] : [];
 };
 
 export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant) {
   const [permissionsUser, setPermissionsUser] = useState(() =>
     lirePermissionsInitiales(utilisateurConnecte, emailConnecte)
   );
-  const [caissesAutorisees, setCaissesAutorisees] = useState(() => {
-    const userLocal = lireUtilisateurConnecteLocal();
-    const raw = userLocal?.caisses_autorisees;
-    if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
-    return userLocal?.id_caisse_defaut || userLocal?.id_caisse
-      ? [String(userLocal.id_caisse_defaut || userLocal.id_caisse)]
-      : [];
-  });
-  const [depotsAutorises, setDepotsAutorises] = useState(() => {
-    const userLocal = lireUtilisateurConnecteLocal();
-    const raw = userLocal?.depots_autorises;
-    if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
-    return userLocal?.id_depot_defaut || userLocal?.id_depot
-      ? [String(userLocal.id_depot_defaut || userLocal.id_depot)]
-      : [];
-  });
+  const [chargementPermissions, setChargementPermissions] = useState(true);
+
+  const [caissesAutorisees, setCaissesAutorisees] = useState(() =>
+    extraireListeIds(lireUtilisateurConnecteLocal(), 'caisses_autorisees', 'id_caisse_defaut', 'id_caisse')
+  );
+  const [depotsAutorises, setDepotsAutorises] = useState(() =>
+    extraireListeIds(lireUtilisateurConnecteLocal(), 'depots_autorises', 'id_depot_defaut', 'id_depot')
+  );
 
   const rafraichirPermissionsLive = useCallback(async () => {
     if (typeof window === 'undefined') return;
@@ -79,6 +168,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
     const nomCible = String(
       utilisateurConnecte ||
         userLocal?.nom_complet ||
+        userLocal?.nom ||
         localStorage.getItem('utilisateurConnecte') ||
         ''
     ).trim();
@@ -86,21 +176,24 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
       entrepriseId || userLocal?.id_entreprise || localStorage.getItem('entreprise_id') || ''
     ).trim();
 
-    if (!emailCible && !nomCible) return;
+    if (!emailCible && !nomCible) {
+      setChargementPermissions(false);
+      return;
+    }
 
     if (emailCible.toLowerCase() === 'stephs7352@gmail.com') {
       const pleinAcces = { _plein_acces: true };
       setPermissionsUser(pleinAcces);
+      setChargementPermissions(false);
       try {
         localStorage.setItem('permissions_utilisateur', JSON.stringify(pleinAcces));
-      } catch (e) {}
+      } catch {}
       return;
     }
 
+    setChargementPermissions(true);
     try {
-      let query = supabase
-        .from('utilisateurs')
-        .select('*');
+      let query = supabase.from('utilisateurs').select('*');
 
       if (entrepriseCible) {
         query = query.eq('id_entreprise', entrepriseCible);
@@ -115,14 +208,17 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
       }
 
       const { data: userRecord, error } = await query.limit(1).maybeSingle();
-      if (error || !userRecord) return;
+      if (error || !userRecord) {
+        setChargementPermissions(false);
+        return;
+      }
 
-      let permsFinales = userRecord.permissions;
-      const roleNomDirect = String(userRecord.nom_role || '')
+      let permsFinales = parserJsonSafe(userRecord.permissions, null);
+      const roleNomDirect = String(userRecord.nom_role || userRecord.role || '')
         .trim()
         .toUpperCase();
 
-      if (roleNomDirect === 'ADMINISTRATEUR') {
+      if (ROLES_PLEIN_ACCES.has(roleNomDirect) || permsFinales?._plein_acces === true) {
         permsFinales = { _plein_acces: true };
       } else if ((!permsFinales || Object.keys(permsFinales).length === 0) && userRecord.id_role) {
         const { data: roleData } = await supabase
@@ -132,52 +228,51 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
           .maybeSingle();
 
         if (roleData) {
-          const nomRoleUpper = String(roleData.nom_role || '')
-            .trim()
-            .toUpperCase();
+          const rolePerms = parserJsonSafe(roleData.permissions, null);
+          const nomRoleUpper = String(roleData.nom_role || '').trim().toUpperCase();
           permsFinales =
-            nomRoleUpper === 'ADMINISTRATEUR' || roleData.permissions?._plein_acces === true
+            ROLES_PLEIN_ACCES.has(nomRoleUpper) || rolePerms?._plein_acces === true
               ? { _plein_acces: true }
-              : roleData.permissions || { _aucun_acces: true };
+              : rolePerms || { _aucun_acces: true };
         }
       }
 
-      const caissesIds = Array.isArray(userRecord.caisses_autorisees)
-        ? userRecord.caisses_autorisees.map(String).filter(Boolean)
-        : userRecord.id_caisse_defaut || userRecord.id_caisse
-          ? [String(userRecord.id_caisse_defaut || userRecord.id_caisse)]
-          : [];
-
-      const depotsIds = Array.isArray(userRecord.depots_autorises)
-        ? userRecord.depots_autorises.map(String).filter(Boolean)
-        : userRecord.id_depot_defaut || userRecord.id_depot
-          ? [String(userRecord.id_depot_defaut || userRecord.id_depot)]
-          : [];
+      const caissesIds = extraireListeIds(
+        userRecord,
+        'caisses_autorisees',
+        'id_caisse_defaut',
+        'id_caisse'
+      );
+      const depotsIds = extraireListeIds(
+        userRecord,
+        'depots_autorises',
+        'id_depot_defaut',
+        'id_depot'
+      );
 
       setCaissesAutorisees(caissesIds);
       setDepotsAutorises(depotsIds);
 
-      if (permsFinales) {
-        setPermissionsUser(permsFinales);
-        try {
-          localStorage.setItem('permissions_utilisateur', JSON.stringify(permsFinales));
-        } catch (e) {}
-      }
+      const permsAStocker = permsFinales || lirePermissionsInitiales(utilisateurConnecte, emailConnecte);
+      setPermissionsUser(permsAStocker);
 
       try {
+        localStorage.setItem('permissions_utilisateur', JSON.stringify(permsAStocker));
         localStorage.setItem(
           'utilisateur_connecte',
           JSON.stringify({
             ...(userLocal || {}),
             ...userRecord,
-            permissions: permsFinales || permissionsUser,
+            permissions: permsAStocker,
             caisses_autorisees: caissesIds,
             depots_autorises: depotsIds,
           })
         );
-      } catch (e) {}
+      } catch {}
     } catch (err) {
       console.error('Erreur rafraîchissement permissions live:', err);
+    } finally {
+      setChargementPermissions(false);
     }
   }, [entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant]);
 
@@ -204,8 +299,8 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
     const handleStorageChange = (e) => {
       if (!e.key) return;
       if (
+        CLES_USER_STORAGE.includes(e.key) ||
         e.key === 'permissions_utilisateur' ||
-        e.key === 'utilisateur_connecte' ||
         e.key.startsWith('4ts_personnel_sync_')
       ) {
         rafraichirPermissionsLive();
@@ -218,7 +313,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
         bc = new BroadcastChannel(`4ts_personnel_channel_${entrepriseId}`);
         bc.onmessage = () => rafraichirPermissionsLive();
       }
-    } catch (e) {}
+    } catch {}
 
     window.addEventListener('4ts_personnel_updated', handlePersonnelUpdated);
     window.addEventListener('storage', handleStorageChange);
@@ -229,100 +324,43 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
       if (bc) {
         try {
           bc.close();
-        } catch (e) {}
+        } catch {}
       }
     };
   }, [entrepriseId, rafraichirPermissionsLive]);
 
   const trouverPermissionModule = (perms, moduleId) => {
-    if (!perms) return { lecture: false, creation: false, modification: false, suppression: false };
-    if (perms._plein_acces) {
-      return { lecture: true, creation: true, modification: true, suppression: true };
-    }
-    if (perms._aucun_acces) {
-      return { lecture: false, creation: false, modification: false, suppression: false };
-    }
-    if (perms[moduleId]) return perms[moduleId];
+    const objPerms = parserJsonSafe(perms, null);
+    if (!objPerms) return normaliserObjetPerm(null);
+    if (objPerms._plein_acces) return normaliserObjetPerm(true);
+    if (objPerms._aucun_acces) return normaliserObjetPerm(false);
 
-    const equivalents = {
-      articles: 'articles_stock',
-      stock: 'articles_stock',
-      articles_stock: 'articles_stock',
-      tarifs_caisses: 'tarifs_articles_caisses',
-      tarifs_articles_caisses: 'tarifs_articles_caisses',
-      depots: 'depots_stock',
-      depots_stock: 'depots_stock',
-      emplacements: 'emplacements_stock',
-      emplacements_stock: 'emplacements_stock',
-      familles: 'familles_articles',
-      familles_articles: 'familles_articles',
-      mouvements: 'mouvements_stock',
-      mouvements_stock: 'mouvements_stock',
-      caisse: 'caisse',
-      caisses: 'caisses',
-      ventes: 'caisse',
-      ventes_historiques: 'caisse',
-      clients: 'clients',
-      categories_clients: 'categories_clients',
-      fournisseurs: 'fournisseurs',
-      approvisionnements: 'approvisionnements',
-      commandes_livraison: 'commandes_livraison',
-      commandes_livraison_en_tete: 'commandes_livraison',
-      grille_tarifaire: 'grille_tarifaire',
-      grille_tarifaire_livraison: 'grille_tarifaire',
-      challenges_commerciaux: 'challenges_commerciaux',
-      plan_comptable: 'plan_comptable',
-      journal: 'plan_comptable',
-      roles: 'roles_utilisateurs',
-      utilisateurs: 'roles_utilisateurs',
-      roles_utilisateurs: 'roles_utilisateurs',
-      gestion_tables: 'gestion_tables',
-    };
+    const cleNettoyee = String(moduleId || '').toLowerCase().trim();
+    if (objPerms[moduleId]) return normaliserObjetPerm(objPerms[moduleId]);
+    if (objPerms[cleNettoyee]) return normaliserObjetPerm(objPerms[cleNettoyee]);
 
-    const cleNettoyee = String(moduleId || '')
-      .toLowerCase()
-      .trim();
-    const cleMappe = equivalents[cleNettoyee] || cleNettoyee;
-
-    if (perms[cleMappe]) return perms[cleMappe];
+    const cleMappe = EQUIVALENTS_MODULES[cleNettoyee] || cleNettoyee;
+    if (objPerms[cleMappe]) return normaliserObjetPerm(objPerms[cleMappe]);
 
     const cleNormalisee = cleMappe.replace(/[-_\s]/g, '');
-    const cleTrouvee = Object.keys(perms).find(
+    const cleTrouvee = Object.keys(objPerms).find(
       (k) => k.toLowerCase().replace(/[-_\s]/g, '') === cleNormalisee
     );
 
-    return cleTrouvee
-      ? perms[cleTrouvee]
-      : { lecture: false, creation: false, modification: false, suppression: false };
+    return cleTrouvee ? normaliserObjetPerm(objPerms[cleTrouvee]) : normaliserObjetPerm(null);
   };
 
-  const verifierPermission = (moduleId, estSuperAdmin = false) => {
-    if (estSuperAdmin) return true;
-    if (!permissionsUser) return false;
-    const permModule = trouverPermissionModule(permissionsUser, moduleId);
-    return permModule ? permModule.lecture === true : false;
-  };
+  const verifierPermission = (moduleId, estSuperAdmin = false) =>
+    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).lecture === true;
 
-  const verifierCreation = (moduleId, estSuperAdmin = false) => {
-    if (estSuperAdmin) return true;
-    if (!permissionsUser) return false;
-    const permModule = trouverPermissionModule(permissionsUser, moduleId);
-    return permModule ? permModule.creation === true : false;
-  };
+  const verifierCreation = (moduleId, estSuperAdmin = false) =>
+    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).creation === true;
 
-  const verifierModification = (moduleId, estSuperAdmin = false) => {
-    if (estSuperAdmin) return true;
-    if (!permissionsUser) return false;
-    const permModule = trouverPermissionModule(permissionsUser, moduleId);
-    return permModule ? permModule.modification === true : false;
-  };
+  const verifierModification = (moduleId, estSuperAdmin = false) =>
+    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).modification === true;
 
-  const verifierSuppression = (moduleId, estSuperAdmin = false) => {
-    if (estSuperAdmin) return true;
-    if (!permissionsUser) return false;
-    const permModule = trouverPermissionModule(permissionsUser, moduleId);
-    return permModule ? permModule.suppression === true : false;
-  };
+  const verifierSuppression = (moduleId, estSuperAdmin = false) =>
+    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).suppression === true;
 
   const verifierCaisseAutorisee = (caisseId, estSuperAdmin = false) => {
     if (estSuperAdmin || permissionsUser?._plein_acces) return true;
@@ -342,7 +380,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
     permissionsUser,
     caissesAutorisees,
     depotsAutorises,
-    chargementPermissions: false,
+    chargementPermissions,
     verifierPermission,
     verifierCreation,
     verifierModification,

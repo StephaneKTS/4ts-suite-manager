@@ -1,8 +1,56 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
+
+const CLE_PERMISSION_CARTOGRAPHIE = 'electorat_cartographie';
+
+const lireDroitsCartographie = () => {
+  const defaut = { lecture: true, creation: true, modification: true, suppression: true };
+  if (typeof window === 'undefined') return defaut;
+
+  try {
+    const rawUser =
+      localStorage.getItem('utilisateur_connecte') ||
+      localStorage.getItem('user_session') ||
+      localStorage.getItem('4ts_user') ||
+      localStorage.getItem('utilisateur');
+    if (!rawUser) return defaut;
+
+    const user = JSON.parse(rawUser);
+    if (!user || typeof user !== 'object') return defaut;
+
+    const role = String(user.nom_role || user.role || '').trim().toUpperCase();
+    const perms = user.permissions;
+    if (role === 'ADMINISTRATEUR' || perms?._plein_acces === true) {
+      return defaut;
+    }
+
+    if (!perms || typeof perms !== 'object') return defaut;
+
+    const p = perms[CLE_PERMISSION_CARTOGRAPHIE];
+    if (!p || typeof p !== 'object') {
+      return { lecture: false, creation: false, modification: false, suppression: false };
+    }
+
+    return {
+      lecture: Boolean(p.lecture),
+      creation: Boolean(p.creation),
+      modification: Boolean(p.modification),
+      suppression: Boolean(p.suppression),
+    };
+  } catch (e) {
+    return defaut;
+  }
+};
+
+const verifierLicenceExpiree = () => {
+  if (typeof window === 'undefined') return false;
+  const flag =
+    localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+  return flag === 'true' || flag === '1';
+};
 
 // Données géographiques administratives de référence du Cameroun
 const DATA_CAMEROUN = {
@@ -69,7 +117,7 @@ const DATA_CAMEROUN = {
     },
     "NKAM": {
       "YABASSI": ["Yabassi"],
-      "NKONDJOCK": ["Nkondjock"]
+      "NKONDJOCK": ["NkondJock"]
     },
     "MOUNGOU": {
       "NKONGSAMBA": ["Nkongsamba 1", "Nkongsamba 2", "Nkongsamba 3"],
@@ -248,36 +296,57 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
   const isSuperAdmin = userEmail?.toLowerCase() === 'stephs7352@gmail.com';
 
+  const [droits, setDroits] = useState(() => lireDroitsCartographie());
+  const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpiree());
+
   const [cartographie, setCartographie] = useState([]);
   const [recherche, setRecherche] = useState('');
   const [typeFiltre, setTypeFiltre] = useState('TOUS'); // TOUS, REGION, DEPARTEMENT, ARRONDISSEMENT, COMMUNE
 
   // États modale d'ajout & notification
   const [modaleAjoutOuverte, setModaleAjoutOuverte] = useState(false);
-  const [nouveauType, setNouveauType] = useState('COMMUNE'); 
-  
+  const [nouveauType, setNouveauType] = useState('COMMUNE');
+
   // États de sélection hiérarchique avec modales de recherche dédiées
-  const [selecteurActif, setSelecteurActif] = useState(null); 
+  const [selecteurActif, setSelecteurActif] = useState(null);
   const [rechercheSelect, setRechercheSelect] = useState('');
 
-  const [parentSelectionne, setParentSelectionne] = useState({ 
-    region: 'CENTRE', 
-    departement: 'MFOUNDI', 
-    arrondissement: 'YAOUNDÉ I' 
+  const [parentSelectionne, setParentSelectionne] = useState({
+    region: 'CENTRE',
+    departement: 'MFOUNDI',
+    arrondissement: 'YAOUNDÉ I'
   });
-  
+
   const [nomNouvelElement, setNomNouvelElement] = useState('');
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const entParam = params.get('entreprise');
-      if (entParam) setEntrepriseId(entParam);
-      else if (!entrepriseId && propEntrepriseId) setEntrepriseId(propEntrepriseId);
-    }
+    if (typeof window === 'undefined') return;
+
+    const synchroniserContexte = () => {
+      setDroits(lireDroitsCartographie());
+      setLicenceExpiree(verifierLicenceExpiree());
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const entParam = params.get('entreprise');
+    if (entParam) setEntrepriseId(entParam);
+    else if (!entrepriseId && propEntrepriseId) setEntrepriseId(propEntrepriseId);
+
+    synchroniserContexte();
+    window.addEventListener('storage', synchroniserContexte);
+    window.addEventListener('4ts_personnel_updated', synchroniserContexte);
+    return () => {
+      window.removeEventListener('storage', synchroniserContexte);
+      window.removeEventListener('4ts_personnel_updated', synchroniserContexte);
+    };
   }, [propEntrepriseId]);
+
+  const peutAjouter = useMemo(
+    () => isSuperAdmin && droits.creation && !licenceExpiree,
+    [isSuperAdmin, droits.creation, licenceExpiree]
+  );
 
   const chargerCartographie = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
@@ -302,13 +371,45 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
   };
 
   useEffect(() => {
-    if (entrepriseId) chargerCartographie();
-  }, [entrepriseId]);
+    if (entrepriseId && droits.lecture) chargerCartographie();
+  }, [entrepriseId, droits.lecture]);
+
+  const ouvrirModaleAjout = () => {
+    if (!isSuperAdmin) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: 'Accès refusé : Seul le superadmin (stephs7352@gmail.com) peut ajouter des éléments.'
+      });
+      return;
+    }
+    if (licenceExpiree) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: 'Licence expirée : ajout désactivé (mode lecture seule).'
+      });
+      return;
+    }
+    if (!droits.creation) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: "Vous n'avez pas le droit de création sur la cartographie."
+      });
+      return;
+    }
+    setModaleAjoutOuverte(true);
+  };
 
   const ajouterElementCartographie = async (e) => {
     e.preventDefault();
-    if (!isSuperAdmin) {
-      setNotificationMsg({ type: 'erreur', texte: 'Accès refusé : Seul le superadmin (stephs7352@gmail.com) peut ajouter des éléments.' });
+    if (!peutAjouter) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : ajout désactivé (mode lecture seule).'
+          : !isSuperAdmin
+          ? 'Accès refusé : Seul le superadmin (stephs7352@gmail.com) peut ajouter des éléments.'
+          : "Vous n'avez pas le droit de création sur la cartographie."
+      });
       return;
     }
     const nomSaisi = nomNouvelElement.trim().toUpperCase();
@@ -317,13 +418,15 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
     const listeCompleteReference = genererListeCompleteCameroun();
     const listeFusionnee = [...cartographie, ...listeCompleteReference];
 
-    const existeDeja = listeFusionnee.some(item => 
-      item.type === nouveauType && 
-      (item.nom || '').trim().toUpperCase() === nomSaisi
+    const existeDeja = listeFusionnee.some(
+      (item) => item.type === nouveauType && (item.nom || '').trim().toUpperCase() === nomSaisi
     );
 
     if (existeDeja) {
-      setNotificationMsg({ type: 'erreur', texte: `Attention : Un élément de type "${nouveauType}" nommé "${nomSaisi}" existe déjà. Impossible d'enregistrer un doublon.` });
+      setNotificationMsg({
+        type: 'erreur',
+        texte: `Attention : Un élément de type "${nouveauType}" nommé "${nomSaisi}" existe déjà. Impossible d'enregistrer un doublon.`
+      });
       return;
     }
 
@@ -335,12 +438,22 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
         id_entreprise: currentEntId,
         type: nouveauType,
         region: parentSelectionne.region.trim().toUpperCase() || 'CENTRE',
-        departement: nouveauType !== 'REGION' ? (parentSelectionne.departement.trim().toUpperCase() || 'MFOUNDI') : null,
-        arrondissement: (nouveauType === 'COMMUNE') ? (parentSelectionne.arrondissement.trim().toUpperCase() || 'YAOUNDÉ I') : null,
+        departement:
+          nouveauType !== 'REGION'
+            ? parentSelectionne.departement.trim().toUpperCase() || 'MFOUNDI'
+            : null,
+        arrondissement:
+          nouveauType === 'COMMUNE'
+            ? parentSelectionne.arrondissement.trim().toUpperCase() || 'YAOUNDÉ I'
+            : null,
         nom: nomSaisi
       };
 
-      const { data, error } = await supabase.from('electorat_cartographie').insert([payload]).select().single();
+      const { data, error } = await supabase
+        .from('electorat_cartographie')
+        .insert([payload])
+        .select()
+        .single();
       if (error) throw error;
 
       const maj = [...cartographie, data];
@@ -349,10 +462,16 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
 
       setNomNouvelElement('');
       setModaleAjoutOuverte(false);
-      setNotificationMsg({ type: 'succes', texte: `${nouveauType} "${payload.nom}" ajouté avec succès et enregistré en base de données.` });
+      setNotificationMsg({
+        type: 'succes',
+        texte: `${nouveauType} "${payload.nom}" ajouté avec succès et enregistré en base de données.`
+      });
       chargerCartographie();
     } catch (err) {
-      setNotificationMsg({ type: 'erreur', texte: 'Erreur lors de l\'enregistrement : ' + err.message });
+      setNotificationMsg({
+        type: 'erreur',
+        texte: "Erreur lors de l'enregistrement : " + err.message
+      });
     } finally {
       setSauvegardeEnCours(false);
     }
@@ -362,13 +481,41 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
     let liste = [];
     let counter = 1;
     Object.entries(DATA_CAMEROUN).forEach(([reg, deps]) => {
-      liste.push({ id: `ref_reg_${counter++}`, type: 'REGION', region: reg, departement: '', arrondissement: '', nom: reg });
+      liste.push({
+        id: `ref_reg_${counter++}`,
+        type: 'REGION',
+        region: reg,
+        departement: '',
+        arrondissement: '',
+        nom: reg
+      });
       Object.entries(deps).forEach(([dep, arrs]) => {
-        liste.push({ id: `ref_dep_${counter++}`, type: 'DEPARTEMENT', region: reg, departement: dep, arrondissement: '', nom: dep });
+        liste.push({
+          id: `ref_dep_${counter++}`,
+          type: 'DEPARTEMENT',
+          region: reg,
+          departement: dep,
+          arrondissement: '',
+          nom: dep
+        });
         Object.entries(arrs).forEach(([arr, coms]) => {
-          liste.push({ id: `ref_arr_${counter++}`, type: 'ARRONDISSEMENT', region: reg, departement: dep, arrondissement: arr, nom: arr });
-          coms.forEach(com => {
-            liste.push({ id: `ref_com_${counter++}`, type: 'COMMUNE', region: reg, departement: dep, arrondissement: arr, nom: com });
+          liste.push({
+            id: `ref_arr_${counter++}`,
+            type: 'ARRONDISSEMENT',
+            region: reg,
+            departement: dep,
+            arrondissement: arr,
+            nom: arr
+          });
+          coms.forEach((com) => {
+            liste.push({
+              id: `ref_com_${counter++}`,
+              type: 'COMMUNE',
+              region: reg,
+              departement: dep,
+              arrondissement: arr,
+              nom: com
+            });
           });
         });
       });
@@ -378,13 +525,15 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
 
   const listeReference = genererListeCompleteCameroun();
   const elementsMap = new Map();
-  
-  listeReference.forEach(item => {
-    const key = `${item.type}_${item.region}_${item.departement}_${item.arrondissement}_${item.nom}`.toUpperCase();
+
+  listeReference.forEach((item) => {
+    const key =
+      `${item.type}_${item.region}_${item.departement}_${item.arrondissement}_${item.nom}`.toUpperCase();
     elementsMap.set(key, item);
   });
-  cartographie.forEach(item => {
-    const key = `${item.type}_${item.region || ''}_${item.departement || ''}_${item.arrondissement || ''}_${item.nom}`.toUpperCase();
+  cartographie.forEach((item) => {
+    const key =
+      `${item.type}_${item.region || ''}_${item.departement || ''}_${item.arrondissement || ''}_${item.nom}`.toUpperCase();
     elementsMap.set(key, item);
   });
 
@@ -392,34 +541,69 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
 
   const elementsFiltres = tousLesElements.filter((item) => {
     const q = recherche.toLowerCase();
-    const matchTexte = (item.nom || '').toLowerCase().includes(q) || 
-                       (item.region || '').toLowerCase().includes(q) || 
-                       (item.departement || '').toLowerCase().includes(q) || 
-                       (item.arrondissement || '').toLowerCase().includes(q);
+    const matchTexte =
+      (item.nom || '').toLowerCase().includes(q) ||
+      (item.region || '').toLowerCase().includes(q) ||
+      (item.departement || '').toLowerCase().includes(q) ||
+      (item.arrondissement || '').toLowerCase().includes(q);
     const matchType = typeFiltre === 'TOUS' || item.type === typeFiltre;
     return matchTexte && matchType;
   });
 
-  const regionsDb = [...new Set(tousLesElements.filter(i => i.type === 'REGION').map(i => i.nom))];
+  const regionsDb = [
+    ...new Set(tousLesElements.filter((i) => i.type === 'REGION').map((i) => i.nom))
+  ];
   const listeRegions = [...new Set([...regionsDb, ...Object.keys(DATA_CAMEROUN)])];
 
-  const depsDb = [...new Set(tousLesElements.filter(i => i.type === 'DEPARTEMENT' && (parentSelectionne.region ? i.region === parentSelectionne.region : true)).map(i => i.nom))];
-  const depsStatique = parentSelectionne.region ? Object.keys(DATA_CAMEROUN[parentSelectionne.region] || {}) : [];
+  const depsDb = [
+    ...new Set(
+      tousLesElements
+        .filter(
+          (i) =>
+            i.type === 'DEPARTEMENT' &&
+            (parentSelectionne.region ? i.region === parentSelectionne.region : true)
+        )
+        .map((i) => i.nom)
+    )
+  ];
+  const depsStatique = parentSelectionne.region
+    ? Object.keys(DATA_CAMEROUN[parentSelectionne.region] || {})
+    : [];
   const listeDepartements = [...new Set([...depsDb, ...depsStatique])];
 
-  const arrsDb = [...new Set(tousLesElements.filter(i => i.type === 'ARRONDISSEMENT' && (parentSelectionne.region ? i.region === parentSelectionne.region : true) && (parentSelectionne.departement ? i.departement === parentSelectionne.departement : true)).map(i => i.nom))];
-  const arrsStatique = (parentSelectionne.region && parentSelectionne.departement) ? Object.keys(DATA_CAMEROUN[parentSelectionne.region][parentSelectionne.departement] || {}) : [];
+  const arrsDb = [
+    ...new Set(
+      tousLesElements
+        .filter(
+          (i) =>
+            i.type === 'ARRONDISSEMENT' &&
+            (parentSelectionne.region ? i.region === parentSelectionne.region : true) &&
+            (parentSelectionne.departement ? i.departement === parentSelectionne.departement : true)
+        )
+        .map((i) => i.nom)
+    )
+  ];
+  const arrsStatique =
+    parentSelectionne.region && parentSelectionne.departement
+      ? Object.keys(
+          DATA_CAMEROUN[parentSelectionne.region][parentSelectionne.departement] || {}
+        )
+      : [];
   const listeArrondissements = [...new Set([...arrsDb, ...arrsStatique])];
 
   const listeTypes = ['REGION', 'DEPARTEMENT', 'ARRONDISSEMENT', 'COMMUNE'];
-  const elementsExistantsActuels = tousLesElements.filter(item => item.type === nouveauType);
+  const elementsExistantsActuels = tousLesElements.filter((item) => item.type === nouveauType);
 
   const itemsSelectionFiltres = () => {
     const q = rechercheSelect.toLowerCase();
-    if (selecteurActif === 'type_element') return listeTypes.filter(t => t.toLowerCase().includes(q));
-    if (selecteurActif === 'region') return listeRegions.filter(r => r.toLowerCase().includes(q));
-    if (selecteurActif === 'departement') return listeDepartements.filter(d => d.toLowerCase().includes(q));
-    if (selecteurActif === 'arrondissement') return listeArrondissements.filter(a => a.toLowerCase().includes(q));
+    if (selecteurActif === 'type_element')
+      return listeTypes.filter((t) => t.toLowerCase().includes(q));
+    if (selecteurActif === 'region')
+      return listeRegions.filter((r) => r.toLowerCase().includes(q));
+    if (selecteurActif === 'departement')
+      return listeDepartements.filter((d) => d.toLowerCase().includes(q));
+    if (selecteurActif === 'arrondissement')
+      return listeArrondissements.filter((a) => a.toLowerCase().includes(q));
     return [];
   };
 
@@ -452,9 +636,30 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
     setRechercheSelect('');
   };
 
+  if (!droits.lecture) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-200 p-6 text-center space-y-2 text-slate-900 shadow-sm">
+        <div className="text-2xl">🔒</div>
+        <h4 className="font-black uppercase text-xs text-rose-700">
+          Accès refusé — Cartographie Cameroun
+        </h4>
+        <p className="text-xs text-slate-600">
+          Votre profil ne dispose pas du droit de lecture sur le module{' '}
+          <strong>electorat_cartographie</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 text-xs font-sans text-white">
-      
+      {licenceExpiree && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2">
+          <span>🔒</span>
+          <span>Licence expirée : consultation active, ajout désactivé.</span>
+        </div>
+      )}
+
       {/* 1. EN-TÊTE & BOUTON D'AJOUT SUPERADMIN */}
       <div className="bg-[#0b1329] px-4 py-3 rounded-xl border border-slate-700 shadow-md flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -463,15 +668,23 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
             <h3 className="font-black uppercase text-xs sm:text-sm text-white tracking-wider">
               CARTOGRAPHIE DU CAMEROUN ({tousLesElements.length})
             </h3>
-            <p className="text-[10px] text-slate-300 mt-0.5">Gestion administrative hiérarchique des Régions, Départements, Arrondissements et Communes</p>
+            <p className="text-[10px] text-slate-300 mt-0.5">
+              Gestion administrative hiérarchique des Régions, Départements, Arrondissements et
+              Communes
+            </p>
           </div>
         </div>
 
-        {isSuperAdmin && (
-          <button 
+        {isSuperAdmin && droits.creation && (
+          <button
             type="button"
-            onClick={() => setModaleAjoutOuverte(true)}
-            className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-4 py-2 rounded-lg text-xs uppercase shadow-md transition cursor-pointer flex items-center gap-1.5"
+            disabled={licenceExpiree}
+            onClick={ouvrirModaleAjout}
+            className={`font-black px-4 py-2 rounded-lg text-xs uppercase shadow-md transition flex items-center gap-1.5 ${
+              licenceExpiree
+                ? 'bg-slate-600 text-slate-300 cursor-not-allowed'
+                : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white cursor-pointer'
+            }`}
           >
             <span>➕</span> AJOUTER UN ÉLÉMENT
           </button>
@@ -487,8 +700,8 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
               type="button"
               onClick={() => setTypeFiltre(type)}
               className={`px-3 py-1.5 rounded-lg font-bold text-[10px] uppercase transition cursor-pointer border ${
-                typeFiltre === type 
-                  ? 'bg-amber-500 text-white border-amber-400 shadow-sm' 
+                typeFiltre === type
+                  ? 'bg-amber-500 text-white border-amber-400 shadow-sm'
                   : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
             >
@@ -497,12 +710,12 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
           ))}
         </div>
 
-        <input 
-          type="text" 
-          value={recherche} 
-          onChange={(e) => setRecherche(e.target.value)} 
-          placeholder="Rechercher une zone..." 
-          className="bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-400 w-56 focus:outline-none focus:border-amber-400 transition" 
+        <input
+          type="text"
+          value={recherche}
+          onChange={(e) => setRecherche(e.target.value)}
+          placeholder="Rechercher une zone..."
+          className="bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-400 w-56 focus:outline-none focus:border-amber-400 transition"
         />
       </div>
 
@@ -519,10 +732,15 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
 
         <div className="divide-y divide-slate-200 max-h-[60vh] overflow-y-auto">
           {elementsFiltres.length === 0 ? (
-            <div className="p-8 text-center text-slate-500 font-bold">Aucun élément trouvé dans la cartographie pour ce filtre.</div>
+            <div className="p-8 text-center text-slate-500 font-bold">
+              Aucun élément trouvé dans la cartographie pour ce filtre.
+            </div>
           ) : (
             elementsFiltres.map((item) => (
-              <div key={item.id} className="p-3.5 flex justify-between items-center hover:bg-slate-50 transition">
+              <div
+                key={item.id}
+                className="p-3.5 flex justify-between items-center hover:bg-slate-50 transition"
+              >
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="font-black text-amber-700 text-[10px] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded">
@@ -531,8 +749,8 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
                     <span className="font-black text-slate-900 uppercase text-xs">{item.nom}</span>
                   </div>
                   <span className="text-[10px] text-slate-600 mt-1 block font-medium">
-                    {item.region ? `Région : ${item.region}` : ''} 
-                    {item.departement ? ` • Département : ${item.departement}` : ''} 
+                    {item.region ? `Région : ${item.region}` : ''}
+                    {item.departement ? ` • Département : ${item.departement}` : ''}
                     {item.arrondissement ? ` • Arrondissement : ${item.arrondissement}` : ''}
                   </span>
                 </div>
@@ -546,14 +764,13 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
       {modaleAjoutOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-start justify-center z-50 p-4 sm:pt-12 overflow-y-auto">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto">
-            
             <div className="bg-slate-100 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider flex items-center gap-2">
                 <span>➕</span> AJOUTER À LA CARTOGRAPHIE (SUPERADMIN)
               </h4>
-              <button 
-                type="button" 
-                onClick={() => setModaleAjoutOuverte(false)} 
+              <button
+                type="button"
+                onClick={() => setModaleAjoutOuverte(false)}
                 className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-7 h-7 rounded-lg flex items-center justify-center font-bold transition cursor-pointer"
               >
                 ✕
@@ -561,13 +778,17 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
             </div>
 
             <form onSubmit={ajouterElementCartographie} className="p-5 space-y-3.5">
-              
               {/* Type d'élément */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Type d'élément *</label>
-                <button 
+                <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
+                  Type d&apos;élément *
+                </label>
+                <button
                   type="button"
-                  onClick={() => { setSelecteurActif('type_element'); setRechercheSelect(''); }}
+                  onClick={() => {
+                    setSelecteurActif('type_element');
+                    setRechercheSelect('');
+                  }}
                   className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                 >
                   <span className="truncate">{nouveauType || 'Sélectionner un type'}</span>
@@ -578,28 +799,44 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
               {/* 1. SÉLECTION DE LA RÉGION */}
               {nouveauType !== 'REGION' && (
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Région rattachée *</label>
-                  <button 
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
+                    Région rattachée *
+                  </label>
+                  <button
                     type="button"
-                    onClick={() => { setSelecteurActif('region'); setRechercheSelect(''); }}
+                    onClick={() => {
+                      setSelecteurActif('region');
+                      setRechercheSelect('');
+                    }}
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
-                    <span className="truncate">{parentSelectionne.region || 'Sélectionner une région'}</span>
+                    <span className="truncate">
+                      {parentSelectionne.region || 'Sélectionner une région'}
+                    </span>
                     <span className="text-slate-400 shrink-0">▼</span>
                   </button>
                 </div>
               )}
 
               {/* 2. SÉLECTION DU DÉPARTEMENT */}
-              {(nouveauType === 'DEPARTEMENT' || nouveauType === 'ARRONDISSEMENT' || nouveauType === 'COMMUNE') && (
+              {(nouveauType === 'DEPARTEMENT' ||
+                nouveauType === 'ARRONDISSEMENT' ||
+                nouveauType === 'COMMUNE') && (
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Département rattaché *</label>
-                  <button 
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
+                    Département rattaché *
+                  </label>
+                  <button
                     type="button"
-                    onClick={() => { setSelecteurActif('departement'); setRechercheSelect(''); }}
+                    onClick={() => {
+                      setSelecteurActif('departement');
+                      setRechercheSelect('');
+                    }}
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
-                    <span className="truncate">{parentSelectionne.departement || 'Sélectionner un département'}</span>
+                    <span className="truncate">
+                      {parentSelectionne.departement || 'Sélectionner un département'}
+                    </span>
                     <span className="text-slate-400 shrink-0">▼</span>
                   </button>
                 </div>
@@ -608,13 +845,20 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
               {/* 3. SÉLECTION DE L'ARRONDISSEMENT */}
               {nouveauType === 'COMMUNE' && (
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Arrondissement rattaché *</label>
-                  <button 
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">
+                    Arrondissement rattaché *
+                  </label>
+                  <button
                     type="button"
-                    onClick={() => { setSelecteurActif('arrondissement'); setRechercheSelect(''); }}
+                    onClick={() => {
+                      setSelecteurActif('arrondissement');
+                      setRechercheSelect('');
+                    }}
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
-                    <span className="truncate">{parentSelectionne.arrondissement || 'Sélectionner un arrondissement'}</span>
+                    <span className="truncate">
+                      {parentSelectionne.arrondissement || 'Sélectionner un arrondissement'}
+                    </span>
                     <span className="text-slate-400 shrink-0">▼</span>
                   </button>
                 </div>
@@ -623,32 +867,40 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
               {/* 4. NOM DU NOUVEL ÉLÉMENT & ANTI-DOUBLONS */}
               <div>
                 <div className="flex justify-between items-center mb-1">
-                  <label className="block text-[10px] font-bold text-slate-700 uppercase">Nom du nouvel élément *</label>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase">
+                    Nom du nouvel élément *
+                  </label>
                   <span className="text-[9px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                    💡 {elementsExistantsActuels.length} {nouveauType.toLowerCase()}(s) déjà disponibles
+                    💡 {elementsExistantsActuels.length} {nouveauType.toLowerCase()}(s) déjà
+                    disponibles
                   </span>
                 </div>
-                <input 
-                  type="text" 
-                  required 
-                  placeholder={`EX: NOM DE LA ${nouveauType}`} 
-                  value={nomNouvelElement} 
-                  onChange={(e) => setNomNouvelElement(e.target.value)} 
+                <input
+                  type="text"
+                  required
+                  placeholder={`EX: NOM DE LA ${nouveauType}`}
+                  value={nomNouvelElement}
+                  onChange={(e) => setNomNouvelElement(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 focus:outline-none focus:border-amber-500"
                 />
 
                 {elementsExistantsActuels.length > 0 && (
                   <div className="mt-2 p-2 bg-slate-100 rounded-lg border border-slate-200 max-h-28 overflow-y-auto">
-                    <p className="text-[9px] font-bold text-slate-600 uppercase mb-1">Déjà existants (Vérifiez avant de créer) :</p>
+                    <p className="text-[9px] font-bold text-slate-600 uppercase mb-1">
+                      Déjà existants (Vérifiez avant de créer) :
+                    </p>
                     <div className="flex flex-wrap gap-1">
-                      {elementsExistantsActuels.map(el => {
-                        const estSaisi = nomNouvelElement.trim().toUpperCase() !== '' && (el.nom || '').trim().toUpperCase() === nomNouvelElement.trim().toUpperCase();
+                      {elementsExistantsActuels.map((el) => {
+                        const estSaisi =
+                          nomNouvelElement.trim().toUpperCase() !== '' &&
+                          (el.nom || '').trim().toUpperCase() ===
+                            nomNouvelElement.trim().toUpperCase();
                         return (
-                          <span 
-                            key={el.id} 
+                          <span
+                            key={el.id}
                             className={`text-[9px] font-bold px-2 py-0.5 rounded border uppercase ${
-                              estSaisi 
-                                ? 'bg-rose-600 text-white border-rose-700 animate-pulse' 
+                              estSaisi
+                                ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
                                 : 'bg-white text-slate-800 border-slate-300'
                             }`}
                           >
@@ -662,23 +914,26 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
               </div>
 
               <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
-                <button 
-                  type="button" 
-                  onClick={() => setModaleAjoutOuverte(false)} 
+                <button
+                  type="button"
+                  onClick={() => setModaleAjoutOuverte(false)}
                   className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs uppercase border border-slate-300 transition cursor-pointer"
                 >
                   Annuler
                 </button>
-                <button 
-                  type="submit" 
-                  disabled={sauvegardeEnCours} 
-                  className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                <button
+                  type="submit"
+                  disabled={sauvegardeEnCours || !peutAjouter}
+                  className={`font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition ${
+                    sauvegardeEnCours || !peutAjouter
+                      ? 'bg-slate-400 text-slate-100 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white cursor-pointer'
+                  }`}
                 >
                   {sauvegardeEnCours ? 'Enregistrement...' : 'Enregistrer en Base ✓'}
                 </button>
               </div>
             </form>
-
           </div>
         </div>
       )}
@@ -687,14 +942,20 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
       {selecteurActif && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-start justify-center z-[60] p-4 sm:pt-12 overflow-y-auto">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 duration-150 my-auto">
-            
             <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
               <h5 className="font-black text-slate-900 uppercase text-xs tracking-wider">
-                SÉLECTIONNER {selecteurActif === 'type_element' ? 'UN TYPE D\'ÉLÉMENT' : selecteurActif === 'region' ? 'UNE RÉGION' : selecteurActif === 'departement' ? 'UN DÉPARTEMENT' : 'UN ARRONDISSEMENT'}
+                SÉLECTIONNER{' '}
+                {selecteurActif === 'type_element'
+                  ? "UN TYPE D'ÉLÉMENT"
+                  : selecteurActif === 'region'
+                  ? 'UNE RÉGION'
+                  : selecteurActif === 'departement'
+                  ? 'UN DÉPARTEMENT'
+                  : 'UN ARRONDISSEMENT'}
               </h5>
-              <button 
-                type="button" 
-                onClick={() => setSelecteurActif(null)} 
+              <button
+                type="button"
+                onClick={() => setSelecteurActif(null)}
                 className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-6 h-6 rounded-md flex items-center justify-center font-bold transition cursor-pointer"
               >
                 ✕
@@ -702,7 +963,7 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
             </div>
 
             <div className="p-3 border-b border-slate-200 bg-slate-50 space-y-2">
-              <input 
+              <input
                 type="text"
                 autoFocus
                 value={rechercheSelect}
@@ -717,7 +978,7 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
                   onClick={() => selectionnerItemParent(rechercheSelect.trim().toUpperCase())}
                   className="w-full bg-gradient-to-r from-amber-600 to-orange-600 text-white font-black px-4 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer flex items-center justify-between"
                 >
-                  <span>+ Créer et utiliser "{rechercheSelect.trim().toUpperCase()}"</span>
+                  <span>+ Créer et utiliser &quot;{rechercheSelect.trim().toUpperCase()}&quot;</span>
                   <span>CRÉER</span>
                 </button>
               )}
@@ -725,7 +986,9 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
 
             <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
               {itemsSelectionFiltres().length === 0 && rechercheSelect.trim() === '' ? (
-                <div className="p-6 text-center text-slate-500 font-bold text-xs">Aucun résultat trouvé.</div>
+                <div className="p-6 text-center text-slate-500 font-bold text-xs">
+                  Aucun résultat trouvé.
+                </div>
               ) : (
                 itemsSelectionFiltres().map((item) => (
                   <button
@@ -740,7 +1003,6 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
                 ))
               )}
             </div>
-
           </div>
         </div>
       )}
@@ -749,11 +1011,13 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
       {notificationMsg && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-start justify-center z-50 p-4 sm:pt-16">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-sm p-5 text-center space-y-4 my-auto">
-            <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
-              notificationMsg.type === 'erreur' 
-                ? 'bg-rose-100 border-rose-300 text-rose-600' 
-                : 'bg-emerald-100 border-emerald-300 text-emerald-600'
-            }`}>
+            <div
+              className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
+                notificationMsg.type === 'erreur'
+                  ? 'bg-rose-100 border-rose-300 text-rose-600'
+                  : 'bg-emerald-100 border-emerald-300 text-emerald-600'
+              }`}
+            >
               {notificationMsg.type === 'erreur' ? '❌' : '✅'}
             </div>
             <div>
@@ -762,9 +1026,9 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
               </h4>
               <p className="text-xs font-bold text-slate-700 mt-1.5">{notificationMsg.texte}</p>
             </div>
-            <button 
-              type="button" 
-              onClick={() => setNotificationMsg(null)} 
+            <button
+              type="button"
+              onClick={() => setNotificationMsg(null)}
               className="w-full bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
             >
               OK
@@ -772,7 +1036,6 @@ export default function GestionCartographieCameroun({ entrepriseId: propEntrepri
           </div>
         </div>
       )}
-
     </div>
   );
 }

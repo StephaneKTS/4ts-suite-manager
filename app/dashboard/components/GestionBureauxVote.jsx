@@ -1,8 +1,56 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
+
+const CLE_PERMISSION_BUREAUX = 'electorat_bureaux_vote';
+
+const lireDroitsBureaux = () => {
+  const defaut = { lecture: true, creation: true, modification: true, suppression: true };
+  if (typeof window === 'undefined') return defaut;
+
+  try {
+    const rawUser =
+      localStorage.getItem('utilisateur_connecte') ||
+      localStorage.getItem('user_session') ||
+      localStorage.getItem('4ts_user') ||
+      localStorage.getItem('utilisateur');
+    if (!rawUser) return defaut;
+
+    const user = JSON.parse(rawUser);
+    if (!user || typeof user !== 'object') return defaut;
+
+    const role = String(user.nom_role || user.role || '').trim().toUpperCase();
+    const perms = user.permissions;
+    if (role === 'ADMINISTRATEUR' || perms?._plein_acces === true) {
+      return defaut;
+    }
+
+    if (!perms || typeof perms !== 'object') return defaut;
+
+    const p = perms[CLE_PERMISSION_BUREAUX];
+    if (!p || typeof p !== 'object') {
+      return { lecture: false, creation: false, modification: false, suppression: false };
+    }
+
+    return {
+      lecture: Boolean(p.lecture),
+      creation: Boolean(p.creation),
+      modification: Boolean(p.modification),
+      suppression: Boolean(p.suppression),
+    };
+  } catch (e) {
+    return defaut;
+  }
+};
+
+const verifierLicenceExpiree = () => {
+  if (typeof window === 'undefined') return false;
+  const flag =
+    localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+  return flag === 'true' || flag === '1';
+};
 
 // Données géographiques administratives de référence du Cameroun (source hiérarchique stricte)
 const DATA_CAMEROUN = {
@@ -248,6 +296,9 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
   const moduleActuel = 'ELECTORAT';
 
+  const [droits, setDroits] = useState(() => lireDroitsBureaux());
+  const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpiree());
+
   const [bureaux, setBureaux] = useState([]);
   const [cartographieItems, setCartographieItems] = useState([]);
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
@@ -259,11 +310,11 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
 
   // États des modales & édition
   const [modaleAjoutOuverte, setModaleAjoutOuverte] = useState(false);
-  const [bureauEnCoursEdition, setBureauEnCoursEdition] = useState(null); 
+  const [bureauEnCoursEdition, setBureauEnCoursEdition] = useState(null);
   const [notificationMsg, setNotificationMsg] = useState(null);
 
   // États pour les sélecteurs avec recherche
-  const [selecteurActif, setSelecteurActif] = useState(null); 
+  const [selecteurActif, setSelecteurActif] = useState(null);
   const [rechercheSelect, setRechercheSelect] = useState('');
 
   const [nouveauBureau, setNouveauBureau] = useState({
@@ -271,17 +322,41 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
   });
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const entParam = params.get('entreprise');
-      if (entParam) setEntrepriseId(entParam);
-      else if (!entrepriseId && propEntrepriseId) setEntrepriseId(propEntrepriseId);
-    }
+    if (typeof window === 'undefined') return;
+
+    const synchroniserContexte = () => {
+      setDroits(lireDroitsBureaux());
+      setLicenceExpiree(verifierLicenceExpiree());
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const entParam = params.get('entreprise');
+    if (entParam) setEntrepriseId(entParam);
+    else if (!entrepriseId && propEntrepriseId) setEntrepriseId(propEntrepriseId);
+
+    synchroniserContexte();
+    window.addEventListener('storage', synchroniserContexte);
+    window.addEventListener('4ts_personnel_updated', synchroniserContexte);
+    return () => {
+      window.removeEventListener('storage', synchroniserContexte);
+      window.removeEventListener('4ts_personnel_updated', synchroniserContexte);
+    };
   }, [propEntrepriseId]);
+
+  const peutCreer = useMemo(() => !licenceExpiree && droits.creation, [licenceExpiree, droits.creation]);
+  const peutModifier = useMemo(
+    () => !licenceExpiree && droits.modification,
+    [licenceExpiree, droits.modification]
+  );
+  const peutSupprimer = useMemo(
+    () => !licenceExpiree && droits.suppression,
+    [licenceExpiree, droits.suppression]
+  );
+  const peutEnregistrerModale = bureauEnCoursEdition ? peutModifier : peutCreer;
 
   const chargerDonnees = async () => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-    
+
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`);
     if (bvLocaux) setBureaux(bvLocaux);
 
@@ -308,8 +383,8 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
   };
 
   useEffect(() => {
-    if (entrepriseId) chargerDonnees();
-  }, [entrepriseId]);
+    if (entrepriseId && droits.lecture) chargerDonnees();
+  }, [entrepriseId, droits.lecture]);
 
   const basculerRegion = (reg) => {
     setSectionsOuvertes(prev => ({ ...prev, regions: { ...prev.regions, [reg]: !prev.regions[reg] } }));
@@ -328,6 +403,15 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
   };
 
   const ouvrirModalAjout = () => {
+    if (!peutCreer) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : création désactivée (mode lecture seule).'
+          : "Vous n'avez pas le droit de créer un bureau de vote."
+      });
+      return;
+    }
     setBureauEnCoursEdition(null);
     setNouveauBureau({
       region: 'CENTRE', departement: 'MFOUNDI', arrondissement: 'YAOUNDÉ I', commune: '', centre_vote: '', nom_bureau: '', code_bureau: '', nombre_inscrits: '1'
@@ -352,7 +436,19 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
 
   const sauvegarderBureauVote = async (e) => {
     e.preventDefault();
-    if (!nouveauBureau.nom_bureau) return;
+    if (!nouveauBureau.nom_bureau || !peutEnregistrerModale) {
+      if (!peutEnregistrerModale) {
+        setNotificationMsg({
+          type: 'erreur',
+          texte: licenceExpiree
+            ? 'Licence expirée : enregistrement désactivé (mode lecture seule).'
+            : bureauEnCoursEdition
+            ? "Vous n'avez pas le droit de modifier un bureau de vote."
+            : "Vous n'avez pas le droit de créer un bureau de vote."
+        });
+      }
+      return;
+    }
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
 
@@ -404,6 +500,15 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
   };
 
   const supprimerBureau = async (idBv) => {
+    if (!peutSupprimer) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : suppression désactivée (mode lecture seule).'
+          : "Vous n'avez pas le droit de supprimer un bureau de vote."
+      });
+      return;
+    }
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
     try {
       const { error } = await supabase.from('electorat_bureaux_vote').delete().eq('id', idBv);
@@ -421,8 +526,8 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
 
   const bureauxFiltres = bureaux.filter((b) => {
     const q = recherche.toLowerCase();
-    return (b.commune || '').toLowerCase().includes(q) || 
-           (b.nom_bureau || '').toLowerCase().includes(q) || 
+    return (b.commune || '').toLowerCase().includes(q) ||
+           (b.nom_bureau || '').toLowerCase().includes(q) ||
            (b.centre_vote || '').toLowerCase().includes(q) ||
            (b.region || '').toLowerCase().includes(q) ||
            (b.departement || '').toLowerCase().includes(q) ||
@@ -513,9 +618,32 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
     setRechercheSelect('');
   };
 
+  if (!droits.lecture) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-200 p-6 text-center space-y-2 text-slate-900 shadow-sm">
+        <div className="text-2xl">🔒</div>
+        <h4 className="font-black uppercase text-xs text-rose-700">
+          Accès refusé — Bureaux de vote
+        </h4>
+        <p className="text-xs text-slate-600">
+          Votre profil ne dispose pas du droit de lecture sur le module{' '}
+          <strong>electorat_bureaux_vote</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 text-xs font-sans text-white">
-      
+      {licenceExpiree && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2">
+          <span>🔒</span>
+          <span>
+            Licence expirée : consultation active, création, modification et suppression désactivées.
+          </span>
+        </div>
+      )}
+
       {/* 1. EN-TÊTE PRINCIPALE & BOUTONS D'ACTION */}
       <div className="bg-[#0b1329] px-4 py-3 rounded-xl border border-slate-700 shadow-md flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -529,13 +657,20 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
         </div>
 
         <div className="flex items-center gap-2">
-          <button 
-            type="button"
-            onClick={ouvrirModalAjout}
-            className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-4 py-2 rounded-lg text-xs uppercase shadow-md transition cursor-pointer flex items-center gap-1.5"
-          >
-            <span>➕</span> AJOUTER
-          </button>
+          {droits.creation && (
+            <button
+              type="button"
+              disabled={licenceExpiree}
+              onClick={ouvrirModalAjout}
+              className={`font-black px-4 py-2 rounded-lg text-xs uppercase shadow-md transition flex items-center gap-1.5 ${
+                licenceExpiree
+                  ? 'bg-slate-600 text-slate-300 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white cursor-pointer'
+              }`}
+            >
+              <span>➕</span> AJOUTER
+            </button>
+          )}
         </div>
       </div>
 
@@ -545,12 +680,12 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
           <span className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
             <span>📋</span> LISTE DES BUREAUX ({bureauxFiltres.length})
           </span>
-          <input 
-            type="text" 
-            value={recherche} 
-            onChange={(e) => setRecherche(e.target.value)} 
-            placeholder="Filtrer région, commune ou bureau..." 
-            className="bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 w-64 focus:outline-none focus:border-amber-500 transition shadow-xs" 
+          <input
+            type="text"
+            value={recherche}
+            onChange={(e) => setRecherche(e.target.value)}
+            placeholder="Filtrer région, commune ou bureau..."
+            className="bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 w-64 focus:outline-none focus:border-amber-500 transition shadow-xs"
           />
         </div>
 
@@ -559,14 +694,13 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
             <div className="p-8 text-center text-slate-500 font-bold">Aucun bureau de vote enregistré.</div>
           ) : (
             Object.entries(bureauxGroupes).map(([region, deps]) => {
-              const regionOuverte = sectionsOuvertes.regions[region] !== false; // Ouvert par défaut
+              const regionOuverte = sectionsOuvertes.regions[region] !== false;
               const totalBvRegion = Object.values(deps).reduce((acc, arrs) => acc + Object.values(arrs).reduce((a, list) => a + list.length, 0), 0);
               const totalInscritsRegion = Object.values(deps).reduce((acc, arrs) => acc + Object.values(arrs).reduce((a, list) => a + list.reduce((sum, b) => sum + (b.nombre_inscrits || 0), 0), 0), 0);
               const listeBvRegion = Object.values(deps).flatMap(arrs => Object.values(arrs).flat());
 
               return (
                 <div key={region} className="space-y-2 border border-amber-200 rounded-xl overflow-hidden shadow-xs">
-                  {/* Ligne de Titre Région (Cliquable pour détails ou repli) */}
                   <div className="bg-amber-600 text-white px-3.5 py-2.5 font-black uppercase text-xs flex items-center justify-between shadow-xs">
                     <div className="flex items-center gap-2 cursor-pointer flex-1" onClick={() => basculerRegion(region)}>
                       <span>{regionOuverte ? '▼' : '▶'}</span>
@@ -595,7 +729,6 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
 
                         return (
                           <div key={departement} className="space-y-2 border-l-2 border-amber-400 pl-2 sm:pl-3">
-                            {/* Ligne de Titre Département */}
                             <div className="bg-slate-200 text-slate-800 px-3 py-2 rounded-lg font-extrabold uppercase text-xs flex items-center justify-between shadow-xs">
                               <div className="flex items-center gap-2 cursor-pointer flex-1" onClick={() => basculerDepartement(depKey)}>
                                 <span>{depOuvert ? '▼' : '▶'}</span>
@@ -623,7 +756,6 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
 
                                   return (
                                     <div key={arrondissement} className="space-y-1.5">
-                                      {/* Ligne de Titre Arrondissement */}
                                       <div className="bg-slate-100 text-slate-700 px-2.5 py-1.5 rounded-md font-bold uppercase text-[11px] flex items-center justify-between">
                                         <div className="flex items-center gap-2 cursor-pointer flex-1" onClick={() => basculerArrondissement(arrKey)}>
                                           <span>{arrOuvert ? '▼' : '▶'}</span>
@@ -644,11 +776,11 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
                                       {arrOuvert && (
                                         <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden bg-white shadow-xs">
                                           {listBv.map((b) => (
-                                            <div 
-                                              key={b.id} 
+                                            <div
+                                              key={b.id}
                                               onClick={() => ouvrirModalEdition(b)}
                                               className="p-3 flex justify-between items-center hover:bg-amber-50/70 transition cursor-pointer"
-                                              title="Cliquer pour modifier ce bureau"
+                                              title={peutModifier ? 'Cliquer pour modifier ce bureau' : 'Cliquer pour consulter ce bureau'}
                                             >
                                               <div>
                                                 <span className="font-black text-slate-900 uppercase block text-xs">
@@ -692,9 +824,9 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
               <h5 className="font-black text-slate-900 uppercase text-xs tracking-wider flex items-center gap-2">
                 <span>📊</span> DÉTAILS : {detailsZoneModal.type} — {detailsZoneModal.nom}
               </h5>
-              <button 
-                type="button" 
-                onClick={() => setDetailsZoneModal(null)} 
+              <button
+                type="button"
+                onClick={() => setDetailsZoneModal(null)}
                 className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-6 h-6 rounded-md flex items-center justify-center font-bold transition cursor-pointer"
               >
                 ✕
@@ -743,14 +875,18 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
       {modaleAjoutOuverte && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            
             <div className="bg-slate-100 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider flex items-center gap-2">
-                <span>{bureauEnCoursEdition ? '✏️' : '➕'}</span> {bureauEnCoursEdition ? 'MODIFIER LE BUREAU DE VOTE' : 'NOUVEAU BUREAU DE VOTE'}
+                <span>{bureauEnCoursEdition ? '✏️' : '➕'}</span>{' '}
+                {bureauEnCoursEdition
+                  ? peutModifier
+                    ? 'MODIFIER LE BUREAU DE VOTE'
+                    : 'CONSULTER LE BUREAU DE VOTE'
+                  : 'NOUVEAU BUREAU DE VOTE'}
               </h4>
-              <button 
-                type="button" 
-                onClick={() => { setModaleAjoutOuverte(false); setBureauEnCoursEdition(null); }} 
+              <button
+                type="button"
+                onClick={() => { setModaleAjoutOuverte(false); setBureauEnCoursEdition(null); }}
                 className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-7 h-7 rounded-lg flex items-center justify-center font-bold transition cursor-pointer"
               >
                 ✕
@@ -761,10 +897,11 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Région *</label>
-                  <button 
+                  <button
                     type="button"
+                    disabled={!peutEnregistrerModale}
                     onClick={() => { setSelecteurActif('region'); setRechercheSelect(''); }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
+                    className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
                     <span className="truncate">{nouveauBureau.region || 'Sélectionner'}</span>
                     <span className="text-slate-400 shrink-0">▼</span>
@@ -772,10 +909,11 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Département *</label>
-                  <button 
+                  <button
                     type="button"
+                    disabled={!peutEnregistrerModale}
                     onClick={() => { setSelecteurActif('departement'); setRechercheSelect(''); }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
+                    className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
                     <span className="truncate">{nouveauBureau.departement || 'Sélectionner'}</span>
                     <span className="text-slate-400 shrink-0">▼</span>
@@ -786,10 +924,11 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Arrondissement *</label>
-                  <button 
+                  <button
                     type="button"
+                    disabled={!peutEnregistrerModale}
                     onClick={() => { setSelecteurActif('arrondissement'); setRechercheSelect(''); }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
+                    className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
                     <span className="truncate">{nouveauBureau.arrondissement || 'Sélectionner'}</span>
                     <span className="text-slate-400 shrink-0">▼</span>
@@ -797,10 +936,11 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Commune (Optionnel)</label>
-                  <button 
+                  <button
                     type="button"
+                    disabled={!peutEnregistrerModale}
                     onClick={() => { setSelecteurActif('commune'); setRechercheSelect(''); }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
+                    className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 text-left flex items-center justify-between hover:bg-slate-100 transition cursor-pointer"
                   >
                     <span className="truncate">{nouveauBureau.commune || 'Sélectionner (Facultatif)'}</span>
                     <span className="text-slate-400 shrink-0">▼</span>
@@ -811,73 +951,82 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Centre de vote</label>
-                  <input 
-                    type="text" 
-                    placeholder="EX: LYCÉE GÉNÉRAL LECLERC" 
-                    value={nouveauBureau.centre_vote} 
-                    onChange={(e) => setNouveauBureau({ ...nouveauBureau, centre_vote: e.target.value })} 
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 transition" 
+                  <input
+                    type="text"
+                    disabled={!peutEnregistrerModale}
+                    placeholder="EX: LYCÉE GÉNÉRAL LECLERC"
+                    value={nouveauBureau.centre_vote}
+                    onChange={(e) => setNouveauBureau({ ...nouveauBureau, centre_vote: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 transition"
                   />
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Nom du Bureau *</label>
-                  <input 
-                    type="text" 
-                    required 
-                    placeholder="EX: BUREAU A" 
-                    value={nouveauBureau.nom_bureau} 
-                    onChange={(e) => setNouveauBureau({ ...nouveauBureau, nom_bureau: e.target.value })} 
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 transition" 
+                  <input
+                    type="text"
+                    required
+                    disabled={!peutEnregistrerModale}
+                    placeholder="EX: BUREAU A"
+                    value={nouveauBureau.nom_bureau}
+                    onChange={(e) => setNouveauBureau({ ...nouveauBureau, nom_bureau: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-bold uppercase text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Nombre d'inscrits *</label>
-                <input 
-                  type="number" 
+                <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Nombre d&apos;inscrits *</label>
+                <input
+                  type="number"
                   required
-                  min="1" 
+                  min="1"
+                  disabled={!peutEnregistrerModale}
                   inputMode="numeric"
                   pattern="[0-9]*"
                   onFocus={(e) => e.target.select()}
-                  placeholder="1" 
-                  value={nouveauBureau.nombre_inscrits} 
-                  onChange={(e) => setNouveauBureau({ ...nouveauBureau, nombre_inscrits: e.target.value })} 
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 transition" 
+                  placeholder="1"
+                  value={nouveauBureau.nombre_inscrits}
+                  onChange={(e) => setNouveauBureau({ ...nouveauBureau, nombre_inscrits: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg px-3 py-2 font-mono font-bold text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 transition"
                 />
               </div>
 
               <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2.5">
-                {bureauEnCoursEdition ? (
-                  <button 
-                    type="button" 
-                    onClick={() => supprimerBureau(bureauEnCoursEdition.id)} 
-                    className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase shadow-md transition cursor-pointer"
+                {bureauEnCoursEdition && droits.suppression ? (
+                  <button
+                    type="button"
+                    disabled={licenceExpiree}
+                    onClick={() => supprimerBureau(bureauEnCoursEdition.id)}
+                    className={`px-4 py-2.5 rounded-xl font-black text-xs uppercase shadow-md transition ${
+                      licenceExpiree
+                        ? 'bg-slate-400 text-slate-100 cursor-not-allowed'
+                        : 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
+                    }`}
                   >
                     Supprimer 🗑️
                   </button>
                 ) : <div />}
 
                 <div className="flex items-center gap-2">
-                  <button 
-                    type="button" 
-                    onClick={() => { setModaleAjoutOuverte(false); setBureauEnCoursEdition(null); }} 
+                  <button
+                    type="button"
+                    onClick={() => { setModaleAjoutOuverte(false); setBureauEnCoursEdition(null); }}
                     className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs uppercase border border-slate-300 transition cursor-pointer"
                   >
-                    Annuler
+                    {peutEnregistrerModale ? 'Annuler' : 'Fermer'}
                   </button>
-                  <button 
-                    type="submit" 
-                    disabled={sauvegardeEnCours} 
-                    className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
-                  >
-                    {sauvegardeEnCours ? 'Enregistrement...' : (bureauEnCoursEdition ? 'Modifier ✓' : 'Enregistrer ✓')}
-                  </button>
+                  {peutEnregistrerModale && (
+                    <button
+                      type="submit"
+                      disabled={sauvegardeEnCours}
+                      className="bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black px-5 py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                    >
+                      {sauvegardeEnCours ? 'Enregistrement...' : (bureauEnCoursEdition ? 'Modifier ✓' : 'Enregistrer ✓')}
+                    </button>
+                  )}
                 </div>
               </div>
             </form>
-
           </div>
         </div>
       )}
@@ -886,14 +1035,13 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
       {selecteurActif && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-[60] p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 duration-150">
-            
             <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
               <h5 className="font-black text-slate-900 uppercase text-xs tracking-wider">
                 Sélectionner {selecteurActif === 'region' ? 'une Région' : selecteurActif === 'departement' ? 'un Département' : selecteurActif === 'arrondissement' ? 'un Arrondissement' : 'une Commune'}
               </h5>
-              <button 
-                type="button" 
-                onClick={() => setSelecteurActif(null)} 
+              <button
+                type="button"
+                onClick={() => setSelecteurActif(null)}
                 className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-6 h-6 rounded-md flex items-center justify-center font-bold transition cursor-pointer"
               >
                 ✕
@@ -901,7 +1049,7 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
             </div>
 
             <div className="p-3 border-b border-slate-200 bg-slate-50">
-              <input 
+              <input
                 type="text"
                 autoFocus
                 value={rechercheSelect}
@@ -939,7 +1087,6 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
                 ))
               )}
             </div>
-
           </div>
         </div>
       )}
@@ -949,8 +1096,8 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-sm p-5 text-center space-y-4">
             <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
-              notificationMsg.type === 'erreur' 
-                ? 'bg-rose-100 border-rose-300 text-rose-600' 
+              notificationMsg.type === 'erreur'
+                ? 'bg-rose-100 border-rose-300 text-rose-600'
                 : 'bg-emerald-100 border-emerald-300 text-emerald-600'
             }`}>
               {notificationMsg.type === 'erreur' ? '❌' : '✅'}
@@ -961,9 +1108,9 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
               </h4>
               <p className="text-xs font-bold text-slate-700 mt-1.5">{notificationMsg.texte}</p>
             </div>
-            <button 
-              type="button" 
-              onClick={() => setNotificationMsg(null)} 
+            <button
+              type="button"
+              onClick={() => setNotificationMsg(null)}
               className="w-full bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
             >
               OK
@@ -971,7 +1118,6 @@ export default function GestionBureauxVote({ entrepriseId: propEntrepriseId = '4
           </div>
         </div>
       )}
-
     </div>
   );
 }
