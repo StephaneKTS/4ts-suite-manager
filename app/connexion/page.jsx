@@ -135,12 +135,12 @@ export default function ConnexionEntreprise() {
       } catch (e) {}
     }
 
-    // Déduplication propre pour la liste de sélection (jamais de mot de passe/PIN exposé)
     const vus = new Set();
     return sessions
       .map((item) => {
-        const valeurIdentifiant =
-          String(item.telephone || item.email || item.identifiantSaisi || item.entrepriseId || '').trim();
+        const valeurIdentifiant = String(
+          item.telephone || item.email || item.identifiantSaisi || item.entrepriseId || ''
+        ).trim();
         return {
           identifiant: valeurIdentifiant,
           nomComplet: String(item.nomComplet || item.nomEntreprise || valeurIdentifiant).trim(),
@@ -178,10 +178,8 @@ export default function ConnexionEntreprise() {
     window.addEventListener('online', mettreAJourEtatReseau);
     window.addEventListener('offline', mettreAJourEtatReseau);
 
-    // Charge la liste des comptes pré-enregistrés en mémoire AVANT purge de session active
     setComptesMemoire(collecterSessionsCacheDisponibles());
 
-    // Purge locale immédiate et synchrone (sans appel réseau bloquant au montage)
     purgerSessionActive();
     setIdentifiant('');
     setPinCode('');
@@ -191,6 +189,41 @@ export default function ConnexionEntreprise() {
       window.removeEventListener('offline', mettreAJourEtatReseau);
     };
   }, []);
+
+  const handleAccesExplorerGratuit = () => {
+    if (redirectionLanceeRef.current) return;
+    redirectionLanceeRef.current = true;
+    setLoading(true);
+    setErrorMsg('');
+
+    try {
+      if (typeof window !== 'undefined') {
+        marquerSessionActive();
+        localStorage.removeItem('4ts_connexion_hors_ligne');
+        localStorage.setItem('4ts_mode_explorer_public', '1');
+        localStorage.setItem('4ts_acces_gratuit_explorer', '1');
+        localStorage.setItem('4ts_onglet_dashboard', 'explorer');
+        localStorage.setItem('vue_active', 'explorer');
+        localStorage.setItem(
+          'utilisateur_connecte',
+          JSON.stringify({
+            nom_complet: 'VISITEUR',
+            prenom: 'EXPLORATEUR',
+            nom_role: 'EXPLORATEUR_GRATUIT',
+            role: 'EXPLORATEUR_GRATUIT',
+            mode_explorer_public: true,
+            acces_gratuit: true,
+          })
+        );
+        localStorage.setItem('utilisateurConnecte', 'VISITEUR EXPLORATEUR');
+        localStorage.setItem('roleUtilisateur', 'EXPLORATEUR_GRATUIT');
+        sessionStorage.setItem('4ts_mode_explorer_public', '1');
+        sessionStorage.setItem('4ts_onglet_dashboard', 'explorer');
+      }
+    } catch (e) {}
+
+    router.replace('/dashboard?vue=explorer&onglet=explorer&mode=public');
+  };
 
   const enregistrerSessionLocaleAuth = ({
     cleanIdentifiant,
@@ -260,8 +293,7 @@ export default function ConnexionEntreprise() {
         JSON.stringify({
           ...dashboardPrecedent,
           id_entreprise: entrepriseIdCible,
-          nom_entreprise:
-            nomEntreprise || dashboardPrecedent.nom_entreprise || entrepriseIdCible,
+          nom_entreprise: nomEntreprise || dashboardPrecedent.nom_entreprise || entrepriseIdCible,
           module_actif: moduleActifEntreprise,
           email: sessionUtilisateurObj?.email || dashboardPrecedent.email || '',
           telephone: sessionUtilisateurObj?.telephone || dashboardPrecedent.telephone || '',
@@ -396,7 +428,7 @@ export default function ConnexionEntreprise() {
       } catch (e) {}
     }
 
-    let moduleActif = modulesAutorises[0] || 'BOUTIQUE';
+    const moduleActif = modulesAutorises[0] || 'BOUTIQUE';
     return {
       matrixPermissions,
       moduleActif,
@@ -425,6 +457,10 @@ export default function ConnexionEntreprise() {
     redirectionLanceeRef.current = true;
 
     marquerSessionActive();
+    localStorage.removeItem('4ts_mode_explorer_public');
+    localStorage.removeItem('4ts_acces_gratuit_explorer');
+    localStorage.removeItem('4ts_onglet_dashboard');
+    localStorage.removeItem('vue_active');
 
     if (enregistrerCache) {
       enregistrerSessionLocaleAuth({
@@ -449,8 +485,10 @@ export default function ConnexionEntreprise() {
 
     if (sessionUtilisateurObj) {
       localStorage.setItem('utilisateur_connecte', JSON.stringify(sessionUtilisateurObj));
-      if (sessionUtilisateurObj.id) localStorage.setItem('utilisateurId', String(sessionUtilisateurObj.id));
-      if (sessionUtilisateurObj.nom_role) localStorage.setItem('roleUtilisateur', String(sessionUtilisateurObj.nom_role));
+      if (sessionUtilisateurObj.id)
+        localStorage.setItem('utilisateurId', String(sessionUtilisateurObj.id));
+      if (sessionUtilisateurObj.nom_role)
+        localStorage.setItem('roleUtilisateur', String(sessionUtilisateurObj.nom_role));
       if (sessionUtilisateurObj.email) {
         localStorage.setItem('emailConnecte', sessionUtilisateurObj.email);
       } else if (!estEmail) {
@@ -502,7 +540,10 @@ export default function ConnexionEntreprise() {
             2000
           );
           const u = Array.isArray(data)
-            ? data.find((row) => row.acces_application !== false && verifierMotDePasse(row.mot_de_passe, cleanPin))
+            ? data.find(
+                (row) =>
+                  row.acces_application !== false && verifierMotDePasse(row.mot_de_passe, cleanPin)
+              )
             : null;
           if (u?.id_entreprise) {
             const { matrixPermissions, moduleActif, modulesAutorises, roleResolu } =
@@ -512,7 +553,8 @@ export default function ConnexionEntreprise() {
               cleanPin,
               mdpStocke: u.mot_de_passe || '',
               entrepriseIdCible: String(u.id_entreprise).trim(),
-              nomUtilisateurConnecte: `${u.nom_complet || ''} ${u.prenom || ''}`.trim() || cleanIdentifiant,
+              nomUtilisateurConnecte:
+                `${u.nom_complet || ''} ${u.prenom || ''}`.trim() || cleanIdentifiant,
               nomEntreprise: String(u.id_entreprise).trim(),
               matrixPermissions,
               moduleActifEntreprise: moduleActif,
@@ -591,7 +633,6 @@ export default function ConnexionEntreprise() {
     const estRechercheTelephone = !estEmail && telVariantes.length > 0;
     const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
 
-    // 1. Chemin instantané : cache local valide
     const resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
     if (resultatCache.session) {
       const s = resultatCache.session;
@@ -625,7 +666,6 @@ export default function ConnexionEntreprise() {
       return;
     }
 
-    // 2. Compte maître instantané
     if (lowerEmail === 'stephs7352@gmail.com' && cleanPin === MOT_DE_PASSE_MAITRE) {
       finaliserConnexionEtRediriger({
         cleanIdentifiant,
@@ -665,7 +705,6 @@ export default function ConnexionEntreprise() {
       return;
     }
 
-    // 3. Requêtes Supabase en parallèle avec timeout court
     try {
       const conditionsUser = [];
       if (!isStrictEntrepriseId) {
@@ -873,9 +912,11 @@ export default function ConnexionEntreprise() {
                 <button
                   type="button"
                   onClick={() => setAfficherListeComptes((prev) => !prev)}
-                  className="text-[11px] font-bold text-orange-400 hover:text-orange-300"
+                  className="text-[11px] font-bold text-orange-400 hover:text-orange-300 cursor-pointer"
                 >
-                  {afficherListeComptes ? 'Masquer mémoire' : `Comptes (${comptesMemoire.length})`}
+                  {afficherListeComptes
+                    ? 'Masquer mémoire'
+                    : `Comptes (${comptesMemoire.length})`}
                 </button>
               )}
             </div>
@@ -901,7 +942,7 @@ export default function ConnexionEntreprise() {
                     key={`${entry.entrepriseId}-${entry.identifiant}-${idx}`}
                     type="button"
                     onClick={() => choisirCompteMemoire(entry)}
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-blue-950/80 flex items-center justify-between gap-2 transition"
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-blue-950/80 flex items-center justify-between gap-2 transition cursor-pointer"
                   >
                     <span className="font-semibold text-slate-100 truncate">
                       {entry.identifiant}
@@ -935,7 +976,7 @@ export default function ConnexionEntreprise() {
               <button
                 type="button"
                 onClick={() => setShowPin(!showPin)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-300/70 hover:text-white text-xs font-bold"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-300/70 hover:text-white text-xs font-bold cursor-pointer"
               >
                 {showPin ? '👁️ Masquer' : '👁️ Afficher'}
               </button>
@@ -945,13 +986,29 @@ export default function ConnexionEntreprise() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-orange-600 hover:bg-orange-500 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg transition duration-200 uppercase tracking-wider text-xs"
+            className="w-full bg-orange-600 hover:bg-orange-500 disabled:opacity-60 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg transition duration-200 uppercase tracking-wider text-xs cursor-pointer"
           >
             {loading ? 'Vérification en cours...' : 'Se connecter à mon espace'}
           </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleAccesExplorerGratuit}
+            className="w-full bg-[#0d1b2a] hover:bg-blue-950/90 border border-amber-400/50 text-amber-200 font-bold py-3 px-4 rounded-xl shadow-md transition duration-200 flex items-center justify-center gap-2 uppercase tracking-wider text-xs cursor-pointer"
+          >
+            <span>🧭</span>
+            <span>Explorer</span>
+            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-2 py-0.5 rounded-full text-[10px] font-extrabold normal-case tracking-normal">
+              Gratuit
+            </span>
+          </button>
         </form>
 
-        <div className="pt-3 border-t border-blue-900/40 text-center">
+        <div className="pt-3 border-t border-blue-900/40 text-center space-y-1.5">
+          <p className="text-[11px] text-blue-200/70">
+            Accès libre au menu Explorer sans compte ni abonnement.
+          </p>
           <p className="text-slate-400 text-xs">
             Vous n&apos;avez pas encore de compte ?{' '}
             <a href="/souscription" className="text-orange-400 font-bold hover:underline">

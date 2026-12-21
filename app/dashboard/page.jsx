@@ -69,6 +69,34 @@ function maintenirContinuitéSessionLocale() {
   } catch (e) {}
 }
 
+function detecterModeExplorerPublic(searchParams) {
+  if (searchParams?.get('vue') === 'explorer' || searchParams?.get('mode') === 'public') {
+    return true;
+  }
+  if (typeof window === 'undefined') return false;
+  try {
+    if (
+      localStorage.getItem('4ts_mode_explorer_public') === '1' ||
+      localStorage.getItem('4ts_acces_gratuit_explorer') === '1' ||
+      sessionStorage.getItem('4ts_mode_explorer_public') === '1'
+    ) {
+      return true;
+    }
+    const rawObj = localStorage.getItem('utilisateur_connecte');
+    if (rawObj) {
+      const parsedUser = JSON.parse(rawObj);
+      if (
+        parsedUser?.mode_explorer_public === true ||
+        String(parsedUser?.role || '').toUpperCase() === 'EXPLORATEUR_GRATUIT' ||
+        String(parsedUser?.nom_role || '').toUpperCase() === 'EXPLORATEUR_GRATUIT'
+      ) {
+        return true;
+      }
+    }
+  } catch (e) {}
+  return false;
+}
+
 function lireSessionLocaleInitiale() {
   if (typeof window === 'undefined') {
     return {
@@ -77,6 +105,7 @@ function lireSessionLocaleInitiale() {
       roleLocal: '',
       entLocal: '',
       modLocal: 'BOUTIQUE',
+      explorerPublic: false,
     };
   }
 
@@ -90,11 +119,22 @@ function lireSessionLocaleInitiale() {
     localStorage.getItem('moduleActif') ||
     'BOUTIQUE'
   ).toUpperCase();
+  let explorerPublic =
+    localStorage.getItem('4ts_mode_explorer_public') === '1' ||
+    localStorage.getItem('4ts_acces_gratuit_explorer') === '1' ||
+    sessionStorage.getItem('4ts_mode_explorer_public') === '1';
 
   try {
     const rawObj = localStorage.getItem('utilisateur_connecte');
     if (rawObj) {
       const parsedUser = JSON.parse(rawObj);
+      if (
+        parsedUser?.mode_explorer_public === true ||
+        String(parsedUser?.role || '').toUpperCase() === 'EXPLORATEUR_GRATUIT' ||
+        String(parsedUser?.nom_role || '').toUpperCase() === 'EXPLORATEUR_GRATUIT'
+      ) {
+        explorerPublic = true;
+      }
       if (!userLocal && (parsedUser?.nom_complet || parsedUser?.nom || parsedUser?.telephone)) {
         userLocal = String(parsedUser.nom_complet || parsedUser.nom || parsedUser.telephone).trim();
       }
@@ -116,6 +156,7 @@ function lireSessionLocaleInitiale() {
     roleLocal: roleLocal.toUpperCase(),
     entLocal,
     modLocal,
+    explorerPublic,
   };
 }
 
@@ -127,6 +168,7 @@ function DashboardContent() {
 
   const [mounted, setMounted] = useState(false);
   const [authentifie, setAuthentifie] = useState(false);
+  const [modeExplorerPublic, setModeExplorerPublic] = useState(false);
 
   const [baseActive, setBaseActive] = useState('NOUVELLE');
   const clientActif = baseActive === 'ANCIENNE' ? supabaseAncien : supabase;
@@ -181,7 +223,8 @@ function DashboardContent() {
     mettreAJourCompteurSync();
 
     const session = lireSessionLocaleInitiale();
-    const idEntEffectif = entrepriseIdParam || session.entLocal || null;
+    const estExplorerInvite = detecterModeExplorerPublic(searchParams) || session.explorerPublic;
+    setModeExplorerPublic(estExplorerInvite);
 
     const basePref = localStorage.getItem('4ts_base_preferee') || 'NOUVELLE';
     setBaseActive(basePref);
@@ -199,6 +242,21 @@ function DashboardContent() {
       setAudioActiveGlobal(preferenceAudio === 'true');
     }
 
+    if (estExplorerInvite) {
+      localStorage.setItem('4ts_mode_explorer_public', '1');
+      localStorage.setItem('4ts_acces_gratuit_explorer', '1');
+      localStorage.setItem('4ts_onglet_dashboard', 'explorer');
+      setOngletNavigation('explorer');
+      setModuleActif(null);
+      setModuleCourant('EXPLORER');
+      setUtilisateurConnecte('VISITEUR EXPLORATEUR');
+      setRoleUtilisateurConnecte('EXPLORATEUR_GRATUIT');
+      setEntrepriseId(entrepriseIdParam || session.entLocal || '4TS-290136');
+      setAuthentifie(true);
+      return;
+    }
+
+    const idEntEffectif = entrepriseIdParam || session.entLocal || null;
     const identifiantPresent = Boolean(session.userLocal || session.emailLocal);
 
     if (!identifiantPresent && !idEntEffectif) {
@@ -221,7 +279,6 @@ function DashboardContent() {
     if (session.modLocal) {
       setModuleCourant(session.modLocal);
     }
-    // Réinitialise l'affichage de sous-module si le Super-Admin bascule d'entreprise
     if (entrepriseIdParam && entrepriseIdParam !== session.entLocal) {
       setModuleActif(null);
       setOngletNavigation('accueil');
@@ -253,7 +310,7 @@ function DashboardContent() {
         setNombreCommandesEnAttente(cachedCmds.length);
       }
     }
-  }, [entrepriseIdParam, router]);
+  }, [entrepriseIdParam, router, searchParams]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -261,6 +318,7 @@ function DashboardContent() {
     const handleOnline = async () => {
       setIsOnline(true);
       maintenirContinuitéSessionLocale();
+      if (modeExplorerPublic) return;
       try {
         await localSync.synchroniserVersCloud(clientActif);
       } catch (e) {}
@@ -280,7 +338,7 @@ function DashboardContent() {
       mettreAJourCompteurSync();
     }, 5000);
 
-    if (navigator.onLine) {
+    if (!modeExplorerPublic && navigator.onLine) {
       localSync
         .synchroniserVersCloud(clientActif)
         .then(mettreAJourCompteurSync)
@@ -292,7 +350,7 @@ function DashboardContent() {
       window.removeEventListener('offline', handleOffline);
       clearInterval(intervalSyncBadge);
     };
-  }, [mounted, clientActif]);
+  }, [mounted, clientActif, modeExplorerPublic]);
 
   const formaterNumeroElegant = (numeroBrut) => {
     if (!numeroBrut) return 'CMD-000';
@@ -397,7 +455,7 @@ function DashboardContent() {
   };
 
   const rafraichirCompteurEnAttente = async (idEnt) => {
-    if (!idEnt || !isOnline) return;
+    if (modeExplorerPublic || !idEnt || !isOnline) return;
     try {
       const { data, error } = await localSync.avecTimeout(
         clientActif
@@ -430,7 +488,7 @@ function DashboardContent() {
   };
 
   useEffect(() => {
-    if (!mounted || !authentifie || !entrepriseId || !isOnline) return;
+    if (!mounted || !authentifie || modeExplorerPublic || !entrepriseId || !isOnline) return;
 
     async function initialiserCommandesConnues() {
       try {
@@ -517,10 +575,10 @@ function DashboardContent() {
       supabase.removeChannel(canalGlobal);
       clearInterval(intervalSecoursGlobal);
     };
-  }, [mounted, authentifie, entrepriseId, audioActiveGlobal, baseActive, isOnline]);
+  }, [mounted, authentifie, modeExplorerPublic, entrepriseId, audioActiveGlobal, baseActive, isOnline]);
 
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || modeExplorerPublic) return;
 
     const synchroniserModuleStockage = () => {
       if (typeof window !== 'undefined') {
@@ -542,7 +600,7 @@ function DashboardContent() {
       window.removeEventListener('storage', synchroniserModuleStockage);
       clearInterval(intervalId);
     };
-  }, [mounted, moduleCourant]);
+  }, [mounted, modeExplorerPublic, moduleCourant]);
 
   const basculerTheme = () => {
     const nouveauMode = !isDarkMode;
@@ -553,7 +611,7 @@ function DashboardContent() {
   };
 
   useEffect(() => {
-    if (!mounted || !authentifie || !entrepriseId) return;
+    if (!mounted || !authentifie || modeExplorerPublic || !entrepriseId) return;
 
     const cleCacheDashboard = `4ts_dashboard_cache_${entrepriseId}`;
     const cleSyncEntreprise = `dashboard_ent_${entrepriseId}`;
@@ -665,7 +723,7 @@ function DashboardContent() {
     }
 
     fetchEntrepriseData();
-  }, [mounted, authentifie, entrepriseId, baseActive, isOnline]);
+  }, [mounted, authentifie, modeExplorerPublic, entrepriseId, baseActive, isOnline]);
 
   const estModeBoutique = moduleCourant === 'BOUTIQUE';
   const estModeLivraison = moduleCourant === 'LIVRAISON';
@@ -675,19 +733,20 @@ function DashboardContent() {
   const emailActuel = (emailConnecte || '').toLowerCase().trim();
   const emailProprietaireEntreprise = (infosEntreprise.email || '').toLowerCase().trim();
 
-  const estSuperAdmin = emailActuel === 'stephs7352@gmail.com';
+  const estSuperAdmin = !modeExplorerPublic && emailActuel === 'stephs7352@gmail.com';
   const estProprietaireEntreprise =
+    !modeExplorerPublic &&
     emailActuel !== '' &&
     emailProprietaireEntreprise !== '' &&
     emailActuel === emailProprietaireEntreprise;
 
   const estAdministrateurGlobal =
-    estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise;
+    !modeExplorerPublic &&
+    (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
   // 🔒 LICENCE EXPIRÉE → LECTURE SEULE GLOBALE (sauf réabonnement / navigation)
-  const licenceExpiree = verifierLicenceExpiree(infosEntreprise, entrepriseId);
+  const licenceExpiree = !modeExplorerPublic && verifierLicenceExpiree(infosEntreprise, entrepriseId);
 
-  // ✅ Filet de sécurité DOM pour marquer et bloquer les boutons "Supprimer"
   useEffect(() => {
     if (!mounted || !licenceExpiree) return;
 
@@ -771,6 +830,7 @@ function DashboardContent() {
   const droitSupprimer = (cle) => !licenceExpiree && verifierSuppression(cle, estAdministrateurGlobal);
 
   const tenterAccesModule = (moduleId, nomModuleAffichage) => {
+    if (modeExplorerPublic) return;
     maintenirContinuitéSessionLocale();
     if (!isOnline || verifierPermission(moduleId, estAdministrateurGlobal)) {
       setModuleActif(moduleId);
@@ -779,9 +839,25 @@ function DashboardContent() {
     }
   };
 
+  const quitterVersConnexion = () => {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('4ts_mode_explorer_public');
+      localStorage.removeItem('4ts_acces_gratuit_explorer');
+      localStorage.removeItem('4ts_onglet_dashboard');
+      localStorage.removeItem('vue_active');
+      sessionStorage.removeItem('4ts_mode_explorer_public');
+      sessionStorage.removeItem('4ts_onglet_dashboard');
+    }
+    router.replace('/connexion');
+  };
+
   const rendreModuleActif = () => {
     if (moduleActif === 'billetterie') {
       return <BilletterieModule entrepriseId={entrepriseId} isDarkMode={isDarkMode} />;
+    }
+
+    if (modeExplorerPublic) {
+      return null;
     }
 
     if (moduleActif === 'souscription') {
@@ -1094,6 +1170,9 @@ function DashboardContent() {
     ? 'bg-[#0b1329] hover:bg-[#0f1d3e] border-cyan-900/50 hover:border-cyan-400 text-slate-100 shadow-sm'
     : 'bg-white hover:bg-blue-50/50 border-blue-600/30 hover:border-blue-500 text-slate-900 shadow-2xs';
 
+  const ongletEffectif = modeExplorerPublic ? 'explorer' : ongletNavigation;
+  const moduleEffectif = modeExplorerPublic && moduleActif !== 'billetterie' ? null : moduleActif;
+
   const contenuApp = (
     <div
       data-licence-expiree={licenceExpiree ? 'true' : 'false'}
@@ -1183,25 +1262,27 @@ function DashboardContent() {
             <p
               className={`text-[9px] sm:text-[10px] font-mono mt-0.5 uppercase leading-none whitespace-nowrap truncate ${subTextClass}`}
             >
-              {moduleCourant} | 👤 {utilisateurConnecte}{' '}
-              {baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
+              {modeExplorerPublic ? 'EXPLORER GRATUIT' : moduleCourant} | 👤 {utilisateurConnecte}{' '}
+              {!modeExplorerPublic && baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
               {licenceExpiree ? ' [🔒 LECTURE SEULE]' : ''}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <BoutonMiseAJour />
+          {!modeExplorerPublic && <BoutonMiseAJour />}
 
-          <div className="flex items-center [&_button]:!h-7 [&_button]:!min-h-0 [&_button]:!px-2.5 [&_button]:!py-0 [&_button]:!rounded-md [&_button]:!text-[10px] [&_button]:!flex [&_button]:!items-center [&_button]:!justify-center">
-            <WidgetNotificationsUtilisateur
-              isDarkMode={isDarkMode}
-              entrepriseId={entrepriseIdNotif}
-              moduleCourant={moduleCourant}
-              emailConnecte={emailConnecte}
-              estAdministrateur={estAdministrateurGlobal}
-            />
-          </div>
+          {!modeExplorerPublic && (
+            <div className="flex items-center [&_button]:!h-7 [&_button]:!min-h-0 [&_button]:!px-2.5 [&_button]:!py-0 [&_button]:!rounded-md [&_button]:!text-[10px] [&_button]:!flex [&_button]:!items-center [&_button]:!justify-center">
+              <WidgetNotificationsUtilisateur
+                isDarkMode={isDarkMode}
+                entrepriseId={entrepriseIdNotif}
+                moduleCourant={moduleCourant}
+                emailConnecte={emailConnecte}
+                estAdministrateur={estAdministrateurGlobal}
+              />
+            </div>
+          )}
 
           <button
             onClick={basculerTheme}
@@ -1215,49 +1296,89 @@ function DashboardContent() {
             <span>{isDarkMode ? '☀️' : '🌙'}</span>
           </button>
 
-          {(moduleActif || ongletNavigation !== 'accueil') && (
-            <button
-              onClick={() => {
-                maintenirContinuitéSessionLocale();
-                if (
-                  ['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
-                    moduleActif
-                  )
-                ) {
+          {modeExplorerPublic ? (
+            moduleEffectif === 'billetterie' ? (
+              <button
+                onClick={() => {
                   setModuleActif(null);
-                  setOngletNavigation('rapports');
-                } else {
-                  setModuleActif(null);
-                  setOngletNavigation('accueil');
-                }
-              }}
-              className={`${
-                isDarkMode
-                  ? 'bg-sky-900/65 text-cyan-200 border-cyan-500/40 hover:bg-sky-800'
-                  : 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'
-              } h-7 font-bold px-2.5 py-0 rounded-md text-[10px] transition border shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap`}
-            >
-              {['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
-                moduleActif
-              )
-                ? '← Comptabilité'
-                : '← Accueil'}
-            </button>
+                  setOngletNavigation('explorer');
+                }}
+                className={`${
+                  isDarkMode
+                    ? 'bg-sky-900/65 text-cyan-200 border-cyan-500/40 hover:bg-sky-800'
+                    : 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'
+                } h-7 font-bold px-2.5 py-0 rounded-md text-[10px] transition border shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap`}
+              >
+                ← Explorer
+              </button>
+            ) : (
+              <button
+                onClick={quitterVersConnexion}
+                className={`${
+                  isDarkMode
+                    ? 'bg-orange-600/80 text-white border-orange-400/50 hover:bg-orange-500'
+                    : 'bg-orange-600 text-white border-orange-500 hover:bg-orange-500'
+                } h-7 font-bold px-2.5 py-0 rounded-md text-[10px] transition border shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap`}
+              >
+                Se connecter
+              </button>
+            )
+          ) : (
+            (moduleEffectif || ongletEffectif !== 'accueil') && (
+              <button
+                onClick={() => {
+                  maintenirContinuitéSessionLocale();
+                  if (
+                    ['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
+                      moduleEffectif
+                    )
+                  ) {
+                    setModuleActif(null);
+                    setOngletNavigation('rapports');
+                  } else {
+                    setModuleActif(null);
+                    setOngletNavigation('accueil');
+                  }
+                }}
+                className={`${
+                  isDarkMode
+                    ? 'bg-sky-900/65 text-cyan-200 border-cyan-500/40 hover:bg-sky-800'
+                    : 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'
+                } h-7 font-bold px-2.5 py-0 rounded-md text-[10px] transition border shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap`}
+              >
+                {['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
+                  moduleEffectif
+                )
+                  ? '← Comptabilité'
+                  : '← Accueil'}
+              </button>
+            )
           )}
         </div>
       </div>
 
       {/* 2. ZONE CENTRALE */}
       <div className="p-2.5 sm:p-4 space-y-4 flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full flex flex-col items-stretch min-h-0">
-        {ongletNavigation === 'explorer' && !moduleActif ? (
+        {modeExplorerPublic && moduleEffectif === 'billetterie' ? (
+          <div
+            className={`${
+              isDarkMode
+                ? 'bg-[#0b1329] border-cyan-900/60 text-slate-100'
+                : 'bg-white border-blue-600/30 text-slate-900'
+            } rounded-xl shadow-sm p-2.5 sm:p-4 border w-full max-w-full flex-1 flex flex-col min-h-0 overflow-x-hidden`}
+          >
+            {rendreModuleActif()}
+          </div>
+        ) : modeExplorerPublic || (ongletEffectif === 'explorer' && !moduleEffectif) ? (
           <div className="w-full flex-1">
             <MenuExplorer
               entrepriseId={entrepriseId}
+              modeClientScan={modeExplorerPublic}
               isDarkMode={isDarkMode}
               onOuvrirBilletterie={() => setModuleActif('billetterie')}
             />
           </div>
-        ) : ongletNavigation === 'rapports' && !moduleActif && !estModeElectorat ? (
+        ) : ongletEffectif === 'rapports' && !moduleEffectif && !estModeElectorat ? (
           <div className="space-y-2.5 w-full">
             <h2
               className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
@@ -1311,7 +1432,7 @@ function DashboardContent() {
               )}
             </div>
           </div>
-        ) : ongletNavigation === 'profil' && !moduleActif ? (
+        ) : ongletEffectif === 'profil' && !moduleEffectif ? (
           <div className="space-y-3 w-full">
             {estAdministrateurGlobal && (
               <div
@@ -1357,9 +1478,9 @@ function DashboardContent() {
               <MonProfil entrepriseId={entrepriseId} isDarkMode={isDarkMode} />
             </div>
           </div>
-        ) : moduleActif === 'super_admin_panel' && estSuperAdmin ? (
+        ) : moduleEffectif === 'super_admin_panel' && estSuperAdmin ? (
           <div className="w-full flex-1">{rendreModuleActif()}</div>
-        ) : moduleActif === 'souscription' ? (
+        ) : moduleEffectif === 'souscription' ? (
           <div
             data-allow-renouvellement="true"
             className={`${
@@ -1370,7 +1491,7 @@ function DashboardContent() {
           >
             {rendreModuleActif()}
           </div>
-        ) : !moduleActif && moduleCourant === 'TONTINE' ? (
+        ) : !moduleEffectif && moduleCourant === 'TONTINE' ? (
           <div className="space-y-2.5 w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE TONTINE
@@ -1414,7 +1535,7 @@ function DashboardContent() {
               )}
             </div>
           </div>
-        ) : !moduleActif && moduleCourant === 'LIVRAISON' ? (
+        ) : !moduleEffectif && moduleCourant === 'LIVRAISON' ? (
           <div className="space-y-2.5 w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE LIVRAISON
@@ -1494,7 +1615,7 @@ function DashboardContent() {
               )}
             </div>
           </div>
-        ) : !moduleActif && moduleCourant === 'ELECTORAT' ? (
+        ) : !moduleEffectif && moduleCourant === 'ELECTORAT' ? (
           <div className="space-y-2.5 w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE ELECTORAT (SURVEILLANCE DES SCRUTINS)
@@ -1538,7 +1659,7 @@ function DashboardContent() {
               )}
             </div>
           </div>
-        ) : !moduleActif ? (
+        ) : !moduleEffectif ? (
           <div className="space-y-2.5 w-full">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - BOUTIQUE {baseActive === 'ANCIENNE' ? ' (MODE ARCHIVE)' : ''}
@@ -1665,27 +1786,29 @@ function DashboardContent() {
       <div
         className={`bottom-0 left-0 right-0 z-30 ${bgHeaderNav} border-t py-2.5 px-6 flex justify-around items-center shadow-2xl shrink-0 w-full`}
       >
-        <button
-          onClick={() => {
-            maintenirContinuitéSessionLocale();
-            setOngletNavigation('accueil');
-            setModuleActif(null);
-          }}
-          className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
-            ongletNavigation === 'accueil' && !moduleActif
-              ? isDarkMode
-                ? 'text-cyan-400 font-extrabold scale-105'
-                : 'text-blue-600 font-extrabold scale-105'
-              : isDarkMode
-                ? 'text-cyan-200/60 hover:text-slate-100'
-                : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <span className="text-lg">🏠</span>
-          <span className="text-[10px]">Accueil</span>
-        </button>
+        {!modeExplorerPublic && (
+          <button
+            onClick={() => {
+              maintenirContinuitéSessionLocale();
+              setOngletNavigation('accueil');
+              setModuleActif(null);
+            }}
+            className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
+              ongletEffectif === 'accueil' && !moduleEffectif
+                ? isDarkMode
+                  ? 'text-cyan-400 font-extrabold scale-105'
+                  : 'text-blue-600 font-extrabold scale-105'
+                : isDarkMode
+                  ? 'text-cyan-200/60 hover:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            <span className="text-lg">🏠</span>
+            <span className="text-[10px]">Accueil</span>
+          </button>
+        )}
 
-        {!estModeTontine && !estModeElectorat && (
+        {!modeExplorerPublic && !estModeTontine && !estModeElectorat && (
           <button
             onClick={() => {
               maintenirContinuitéSessionLocale();
@@ -1693,7 +1816,7 @@ function DashboardContent() {
               setModuleActif(null);
             }}
             className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
-              ongletNavigation === 'rapports' && !moduleActif
+              ongletEffectif === 'rapports' && !moduleEffectif
                 ? isDarkMode
                   ? 'text-cyan-400 font-extrabold scale-105'
                   : 'text-blue-600 font-extrabold scale-105'
@@ -1714,7 +1837,7 @@ function DashboardContent() {
             setModuleActif(null);
           }}
           className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
-            ongletNavigation === 'explorer' && !moduleActif
+            ongletEffectif === 'explorer' && !moduleEffectif
               ? isDarkMode
                 ? 'text-cyan-400 font-extrabold scale-105'
                 : 'text-blue-600 font-extrabold scale-105'
@@ -1727,25 +1850,27 @@ function DashboardContent() {
           <span className="text-[10px]">Explorer</span>
         </button>
 
-        <button
-          onClick={() => {
-            maintenirContinuitéSessionLocale();
-            setOngletNavigation('profil');
-            setModuleActif(null);
-          }}
-          className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
-            ongletNavigation === 'profil' && !moduleActif
-              ? isDarkMode
-                ? 'text-cyan-400 font-extrabold scale-105'
-                : 'text-blue-600 font-extrabold scale-105'
-              : isDarkMode
-                ? 'text-cyan-200/60 hover:text-slate-100'
-                : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <span className="text-lg">👤</span>
-          <span className="text-[10px]">Mon Profil</span>
-        </button>
+        {!modeExplorerPublic && (
+          <button
+            onClick={() => {
+              maintenirContinuitéSessionLocale();
+              setOngletNavigation('profil');
+              setModuleActif(null);
+            }}
+            className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
+              ongletEffectif === 'profil' && !moduleEffectif
+                ? isDarkMode
+                  ? 'text-cyan-400 font-extrabold scale-105'
+                  : 'text-blue-600 font-extrabold scale-105'
+                : isDarkMode
+                  ? 'text-cyan-200/60 hover:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            <span className="text-lg">👤</span>
+            <span className="text-[10px]">Mon Profil</span>
+          </button>
+        )}
       </div>
     </div>
   );
