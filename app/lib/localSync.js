@@ -11,6 +11,11 @@ const DUREE_CACHE_MS = 10 * 60 * 1000; // 10 minutes par défaut
 const MAX_RETRIES = 5;
 const VERROU_TTL_MS = 60 * 1000; // Sécurité anti-blocage si un onglet se ferme brutalement
 
+// Miroir résilient pour le coffre d'authentification hors ligne (localStorage + IndexedDB)
+const DB_COFFRE_AUTH = '4ts_auth_db_v1';
+const STORE_COFFRE_AUTH = 'vault';
+const CLE_COFFRE_AUTH_LS = '4ts_auth_offline_vault_v1';
+
 const memoSyncLocale = new Map();
 
 const normaliserEntrepriseId = (idEntreprise) => {
@@ -103,6 +108,39 @@ const notifierMiseAJourQueue = (idEntreprise = null) => {
       },
     })
   );
+};
+
+const ouvrirDbCoffreAuth = () =>
+  new Promise((resolve) => {
+    if (typeof window === 'undefined' || !('indexedDB' in window)) {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(DB_COFFRE_AUTH, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_COFFRE_AUTH)) {
+          db.createObjectStore(STORE_COFFRE_AUTH, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+
+const lireCoffreAuthLocalStorage = () => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CLE_COFFRE_AUTH_LS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 };
 
 export const localSync = {
@@ -360,6 +398,92 @@ export const localSync = {
       console.error('Erreur lecture objet local pour ' + cle, e);
       return null;
     }
+  },
+
+  // Coffre d'authentification hors ligne (double écriture localStorage + IndexedDB)
+  sauvegarderCoffreAuth: async (entries = []) => {
+    if (typeof window === 'undefined') return [];
+    const liste = Array.isArray(entries) ? entries.slice(0, 30) : [];
+    try {
+      localStorage.setItem(CLE_COFFRE_AUTH_LS, JSON.stringify(liste));
+    } catch (e) {
+      console.warn('Écriture localStorage coffre auth impossible :', e);
+    }
+
+    const db = await ouvrirDbCoffreAuth();
+    if (!db) return liste;
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_COFFRE_AUTH, 'readwrite');
+        const store = tx.objectStore(STORE_COFFRE_AUTH);
+        store.put({ id: 'sessions', items: liste, updatedAt: Date.now() });
+        tx.oncomplete = () => resolve(liste);
+        tx.onerror = () => resolve(liste);
+      } catch {
+        resolve(liste);
+      }
+    });
+  },
+
+  chargerCoffreAuth: async () => {
+    if (typeof window === 'undefined') return [];
+    const fromLs = lireCoffreAuthLocalStorage();
+
+    const db = await ouvrirDbCoffreAuth();
+    if (!db) return fromLs;
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_COFFRE_AUTH, 'readonly');
+        const store = tx.objectStore(STORE_COFFRE_AUTH);
+        const req = store.get('sessions');
+        req.onsuccess = () => {
+          const fromIdb = Array.isArray(req.result?.items) ? req.result.items : [];
+          if (fromIdb.length === 0) {
+            if (fromLs.length > 0) {
+              void localSync.sauvegarderCoffreAuth(fromLs);
+            }
+            resolve(fromLs);
+            return;
+          }
+
+          // Fusionner par clé (entrepriseId|email|telephone|identifiantSaisi) en gardant le plus récent
+          const mapFusion = new Map();
+          [...fromIdb, ...fromLs].forEach((item) => {
+            if (!item || typeof item !== 'object') return;
+            const cle = [
+              String(item.entrepriseId || '').trim().toLowerCase(),
+              String(item.email || '').trim().toLowerCase(),
+              String(item.telephone || '').replace(/[^0-9]/g, ''),
+              String(item.identifiantSaisi || '').trim().toLowerCase(),
+            ].join('|');
+            const existant = mapFusion.get(cle);
+            if (!existant || Number(item.misAJourLe || 0) >= Number(existant.misAJourLe || 0)) {
+              mapFusion.set(cle, {
+                ...existant,
+                ...item,
+                mdpStocke: item.mdpStocke || existant?.mdpStocke || '',
+                pinUtilise: item.pinUtilise || existant?.pinUtilise || '',
+              });
+            }
+          });
+
+          const fusion = Array.from(mapFusion.values())
+            .sort((a, b) => Number(b.misAJourLe || 0) - Number(a.misAJourLe || 0))
+            .slice(0, 30);
+
+          try {
+            localStorage.setItem(CLE_COFFRE_AUTH_LS, JSON.stringify(fusion));
+          } catch {}
+
+          resolve(fusion);
+        };
+        req.onerror = () => resolve(fromLs);
+      } catch {
+        resolve(fromLs);
+      }
+    });
   },
 
   // 3. Ajouter une opération à la file d'attente hors-ligne (isolée par entreprise)

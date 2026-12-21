@@ -10,7 +10,7 @@ import { marquerSessionActive, purgerSessionActive } from '../lib/sessionGuard';
 const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
 const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
-const TIMEOUT_AUTH_RAPIDE_MS = 650;
+const TIMEOUT_AUTH_RAPIDE_MS = 4500;
 
 export default function ConnexionEntreprise() {
   const router = useRouter();
@@ -95,9 +95,13 @@ export default function ConnexionEntreprise() {
 
   const ecrireCoffreDirect = (liste) => {
     if (typeof window === 'undefined') return;
+    const tronquee = Array.isArray(liste) ? liste.slice(0, 30) : [];
     try {
-      localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(liste.slice(0, 20)));
+      localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(tronquee));
     } catch (e) {}
+    if (typeof localSync?.sauvegarderCoffreAuth === 'function') {
+      void localSync.sauvegarderCoffreAuth(tronquee);
+    }
   };
 
   const collecterSessionsCacheDisponibles = () => {
@@ -112,7 +116,7 @@ export default function ConnexionEntreprise() {
     if (typeof window !== 'undefined') {
       try {
         Object.keys(localStorage).forEach((cle) => {
-          if (cle.startsWith('4ts_dashboard_cache_')) {
+          if (cle.startsWith('4ts_dashboard_cache_') || cle.startsWith('cache_entreprise_')) {
             const parsed = JSON.parse(localStorage.getItem(cle) || '{}');
             if (parsed?.id_entreprise) {
               sessions.push({
@@ -179,6 +183,16 @@ export default function ConnexionEntreprise() {
     window.addEventListener('offline', mettreAJourEtatReseau);
 
     setComptesMemoire(collecterSessionsCacheDisponibles());
+
+    if (typeof localSync?.chargerCoffreAuth === 'function') {
+      void localSync.chargerCoffreAuth().then((items) => {
+        if (!Array.isArray(items) || items.length === 0) return;
+        try {
+          localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(items.slice(0, 30)));
+        } catch (e) {}
+        setComptesMemoire(collecterSessionsCacheDisponibles());
+      });
+    }
 
     purgerSessionActive();
     setIdentifiant('');
@@ -537,7 +551,7 @@ export default function ConnexionEntreprise() {
         if (conditionsUser.length > 0) {
           const { data } = await localSync.avecTimeout(
             supabase.from('utilisateurs').select('*').or(conditionsUser.join(',')),
-            2000
+            TIMEOUT_AUTH_RAPIDE_MS
           );
           const u = Array.isArray(data)
             ? data.find(
@@ -633,7 +647,17 @@ export default function ConnexionEntreprise() {
     const estRechercheTelephone = !estEmail && telVariantes.length > 0;
     const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
 
-    const resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+    let resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+    if (!resultatCache.session && typeof localSync?.chargerCoffreAuth === 'function') {
+      const itemsIdb = await localSync.chargerCoffreAuth();
+      if (Array.isArray(itemsIdb) && itemsIdb.length > 0) {
+        try {
+          localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(itemsIdb.slice(0, 30)));
+        } catch (e) {}
+        resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
+      }
+    }
+
     if (resultatCache.session) {
       const s = resultatCache.session;
       const horsLigne = typeof navigator !== 'undefined' ? !navigator.onLine : false;

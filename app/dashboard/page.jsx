@@ -57,6 +57,7 @@ import WidgetNotificationsUtilisateur from './components/WidgetNotificationsUtil
 
 const TIMEOUT_DASHBOARD_MS = 4000;
 const CLE_BATCŒUR_SESSION = '4ts_session_alive_ts';
+const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 
 function maintenirContinuitéSessionLocale() {
   if (typeof window === 'undefined') return;
@@ -617,6 +618,65 @@ function DashboardContent() {
     const cleSyncEntreprise = `dashboard_ent_${entrepriseId}`;
     const cleSyncUsers = `dashboard_users_${entrepriseId}`;
 
+    const synchroniserCoffreAuthLocal = (entData) => {
+      if (typeof window === 'undefined' || !entData?.id_entreprise) return;
+      try {
+        const rawUser = localStorage.getItem('utilisateur_connecte');
+        const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+        const rawPerms = localStorage.getItem('permissions_utilisateur');
+        const parsedPerms = rawPerms ? JSON.parse(rawPerms) : { _plein_acces: true };
+
+        const existantRaw = localStorage.getItem(CLE_COFFRE_OFFLINE);
+        const existantParsed = existantRaw ? JSON.parse(existantRaw) : [];
+        const liste = Array.isArray(existantParsed) ? existantParsed : [];
+
+        const entIdStr = String(entData.id_entreprise).trim();
+        const emailStr = String(parsedUser?.email || emailConnecte || '')
+          .trim()
+          .toLowerCase();
+        const telStr = String(parsedUser?.telephone || '').trim();
+
+        const indexExistant = liste.findIndex(
+          (item) =>
+            String(item?.entrepriseId || '') === entIdStr &&
+            ((emailStr && String(item?.email || '').toLowerCase() === emailStr) ||
+              (telStr && String(item?.telephone || '').trim() === telStr) ||
+              (!emailStr && !telStr))
+        );
+        const precedente = indexExistant !== -1 ? liste[indexExistant] : null;
+
+        const entreeMaj = {
+          ...precedente,
+          identifiantSaisi:
+            precedente?.identifiantSaisi || emailStr || telStr || entIdStr.toLowerCase(),
+          email: emailStr || precedente?.email || '',
+          telephone: telStr || precedente?.telephone || '',
+          nomComplet: String(
+            utilisateurConnecte || entData.nom_entreprise || entIdStr
+          ).toUpperCase(),
+          entrepriseId: entIdStr,
+          nomEntreprise: entData.nom_entreprise || entIdStr,
+          mdpStocke: precedente?.mdpStocke || '',
+          pinUtilise: precedente?.pinUtilise || '',
+          matrixPermissions: parsedPerms || precedente?.matrixPermissions || { _plein_acces: true },
+          moduleActifEntreprise: String(
+            moduleCourant || entData.module_actif || 'BOUTIQUE'
+          ).toUpperCase(),
+          sessionUtilisateurObj: parsedUser || precedente?.sessionUtilisateurObj || null,
+          misAJourLe: Date.now(),
+        };
+
+        const filtree = liste.filter((_, idx) => idx !== indexExistant);
+        filtree.unshift(entreeMaj);
+
+        if (typeof localSync?.sauvegarderCoffreAuth === 'function') {
+          void localSync.sauvegarderCoffreAuth(filtree);
+        } else {
+          localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(filtree.slice(0, 30)));
+        }
+      } catch (e) {}
+    };
+
     const appliquerUtilisateursLocaux = (listeUsers) => {
       if (!Array.isArray(listeUsers) || listeUsers.length === 0) return;
 
@@ -701,6 +761,7 @@ function DashboardContent() {
             localStorage.setItem(cleCacheDashboard, JSON.stringify(entData));
             localStorage.setItem(`cache_entreprise_${entData.id_entreprise}`, JSON.stringify(entData));
           }
+          synchroniserCoffreAuthLocal(entData);
         }
 
         if (utilisateurConnecte || emailConnecte) {
