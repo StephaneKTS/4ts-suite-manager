@@ -171,10 +171,106 @@ button.ts-no-wrap {
   overflow-wrap: break-word;
 }
 
+/* --- THÈME NOËL & NOUVEL AN 2027 : FEUX D'ARTIFICE & MESSAGE 5S --- */
+@keyframes ts-noel-particule-anim {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.3);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(calc(var(--tx, 0px) * 0.25), calc(var(--ty, -120px) * 0.25)) scale(1.25);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx, 0px), var(--ty, -120px)) scale(0.5);
+  }
+}
+
+.ts-noel-particule {
+  animation: ts-noel-particule-anim 1.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  box-shadow: 0 0 12px currentColor, 0 0 22px currentColor;
+}
+
+@keyframes ts-noel-flash-anim {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  20% {
+    opacity: 0.9;
+    transform: scale(1.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+.ts-noel-flash {
+  animation: ts-noel-flash-anim 1.2s ease-out forwards;
+}
+
+@keyframes ts-noel-message-anim {
+  0% {
+    opacity: 0;
+    transform: scale(0.85) translateY(16px);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  88% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95) translateY(-10px);
+  }
+}
+
+.ts-noel-message {
+  animation: ts-noel-message-anim 5s ease-in-out forwards;
+}
+
+@keyframes ts-cadre-noel-pulse {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 2px rgba(220, 38, 38, 0.35),
+      inset 0 0 18px rgba(34, 197, 94, 0.14);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 2px rgba(34, 197, 94, 0.42),
+      inset 0 0 22px rgba(250, 204, 21, 0.18);
+  }
+}
+
+.ts-cadre-noel-overlay {
+  animation: ts-cadre-noel-pulse 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-noel-particule,
+  .ts-noel-flash,
+  .ts-noel-message,
+  .ts-cadre-noel-overlay {
+    animation: none !important;
+  }
+}
+
 /* --- IMPRESSION : CONSERVER LE COMPORTEMENT NATIF --- */
 @media print {
   html, body {
     overflow: visible;
     max-width: none;
+  }
+
+  .ts-cadre-noel-overlay {
+    display: none !important;
   }
 }

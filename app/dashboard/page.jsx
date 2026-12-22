@@ -58,6 +58,113 @@ import WidgetNotificationsUtilisateur from './components/WidgetNotificationsUtil
 const TIMEOUT_DASHBOARD_MS = 4000;
 const CLE_BATCŒUR_SESSION = '4ts_session_alive_ts';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
+const CLE_NOEL_ACTIF = '4ts_noel_actif';
+
+const BOUQUETS_FEUX_ARTIFICE = [
+  { top: '28%', left: '22%', baseDelay: 0, colors: ['#f97316', '#facc15', '#ef4444', '#ffffff'] },
+  { top: '24%', left: '78%', baseDelay: 600, colors: ['#22c55e', '#38bdf8', '#facc15', '#ffffff'] },
+  { top: '52%', left: '50%', baseDelay: 1200, colors: ['#facc15', '#ef4444', '#a855f7', '#38bdf8', '#ffffff'] },
+  { top: '36%', left: '34%', baseDelay: 2100, colors: ['#fb7185', '#facc15', '#22c55e', '#ffffff'] },
+  { top: '34%', left: '68%', baseDelay: 2800, colors: ['#38bdf8', '#f97316', '#facc15', '#ef4444'] },
+];
+
+const ANGLES_ETINCELLES = Array.from({ length: 14 }, (_, i) => (i * 360) / 14);
+
+function ChapeauNoelSvg() {
+  return (
+    <svg
+      viewBox="0 0 64 48"
+      aria-hidden="true"
+      className="pointer-events-none absolute -top-[7px] -left-[5px] w-[22px] h-[17px] -rotate-[28deg] drop-shadow-[0_1px_1px_rgba(0,0,0,0.65)] z-10"
+    >
+      {/* Corps rouge incrusté sur le coin du logo */}
+      <path
+        d="M8 39 C13 18, 28 8, 46 11 L52 36 Z"
+        fill="#dc2626"
+        stroke="#7f1d1d"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      {/* Bordure blanche posée sur l'arête */}
+      <rect
+        x="5"
+        y="34"
+        width="50"
+        height="8.5"
+        rx="4.2"
+        fill="#ffffff"
+        stroke="#0f172a"
+        strokeWidth="1.2"
+      />
+      {/* Pompon */}
+      <circle
+        cx="49"
+        cy="10.5"
+        r="6"
+        fill="#ffffff"
+        stroke="#0f172a"
+        strokeWidth="1.2"
+      />
+    </svg>
+  );
+}
+
+function FeuxArtificeNoel({ actif }) {
+  if (!actif) return null;
+  return (
+    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/45 backdrop-blur-[2px]">
+      {BOUQUETS_FEUX_ARTIFICE.map((bouquet, bIdx) => (
+        <div
+          key={bIdx}
+          style={{ top: bouquet.top, left: bouquet.left }}
+          className="absolute -translate-x-1/2 -translate-y-1/2"
+        >
+          <span
+            style={{
+              backgroundColor: bouquet.colors[0],
+              animationDelay: `${bouquet.baseDelay}ms`,
+            }}
+            className="ts-noel-flash absolute -translate-x-1/2 -translate-y-1/2 h-10 w-10 rounded-full opacity-0"
+          />
+          {ANGLES_ETINCELLES.map((deg, idx) => {
+            const rad = (deg * Math.PI) / 180;
+            const rayon = idx % 2 === 0 ? 155 : 105;
+            const tx = `${Math.round(Math.cos(rad) * rayon)}px`;
+            const ty = `${Math.round(Math.sin(rad) * rayon)}px`;
+            const color = bouquet.colors[idx % bouquet.colors.length];
+            const sizeClass = idx % 2 === 0 ? 'h-3 w-3' : 'h-2 w-2';
+            return (
+              <span
+                key={idx}
+                style={{
+                  '--tx': tx,
+                  '--ty': ty,
+                  backgroundColor: color,
+                  animationDelay: `${bouquet.baseDelay + (idx % 3) * 45}ms`,
+                }}
+                className={`ts-noel-particule absolute rounded-full opacity-0 ${sizeClass}`}
+              />
+            );
+          })}
+        </div>
+      ))}
+
+      {/* Message festif Noël & Nouvel An 2027 (5 secondes) */}
+      <div className="ts-noel-message relative z-10 mx-4 max-w-md rounded-2xl border-2 border-amber-300/80 bg-gradient-to-br from-[#0f172a]/95 via-[#7f1d1d]/90 to-[#14532d]/90 px-6 py-5 text-center shadow-[0_0_45px_rgba(250,204,21,0.45)]">
+        <div className="text-3xl mb-1 tracking-widest">🎄 ✨ 🎆</div>
+        <h2 className="text-base sm:text-xl font-black uppercase tracking-wide text-amber-300 drop-shadow">
+          Joyeuses Fêtes de Noël
+        </h2>
+        <p className="mt-1 text-sm sm:text-base font-extrabold text-white drop-shadow">
+          &amp; Très Bonne Année 2027 !
+        </p>
+        <p className="mt-2 text-[11px] sm:text-xs font-medium text-amber-100/90">
+          Merci pour votre confiance. Santé, succès et prospérité.
+        </p>
+      </div>
+    </div>
+  );
+}
 
 function maintenirContinuitéSessionLocale() {
   if (typeof window === 'undefined') return;
@@ -200,11 +307,18 @@ function DashboardContent() {
   const [logoEntreprise, setLogoEntreprise] = useState('');
 
   const [isDarkMode, setIsDarkMode] = useState(true);
+  const [themeNoelActif, setThemeNoelActif] = useState(true);
+  const [afficherArtifice, setAfficherArtifice] = useState(false);
+  const artificeLanceRef = useRef(false);
+  const timerArtificeRef = useRef(null);
 
   const [audioActiveGlobal, setAudioActiveGlobal] = useState(true);
   const fileDAbsolueAudio = useRef([]);
   const enTrainDeJouerAudio = useRef(false);
   const idsCommandesConnuesGlobal = useRef(new Set());
+
+  const estMoisDeDecembre = new Date().getMonth() === 11;
+  const afficherNoel = estMoisDeDecembre && themeNoelActif;
 
   const mettreAJourCompteurSync = () => {
     if (typeof localSync?.compterFileAttente === 'function') {
@@ -222,6 +336,10 @@ function DashboardContent() {
     const enLigneActuel = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setIsOnline(enLigneActuel);
     mettreAJourCompteurSync();
+
+    const prefNoel = localStorage.getItem(CLE_NOEL_ACTIF);
+    const noelAutorise = prefNoel !== '0' && prefNoel !== 'false';
+    setThemeNoelActif(noelAutorise);
 
     const session = lireSessionLocaleInitiale();
     const estExplorerInvite = detecterModeExplorerPublic(searchParams) || session.explorerPublic;
@@ -312,6 +430,20 @@ function DashboardContent() {
       }
     }
   }, [entrepriseIdParam, router, searchParams]);
+
+  // Grand feu d'artifice + message de vœux (5 secondes) à l'ouverture en décembre
+  useEffect(() => {
+    if (!mounted || !authentifie || !estMoisDeDecembre || !themeNoelActif || artificeLanceRef.current) {
+      return;
+    }
+    artificeLanceRef.current = true;
+    setAfficherArtifice(true);
+    if (timerArtificeRef.current) clearTimeout(timerArtificeRef.current);
+    timerArtificeRef.current = setTimeout(() => setAfficherArtifice(false), 5000);
+    return () => {
+      if (timerArtificeRef.current) clearTimeout(timerArtificeRef.current);
+    };
+  }, [mounted, authentifie, estMoisDeDecembre, themeNoelActif]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -611,6 +743,21 @@ function DashboardContent() {
     }
   };
 
+  const basculerNoel = () => {
+    const prochainEtat = !themeNoelActif;
+    setThemeNoelActif(prochainEtat);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(CLE_NOEL_ACTIF, prochainEtat ? '1' : '0');
+    }
+    if (timerArtificeRef.current) clearTimeout(timerArtificeRef.current);
+    if (prochainEtat && estMoisDeDecembre) {
+      setAfficherArtifice(true);
+      timerArtificeRef.current = setTimeout(() => setAfficherArtifice(false), 5000);
+    } else {
+      setAfficherArtifice(false);
+    }
+  };
+
   useEffect(() => {
     if (!mounted || !authentifie || modeExplorerPublic || !entrepriseId) return;
 
@@ -805,7 +952,6 @@ function DashboardContent() {
     !modeExplorerPublic &&
     (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
-  // 🔒 LICENCE EXPIRÉE → LECTURE SEULE GLOBALE (sauf réabonnement / navigation)
   const licenceExpiree = !modeExplorerPublic && verifierLicenceExpiree(infosEntreprise, entrepriseId);
 
   useEffect(() => {
@@ -1239,6 +1385,15 @@ function DashboardContent() {
       data-licence-expiree={licenceExpiree ? 'true' : 'false'}
       className={`h-full w-full min-h-[100vh] md:min-h-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}
     >
+      <FeuxArtificeNoel actif={afficherArtifice} />
+
+      {afficherNoel && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-40 rounded-none border-[3px] border-transparent ts-cadre-noel-overlay"
+        />
+      )}
+
       <style jsx global>{`
         [data-licence-expiree='true'] [data-action-mutation='true']:not([data-allow-renouvellement='true']),
         [data-licence-expiree='true'] [data-action-delete='true']:not([data-allow-renouvellement='true']),
@@ -1305,8 +1460,9 @@ function DashboardContent() {
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div
-            className={`w-8 h-8 flex items-center justify-center shrink-0 rounded-lg border p-1 ${logoBoxClass}`}
+            className={`relative w-8 h-8 flex items-center justify-center shrink-0 rounded-lg border p-1 ${logoBoxClass}`}
           >
+            {afficherNoel && <ChapeauNoelSvg />}
             <img
               src={logoEntreprise || '/logo-4ts.png'}
               alt="4TS"
@@ -1343,6 +1499,21 @@ function DashboardContent() {
                 estAdministrateur={estAdministrateurGlobal}
               />
             </div>
+          )}
+
+          {estMoisDeDecembre && (
+            <button
+              type="button"
+              onClick={basculerNoel}
+              title={themeNoelActif ? 'Désactiver le thème Noël' : 'Activer le thème Noël'}
+              className={`h-7 px-2 py-0 rounded-md text-xs font-black transition flex items-center justify-center border shadow-2xs cursor-pointer ${
+                themeNoelActif
+                  ? 'bg-red-600/25 text-red-200 border-red-400/60 hover:bg-red-600/40'
+                  : 'bg-slate-700/60 text-slate-300 border-slate-500/40 hover:bg-slate-600'
+              }`}
+            >
+              <span>🎄</span>
+            </button>
           )}
 
           <button
