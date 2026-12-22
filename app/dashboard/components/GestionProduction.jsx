@@ -102,7 +102,10 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [moduleActuel, setModuleActuel] = useState(() => lireModuleStocke());
   const syncEnCoursRef = useRef(false);
 
-  const entrepriseNorm = useMemo(() => String(entrepriseId || '4TS-290136').trim(), [entrepriseId]);
+  const entrepriseNorm = useMemo(
+    () => String(entrepriseId || '4TS-290136').trim().toUpperCase(),
+    [entrepriseId]
+  );
 
   useEffect(() => {
     const synchroniserModule = () => {
@@ -168,7 +171,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const cleCacheHistoriqueProd = `productions_${entrepriseNorm}_${moduleActuel}`;
   const cleCacheRolesArticles = `roles_articles_prod_${entrepriseNorm}_${moduleActuel}`;
 
-  // Clés de secours indépendantes du libellé de module (évite la perte si module varie)
   const cleSecoursFichesEnt = `4ts_secours_fiches_${entrepriseNorm}`;
   const cleSecoursLignesProdEnt = `4ts_secours_lignes_prod_${entrepriseNorm}`;
   const cleSecoursPendingEnt = `4ts_secours_pending_${entrepriseNorm}`;
@@ -442,7 +444,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { data: existDb, error: errExist } = await supabase
         .from('fiches_production')
         .select('id')
-        .eq('id_entreprise', entrepriseNorm)
+        .ilike('id_entreprise', entrepriseNorm)
         .eq('id_article_produit', prodKey);
 
       if (errExist) {
@@ -693,33 +695,33 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       const results = await Promise.allSettled([
         fetchAllSupabaseRows(() =>
-          supabase.from('articles_stock').select('*').eq('id_entreprise', entrepriseNorm)
+          supabase.from('articles_stock').select('*').ilike('id_entreprise', entrepriseNorm)
         ),
         fetchAllSupabaseRows(() =>
-          supabase.from('depots_stock').select('*').eq('id_entreprise', entrepriseNorm)
+          supabase.from('depots_stock').select('*').ilike('id_entreprise', entrepriseNorm)
         ),
         fetchAllSupabaseRows(() =>
-          supabase.from('familles_articles').select('*').eq('id_entreprise', entrepriseNorm)
+          supabase.from('familles_articles').select('*').ilike('id_entreprise', entrepriseNorm)
         ),
         fetchAllSupabaseRows(() =>
           supabase
             .from('mouvements_stock')
             .select('*')
-            .eq('id_entreprise', entrepriseNorm)
+            .ilike('id_entreprise', entrepriseNorm)
             .order('created_at', { ascending: false })
         ),
         fetchAllSupabaseRows(() =>
           supabase
             .from('fiches_production')
             .select('*')
-            .eq('id_entreprise', entrepriseNorm)
+            .ilike('id_entreprise', entrepriseNorm)
             .order('created_at', { ascending: false })
         ),
         fetchAllSupabaseRows(() =>
           supabase
             .from('productions')
             .select('*')
-            .eq('id_entreprise', entrepriseNorm)
+            .ilike('id_entreprise', entrepriseNorm)
             .order('created_at', { ascending: false })
         ),
       ]);
@@ -748,16 +750,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           )
         : [];
 
-      let fichesBrutes = fichesInitiales;
-      if (rFiches.ok && fichesDbFiltrees.length > 0) {
+      let fichesBrutes = fichesDbFiltrees.length > 0 ? fichesDbFiltrees : fichesInitiales;
+      if (rFiches.ok && fichesDbFiltrees.length > 0 && fichesPending.length > 0) {
         const mapParProd = new Map();
-        for (const f of fichesInitiales) {
-          const k = normaliserCleArticle(f?.id_article_produit);
-          if (k) mapParProd.set(k, f);
-        }
         for (const f of fichesDbFiltrees) {
           const k = normaliserCleArticle(f?.id_article_produit);
           if (k) mapParProd.set(k, f);
+        }
+        for (const f of fichesPending) {
+          const k = normaliserCleArticle(f?.id_article_produit);
+          if (k && !mapParProd.has(k)) mapParProd.set(k, f);
         }
         fichesBrutes = Array.from(mapParProd.values());
       }
@@ -820,8 +822,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         }
       });
 
-      const lignesFusionnees = { ...lignesLocalesObj };
-      const lignesProdFusionnees = { ...lignesProdLocalesObj };
+      const lignesFusionnees = rFiches.ok ? {} : { ...lignesLocalesObj };
+      const lignesProdFusionnees = rFiches.ok ? {} : { ...lignesProdLocalesObj };
       for (const prodKey of Object.keys(pendingObj)) {
         const item = pendingObj[prodKey];
         if (item?.lignes?.length) {
@@ -935,7 +937,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           event: '*',
           schema: 'public',
           table: 'mouvements_stock',
-          filter: `id_entreprise=eq.${entrepriseNorm}`,
         },
         async () => {
           try {
@@ -943,7 +944,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               supabase
                 .from('mouvements_stock')
                 .select('*')
-                .eq('id_entreprise', entrepriseNorm)
+                .ilike('id_entreprise', entrepriseNorm)
                 .order('created_at', { ascending: false })
             );
             if (!error && Array.isArray(data)) {
@@ -957,13 +958,35 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           } catch {}
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'fiches_production',
+        },
+        () => {
+          chargerTout();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'lignes_fiche_production',
+        },
+        () => {
+          chargerTout();
+        }
+      )
       .subscribe();
     return () => {
       try {
         supabase.removeChannel(canal);
       } catch {}
     };
-  }, [estBoutique, entrepriseNorm, moduleActuel, cleCacheMouvements]);
+  }, [estBoutique, entrepriseNorm, moduleActuel, cleCacheMouvements, chargerTout]);
 
   const libelleRole = (role) => {
     if (role === 'PRODUCTION') return 'Produits';
@@ -989,7 +1012,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { error } = await supabase
         .from('articles_stock')
         .update({ role_production: nouveauRole })
-        .eq('id_entreprise', entrepriseNorm)
+        .ilike('id_entreprise', entrepriseNorm)
         .or(`id.eq.${id},id_article.eq.${id}`);
       if (error) erreurDb = error;
     } catch (err) {
@@ -1084,7 +1107,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       await supabase
         .from('fiches_production')
         .delete()
-        .eq('id_entreprise', entrepriseNorm)
+        .ilike('id_entreprise', entrepriseNorm)
         .eq('id_article_produit', prodKey);
 
       const pending = lirePendingNomenclatures();
@@ -2191,7 +2214,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                     <th className="px-2.5 py-2 text-center">Unité</th>
                     <th className="px-2.5 py-2 text-right">PA</th>
                     <th className="px-2.5 py-2 text-right">Total</th>
-                    <th className="px-2 py-2 w-8"></th>
+                    <th className="px-2.5 py-2 w-8"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-semibold">
@@ -2226,7 +2249,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                             {Math.round(Number(ing.quantite_ingredient || 0) * pu).toLocaleString()}
                           </td>
                           <td
-                            className="px-2 py-2 text-center"
+                            className="px-2.5 py-2 text-center"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
