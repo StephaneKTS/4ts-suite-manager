@@ -101,15 +101,38 @@ function ChapeauNoelSvg() {
   );
 }
 
-function FeuxArtificeNoel({ actif }) {
+function FeuxArtificeNoel({ actif, onFermer }) {
+  useEffect(() => {
+    if (!actif) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onFermer?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [actif, onFermer]);
+
   if (!actif) return null;
+
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/45 backdrop-blur-[2px]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Message de Joyeuses Fêtes — appuyer pour fermer"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onFermer?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/45 backdrop-blur-[2px] cursor-pointer select-none"
+    >
       {BOUQUETS_FEUX_ARTIFICE.map((bouquet, bIdx) => (
         <div
           key={bIdx}
           style={{ top: bouquet.top, left: bouquet.left }}
-          className="absolute -translate-x-1/2 -translate-y-1/2"
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
         >
           <span
             style={{
@@ -141,7 +164,14 @@ function FeuxArtificeNoel({ actif }) {
         </div>
       ))}
 
-      <div className="ts-noel-message relative z-10 mx-4 max-w-md rounded-2xl border-2 border-amber-300/80 bg-gradient-to-br from-[#0f172a]/95 via-[#7f1d1d]/90 to-[#14532d]/90 px-6 py-5 text-center shadow-[0_0_45px_rgba(250,204,21,0.45)]">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onFermer?.();
+        }}
+        className="ts-noel-message relative z-10 mx-4 max-w-md rounded-2xl border-2 border-amber-300/80 bg-gradient-to-br from-[#0f172a]/95 via-[#7f1d1d]/90 to-[#14532d]/90 px-6 py-5 text-center shadow-[0_0_45px_rgba(250,204,21,0.45)] cursor-pointer focus:outline-none"
+      >
         <div className="text-3xl mb-1 tracking-widest">🎄 ✨ 🎆</div>
         <h2 className="text-base sm:text-xl font-black uppercase tracking-wide text-amber-300 drop-shadow">
           Joyeuses Fêtes de Noël
@@ -152,7 +182,10 @@ function FeuxArtificeNoel({ actif }) {
         <p className="mt-2 text-[11px] sm:text-xs font-medium text-amber-100/90">
           Merci pour votre confiance. Santé, succès et prospérité.
         </p>
-      </div>
+        <span className="mt-3 inline-block rounded-full bg-black/35 px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200/95">
+          Toucher l&apos;écran pour fermer
+        </span>
+      </button>
     </div>
   );
 }
@@ -313,6 +346,14 @@ function DashboardContent() {
 
   const estMoisDeDecembre = new Date().getMonth() === 11;
   const afficherNoel = estMoisDeDecembre && themeNoelActif;
+
+  const fermerArtificeInstant = () => {
+    if (timerArtificeRef.current) {
+      clearTimeout(timerArtificeRef.current);
+      timerArtificeRef.current = null;
+    }
+    setAfficherArtifice(false);
+  };
 
   const mettreAJourCompteurSync = () => {
     if (typeof localSync?.compterFileAttente === 'function') {
@@ -821,11 +862,13 @@ function DashboardContent() {
     const appliquerUtilisateursLocaux = (listeUsers) => {
       if (!Array.isArray(listeUsers) || listeUsers.length === 0) return;
 
-      let modulesAutorisesUser = [];
+      const emailCourantNorm = (emailConnecte || '').toLowerCase().trim();
+      const emailProprioNorm = (infosEntreprise?.email || '').toLowerCase().trim();
+
       const exactUser =
         listeUsers.find(
           (u) =>
-            (u.email && u.email.toLowerCase().trim() === (emailConnecte || '').toLowerCase().trim()) ||
+            (u.email && u.email.toLowerCase().trim() === emailCourantNorm) ||
             (u.telephone && String(u.telephone).trim() === (emailConnecte || '').trim()) ||
             (u.nom_complet &&
               u.nom_complet.toUpperCase().trim() === (utilisateurConnecte || '').trim())
@@ -844,30 +887,55 @@ function DashboardContent() {
         }
       }
 
-      listeUsers.forEach((row) => {
-        if (Array.isArray(row.modules_cibles) && row.modules_cibles.length > 0) {
-          row.modules_cibles.forEach((m) => modulesAutorisesUser.push(String(m).toUpperCase()));
+      // ✅ Calcul strict des modules autorisés pour CET utilisateur précis
+      const estAdmin =
+        emailCourantNorm === EMAIL_SUPER_ADMIN ||
+        (exactUser?.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR' ||
+        (emailCourantNorm !== '' &&
+          emailProprioNorm !== '' &&
+          emailCourantNorm === emailProprioNorm);
+
+      let modulesAutorisesFinal = [];
+      if (estAdmin) {
+        const rawSouscrits = Array.isArray(infosEntreprise?.espaces_souscrits)
+          ? infosEntreprise.espaces_souscrits
+          : [];
+        modulesAutorisesFinal = rawSouscrits
+          .map((m) => String(m || '').trim().toUpperCase())
+          .filter(Boolean);
+      } else if (exactUser) {
+        const bruts = [];
+        if (Array.isArray(exactUser.modules_cibles)) {
+          exactUser.modules_cibles.forEach((m) =>
+            bruts.push(String(m || '').trim().toUpperCase())
+          );
         }
-        if (row.module) {
-          modulesAutorisesUser.push(String(row.module).toUpperCase());
+        if (exactUser.module) {
+          bruts.push(String(exactUser.module).trim().toUpperCase());
         }
-      });
-      modulesAutorisesUser = [...new Set(modulesAutorisesUser)];
+        modulesAutorisesFinal = [...new Set(bruts)].filter(Boolean);
+      }
 
       const modActuelStorage =
         typeof window !== 'undefined'
-          ? (localStorage.getItem('module_actif') || localStorage.getItem('moduleActif'))?.toUpperCase()
-          : null;
+          ? (localStorage.getItem('module_actif') || localStorage.getItem('moduleActif') || '')
+              .trim()
+              .toUpperCase()
+          : '';
 
-      if (modActuelStorage && modulesAutorisesUser.includes(modActuelStorage)) {
-        setModuleCourant(modActuelStorage);
-      } else if (!modActuelStorage && modulesAutorisesUser.length > 0) {
-        const moduleParDefaut = modulesAutorisesUser[0];
-        setModuleCourant(moduleParDefaut);
+      // ✅ Auto-nettoyage : si le module en cache n'est PAS autorisé pour cet utilisateur, on le force au 1er module autorisé
+      if (modulesAutorisesFinal.length > 0 && !modulesAutorisesFinal.includes(modActuelStorage)) {
+        const moduleSecours = modulesAutorisesFinal[0];
+        setModuleCourant(moduleSecours);
         if (typeof window !== 'undefined') {
-          localStorage.setItem('moduleActif', moduleParDefaut);
-          localStorage.setItem('module_actif', moduleParDefaut);
+          localStorage.setItem('moduleActif', moduleSecours);
+          localStorage.setItem('module_actif', moduleSecours);
+          localStorage.setItem('4ts_onglet_dashboard', 'accueil');
         }
+        setModuleActif(null);
+        setOngletNavigation('accueil');
+      } else if (modActuelStorage && modulesAutorisesFinal.includes(modActuelStorage)) {
+        setModuleCourant(modActuelStorage);
       }
     };
 
@@ -1413,7 +1481,7 @@ function DashboardContent() {
       data-licence-expiree={licenceExpiree ? 'true' : 'false'}
       className={`h-full w-full min-h-[100vh] md:min-h-full ${bgPrincipal} flex flex-col justify-between font-sans relative overflow-x-hidden text-xs`}
     >
-      <FeuxArtificeNoel actif={afficherArtifice} />
+      <FeuxArtificeNoel actif={afficherArtifice} onFermer={fermerArtificeInstant} />
 
       {afficherNoel && (
         <div

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 
 const PERIODES = [
@@ -9,6 +9,7 @@ const PERIODES = [
   { id: '7D', label: '7 jours' },
   { id: '30D', label: '30 jours' },
   { id: 'MONTH', label: 'Ce mois' },
+  { id: 'CUSTOM', label: 'Période' },
 ];
 
 const formaterFCFA = (val) => {
@@ -17,9 +18,24 @@ const formaterFCFA = (val) => {
   return `${new Intl.NumberFormat('fr-FR').format(Math.round(n))} FCFA`;
 };
 
-const calculerBornesPeriode = (periodeId) => {
+const toDateInputValue = (date) => {
+  const d = new Date(date);
+  const offset = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - offset * 60000);
+  return local.toISOString().slice(0, 10);
+};
+
+const calculerBornesPeriode = (periodeId, dateDebutStr, dateFinStr) => {
   const fin = new Date();
   const debut = new Date();
+
+  if (periodeId === 'CUSTOM' && dateDebutStr && dateFinStr) {
+    const dDeb = new Date(`${dateDebutStr}T00:00:00`);
+    const dFin = new Date(`${dateFinStr}T23:59:59.999`);
+    if (!Number.isNaN(dDeb.getTime()) && !Number.isNaN(dFin.getTime())) {
+      return { debut: dDeb.toISOString(), fin: dFin.toISOString() };
+    }
+  }
 
   if (periodeId === 'TODAY') {
     debut.setHours(0, 0, 0, 0);
@@ -30,14 +46,79 @@ const calculerBornesPeriode = (periodeId) => {
     fin.setHours(23, 59, 59, 999);
   } else if (periodeId === '7D') {
     debut.setDate(debut.getDate() - 7);
+    debut.setHours(0, 0, 0, 0);
   } else if (periodeId === 'MONTH') {
     debut.setDate(1);
     debut.setHours(0, 0, 0, 0);
   } else {
     debut.setDate(debut.getDate() - 30);
+    debut.setHours(0, 0, 0, 0);
   }
 
   return { debut: debut.toISOString(), fin: fin.toISOString() };
+};
+
+const normaliserModules = (modulesSouscrits) => {
+  const bruts = Array.isArray(modulesSouscrits) ? modulesSouscrits : [];
+  const uniques = [
+    ...new Set(bruts.map((m) => String(m || '').toUpperCase().trim()).filter(Boolean)),
+  ];
+  return uniques.length > 0 ? uniques : ['BOUTIQUE', 'LIVRAISON'];
+};
+
+const libelleModule = (mod) => {
+  if (mod === 'BOUTIQUE') return 'Boutiques';
+  if (mod === 'LIVRAISON') return 'Livraison';
+  return 'Consolidé';
+};
+
+const parseDetailsArticles = (raw) => {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
+const lireMapPrixAchatsBoutiqueCache = (entrepriseId) => {
+  if (typeof window === 'undefined' || !entrepriseId) return {};
+  try {
+    const raw = localStorage.getItem(`prix_achats_doc_${entrepriseId}_BOUTIQUE`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const chargerToutesLesPages = async (construireRequetePage) => {
+  const taillePage = 1000;
+  const maxPages = 200;
+  const toutes = [];
+  let page = 0;
+
+  while (page < maxPages) {
+    const debut = page * taillePage;
+    const fin = debut + taillePage - 1;
+    const { data, error } = await construireRequetePage(debut, fin);
+    if (error) {
+      if (page === 0) return { data: null, error };
+      break;
+    }
+    if (!Array.isArray(data) || data.length === 0) break;
+    toutes.push(...data);
+    if (data.length < taillePage) break;
+    page += 1;
+  }
+
+  return { data: toutes, error: null };
 };
 
 export default function DashboardDirigeant({
@@ -46,16 +127,436 @@ export default function DashboardDirigeant({
   licenceExpiree = false,
   onOuvrirModules,
 }) {
-  const [periode, setPeriode] = useState('30D');
-  const [moduleFiltre, setModuleFiltre] = useState('GLOBAL');
+  const modulesActifs = useMemo(() => normaliserModules(modulesSouscrits), [modulesSouscrits]);
+  const estMonoModule = modulesActifs.length === 1;
+  const moduleUnique = estMonoModule ? modulesActifs[0] : null;
+
+  const [periode, setPeriode] = useState('TODAY');
+  const [dateDebutPerso, setDateDebutPerso] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return toDateInputValue(d);
+  });
+  const [dateFinPerso, setDateFinPerso] = useState(() => toDateInputValue(new Date()));
+
+  const [moduleFiltre, setModuleFiltre] = useState(() =>
+    modulesActifs.length === 1 ? modulesActifs[0] : 'GLOBAL'
+  );
   const [data, setData] = useState(null);
+
+  const [metriquesReelles, setMetriquesReelles] = useState({
+    caBoutique: null,
+    margeBoutique: null,
+    nbCommandesBoutique: 0,
+    achatsBoutique: null,
+    depensesCompta: null,
+    tresorerieEncaissee: null,
+    repartitionPaiements: [],
+    sourceDisponible: false,
+  });
+
   const [chargement, setChargement] = useState(true);
   const [erreur, setErreur] = useState('');
   const [detailModale, setDetailModale] = useState(null);
+  const [modaleChoixModuleOuverte, setModaleChoixModuleOuverte] = useState(false);
 
-  const cacheKey = `4ts_exec_dash_${entrepriseId}_${periode}_${moduleFiltre}`;
+  useEffect(() => {
+    if (estMonoModule && moduleUnique && moduleFiltre !== moduleUnique) {
+      setModuleFiltre(moduleUnique);
+    } else if (
+      !estMonoModule &&
+      moduleFiltre !== 'GLOBAL' &&
+      !modulesActifs.includes(moduleFiltre)
+    ) {
+      setModuleFiltre('GLOBAL');
+    }
+  }, [estMonoModule, moduleUnique, modulesActifs, moduleFiltre]);
 
-  const chargerDashboard = async () => {
+  const cacheKey = `4ts_exec_dash_v4_${entrepriseId}_${periode}_${dateDebutPerso}_${dateFinPerso}_${moduleFiltre}`;
+
+  const correspondModuleFiltre = useCallback(
+    (rowModule) => {
+      const modLigne = String(rowModule || '').toUpperCase().trim();
+      if (moduleFiltre === 'GLOBAL') {
+        if (!modLigne) return true;
+        return modulesActifs.includes(modLigne);
+      }
+      return modLigne === String(moduleFiltre).toUpperCase().trim();
+    },
+    [moduleFiltre, modulesActifs]
+  );
+
+  const chargerRelationsTables = useCallback(
+    async (debutIso, finIso) => {
+      if (!entrepriseId) return;
+      const dMin = new Date(debutIso).getTime();
+      const dMax = new Date(finIso).getTime();
+
+      const dansPeriode = (dateStr) => {
+        if (!dateStr) return true;
+        const ts = new Date(dateStr).getTime();
+        if (Number.isNaN(ts)) return true;
+        return ts >= dMin && ts <= dMax;
+      };
+
+      const appliquerFiltreModuleRequete = (query) => {
+        if (moduleFiltre === 'GLOBAL') {
+          return query.in('module', modulesActifs);
+        }
+        return query.eq('module', moduleFiltre);
+      };
+
+      try {
+        const [
+          ventesRes,
+          articlesBoutiqueRes,
+          articlesFiltreRes,
+          tarifsRes,
+          mouvementsAchatsBoutiqueRes,
+          journalComptaRes,
+          mouvementsCaisseRes,
+          ecrituresRes,
+        ] = await Promise.allSettled([
+          appliquerFiltreModuleRequete(
+            supabase
+              .from('ventes_historiques')
+              .select(
+                'id, numero_ticket, total_montant, montant_regle, type_reglement, mode_paiement, details_articles, id_caisse, created_at, module'
+              )
+              .eq('id_entreprise', entrepriseId)
+          ),
+          // Articles BOUTIQUE pour valoriser les achats (les achats existent uniquement en BOUTIQUE)
+          chargerToutesLesPages((debut, fin) =>
+            supabase
+              .from('articles_stock')
+              .select('*')
+              .eq('id_entreprise', entrepriseId)
+              .eq('module', 'BOUTIQUE')
+              .range(debut, fin)
+          ),
+          appliquerFiltreModuleRequete(
+            supabase
+              .from('articles_stock')
+              .select('id, id_article, Prix_Achat, prix_achat, Prix_Vente, prix_vente, module')
+              .eq('id_entreprise', entrepriseId)
+          ),
+          supabase
+            .from('tarifs_articles_caisses')
+            .select('id_article, id_caisse, prix_vente, actif')
+            .eq('id_entreprise', entrepriseId),
+          // Table GestionMouvements -> mouvements_stock, strictement module BOUTIQUE (select * pour ne pas échouer si prix_unitaire/montant_total absents)
+          chargerToutesLesPages((debut, fin) =>
+            supabase
+              .from('mouvements_stock')
+              .select('*')
+              .eq('id_entreprise', entrepriseId)
+              .eq('module', 'BOUTIQUE')
+              .range(debut, fin)
+          ),
+          appliquerFiltreModuleRequete(
+            supabase
+              .from('journal_comptable')
+              .select(
+                'debit, credit, montant, type_operation, sens, libelle, date_ecriture, created_at, module'
+              )
+              .eq('id_entreprise', entrepriseId)
+          ),
+          appliquerFiltreModuleRequete(
+            supabase
+              .from('mouvements_caisse')
+              .select('montant, type_mouvement, libelle, created_at, module')
+              .eq('id_entreprise', entrepriseId)
+          ),
+          appliquerFiltreModuleRequete(
+            supabase
+              .from('ecritures_comptables')
+              .select('debit, credit, montant, sens, type_ecriture, date_ecriture, created_at, module')
+              .eq('id_entreprise', entrepriseId)
+          ),
+        ]);
+
+        // Index articles (périmètre actif + BOUTIQUE pour achats)
+        const mapArticles = new Map();
+        if (
+          articlesFiltreRes.status === 'fulfilled' &&
+          !articlesFiltreRes.value.error &&
+          Array.isArray(articlesFiltreRes.value.data)
+        ) {
+          articlesFiltreRes.value.data
+            .filter((a) => correspondModuleFiltre(a.module))
+            .forEach((a) => {
+              const key = String(a.id_article ?? a.id ?? '').trim();
+              if (key) mapArticles.set(key, a);
+            });
+        }
+
+        const mapArticlesBoutique = new Map();
+        if (
+          articlesBoutiqueRes.status === 'fulfilled' &&
+          !articlesBoutiqueRes.value.error &&
+          Array.isArray(articlesBoutiqueRes.value.data)
+        ) {
+          articlesBoutiqueRes.value.data.forEach((a) => {
+            const key = String(a.id_article ?? a.id ?? '').trim();
+            if (key) mapArticlesBoutique.set(key, a);
+          });
+        }
+
+        const tarifsActifs =
+          tarifsRes.status === 'fulfilled' &&
+          !tarifsRes.value.error &&
+          Array.isArray(tarifsRes.value.data)
+            ? tarifsRes.value.data.filter((t) => t.actif !== false)
+            : [];
+
+        const getPrixVenteCaisse = (artObj, idCaisse) => {
+          if (!artObj) return 0;
+          const artId = String(artObj.id_article ?? artObj.id ?? '').trim();
+          if (idCaisse && artId) {
+            const tarif = tarifsActifs.find(
+              (t) =>
+                String(t.id_article).trim() === artId &&
+                String(t.id_caisse).trim() === String(idCaisse).trim()
+            );
+            if (tarif && tarif.prix_vente != null && !Number.isNaN(Number(tarif.prix_vente))) {
+              return Number(tarif.prix_vente);
+            }
+          }
+          return Number(artObj.Prix_Vente ?? artObj.prix_vente ?? 0);
+        };
+
+        // 1. CA, Trésorerie encaissée & Marge brute strictement filtrés par module
+        let caBoutique = null;
+        let margeBoutique = null;
+        let nbCommandesBoutique = 0;
+        let tresorerieEncaissee = null;
+        const mapPaiements = new Map();
+
+        if (
+          ventesRes.status === 'fulfilled' &&
+          !ventesRes.value.error &&
+          Array.isArray(ventesRes.value.data)
+        ) {
+          caBoutique = 0;
+          margeBoutique = 0;
+          tresorerieEncaissee = 0;
+
+          ventesRes.value.data
+            .filter((v) => correspondModuleFiltre(v.module))
+            .forEach((v) => {
+              if (!dansPeriode(v.created_at)) return;
+              const numTicket = String(v.numero_ticket || '').toUpperCase();
+              if (numTicket.startsWith('PC-')) return;
+
+              const totalMontantVente = Number(v.total_montant || 0);
+              const montantRegleVente = Number(v.montant_regle ?? totalMontantVente);
+
+              if (montantRegleVente <= 0 && v.type_reglement === 'CREDIT') return;
+
+              nbCommandesBoutique += 1;
+              tresorerieEncaissee += Math.max(0, montantRegleVente);
+
+              const mode = String(v.mode_paiement || 'ESPECES').toUpperCase();
+              mapPaiements.set(
+                mode,
+                (mapPaiements.get(mode) || 0) + Math.max(0, montantRegleVente)
+              );
+
+              const lignes = parseDetailsArticles(v.details_articles);
+              if (lignes.length === 0) {
+                caBoutique += totalMontantVente;
+                return;
+              }
+
+              lignes.forEach((item) => {
+                const qte = Number(item.quantite || 1);
+                const artKey = String(item.id ?? item.id_article ?? '').trim();
+                const artObj = mapArticles.get(artKey);
+
+                const prixVenteFallback = getPrixVenteCaisse(artObj, v.id_caisse);
+                const prixVenteU = Number(
+                  item.prix_unitaire ?? item.prix_vente ?? item.prix ?? prixVenteFallback
+                );
+                const prixAchatU = Number(
+                  item.prix_achat ??
+                    item.prix_revient ??
+                    artObj?.Prix_Achat ??
+                    artObj?.prix_achat ??
+                    0
+                );
+
+                const montantLigne = qte * prixVenteU;
+                const coutAchatLigne = qte * prixAchatU;
+                caBoutique += montantLigne;
+                margeBoutique += montantLigne - coutAchatLigne;
+              });
+            });
+        }
+
+        // 2. DEPENSES ACHAT : uniquement depuis BOUTIQUE via mouvements_stock (onglet ACHATS de GestionMouvements)
+        let achatsBoutique = 0;
+        let sourceDisponible = caBoutique !== null;
+
+        const boutiqueAutorisee = modulesActifs.includes('BOUTIQUE');
+        const inclureAchatsBoutique =
+          boutiqueAutorisee && (moduleFiltre === 'GLOBAL' || moduleFiltre === 'BOUTIQUE');
+
+        if (inclureAchatsBoutique) {
+          const mapPrixDocBoutique = lireMapPrixAchatsBoutiqueCache(entrepriseId);
+
+          if (
+            mouvementsAchatsBoutiqueRes.status === 'fulfilled' &&
+            !mouvementsAchatsBoutiqueRes.value.error &&
+            Array.isArray(mouvementsAchatsBoutiqueRes.value.data)
+          ) {
+            sourceDisponible = true;
+
+            mouvementsAchatsBoutiqueRes.value.data.forEach((row) => {
+              const modLigne = String(row.module || 'BOUTIQUE').toUpperCase().trim();
+              if (modLigne !== 'BOUTIQUE') return;
+              if (!dansPeriode(row.created_at)) return;
+
+              const motif = String(row.motif_remarque || '').trim();
+              const motifUpper = motif.toUpperCase();
+              const typeM = String(row.type_mouvement || '').toUpperCase().trim();
+
+              // Exclure les mouvements système auto (identique à GestionMouvements)
+              const estSystemeAuto =
+                motifUpper.includes('CMD-') ||
+                motifUpper.includes('LIVRAISON') ||
+                motifUpper.includes('RESTITUTION') ||
+                motifUpper.includes('VENTE') ||
+                motifUpper.includes('VENTE TICKET');
+              if (estSystemeAuto) return;
+
+              // Onglet ACHATS dans GestionMouvements : type_mouvement === 'ENTREE' ou 'APPROVISIONNEMENT'
+              const estAchat = typeM === 'ENTREE' || typeM === 'APPROVISIONNEMENT';
+              if (!estAchat) return;
+
+              const artKey = String(row.id_article ?? '').trim();
+              const qte = Number(row.quantite || 0);
+              if (qte <= 0) return;
+
+              const prixDoc =
+                motif &&
+                mapPrixDocBoutique[motif] &&
+                artKey in mapPrixDocBoutique[motif] &&
+                !Number.isNaN(Number(mapPrixDocBoutique[motif][artKey]))
+                  ? Number(mapPrixDocBoutique[motif][artKey])
+                  : undefined;
+
+              const artObj = mapArticlesBoutique.get(artKey) || mapArticles.get(artKey);
+              const prixAchatCatalogue = Number(
+                artObj?.Prix_Achat ??
+                  artObj?.prix_achat ??
+                  artObj?.prixAchat ??
+                  artObj?.PA ??
+                  artObj?.pa ??
+                  0
+              );
+
+              const pu =
+                prixDoc !== undefined && prixDoc > 0
+                  ? prixDoc
+                  : row.prix_unitaire != null && Number(row.prix_unitaire) > 0
+                    ? Number(row.prix_unitaire)
+                    : prixAchatCatalogue;
+
+              const montantLigne =
+                row.montant_total != null && Number(row.montant_total) > 0
+                  ? Number(row.montant_total)
+                  : qte * Math.max(0, pu);
+
+              achatsBoutique += Math.max(0, montantLigne);
+            });
+          }
+        }
+
+        // 3. Dépenses comptables (strictement filtrées par module)
+        let depensesCompta = null;
+
+        if (
+          journalComptaRes.status === 'fulfilled' &&
+          !journalComptaRes.value.error &&
+          Array.isArray(journalComptaRes.value.data) &&
+          journalComptaRes.value.data.length > 0
+        ) {
+          sourceDisponible = true;
+          depensesCompta = journalComptaRes.value.data
+            .filter((row) => correspondModuleFiltre(row.module))
+            .reduce((acc, row) => {
+              if (!dansPeriode(row.date_ecriture || row.created_at)) return acc;
+              const typeOp = String(row.type_operation || row.sens || '').toUpperCase();
+              const estCharge =
+                typeOp.includes('DEPENSE') ||
+                typeOp.includes('CHARGE') ||
+                typeOp.includes('SORTIE') ||
+                typeOp === 'DEBIT';
+              const montant =
+                Number(row.debit) > 0
+                  ? Number(row.debit)
+                  : Number(row.credit || row.montant || 0);
+              return estCharge ? acc + Math.max(0, montant) : acc;
+            }, 0);
+        } else if (
+          mouvementsCaisseRes.status === 'fulfilled' &&
+          !mouvementsCaisseRes.value.error &&
+          Array.isArray(mouvementsCaisseRes.value.data) &&
+          mouvementsCaisseRes.value.data.length > 0
+        ) {
+          sourceDisponible = true;
+          depensesCompta = mouvementsCaisseRes.value.data
+            .filter((row) => correspondModuleFiltre(row.module))
+            .reduce((acc, row) => {
+              if (!dansPeriode(row.created_at)) return acc;
+              const typeM = String(row.type_mouvement || '').toUpperCase();
+              const lib = String(row.libelle || '').toUpperCase();
+              if (lib.includes('VERSEMENT') || lib.includes('CLOTURE')) return acc;
+              const estSortie =
+                typeM === 'SORTIE' || typeM === 'DEPENSE' || typeM === 'DEBIT';
+              return estSortie ? acc + Math.max(0, Number(row.montant || 0)) : acc;
+            }, 0);
+        } else if (
+          ecrituresRes.status === 'fulfilled' &&
+          !ecrituresRes.value.error &&
+          Array.isArray(ecrituresRes.value.data)
+        ) {
+          sourceDisponible = true;
+          depensesCompta = ecrituresRes.value.data
+            .filter((row) => correspondModuleFiltre(row.module))
+            .reduce((acc, row) => {
+              if (!dansPeriode(row.date_ecriture || row.created_at)) return acc;
+              const sens = String(row.sens || row.type_ecriture || '').toUpperCase();
+              const estCharge =
+                sens.includes('DEBIT') || sens.includes('DEPENSE') || sens.includes('CHARGE');
+              const mt = Number(row.debit) > 0 ? Number(row.debit) : Number(row.montant || 0);
+              return estCharge ? acc + Math.max(0, mt) : acc;
+            }, 0);
+        }
+
+        const repartitionPaiements = Array.from(mapPaiements.entries()).map(([mode, montant]) => ({
+          mode,
+          montant,
+        }));
+
+        setMetriquesReelles({
+          caBoutique,
+          margeBoutique,
+          nbCommandesBoutique,
+          achatsBoutique: inclureAchatsBoutique ? achatsBoutique : 0,
+          depensesCompta,
+          tresorerieEncaissee,
+          repartitionPaiements,
+          sourceDisponible,
+        });
+      } catch {
+        setMetriquesReelles((prev) => ({ ...prev, sourceDisponible: false }));
+      }
+    },
+    [entrepriseId, moduleFiltre, modulesActifs, correspondModuleFiltre]
+  );
+
+  const chargerDashboard = useCallback(async () => {
     setChargement(true);
     setErreur('');
 
@@ -66,7 +567,7 @@ export default function DashboardDirigeant({
       } catch {}
     }
 
-    const { debut, fin } = calculerBornesPeriode(periode);
+    const { debut, fin } = calculerBornesPeriode(periode, dateDebutPerso, dateFinPerso);
 
     try {
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_dirigeant', {
@@ -91,96 +592,230 @@ export default function DashboardDirigeant({
     } catch (err) {
       setErreur(err.message || 'Impossible de charger le tableau de bord.');
     } finally {
+      await chargerRelationsTables(debut, fin);
       setChargement(false);
     }
-  };
+  }, [
+    entrepriseId,
+    periode,
+    dateDebutPerso,
+    dateFinPerso,
+    moduleFiltre,
+    cacheKey,
+    chargerRelationsTables,
+  ]);
 
   useEffect(() => {
     if (entrepriseId) chargerDashboard();
-  }, [entrepriseId, periode, moduleFiltre]);
+  }, [entrepriseId, chargerDashboard]);
 
   const kpis = data?.kpis || {};
-  const boutique = data?.boutique || {};
+  const boutiqueRpc = data?.boutique || {};
   const livraison = data?.livraison || {};
   const alertes = data?.alertes || {};
   const compPct = Number(data?.periode?.comparaison_pct || 0);
 
-  const cartesKpi = useMemo(
-    () => [
+  const depensesAchatsAppro = useMemo(() => {
+    if (moduleFiltre === 'LIVRAISON') return 0;
+    if (metriquesReelles.achatsBoutique !== null) return Number(metriquesReelles.achatsBoutique);
+    return 0;
+  }, [moduleFiltre, metriquesReelles.achatsBoutique]);
+
+  const boutique = useMemo(
+    () => ({
+      commandes_total:
+        metriquesReelles.nbCommandesBoutique > 0
+          ? metriquesReelles.nbCommandesBoutique
+          : boutiqueRpc.commandes_total ?? 0,
+      ventes:
+        metriquesReelles.caBoutique !== null
+          ? metriquesReelles.caBoutique
+          : Number(boutiqueRpc.ventes ?? 0),
+      achats: depensesAchatsAppro,
+      marge:
+        metriquesReelles.margeBoutique !== null
+          ? metriquesReelles.margeBoutique
+          : Number(boutiqueRpc.marge ?? 0),
+    }),
+    [metriquesReelles, boutiqueRpc, depensesAchatsAppro]
+  );
+
+  const depensesComptabilite = useMemo(() => {
+    if (metriquesReelles.depensesCompta !== null) return Number(metriquesReelles.depensesCompta);
+    const direct =
+      kpis.depenses_comptabilite ??
+      kpis.depenses_journal_caisse ??
+      kpis.charges_comptables ??
+      0;
+    return Number(direct || 0);
+  }, [metriquesReelles.depensesCompta, kpis]);
+
+  const caActif = useMemo(() => {
+    if (moduleFiltre === 'BOUTIQUE') return Number(boutique.ventes ?? 0);
+    if (moduleFiltre === 'LIVRAISON')
+      return Number(livraison.ca_livraison ?? livraison.frais_livraison ?? 0);
+    const caLiv = Number(livraison.ca_livraison ?? livraison.frais_livraison ?? 0);
+    if (metriquesReelles.caBoutique !== null) {
+      return Number(boutique.ventes) + caLiv;
+    }
+    return Number(kpis.ca_global ?? 0);
+  }, [moduleFiltre, boutique.ventes, livraison, metriquesReelles.caBoutique, kpis.ca_global]);
+
+  const margeBruteActuelle = useMemo(() => {
+    if (moduleFiltre === 'BOUTIQUE') return Number(boutique.marge ?? 0);
+    if (moduleFiltre === 'LIVRAISON') {
+      return Number(livraison.benefice_net ?? caActif - Number(livraison.cout_livreurs || 0));
+    }
+    if (metriquesReelles.margeBoutique !== null) {
+      const margeLiv = Number(livraison.benefice_net ?? 0);
+      return Number(boutique.marge) + margeLiv;
+    }
+    return Number(kpis.marge_brute ?? 0);
+  }, [
+    moduleFiltre,
+    boutique.marge,
+    livraison,
+    caActif,
+    metriquesReelles.margeBoutique,
+    kpis.marge_brute,
+  ]);
+
+  const margePctActuelle = useMemo(() => {
+    if (caActif <= 0) return 0;
+    return Math.round((margeBruteActuelle / caActif) * 100);
+  }, [caActif, margeBruteActuelle]);
+
+  const beneficeNetEstime = useMemo(() => {
+    return margeBruteActuelle - depensesComptabilite;
+  }, [margeBruteActuelle, depensesComptabilite]);
+
+  const tresorerieEncaissee = useMemo(() => {
+    if (metriquesReelles.tresorerieEncaissee !== null)
+      return Number(metriquesReelles.tresorerieEncaissee);
+    return Number(kpis.tresorerie_encaissee ?? 0);
+  }, [metriquesReelles.tresorerieEncaissee, kpis.tresorerie_encaissee]);
+
+  const repartitionPaiements =
+    metriquesReelles.repartitionPaiements.length > 0
+      ? metriquesReelles.repartitionPaiements
+      : data?.series?.repartition_paiements || [];
+
+  const afficherBoutique =
+    moduleFiltre === 'BOUTIQUE' ||
+    (!estMonoModule && moduleFiltre === 'GLOBAL' && modulesActifs.includes('BOUTIQUE'));
+  const afficherLivraison =
+    moduleFiltre === 'LIVRAISON' ||
+    (!estMonoModule && moduleFiltre === 'GLOBAL' && modulesActifs.includes('LIVRAISON'));
+
+  // Ordre strict demandé :
+  // 1. Chiffre d'affaires
+  // 2. Trésorerie encaissée
+  // 3. Marge brute
+  // 4. DEPENSES ACHAT
+  // 5. Dépenses comptables
+  // 6. Bénéfice estimé
+  const cartesKpi = useMemo(() => {
+    const detailCa = estMonoModule
+      ? `Revenus bruts facturés (${libelleModule(moduleUnique)})`
+      : `Boutiques : ${formaterFCFA(boutique.ventes)} · Livraison : ${formaterFCFA(livraison.ca_livraison)}`;
+
+    return [
       {
         id: 'ca',
         titre: "Chiffre d'affaires",
-        valeur: formaterFCFA(kpis.ca_global),
+        valeur: formaterFCFA(caActif),
         badge: `${compPct >= 0 ? '+' : ''}${compPct}%`,
         positif: compPct >= 0,
-        detail: `Boutique : ${formaterFCFA(boutique.ventes)} · Livraison : ${formaterFCFA(livraison.ca_livraison)}`,
-      },
-      {
-        id: 'marge',
-        titre: 'Marge brute',
-        valeur: formaterFCFA(kpis.marge_brute),
-        badge: `${kpis.marge_pct ?? 0}%`,
-        positif: true,
-        detail: 'Calculée sur CA global moins achats et coûts livreurs.',
-      },
-      {
-        id: 'benefice',
-        titre: 'Bénéfice estimé',
-        valeur: formaterFCFA(kpis.benefice_estime),
-        badge: kpis.resultat_comptable == null ? 'Estimation' : 'Compta',
-        positif: Number(kpis.benefice_estime || 0) >= 0,
-        detail:
-          kpis.resultat_comptable == null
-            ? 'Résultat comptable non saisi sur la période.'
-            : `Résultat comptable : ${formaterFCFA(kpis.resultat_comptable)}`,
+        detail: detailCa,
+        formule:
+          'Total des ventes (ventes_historiques / Journal) et courses facturées sur la période, filtré par module.',
       },
       {
         id: 'treso',
         titre: 'Trésorerie encaissée',
-        valeur: formaterFCFA(kpis.tresorerie_encaissee),
+        valeur: formaterFCFA(tresorerieEncaissee),
         badge: 'Caisse',
         positif: true,
         detail: `Créances clients : ${formaterFCFA(kpis.creances_clients)}`,
+        formule: 'Encaissements réellement réglés en caisse / mobile money / banque.',
       },
       {
-        id: 'depenses',
-        titre: 'Dépenses & Achats',
-        valeur: formaterFCFA(kpis.depenses_achats),
-        badge: 'Sorties',
+        id: 'marge',
+        titre: 'Marge brute',
+        valeur: formaterFCFA(margeBruteActuelle),
+        badge: `${margePctActuelle}%`,
+        positif: margeBruteActuelle >= 0,
+        detail: 'Issue directement de ventes_historiques (onglet Journal).',
+        formule:
+          'Somme des marges (Prix vente − Prix achat) calculées dans la table ventes_historiques.',
+      },
+      {
+        id: 'achats_appro',
+        titre: 'DEPENSES ACHAT',
+        valeur: formaterFCFA(depensesAchatsAppro),
+        badge: 'Boutique · Achats',
         positif: false,
-        detail: `Achats boutique : ${formaterFCFA(boutique.achats)} · Livreurs : ${formaterFCFA(livraison.cout_livreurs)}`,
+        detail:
+          moduleFiltre === 'LIVRAISON'
+            ? 'Non applicable en Livraison (achats uniquement en Boutique)'
+            : 'Onglet ACHATS de GestionMouvements (mouvements_stock · ENTREE)',
+        formule:
+          'Montant cumulé des achats du module BOUTIQUE via mouvements_stock (ENTREE / APPROVISIONNEMENT), prix_achats_doc_BOUTIQUE et Prix_Achat du catalogue.',
       },
       {
-        id: 'compta',
-        titre: 'Résultat comptable',
-        valeur: kpis.resultat_comptable == null ? 'Non saisi' : formaterFCFA(kpis.resultat_comptable),
-        badge: `${kpis.nb_comptes_compta ?? 0} comptes`,
-        positif: (kpis.resultat_comptable ?? 0) >= 0,
-        detail: kpis.date_maj_compta
-          ? `MAJ : ${new Date(kpis.date_maj_compta).toLocaleDateString('fr-FR')}`
-          : 'En attente de saisie comptable.',
+        id: 'depenses_compta',
+        titre: 'Dépenses comptables',
+        valeur: formaterFCFA(depensesComptabilite),
+        badge: 'Journal / Compta',
+        positif: false,
+        detail: `Récupérées pour ${libelleModule(moduleFiltre)}`,
+        formule:
+          'Charges et sorties enregistrées dans journal_comptable / mouvements_caisse / ecritures_comptables pour le module actif.',
       },
-    ],
-    [kpis, boutique, livraison, compPct]
-  );
+      {
+        id: 'benefice',
+        titre: 'Bénéfice estimé',
+        valeur: formaterFCFA(beneficeNetEstime),
+        badge: 'Estimation',
+        positif: beneficeNetEstime >= 0,
+        detail: `Marge brute − Dépenses comptables (${formaterFCFA(depensesComptabilite)})`,
+        formule: 'Marge brute − Charges & dépenses saisies en comptabilité / journal comptable.',
+      },
+    ];
+  }, [
+    estMonoModule,
+    moduleUnique,
+    moduleFiltre,
+    boutique.ventes,
+    livraison.ca_livraison,
+    caActif,
+    compPct,
+    tresorerieEncaissee,
+    kpis.creances_clients,
+    margeBruteActuelle,
+    margePctActuelle,
+    depensesAchatsAppro,
+    depensesComptabilite,
+    beneficeNetEstime,
+  ]);
 
   const exporterResumeWhatsApp = () => {
     const texte = [
       `*BILAN DIRIGEANT — ${entrepriseId}*`,
-      `Période : ${periode} | Vue : ${moduleFiltre}`,
-      `CA : ${formaterFCFA(kpis.ca_global)}`,
-      `Marge brute : ${formaterFCFA(kpis.marge_brute)} (${kpis.marge_pct ?? 0}%)`,
-      `Bénéfice estimé : ${formaterFCFA(kpis.benefice_estime)}`,
-      `Trésorerie : ${formaterFCFA(kpis.tresorerie_encaissee)}`,
-      `Dépenses : ${formaterFCFA(kpis.depenses_achats)}`,
-      `Alertes : ${alertes.ruptures_stock ?? 0} ruptures stock, ${alertes.tickets_annules ?? 0} annulations`,
+      `Période : ${periode === 'CUSTOM' ? `${dateDebutPerso} → ${dateFinPerso}` : periode} | Module : ${libelleModule(moduleFiltre)}`,
+      `Chiffre d'affaires : ${formaterFCFA(caActif)}`,
+      `Trésorerie encaissée : ${formaterFCFA(tresorerieEncaissee)}`,
+      `Marge brute : ${formaterFCFA(margeBruteActuelle)} (${margePctActuelle}%)`,
+      `DEPENSES ACHAT : ${formaterFCFA(depensesAchatsAppro)}`,
+      `Dépenses comptables : ${formaterFCFA(depensesComptabilite)}`,
+      `Bénéfice estimé : ${formaterFCFA(beneficeNetEstime)}`,
     ].join('\n');
 
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(texte);
       setDetailModale({
         titre: 'Résumé copié',
-        texte: 'Le bilan prêt pour WhatsApp a été copié dans le presse-papiers.',
+        texte: 'Le bilan détaillé a été copié.',
       });
     }
   };
@@ -193,25 +828,78 @@ export default function DashboardDirigeant({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div>
-          <h2 className="text-base font-black uppercase tracking-tight">
-            Tableau de bord Directeur
-          </h2>
-          <p className="text-xs text-slate-500">
-            Vue consolidée — {entrepriseId}
-          </p>
+      {/* Barre de pilotage */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-black uppercase tracking-tight">
+                Tableau de bord Directeur
+              </h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-black uppercase text-slate-700">
+                {estMonoModule ? libelleModule(moduleUnique) : libelleModule(moduleFiltre)}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              {entrepriseId} ·{' '}
+              {periode === 'CUSTOM'
+                ? `Du ${dateDebutPerso} au ${dateFinPerso}`
+                : `Période : ${PERIODES.find((p) => p.id === periode)?.label || periode}`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!estMonoModule && (
+              <button
+                type="button"
+                onClick={() => setModaleChoixModuleOuverte(true)}
+                className="rounded-xl border border-slate-900 bg-slate-900 px-3.5 py-1.5 text-xs font-black text-white hover:bg-slate-800 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <span>🧩</span> Choix du module
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={chargerDashboard}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+            >
+              {chargement ? 'Synchro...' : 'Actualiser'}
+            </button>
+
+            <button
+              type="button"
+              disabled={licenceExpiree}
+              onClick={exporterResumeWhatsApp}
+              className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+            >
+              Copier bilan
+            </button>
+
+            {onOuvrirModules && (
+              <button
+                type="button"
+                onClick={onOuvrirModules}
+                className="rounded-xl bg-orange-600 px-3.5 py-1.5 text-xs font-black text-white hover:bg-orange-700 cursor-pointer"
+              >
+                Accueil
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl bg-slate-100 p-1">
+        {/* Filtre de date + filtre module */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1">
             {PERIODES.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => setPeriode(p.id)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                  periode === p.id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-white'
+                  periode === p.id
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-700 hover:bg-white'
                 }`}
               >
                 {p.label}
@@ -219,42 +907,42 @@ export default function DashboardDirigeant({
             ))}
           </div>
 
-          <select
-            value={moduleFiltre}
-            onChange={(e) => setModuleFiltre(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold"
-          >
-            <option value="GLOBAL">Vue Globale</option>
-            {modulesSouscrits.includes('BOUTIQUE') && <option value="BOUTIQUE">Boutique</option>}
-            {modulesSouscrits.includes('LIVRAISON') && <option value="LIVRAISON">Livraison</option>}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {periode === 'CUSTOM' && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+                <span className="font-bold text-slate-500">Du</span>
+                <input
+                  type="date"
+                  value={dateDebutPerso}
+                  onChange={(e) => setDateDebutPerso(e.target.value)}
+                  className="bg-transparent font-bold text-slate-900 outline-none"
+                />
+                <span className="font-bold text-slate-500">au</span>
+                <input
+                  type="date"
+                  value={dateFinPerso}
+                  onChange={(e) => setDateFinPerso(e.target.value)}
+                  className="bg-transparent font-bold text-slate-900 outline-none"
+                />
+              </div>
+            )}
 
-          <button
-            type="button"
-            onClick={chargerDashboard}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold hover:bg-slate-50 cursor-pointer"
-          >
-            {chargement ? 'Synchro...' : 'Actualiser'}
-          </button>
-
-          <button
-            type="button"
-            disabled={licenceExpiree}
-            onClick={exporterResumeWhatsApp}
-            className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
-          >
-            Copier bilan
-          </button>
-
-          {onOuvrirModules && (
-            <button
-              type="button"
-              onClick={onOuvrirModules}
-              className="rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 cursor-pointer"
-            >
-              15+ Modules
-            </button>
-          )}
+            {!estMonoModule && (
+              <select
+                value={moduleFiltre}
+                onChange={(e) => setModuleFiltre(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800"
+              >
+                <option value="GLOBAL">Module : Consolidé</option>
+                {modulesActifs.includes('BOUTIQUE') && (
+                  <option value="BOUTIQUE">Boutiques</option>
+                )}
+                {modulesActifs.includes('LIVRAISON') && (
+                  <option value="LIVRAISON">Livraison</option>
+                )}
+              </select>
+            )}
+          </div>
         </div>
       </div>
 
@@ -264,12 +952,19 @@ export default function DashboardDirigeant({
         </div>
       )}
 
+      {/* Cartes KPI dans l'ordre demandé */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {cartesKpi.map((c) => (
           <button
             key={c.id}
             type="button"
-            onClick={() => setDetailModale({ titre: c.titre, texte: `${c.valeur} — ${c.detail}` })}
+            onClick={() =>
+              setDetailModale({
+                titre: c.titre,
+                texte: `${c.valeur} — ${c.detail}`,
+                formule: c.formule,
+              })
+            }
             className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs hover:border-orange-300 transition cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -288,71 +983,196 @@ export default function DashboardDirigeant({
         ))}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2">
-          <h3 className="text-sm font-black uppercase">Boutique</h3>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Commandes</div>
-              <div className="text-base font-black">{boutique.commandes_total ?? 0}</div>
+      {/* Blocs modules (ordre aligné : CA / Trésorerie / Marge / Achats) */}
+      <div
+        className={`grid grid-cols-1 gap-4 ${
+          afficherBoutique && afficherLivraison ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
+        }`}
+      >
+        {afficherBoutique && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black uppercase">Boutiques</h3>
+              <span className="text-[11px] font-bold text-slate-400">Ventes & Achats</span>
             </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Ventes</div>
-              <div className="text-base font-black">{formaterFCFA(boutique.ventes)}</div>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Achats</div>
-              <div className="text-base font-black">{formaterFCFA(boutique.achats)}</div>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Marge</div>
-              <div className="text-base font-black">{formaterFCFA(boutique.marge)}</div>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Chiffre d&apos;affaires (Ventes)</div>
+                <div className="text-base font-black">{formaterFCFA(boutique.ventes)}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Commandes</div>
+                <div className="text-base font-black">{boutique.commandes_total ?? 0}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Marge brute boutiques</div>
+                <div className="text-base font-black">{formaterFCFA(boutique.marge)}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">DEPENSES ACHAT</div>
+                <div className="text-base font-black">{formaterFCFA(boutique.achats)}</div>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2">
-          <h3 className="text-sm font-black uppercase">Livraison</h3>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Courses</div>
-              <div className="text-base font-black">{livraison.courses_total ?? 0}</div>
+        {afficherLivraison && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black uppercase">Livraison</h3>
+              <span className="text-[11px] font-bold text-slate-400">Courses & Flotte</span>
             </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Taux réussite</div>
-              <div className="text-base font-black">{livraison.taux_reussite_pct ?? 0}%</div>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Frais livraison</div>
-              <div className="text-base font-black">{formaterFCFA(livraison.frais_livraison)}</div>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3">
-              <div className="text-slate-500">Bénéfice net</div>
-              <div className="text-base font-black">{formaterFCFA(livraison.benefice_net)}</div>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Frais livraison</div>
+                <div className="text-base font-black">
+                  {formaterFCFA(livraison.frais_livraison)}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Courses</div>
+                <div className="text-base font-black">{livraison.courses_total ?? 0}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Taux réussite</div>
+                <div className="text-base font-black">{livraison.taux_reussite_pct ?? 0}%</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-slate-500">Marge / Bénéfice courses</div>
+                <div className="text-base font-black">{formaterFCFA(livraison.benefice_net)}</div>
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
+      {/* Pied de synthèse */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap gap-4 font-bold">
           <span>Ruptures stock : {alertes.ruptures_stock ?? 0}</span>
           <span>Tickets annulés : {alertes.tickets_annules ?? 0}</span>
-          <span>Livraisons bloquées : {alertes.livraisons_bloquees ?? 0}</span>
+          {afficherLivraison && (
+            <span>Livraisons bloquées : {alertes.livraisons_bloquees ?? 0}</span>
+          )}
         </div>
         <span className="text-slate-500">
           Paiements :{' '}
-          {(data?.series?.repartition_paiements || [])
+          {repartitionPaiements
             .map((r) => `${r.mode} (${formaterFCFA(r.montant)})`)
             .join(', ') || 'Aucun'}
         </span>
       </div>
 
+      {/* Modale Choix du module */}
+      {modaleChoixModuleOuverte && !estMonoModule && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6">
+          <div className="w-full max-w-2xl rounded-3xl border border-slate-800 bg-[#070f22] text-slate-100 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 bg-[#0b1630]/95 px-6 py-4">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                  Périmètre actif
+                </span>
+                <h3 className="mt-1 text-lg font-black tracking-tight text-white">
+                  Choix du module — {entrepriseId}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModaleChoixModuleOuverte(false)}
+                className="rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700 cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+
+            <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {modulesActifs.includes('BOUTIQUE') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModuleFiltre('BOUTIQUE');
+                    setModaleChoixModuleOuverte(false);
+                  }}
+                  className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
+                    moduleFiltre === 'BOUTIQUE'
+                      ? 'border-cyan-400 bg-cyan-500/15'
+                      : 'border-slate-800 bg-slate-900/70 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="text-xs font-black uppercase text-cyan-300">Boutiques</div>
+                  <div className="mt-2 text-lg font-black text-white">
+                    {formaterFCFA(boutique.ventes)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    Marge brute : {formaterFCFA(boutique.marge)} · Achats :{' '}
+                    {formaterFCFA(boutique.achats)}
+                  </div>
+                </button>
+              )}
+
+              {modulesActifs.includes('LIVRAISON') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModuleFiltre('LIVRAISON');
+                    setModaleChoixModuleOuverte(false);
+                  }}
+                  className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
+                    moduleFiltre === 'LIVRAISON'
+                      ? 'border-emerald-400 bg-emerald-500/15'
+                      : 'border-slate-800 bg-slate-900/70 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="text-xs font-black uppercase text-emerald-300">Livraison</div>
+                  <div className="mt-2 text-lg font-black text-white">
+                    {formaterFCFA(livraison.ca_livraison ?? livraison.frais_livraison)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    Bénéfice : {formaterFCFA(livraison.benefice_net)} ·{' '}
+                    {livraison.courses_total ?? 0} courses
+                  </div>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModuleFiltre('GLOBAL');
+                  setModaleChoixModuleOuverte(false);
+                }}
+                className={`sm:col-span-2 rounded-2xl border p-4 text-left transition cursor-pointer ${
+                  moduleFiltre === 'GLOBAL'
+                    ? 'border-amber-400 bg-amber-500/15'
+                    : 'border-slate-800 bg-slate-900/70 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-amber-300">
+                    Consolidé (Boutiques + Livraison)
+                  </span>
+                  <span className="text-sm font-black text-white">{formaterFCFA(caActif)}</span>
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  Marge brute : {formaterFCFA(margeBruteActuelle)} · Dépenses compta :{' '}
+                  {formaterFCFA(depensesComptabilite)}
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale détail KPI / copie */}
       {detailModale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-3">
             <h4 className="text-sm font-black uppercase">{detailModale.titre}</h4>
-            <p className="text-xs text-slate-600">{detailModale.texte}</p>
+            <p className="text-xs font-bold text-slate-800">{detailModale.texte}</p>
+            {detailModale.formule && (
+              <p className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
+                {detailModale.formule}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => setDetailModale(null)}

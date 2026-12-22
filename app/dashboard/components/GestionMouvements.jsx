@@ -9,6 +9,65 @@ const TAILLE_PAGE_SUPABASE = 1000;
 const MAX_PAGES_SECURITE = 2000;
 const EMAIL_COMPTE_MAITRE = 'stephs7352@gmail.com';
 
+const verifierLicenceExpireeLocale = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const etatDirect = (
+      localStorage.getItem('etat_licence') ||
+      localStorage.getItem('licence_statut') ||
+      localStorage.getItem('statut_abonnement') ||
+      ''
+    )
+      .trim()
+      .toUpperCase();
+
+    if (
+      etatDirect === 'EXPIREE' ||
+      etatDirect === 'EXPIRED' ||
+      etatDirect === 'SUSPENDUE' ||
+      etatDirect === 'LECTURE_SEULE'
+    ) {
+      return true;
+    }
+
+    const flagExpire = (localStorage.getItem('licence_expiree') || '').trim().toLowerCase();
+    if (flagExpire === 'true' || flagExpire === '1') return true;
+
+    const clesObjets = ['licence_entreprise', 'abonnement_actif', 'infos_entreprise', 'utilisateur_connecte'];
+    for (const cle of clesObjets) {
+      const raw = localStorage.getItem(cle);
+      if (!raw) continue;
+      try {
+        const obj = JSON.parse(raw);
+        if (!obj || typeof obj !== 'object') continue;
+        const statut = String(
+          obj.statut_licence || obj.etat_licence || obj.licence_statut || obj.statut || ''
+        )
+          .trim()
+          .toUpperCase();
+        if (
+          obj.licence_expiree === true ||
+          obj.est_expire === true ||
+          obj.lecture_seule === true ||
+          statut === 'EXPIREE' ||
+          statut === 'EXPIRED' ||
+          statut === 'SUSPENDUE'
+        ) {
+          return true;
+        }
+        const dateExp = obj.date_expiration || obj.expires_at || obj.date_fin_licence;
+        if (dateExp) {
+          const tsExp = new Date(dateExp).getTime();
+          if (!Number.isNaN(tsExp) && tsExp < Date.now()) {
+            return true;
+          }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return false;
+};
+
 export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const obtenirModuleActuel = () => {
     if (typeof window !== 'undefined') {
@@ -34,6 +93,8 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const cleFileAttenteArticles = `file_attente_articles_stock_${entrepriseId}_${moduleActuel}`;
 
   const nomCanalSyncLocale = `sync-stock-articles-${entrepriseId}-${moduleActuel}`;
+
+  const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpireeLocale());
 
   const [estEnLigne, setEstEnLigne] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
@@ -793,6 +854,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   }, [estAdmin, verifierPermission, cleTableCourante, lirePermissionsStockage]);
 
   const peutCreerTable = useMemo(() => {
+    if (licenceExpiree) return false;
     if (estAdmin) return true;
     if (!peutLireTable) return false;
     const fromHook =
@@ -802,9 +864,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     if (fromStorage === false) return false;
     if (fromStorage === true) return true;
     return Boolean(fromHook);
-  }, [estAdmin, peutLireTable, verifierCreation, cleTableCourante, lirePermissionsStockage]);
+  }, [licenceExpiree, estAdmin, peutLireTable, verifierCreation, cleTableCourante, lirePermissionsStockage]);
 
   const peutModifierTable = useMemo(() => {
+    if (licenceExpiree) return false;
     if (estAdmin) return true;
     if (!peutLireTable) return false;
     const fromHook =
@@ -814,9 +877,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     if (fromStorage === false) return false;
     if (fromStorage === true) return true;
     return Boolean(fromHook);
-  }, [estAdmin, peutLireTable, verifierModification, cleTableCourante, lirePermissionsStockage]);
+  }, [licenceExpiree, estAdmin, peutLireTable, verifierModification, cleTableCourante, lirePermissionsStockage]);
 
   const peutSupprimerTable = useMemo(() => {
+    if (licenceExpiree) return false;
     if (estAdmin) return true;
     if (!peutLireTable) return false;
     const fromHook =
@@ -826,12 +890,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     if (fromStorage === false) return false;
     if (fromStorage === true) return true;
     return Boolean(fromHook);
-  }, [estAdmin, peutLireTable, verifierSuppression, cleTableCourante, lirePermissionsStockage]);
+  }, [licenceExpiree, estAdmin, peutLireTable, verifierSuppression, cleTableCourante, lirePermissionsStockage]);
 
-  const estDocumentVerrouilleLectureSeule = Boolean(mouvementEnEditionId && !peutModifierTable);
+  const estDocumentVerrouilleLectureSeule = Boolean(
+    licenceExpiree || (mouvementEnEditionId && !peutModifierTable)
+  );
 
   const estLectureSeule =
-    peutLireTable && !peutCreerTable && !peutModifierTable && !peutSupprimerTable && !estAdmin;
+    peutLireTable &&
+    (licenceExpiree || (!peutCreerTable && !peutModifierTable && !peutSupprimerTable && !estAdmin));
 
   const depotsFiltresAutorises = useMemo(() => {
     if (!Array.isArray(depots)) return [];
@@ -839,6 +906,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   }, [depots, verifierDepotAutorise, estAdmin]);
 
   const gererChangementDateDoc = (nouvelleDate) => {
+    if (licenceExpiree) return;
     if (!peutModifierTable && mouvementEnEditionId) return;
     if (!peutCreerTable && !mouvementEnEditionId) return;
     const dateDuJour = obtenirDateLocaleDuJour();
@@ -855,6 +923,14 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   }, [mouvementEnEditionId, etatInitialEdition]);
 
   const demanderValidationAdmin = (callbackAction) => {
+    if (licenceExpiree) {
+      afficherMessage(
+        'Licence expirée : modification, ajout et suppression sont désactivés en lecture seule.',
+        'erreur',
+        'Licence expirée'
+      );
+      return;
+    }
     setAdminEmailSaisi(EMAIL_COMPTE_MAITRE);
     setAdminPasswordSaisi('');
     setAdminOverrideCallback(() => callbackAction);
@@ -862,6 +938,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const verifierIdentifiantsAdmin = async () => {
+    if (licenceExpiree) return;
     const emailTest = (adminEmailSaisi || EMAIL_COMPTE_MAITRE).trim().toLowerCase();
     if (!emailTest || !adminPasswordSaisi) {
       afficherMessage(
@@ -977,7 +1054,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const acquerirVerrouDoc = async (numeroDocUnique) => {
-    if (!numeroDocUnique) return true;
+    if (!numeroDocUnique || licenceExpiree) return true;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
     try {
       const operateurActuel = obtenirNomOperateurConnecte();
@@ -1019,7 +1096,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   useEffect(() => {
     const gererFermetureFenetre = () => {
       const docActif = numeroDocOriginalRef.current;
-      if (docActif && peutModifierTable && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      if (
+        docActif &&
+        !licenceExpiree &&
+        peutModifierTable &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
         const operateurActuel = obtenirNomOperateurConnecte();
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
         const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -1043,11 +1125,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     return () => {
       window.removeEventListener('beforeunload', gererFermetureFenetre);
       const docActif = numeroDocOriginalRef.current;
-      if (docActif && peutModifierTable) {
+      if (docActif && !licenceExpiree && peutModifierTable) {
         libererVerrouDoc(docActif);
       }
     };
-  }, [entrepriseId, moduleActuel, peutModifierTable]);
+  }, [entrepriseId, moduleActuel, peutModifierTable, licenceExpiree]);
 
   const libellesTypesMouvement = {
     TRANSFERT: 'TRANSFERT',
@@ -1346,6 +1428,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   useEffect(() => {
     nettoyerFileAttenteSync();
+    setLicenceExpiree(verifierLicenceExpireeLocale());
     chargerDonnees();
     if (typeof navigator === 'undefined' || navigator.onLine !== false) {
       synchroniserFileLocaleVersServeur();
@@ -1362,6 +1445,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     };
 
     const gererVisibiliteOnglet = () => {
+      setLicenceExpiree(verifierLicenceExpireeLocale());
       if (
         typeof document !== 'undefined' &&
         document.visibilityState === 'visible' &&
@@ -1372,8 +1456,25 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       }
     };
 
+    const gererLicenceStatutEvent = (e) => {
+      if (e?.detail && typeof e.detail.expiree === 'boolean') {
+        setLicenceExpiree(e.detail.expiree);
+      } else {
+        setLicenceExpiree(verifierLicenceExpireeLocale());
+      }
+    };
+
     const gererStorageExterne = (e) => {
       if (!e || !e.key) return;
+      if (
+        e.key === 'etat_licence' ||
+        e.key === 'licence_statut' ||
+        e.key === 'licence_expiree' ||
+        e.key === 'licence_entreprise' ||
+        e.key === 'abonnement_actif'
+      ) {
+        setLicenceExpiree(verifierLicenceExpireeLocale());
+      }
       if (e.key === cleCacheArticles || e.key === cleCacheArticlesStock) {
         const data =
           localSync && typeof localSync.recupererDonneesLocales === 'function'
@@ -1507,6 +1608,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     window.addEventListener('online', mettreAJourEtatReseau);
     window.addEventListener('offline', mettreAJourEtatReseau);
     window.addEventListener('storage', gererStorageExterne);
+    window.addEventListener('licence-statut-updated', gererLicenceStatutEvent);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', gererVisibiliteOnglet);
     }
@@ -1516,6 +1618,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       window.removeEventListener('online', mettreAJourEtatReseau);
       window.removeEventListener('offline', mettreAJourEtatReseau);
       window.removeEventListener('storage', gererStorageExterne);
+      window.removeEventListener('licence-statut-updated', gererLicenceStatutEvent);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', gererVisibiliteOnglet);
       }
@@ -1555,15 +1658,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       );
       return;
     }
-    if (numeroDocOriginal && peutModifierTable) {
+    if (numeroDocOriginal && peutModifierTable && !licenceExpiree) {
       libererVerrouDoc(numeroDocOriginal);
     }
 
     const peutCreerAchats =
-      estAdmin ||
-      verifierCreation('approvisionnements', false) ||
-      verifierCreation('mouvements_stock', false) ||
-      lirePermissionsStockage('approvisionnements', 'creation') === true;
+      !licenceExpiree &&
+      (estAdmin ||
+        verifierCreation('approvisionnements', false) ||
+        verifierCreation('mouvements_stock', false) ||
+        lirePermissionsStockage('approvisionnements', 'creation') === true);
 
     setOngletPrincipal('ACHATS');
     setTypeOperation('ENTREE');
@@ -1605,14 +1709,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       );
       return;
     }
-    if (numeroDocOriginal && peutModifierTable) {
+    if (numeroDocOriginal && peutModifierTable && !licenceExpiree) {
       libererVerrouDoc(numeroDocOriginal);
     }
 
     const peutCreerMouv =
-      estAdmin ||
-      verifierCreation('mouvements_stock', false) ||
-      lirePermissionsStockage('mouvements_stock', 'creation') === true;
+      !licenceExpiree &&
+      (estAdmin ||
+        verifierCreation('mouvements_stock', false) ||
+        lirePermissionsStockage('mouvements_stock', 'creation') === true);
 
     setOngletPrincipal('MOUVEMENTS');
     const typeParDefaut = typeOperation === 'ENTREE' ? 'TRANSFERT' : typeOperation;
@@ -2331,7 +2436,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const verifierDroitSuppressionEffectif = () => {
-    return estAdmin || peutSupprimerTable;
+    return !licenceExpiree && (estAdmin || peutSupprimerTable);
   };
 
   const supprimerDocumentActuel = async () => {
@@ -2339,9 +2444,11 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
     if (!verifierDroitSuppressionEffectif()) {
       afficherMessage(
-        'Action non autorisée : vous n’avez pas la permission de supprimer cette opération.',
+        licenceExpiree
+          ? 'Licence expirée : la suppression est désactivée en mode lecture seule.'
+          : 'Action non autorisée : vous n’avez pas la permission de supprimer cette opération.',
         'erreur',
-        'Permission refusée'
+        licenceExpiree ? 'Licence expirée' : 'Permission refusée'
       );
       return;
     }
@@ -2713,6 +2820,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const executerValidationDocument = async () => {
+    if (licenceExpiree) {
+      afficherMessage(
+        'Licence expirée : validation et enregistrement désactivés en mode lecture seule.',
+        'erreur',
+        'Licence expirée'
+      );
+      setEnTrainDeSauvegarder(false);
+      return;
+    }
     if (mouvementEnEditionId && !peutModifierTable) {
       afficherMessage(
         'Vous n’avez pas la permission de modifier ce document.',
@@ -3021,7 +3137,16 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   };
 
   const validerDocumentMouvement = () => {
-    if (enTrainDeSauvegarder) return;
+    if (enTrainDeSauvegarder || licenceExpiree) {
+      if (licenceExpiree) {
+        afficherMessage(
+          'Licence expirée : la validation est désactivée en mode lecture seule.',
+          'erreur',
+          'Licence expirée'
+        );
+      }
+      return;
+    }
     if (mouvementEnEditionId && !peutModifierTable) {
       afficherMessage(
         'Vous n’avez pas la permission de modifier ce document.',
@@ -3272,13 +3397,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     });
 
     setModeAffichage('SAISIE');
-    if (peutModifierTable) {
+    if (peutModifierTable && !licenceExpiree) {
       acquerirVerrouDoc(numeroDocUnique).catch(() => {});
     }
   };
 
   const documentModifie = useMemo(() => {
-    if (!mouvementEnEditionId || !etatInitialEdition || !peutModifierTable) return false;
+    if (licenceExpiree || !mouvementEnEditionId || !etatInitialEdition || !peutModifierTable) {
+      return false;
+    }
 
     const norm = (val) => (val === null || val === undefined ? '' : String(val).trim());
 
@@ -3312,7 +3439,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     }
 
     return enTeteModifie || typeModifie || lignesModifiees;
-  }, [mouvementEnEditionId, etatInitialEdition, peutModifierTable, enTeteDoc, typeOperation, lignesPanier]);
+  }, [
+    licenceExpiree,
+    mouvementEnEditionId,
+    etatInitialEdition,
+    peutModifierTable,
+    enTeteDoc,
+    typeOperation,
+    lignesPanier,
+  ]);
 
   const documentsFiltresParCriteres = documentsGroupes.filter((doc) => {
     if (doc.date) {
@@ -3375,7 +3510,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           onClick={() => synchroniserFileLocaleVersServeur()}
           disabled={!estEnLigne || enSynchronisationLocale}
           title="Synchroniser la file locale avec le serveur"
-          className="px-2 py-1 rounded-lg font-black text-[10px] uppercase flex items-center gap-1 transition border bg-sky-900/80 hover:bg-sky-800 text-sky-200 border-sky-500/60 cursor-pointer"
+          className="px-2 py-1 rounded-lg font-black text-[10px] uppercase flex items-center gap-1 transition border bg-sky-900/80 hover:bg-sky-800 text-sky-200 border-sky-500/60 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <span>⏳</span>
           <span className="hidden sm:inline">{nombreSyncRestantes} en attente</span>
@@ -3399,6 +3534,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   if (ongletPrincipal === null) {
     return (
       <div className="w-full max-w-4xl mx-auto flex flex-col justify-start space-y-4 font-sans text-xs p-3 sm:p-6 my-auto">
+        {licenceExpiree && (
+          <div className="bg-amber-50 border-2 border-amber-400 text-amber-950 px-4 py-2.5 rounded-2xl text-xs font-black uppercase flex items-center justify-between gap-2">
+            <span>🔒 LICENCE EXPIRÉE — MODE LECTURE SEULE (AJOUT / MODIFICATION / SUPPRESSION DÉSACTIVÉS)</span>
+          </div>
+        )}
+
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm text-center space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-black uppercase text-slate-400">
@@ -3437,7 +3578,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </p>
             </div>
             <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-emerald-700 font-black text-xs">
-              <span>Ouvrir</span>
+              <span>{licenceExpiree ? 'Consulter (Lecture seule)' : 'Ouvrir'}</span>
               <span>→</span>
             </div>
           </div>
@@ -3460,7 +3601,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               </p>
             </div>
             <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-orange-700 font-black text-xs">
-              <span>Ouvrir</span>
+              <span>{licenceExpiree ? 'Consulter (Lecture seule)' : 'Ouvrir'}</span>
               <span>→</span>
             </div>
           </div>
@@ -3499,7 +3640,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           <button
             type="button"
             onClick={() => {
-              if (numeroDocOriginal && peutModifierTable) {
+              if (numeroDocOriginal && peutModifierTable && !licenceExpiree) {
                 libererVerrouDoc(numeroDocOriginal);
               }
               setOngletPrincipal(null);
@@ -3515,11 +3656,17 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             {ongletPrincipal === 'ACHATS' ? 'ACHAT' : 'MOUV.'}
           </span>
 
+          {licenceExpiree && (
+            <span className="px-2 py-1 rounded-lg font-black text-[10px] uppercase bg-amber-500 text-slate-950 shrink-0">
+              🔒 Lecture seule
+            </span>
+          )}
+
           {badgeSyncLocale}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {peutCreerTable && (
+          {peutCreerTable && !licenceExpiree && (
             <button
               type="button"
               disabled={enTrainDeSauvegarder}
@@ -3571,7 +3718,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
             disabled={enTrainDeSauvegarder}
             onClick={() => {
               if (!enTrainDeSauvegarder) {
-                if (numeroDocOriginal && peutModifierTable) {
+                if (numeroDocOriginal && peutModifierTable && !licenceExpiree) {
                   libererVerrouDoc(numeroDocOriginal);
                 }
                 setNumeroDocOriginal(null);
@@ -3596,28 +3743,35 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
           <div className="flex-1 flex flex-col space-y-2.5">
             {estDocumentVerrouilleLectureSeule && (
               <div className="bg-slate-100 border-2 border-slate-300 text-slate-800 p-2 rounded-xl text-center font-black text-[11px] uppercase shadow-xs flex justify-between items-center px-3 shrink-0">
-                <span>🔒 DOCUMENT VERROUILLÉ — LECTURE SEULE (MODIFICATION NON AUTORISÉE)</span>
+                <span>
+                  {licenceExpiree
+                    ? '🔒 LICENCE EXPIRÉE — LECTURE SEULE (AJOUT, MODIFICATION ET SUPPRESSION DÉSACTIVÉS)'
+                    : '🔒 DOCUMENT VERROUILLÉ — LECTURE SEULE (MODIFICATION NON AUTORISÉE)'}
+                </span>
               </div>
             )}
 
-            {mouvementEnEditionId && peutModifierTable && estDocumentExistantDateAnterieure && (
-              <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4 shrink-0">
-                <span>
-                  {!estAdmin
-                    ? '🔒 DOCUMENT À DATE ANTÉRIEURE — MOT DE PASSE SUPER ADMIN REQUIS POUR MODIFIER'
-                    : '🔓 MODIFICATION DOCUMENT À DATE ANTÉRIEURE AUTORISÉE'}
-                </span>
-                {!estAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => demanderValidationAdmin(() => {})}
-                    className="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg text-[10px] uppercase cursor-pointer"
-                  >
-                    Saisir identifiants Admin
-                  </button>
-                )}
-              </div>
-            )}
+            {mouvementEnEditionId &&
+              !licenceExpiree &&
+              peutModifierTable &&
+              estDocumentExistantDateAnterieure && (
+                <div className="bg-amber-50 border-2 border-amber-300 text-amber-900 p-2 rounded-xl text-center font-black text-xs uppercase shadow-xs flex justify-between items-center px-4 shrink-0">
+                  <span>
+                    {!estAdmin
+                      ? '🔒 DOCUMENT À DATE ANTÉRIEURE — MOT DE PASSE SUPER ADMIN REQUIS POUR MODIFIER'
+                      : '🔓 MODIFICATION DOCUMENT À DATE ANTÉRIEURE AUTORISÉE'}
+                  </span>
+                  {!estAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => demanderValidationAdmin(() => {})}
+                      className="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg text-[10px] uppercase cursor-pointer"
+                    >
+                      Saisir identifiants Admin
+                    </button>
+                  )}
+                </div>
+              )}
 
             {modalTypeMouvementOuvert && (
               <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
@@ -3646,7 +3800,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                       <div
                         key={item.id}
                         onClick={() => {
-                          if (mouvementEnEditionId) return;
+                          if (mouvementEnEditionId || licenceExpiree) return;
                           setTypeOperation(item.id);
                           setEnTeteDoc((prev) => ({
                             ...prev,
@@ -4815,7 +4969,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                   {verifierDroitSuppressionEffectif() && (
                     <button
                       type="button"
-                      disabled={enTrainDeSauvegarder}
+                      disabled={enTrainDeSauvegarder || licenceExpiree}
                       onClick={supprimerDocumentActuel}
                       className="bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 font-black px-2.5 py-1.5 rounded-lg text-[11px] uppercase transition shadow-2xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
@@ -4846,31 +5000,34 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
                     🖨️
                   </button>
 
-                  {((mouvementEnEditionId && peutModifierTable) ||
-                    (!mouvementEnEditionId && peutCreerTable)) && (
-                    <button
-                      type="button"
-                      onClick={validerDocumentMouvement}
-                      disabled={
-                        lignesPanier.length === 0 ||
-                        enTrainDeSauvegarder ||
-                        (mouvementEnEditionId ? !documentModifie : false)
-                      }
-                      className={`font-black px-3 py-1.5 rounded-lg text-[11px] uppercase transition shadow-md cursor-pointer ${
-                        lignesPanier.length > 0 &&
-                        !enTrainDeSauvegarder &&
-                        (mouvementEnEditionId ? documentModifie : true)
-                          ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border border-slate-300'
-                          : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                      }`}
-                    >
-                      {enTrainDeSauvegarder
-                        ? 'Enreg...'
-                        : mouvementEnEditionId
-                          ? '✅ Mettre à jour'
-                          : '✅ Valider'}
-                    </button>
-                  )}
+                  {!licenceExpiree &&
+                    ((mouvementEnEditionId && peutModifierTable) ||
+                      (!mouvementEnEditionId && peutCreerTable)) && (
+                      <button
+                        type="button"
+                        onClick={validerDocumentMouvement}
+                        disabled={
+                          lignesPanier.length === 0 ||
+                          enTrainDeSauvegarder ||
+                          licenceExpiree ||
+                          (mouvementEnEditionId ? !documentModifie : false)
+                        }
+                        className={`font-black px-3 py-1.5 rounded-lg text-[11px] uppercase transition shadow-md cursor-pointer ${
+                          lignesPanier.length > 0 &&
+                          !enTrainDeSauvegarder &&
+                          !licenceExpiree &&
+                          (mouvementEnEditionId ? documentModifie : true)
+                            ? 'bg-slate-200 hover:bg-slate-300 text-slate-900 border border-slate-300'
+                            : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
+                        }`}
+                      >
+                        {enTrainDeSauvegarder
+                          ? 'Enreg...'
+                          : mouvementEnEditionId
+                            ? '✅ Mettre à jour'
+                            : '✅ Valider'}
+                      </button>
+                    )}
                 </div>
               </div>
             </div>
@@ -4879,6 +5036,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
       {modeAffichage === 'LISTE_DOCS' && (
         <div className="flex-1 flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
+          {licenceExpiree && (
+            <div className="bg-amber-50 border border-amber-300 text-amber-900 px-3 py-1.5 rounded-lg text-[11px] font-black uppercase shrink-0">
+              🔒 Licence expirée : consultation active, création / modification / suppression désactivées.
+            </div>
+          )}
+
           <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs shrink-0">
             <span className="font-extrabold uppercase text-slate-800">
               {ongletPrincipal === 'ACHATS'
