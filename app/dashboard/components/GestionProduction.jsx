@@ -69,7 +69,9 @@ const lireModuleStocke = () => {
       localStorage.getItem('module_actif') ||
       localStorage.getItem('moduleActif') ||
       'BOUTIQUE'
-    ).toUpperCase();
+    )
+      .trim()
+      .toUpperCase();
   }
   return 'BOUTIQUE';
 };
@@ -99,6 +101,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const conteneurRef = useRef(null);
   const [moduleActuel, setModuleActuel] = useState(() => lireModuleStocke());
   const syncEnCoursRef = useRef(false);
+
+  const entrepriseNorm = useMemo(() => String(entrepriseId || '4TS-290136').trim(), [entrepriseId]);
 
   useEffect(() => {
     const synchroniserModule = () => {
@@ -153,16 +157,21 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
   const estBoutique = moduleActuel === 'BOUTIQUE';
 
-  const cleCacheArticles = `articles_${entrepriseId}_${moduleActuel}`;
-  const cleCacheDepots = `depots_${entrepriseId}_${moduleActuel}`;
-  const cleCacheFamilles = `cache_familles_${entrepriseId}_${moduleActuel}`;
-  const cleCacheMouvements = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
-  const cleCacheFiches = `fiches_production_${entrepriseId}_${moduleActuel}`;
-  const cleCacheLignesFiches = `lignes_fiches_production_${entrepriseId}_${moduleActuel}`;
-  const cleCacheLignesParProduit = `lignes_nomenclatures_par_produit_${entrepriseId}_${moduleActuel}`;
-  const cleCachePendingFiches = `pending_nomenclatures_${entrepriseId}_${moduleActuel}`;
-  const cleCacheHistoriqueProd = `productions_${entrepriseId}_${moduleActuel}`;
-  const cleCacheRolesArticles = `roles_articles_prod_${entrepriseId}_${moduleActuel}`;
+  const cleCacheArticles = `articles_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheDepots = `depots_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheFamilles = `cache_familles_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheMouvements = `mouvements_stock_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheFiches = `fiches_production_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheLignesFiches = `lignes_fiches_production_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheLignesParProduit = `lignes_nomenclatures_par_produit_${entrepriseNorm}_${moduleActuel}`;
+  const cleCachePendingFiches = `pending_nomenclatures_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheHistoriqueProd = `productions_${entrepriseNorm}_${moduleActuel}`;
+  const cleCacheRolesArticles = `roles_articles_prod_${entrepriseNorm}_${moduleActuel}`;
+
+  // Clés de secours indépendantes du libellé de module (évite la perte si module varie)
+  const cleSecoursFichesEnt = `4ts_secours_fiches_${entrepriseNorm}`;
+  const cleSecoursLignesProdEnt = `4ts_secours_lignes_prod_${entrepriseNorm}`;
+  const cleSecoursPendingEnt = `4ts_secours_pending_${entrepriseNorm}`;
 
   const obtenirOperateur = () => {
     if (typeof window === 'undefined') return 'DC KTS';
@@ -180,7 +189,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   };
 
   const [onglet, setOnglet] = useState('FICHES');
-  const [vueNomenclature, setVueNomenclature] = useState('LISTE'); // 'LISTE' | 'NOUVEAU'
+  const [vueNomenclature, setVueNomenclature] = useState('LISTE');
   const [modaleNomenclatureOuverte, setModaleNomenclatureOuverte] = useState(false);
 
   const [articles, setArticles] = useState([]);
@@ -207,7 +216,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   const [modaleSelection, setModaleSelection] = useState(null);
   const [rechercheModale, setRechercheModale] = useState('');
 
-  // Formulaire nomenclature (dans la modale Nouveau / Modifier)
+  // Formulaire nomenclature
   const [ficheEnEditionId, setFicheEnEditionId] = useState(null);
   const [produitFicheId, setProduitFicheId] = useState('');
   const [quantiteBaseFiche, setQuantiteBaseFiche] = useState(1);
@@ -297,20 +306,32 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       ecrireStorageSecurise(cleCacheFiches, fichesList);
       ecrireStorageSecurise(cleCacheLignesFiches, lignesByFiche);
       ecrireStorageSecurise(cleCacheLignesParProduit, lignesByProd);
+
+      ecrireStorageSecurise(cleSecoursFichesEnt, fichesList);
+      ecrireStorageSecurise(cleSecoursLignesProdEnt, lignesByProd);
     },
-    [cleCacheFiches, cleCacheLignesFiches, cleCacheLignesParProduit]
+    [
+      cleCacheFiches,
+      cleCacheLignesFiches,
+      cleCacheLignesParProduit,
+      cleSecoursFichesEnt,
+      cleSecoursLignesProdEnt,
+    ]
   );
 
   const lirePendingNomenclatures = useCallback(() => {
-    const raw = lireStorageSecurise(cleCachePendingFiches, {});
-    return raw && typeof raw === 'object' ? raw : {};
-  }, [cleCachePendingFiches]);
+    const raw = lireStorageSecurise(cleCachePendingFiches, null);
+    if (raw && typeof raw === 'object' && Object.keys(raw).length > 0) return raw;
+    const secours = lireStorageSecurise(cleSecoursPendingEnt, {});
+    return secours && typeof secours === 'object' ? secours : {};
+  }, [cleCachePendingFiches, cleSecoursPendingEnt]);
 
   const ecrirePendingNomenclatures = useCallback(
     (mapPending) => {
       ecrireStorageSecurise(cleCachePendingFiches, mapPending);
+      ecrireStorageSecurise(cleSecoursPendingEnt, mapPending);
     },
-    [cleCachePendingFiches]
+    [cleCachePendingFiches, cleSecoursPendingEnt]
   );
 
   const getLignesPourFiche = useCallback(
@@ -321,7 +342,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       if (Array.isArray(lignesFichesMap[fid]) && lignesFichesMap[fid].length > 0) {
         return lignesFichesMap[fid];
       }
-      if (prodKey && Array.isArray(lignesParProduitMap[prodKey])) {
+      if (prodKey && Array.isArray(lignesParProduitMap[prodKey]) && lignesParProduitMap[prodKey].length > 0) {
         return lignesParProduitMap[prodKey];
       }
       return [];
@@ -385,7 +406,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         const finales =
           Array.isArray(lignesActuelles[fid]) && lignesActuelles[fid].length > 0
             ? lignesActuelles[fid]
-            : prodKey && lignesParProduitNettoyees[prodKey]
+            : prodKey && lignesParProduitNettoyees[prodKey]?.length
               ? lignesParProduitNettoyees[prodKey]
               : [];
         if (finales.length > 0) {
@@ -408,7 +429,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const prodKey = normaliserCleArticle(fiche.id_article_produit);
       const maintenantIso = new Date().toISOString();
       const payloadFiche = {
-        id_entreprise: entrepriseId,
+        id_entreprise: entrepriseNorm,
         module: moduleActuel,
         id_article_produit: prodKey,
         quantite_base: Number(fiche.quantite_base || 1),
@@ -421,8 +442,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { data: existDb, error: errExist } = await supabase
         .from('fiches_production')
         .select('id')
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
+        .eq('id_entreprise', entrepriseNorm)
         .eq('id_article_produit', prodKey);
 
       if (errExist) {
@@ -496,7 +516,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         })),
       };
     },
-    [entrepriseId, moduleActuel]
+    [entrepriseNorm, moduleActuel]
   );
 
   const rejouerFileAttente = useCallback(async () => {
@@ -612,15 +632,22 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const mouvLoc =
         localSync?.recupererDonneesLocales?.(cleCacheMouvements) ??
         lireStorageSecurise(cleCacheMouvements, []);
-      const fichesLoc =
+
+      const fichesLocRaw =
         localSync?.recupererDonneesLocales?.(cleCacheFiches) ??
         lireStorageSecurise(cleCacheFiches, []);
+      const fichesSecoursRaw = lireStorageSecurise(cleSecoursFichesEnt, []);
+      const fichesLoc =
+        Array.isArray(fichesLocRaw) && fichesLocRaw.length > 0 ? fichesLocRaw : fichesSecoursRaw;
+
       const lignesLoc =
         localSync?.recupererDonneesLocales?.(cleCacheLignesFiches) ??
         lireStorageSecurise(cleCacheLignesFiches, {});
-      const lignesProdLoc =
+      const lignesProdLocRaw =
         localSync?.recupererDonneesLocales?.(cleCacheLignesParProduit) ??
         lireStorageSecurise(cleCacheLignesParProduit, {});
+      const lignesProdSecoursRaw = lireStorageSecurise(cleSecoursLignesProdEnt, {});
+
       const histLoc =
         localSync?.recupererDonneesLocales?.(cleCacheHistoriqueProd) ??
         lireStorageSecurise(cleCacheHistoriqueProd, []);
@@ -629,8 +656,12 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         lireStorageSecurise(cleCacheRolesArticles, {});
 
       const lignesLocalesObj = lignesLoc && typeof lignesLoc === 'object' ? lignesLoc : {};
-      const lignesProdLocalesObj =
-        lignesProdLoc && typeof lignesProdLoc === 'object' ? lignesProdLoc : {};
+      const lignesProdLocalesObj = {
+        ...(lignesProdSecoursRaw && typeof lignesProdSecoursRaw === 'object'
+          ? lignesProdSecoursRaw
+          : {}),
+        ...(lignesProdLocRaw && typeof lignesProdLocRaw === 'object' ? lignesProdLocRaw : {}),
+      };
 
       if (Array.isArray(artLoc)) setArticles(artLoc);
       if (Array.isArray(depLoc)) setDepots(depLoc);
@@ -662,48 +693,33 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       const results = await Promise.allSettled([
         fetchAllSupabaseRows(() =>
-          supabase
-            .from('articles_stock')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
+          supabase.from('articles_stock').select('*').eq('id_entreprise', entrepriseNorm)
         ),
         fetchAllSupabaseRows(() =>
-          supabase
-            .from('depots_stock')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
+          supabase.from('depots_stock').select('*').eq('id_entreprise', entrepriseNorm)
         ),
         fetchAllSupabaseRows(() =>
-          supabase
-            .from('familles_articles')
-            .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
+          supabase.from('familles_articles').select('*').eq('id_entreprise', entrepriseNorm)
         ),
         fetchAllSupabaseRows(() =>
           supabase
             .from('mouvements_stock')
             .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
+            .eq('id_entreprise', entrepriseNorm)
             .order('created_at', { ascending: false })
         ),
         fetchAllSupabaseRows(() =>
           supabase
             .from('fiches_production')
             .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
+            .eq('id_entreprise', entrepriseNorm)
             .order('created_at', { ascending: false })
         ),
         fetchAllSupabaseRows(() =>
           supabase
             .from('productions')
             .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', moduleActuel)
+            .eq('id_entreprise', entrepriseNorm)
             .order('created_at', { ascending: false })
         ),
       ]);
@@ -726,14 +742,20 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const rFiches = extraireRes(results[4], []);
       const rProd = extraireRes(results[5], []);
 
+      const fichesDbFiltrees = rFiches.ok
+        ? rFiches.data.filter(
+            (f) => !f?.module || String(f.module).trim().toUpperCase() === moduleActuel
+          )
+        : [];
+
       let fichesBrutes = fichesInitiales;
-      if (rFiches.ok && rFiches.data.length > 0) {
+      if (rFiches.ok && fichesDbFiltrees.length > 0) {
         const mapParProd = new Map();
         for (const f of fichesInitiales) {
           const k = normaliserCleArticle(f?.id_article_produit);
           if (k) mapParProd.set(k, f);
         }
-        for (const f of rFiches.data) {
+        for (const f of fichesDbFiltrees) {
           const k = normaliserCleArticle(f?.id_article_produit);
           if (k) mapParProd.set(k, f);
         }
@@ -811,7 +833,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const tousIdsFiches = Array.from(
         new Set(
           [
-            ...(rFiches.ok ? rFiches.data.map((f) => f?.id) : []),
+            ...fichesDbFiltrees.map((f) => f?.id),
             ...fichesBrutes.map((f) => f?.id),
           ].filter(Boolean)
         )
@@ -833,7 +855,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           lignesData.push(...resChunk.data);
         }
 
-        if (!errLignes && Array.isArray(lignesData)) {
+        if (!errLignes && Array.isArray(lignesData) && lignesData.length > 0) {
           const remoteByFiche = {};
           for (const l of lignesData) {
             const key = String(l.id_fiche);
@@ -864,7 +886,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     }
   }, [
     estBoutique,
-    entrepriseId,
+    entrepriseNorm,
     moduleActuel,
     rejouerFileAttente,
     cleCacheArticles,
@@ -876,6 +898,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     cleCacheLignesParProduit,
     cleCacheHistoriqueProd,
     cleCacheRolesArticles,
+    cleSecoursFichesEnt,
+    cleSecoursLignesProdEnt,
     lirePendingNomenclatures,
     deduplicaterFichesParProduit,
     sauvegarderNomenclaturesFiges,
@@ -899,8 +923,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   }, [estBoutique, chargerTout]);
 
   useEffect(() => {
-    if (!estBoutique || !entrepriseId) return;
-    const nomCanal = `prod-realtime-${entrepriseId}-${moduleActuel}-${Math.random()
+    if (!estBoutique || !entrepriseNorm) return;
+    const nomCanal = `prod-realtime-${entrepriseNorm}-${moduleActuel}-${Math.random()
       .toString(36)
       .slice(2, 7)}`;
     const canal = supabase
@@ -911,7 +935,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           event: '*',
           schema: 'public',
           table: 'mouvements_stock',
-          filter: `id_entreprise=eq.${entrepriseId}`,
+          filter: `id_entreprise=eq.${entrepriseNorm}`,
         },
         async () => {
           try {
@@ -919,14 +943,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               supabase
                 .from('mouvements_stock')
                 .select('*')
-                .eq('id_entreprise', entrepriseId)
-                .eq('module', moduleActuel)
+                .eq('id_entreprise', entrepriseNorm)
                 .order('created_at', { ascending: false })
             );
             if (!error && Array.isArray(data)) {
-              setMouvements(data);
-              ecrireStorageSecurise(cleCacheMouvements, data);
-              localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, data);
+              const filtres = data.filter(
+                (m) => !m?.module || String(m.module).trim().toUpperCase() === moduleActuel
+              );
+              setMouvements(filtres);
+              ecrireStorageSecurise(cleCacheMouvements, filtres);
+              localSync?.sauvegarderDonneesLocales?.(cleCacheMouvements, filtres);
             }
           } catch {}
         }
@@ -937,7 +963,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         supabase.removeChannel(canal);
       } catch {}
     };
-  }, [estBoutique, entrepriseId, moduleActuel, cleCacheMouvements]);
+  }, [estBoutique, entrepriseNorm, moduleActuel, cleCacheMouvements]);
 
   const libelleRole = (role) => {
     if (role === 'PRODUCTION') return 'Produits';
@@ -963,8 +989,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const { error } = await supabase
         .from('articles_stock')
         .update({ role_production: nouveauRole })
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
+        .eq('id_entreprise', entrepriseNorm)
         .or(`id.eq.${id},id_article.eq.${id}`);
       if (error) erreurDb = error;
     } catch (err) {
@@ -1059,8 +1084,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       await supabase
         .from('fiches_production')
         .delete()
-        .eq('id_entreprise', entrepriseId)
-        .eq('module', moduleActuel)
+        .eq('id_entreprise', entrepriseNorm)
         .eq('id_article_produit', prodKey);
 
       const pending = lirePendingNomenclatures();
@@ -1205,7 +1229,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       const ficheCandidate = {
         id: ficheCible?.id || `FICHE-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
-        id_entreprise: entrepriseId,
+        id_entreprise: entrepriseNorm,
         module: moduleActuel,
         id_article_produit: prodKey,
         quantite_base: Number(quantiteBaseFiche || 1),
@@ -1229,6 +1253,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       let ficheId = ficheCandidate.id;
       let lignesPayload = lignesNormalisees;
       let sauvegardeDistanteOk = false;
+      let messageErreurDistante = '';
 
       try {
         const resSync = await persisterFicheEtLignesSupabase({
@@ -1241,7 +1266,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         const pending = lirePendingNomenclatures();
         delete pending[prodKey];
         ecrirePendingNomenclatures(pending);
-      } catch {
+      } catch (errSync) {
+        messageErreurDistante = errSync?.message || 'Erreur distante';
         const pending = lirePendingNomenclatures();
         pending[prodKey] = { fiche: ficheCandidate, lignes: lignesNormalisees };
         ecrirePendingNomenclatures(pending);
@@ -1283,7 +1309,9 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       setFeedback({
         type: sauvegardeDistanteOk ? 'succes' : 'info',
-        texte: sauvegardeDistanteOk ? 'Nomenclature enregistrée.' : 'Sauvegarde locale active.',
+        texte: sauvegardeDistanteOk
+          ? 'Nomenclature enregistrée et synchronisée.'
+          : `Nomenclature figée en local (${messageErreurDistante || 'synchro en attente'}).`,
       });
     } catch (err) {
       setFeedback({ type: 'erreur', texte: err.message });
@@ -1396,7 +1424,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const mouvementsADeposer = simulationProduction.lignes
         .filter((ing) => ing.qteNecessaire > 0)
         .map((ing) => ({
-          id_entreprise: entrepriseId,
+          id_entreprise: entrepriseNorm,
           module: moduleActuel,
           type_mouvement: 'SORTIE',
           id_depot_source: Number.isNaN(Number(depotMatieresPremieresId))
@@ -1414,7 +1442,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         }));
 
       mouvementsADeposer.push({
-        id_entreprise: entrepriseId,
+        id_entreprise: entrepriseNorm,
         module: moduleActuel,
         type_mouvement: 'ENTREE_STOCK',
         id_depot_source: null,
@@ -1456,7 +1484,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
       const nouvelleProd = {
         id: `PRD-LOCAL-${Date.now()}`,
-        id_entreprise: entrepriseId,
+        id_entreprise: entrepriseNorm,
         module: moduleActuel,
         numero_prod: numeroProd,
         date_production: dateIso,
@@ -1546,7 +1574,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
   return (
     <div ref={conteneurRef} className="space-y-2.5 text-xs text-slate-900 w-full max-w-6xl mx-auto px-1.5 py-2 sm:p-4">
-      {/* Header sur 2 lignes : titre en haut, boutons alignés dessous */}
       <header className="bg-slate-950 text-white p-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -1611,7 +1638,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </nav>
       </header>
 
-      {/* Feedback discret */}
       {feedback && (
         <div
           className={`px-3 py-2 rounded-xl border font-semibold flex items-center justify-between gap-2 text-[11px] ${
@@ -1639,13 +1665,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* ONGLET LANCER : 1re ligne Date + Article + Quantité | 2e ligne Dépôt source + Dépôt destination + Référence */}
       {onglet === 'LANCER' && (
         <form
           onSubmit={executerProduction}
           className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xs"
         >
-          {/* Ligne 1 : Date + Article + Quantité */}
           <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
             <div className="min-w-0">
               <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
@@ -1681,7 +1705,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
             </div>
           </div>
 
-          {/* Ligne 2 : Dépôt source + Dépôt destination + Référence */}
           <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
             <FieldButton
               label="Dépôt source"
@@ -1786,7 +1809,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </form>
       )}
 
-      {/* ONGLET NOMENCLATURES : Liste par défaut + bouton Nouveau / Liste (sans colonne Actions) */}
       {onglet === 'FICHES' && (
         <section className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-3 shadow-xs">
           <div className="flex items-center justify-between gap-2">
@@ -1822,7 +1844,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
             </div>
           ) : (
             <>
-              {/* Vue mobile */}
               <div className="grid grid-cols-1 gap-2 sm:hidden">
                 {fiches.map((f) => {
                   const art = articles.find(
@@ -1855,7 +1876,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 })}
               </div>
 
-              {/* Vue desktop / tablette : clic direct sur la ligne */}
               <div className="hidden sm:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-900 text-white text-[10px] uppercase">
@@ -1900,7 +1920,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </section>
       )}
 
-      {/* ONGLET ARTICLES : 5 filtres équilibrés sur 1 ligne + recherche sur 2e ligne */}
       {onglet === 'ROLES_ARTICLES' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-2.5 shadow-xs">
           <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
@@ -2008,7 +2027,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* ONGLET HISTORIQUE */}
       {onglet === 'HISTORIQUE' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 overflow-x-auto shadow-xs">
           <table className="w-full text-left text-[11px] sm:text-xs">
@@ -2059,7 +2077,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* MODALE NOUVELLE / MODIFIER NOMENCLATURE */}
       {modaleNomenclatureOuverte && (
         <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-2.5 sm:p-4">
           <form
@@ -2083,7 +2100,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </button>
             </div>
 
-            {/* Ligne 1 : Article + Base + Charges sur la même ligne */}
             <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
               <FieldButton
                 label="Article *"
@@ -2121,7 +2137,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </div>
             </div>
 
-            {/* Ligne 2 : Ingrédient + Qté + Unité + + Ajouter sur la même ligne */}
             <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_88px_118px_auto] gap-2 items-end bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 sm:p-3">
               <FieldButton
                 label="Ingrédient"
@@ -2272,7 +2287,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* MODALE ACTIONS NOMENCLATURE */}
       {ficheActionObj && (
         <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-3">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-4 sm:p-5 space-y-4 max-h-[88vh] overflow-y-auto">
@@ -2381,7 +2395,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </div>
       )}
 
-      {/* MODALE SÉLECTION */}
       {modaleSelection && (
         <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-start justify-center z-60 p-3 pt-12">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-4 space-y-3">
