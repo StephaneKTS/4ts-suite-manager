@@ -999,6 +999,42 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     };
   }, [entrepriseId, chargerDonnees]);
 
+  // Synchronisation inter-appareils en direct via Supabase Realtime (canal unique par montage)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !entrepriseId) return;
+
+    let cancelled = false;
+    const channelId = `4ts_utilisateurs_rt_${entrepriseId}_${moduleActuel}_${Date.now()}_${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+
+    const channel = supabase
+      .channel(channelId)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'utilisateurs',
+          filter: `id_entreprise=eq.${entrepriseId}`,
+        },
+        () => {
+          if (!cancelled) chargerDonnees();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      try {
+        channel.unsubscribe();
+      } catch {}
+      try {
+        supabase.removeChannel(channel);
+      } catch {}
+    };
+  }, [entrepriseId, moduleActuel, chargerDonnees]);
+
   const gererSaisieTelephone = (e) => {
     const chiffres = e.target.value.replace(/[^0-9]/g, '');
     setNouveauUser({ ...nouveauUser, telephone: chiffres });
