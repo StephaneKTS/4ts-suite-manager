@@ -10,7 +10,44 @@ import { marquerSessionActive, purgerSessionActive } from '../lib/sessionGuard';
 const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
 const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
+const CLE_NOEL_ACTIF = '4ts_noel_actif';
 const TIMEOUT_AUTH_RAPIDE_MS = 4500;
+
+function ChapeauNoelSvg() {
+  return (
+    <svg
+      viewBox="0 0 64 48"
+      aria-hidden="true"
+      className="pointer-events-none absolute -top-[10px] -left-[7px] w-[30px] h-[23px] -rotate-[28deg] drop-shadow-[0_1px_1px_rgba(0,0,0,0.65)] z-10"
+    >
+      <path
+        d="M8 39 C13 18, 28 8, 46 11 L52 36 Z"
+        fill="#dc2626"
+        stroke="#7f1d1d"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <rect
+        x="5"
+        y="34"
+        width="50"
+        height="8.5"
+        rx="4.2"
+        fill="#ffffff"
+        stroke="#0f172a"
+        strokeWidth="1.2"
+      />
+      <circle
+        cx="49"
+        cy="10.5"
+        r="6"
+        fill="#ffffff"
+        stroke="#0f172a"
+        strokeWidth="1.2"
+      />
+    </svg>
+  );
+}
 
 export default function ConnexionEntreprise() {
   const router = useRouter();
@@ -22,6 +59,7 @@ export default function ConnexionEntreprise() {
   const [horsLigneOuLent, setHorsLigneOuLent] = useState(false);
   const [comptesMemoire, setComptesMemoire] = useState([]);
   const [afficherListeComptes, setAfficherListeComptes] = useState(false);
+  const [afficherNoel, setAfficherNoel] = useState(false);
   const redirectionLanceeRef = useRef(false);
 
   const normaliserTelephoneCanonique = (valeur) => {
@@ -167,6 +205,11 @@ export default function ConnexionEntreprise() {
   };
 
   useEffect(() => {
+    const estDecembre = new Date().getMonth() === 11;
+    const prefNoel =
+      typeof window !== 'undefined' ? localStorage.getItem(CLE_NOEL_ACTIF) : null;
+    setAfficherNoel(estDecembre && prefNoel !== '0' && prefNoel !== 'false');
+
     const mettreAJourEtatReseau = () => {
       if (typeof window !== 'undefined') {
         const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
@@ -894,13 +937,14 @@ export default function ConnexionEntreprise() {
     <div className="min-h-screen bg-[#0d1b2a] flex items-center justify-center p-4 font-sans text-xs">
       <div className="max-w-md w-full bg-[#1b263b] border border-blue-900/60 rounded-2xl shadow-2xl p-6 text-slate-100 space-y-6">
         <div className="text-center space-y-2 flex flex-col items-center">
-          <div className="w-16 h-16 relative mb-1 flex items-center justify-center bg-[#0d1b2a] border border-blue-900/50 rounded-2xl shadow-md overflow-hidden">
+          <div className="w-16 h-16 relative mb-1 flex items-center justify-center bg-[#0d1b2a] border border-blue-900/50 rounded-2xl shadow-md">
+            {afficherNoel && <ChapeauNoelSvg />}
             <Image
               src="/logo-4ts.png"
               alt="Logo 4TS Suite Manager"
               width={56}
               height={56}
-              className="object-contain"
+              className="object-contain rounded-xl"
               priority
             />
           </div>

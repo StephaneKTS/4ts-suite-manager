@@ -13,6 +13,17 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const EST_DECEMBRE = new Date().getMonth() === 11;
+const ICONE_NOEL = "/logo-4ts-noel-192.png";
+const ICONE_APPLE_NOEL = "/apple-touch-icon-noel.png";
+const ICONE_OG_NOEL = "https://4ts-suite-manager.vercel.app/logo-4ts-noel-512.png";
+
+const ICONE_ACTUELLE = EST_DECEMBRE ? ICONE_NOEL : "/logo-4ts.png";
+const ICONE_APPLE_ACTUELLE = EST_DECEMBRE ? ICONE_APPLE_NOEL : "/logo-4ts.png";
+const ICONE_OG_ACTUELLE = EST_DECEMBRE
+  ? ICONE_OG_NOEL
+  : "https://4ts-suite-manager.vercel.app/logo-4ts.png";
+
 export const viewport = {
   width: "device-width",
   initialScale: 1,
@@ -28,11 +39,11 @@ export const metadata = {
   manifest: "/manifest.json",
   icons: {
     icon: [
-      { url: "/logo-4ts.png", type: "image/png", sizes: "32x32" },
-      { url: "/logo-4ts.png", type: "image/png", sizes: "192x192" },
+      { url: ICONE_ACTUELLE, type: "image/png", sizes: "32x32" },
+      { url: ICONE_ACTUELLE, type: "image/png", sizes: "192x192" },
     ],
-    shortcut: ["/logo-4ts.png"],
-    apple: [{ url: "/logo-4ts.png", sizes: "180x180", type: "image/png" }],
+    shortcut: [ICONE_ACTUELLE],
+    apple: [{ url: ICONE_APPLE_ACTUELLE, sizes: "180x180", type: "image/png" }],
   },
   openGraph: {
     title: "4TS Suite Manager",
@@ -41,7 +52,7 @@ export const metadata = {
     siteName: "4TS Suite Manager",
     images: [
       {
-        url: "https://4ts-suite-manager.vercel.app/logo-4ts.png",
+        url: ICONE_OG_ACTUELLE,
         width: 512,
         height: 512,
         alt: "Logo 4TS Suite Manager",
