@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
+import { emettreMiseAJourDashboard } from '@/lib/dashboardLiveSync';
+
+export { emettreMiseAJourDashboard };
 
 const PERIODES = [
   { id: 'TODAY', label: "Aujourd'hui" },
@@ -160,6 +163,7 @@ export default function DashboardDirigeant({
   const [modaleChoixModuleOuverte, setModaleChoixModuleOuverte] = useState(false);
 
   const debounceTimerRef = useRef(null);
+  const reconnectTimerRef = useRef(null);
   const montageActifRef = useRef(true);
   const canalSeqRef = useRef(0);
 
@@ -168,6 +172,7 @@ export default function DashboardDirigeant({
     return () => {
       montageActifRef.current = false;
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
     };
   }, []);
 
@@ -204,9 +209,9 @@ export default function DashboardDirigeant({
       const dMax = new Date(finIso).getTime();
 
       const dansPeriode = (dateStr) => {
-        if (!dateStr) return true;
+        if (!dateStr) return false;
         const ts = new Date(dateStr).getTime();
-        if (Number.isNaN(ts)) return true;
+        if (Number.isNaN(ts)) return false;
         return ts >= dMin && ts <= dMax;
       };
 
@@ -228,13 +233,15 @@ export default function DashboardDirigeant({
           mouvementsCaisseRes,
           ecrituresRes,
         ] = await Promise.allSettled([
-          appliquerFiltreModuleRequete(
-            supabase
-              .from('ventes_historiques')
-              .select(
-                'id, numero_ticket, total_montant, montant_regle, type_reglement, mode_paiement, details_articles, id_caisse, created_at, module'
-              )
-              .eq('id_entreprise', entrepriseId)
+          chargerToutesLesPages((debut, fin) =>
+            appliquerFiltreModuleRequete(
+              supabase
+                .from('ventes_historiques')
+                .select(
+                  'id, numero_ticket, total_montant, montant_regle, type_reglement, mode_paiement, details_articles, id_caisse, created_at, module'
+                )
+                .eq('id_entreprise', entrepriseId)
+            ).range(debut, fin)
           ),
           chargerToutesLesPages((debut, fin) =>
             supabase
@@ -244,11 +251,13 @@ export default function DashboardDirigeant({
               .eq('module', 'BOUTIQUE')
               .range(debut, fin)
           ),
-          appliquerFiltreModuleRequete(
-            supabase
-              .from('articles_stock')
-              .select('id, id_article, Prix_Achat, prix_achat, Prix_Vente, prix_vente, module')
-              .eq('id_entreprise', entrepriseId)
+          chargerToutesLesPages((debut, fin) =>
+            appliquerFiltreModuleRequete(
+              supabase
+                .from('articles_stock')
+                .select('id, id_article, Prix_Achat, prix_achat, Prix_Vente, prix_vente, module')
+                .eq('id_entreprise', entrepriseId)
+            ).range(debut, fin)
           ),
           supabase
             .from('tarifs_articles_caisses')
@@ -262,27 +271,33 @@ export default function DashboardDirigeant({
               .eq('module', 'BOUTIQUE')
               .range(debut, fin)
           ),
-          appliquerFiltreModuleRequete(
-            supabase
-              .from('journal_comptable')
-              .select(
-                'debit, credit, montant, type_operation, sens, libelle, date_ecriture, created_at, module'
-              )
-              .eq('id_entreprise', entrepriseId)
+          chargerToutesLesPages((debut, fin) =>
+            appliquerFiltreModuleRequete(
+              supabase
+                .from('journal_comptable')
+                .select(
+                  'debit, credit, montant, type_operation, sens, libelle, date_ecriture, created_at, module'
+                )
+                .eq('id_entreprise', entrepriseId)
+            ).range(debut, fin)
           ),
-          appliquerFiltreModuleRequete(
-            supabase
-              .from('mouvements_caisse')
-              .select('montant, type_mouvement, libelle, created_at, module')
-              .eq('id_entreprise', entrepriseId)
+          chargerToutesLesPages((debut, fin) =>
+            appliquerFiltreModuleRequete(
+              supabase
+                .from('mouvements_caisse')
+                .select('montant, type_mouvement, libelle, created_at, module')
+                .eq('id_entreprise', entrepriseId)
+            ).range(debut, fin)
           ),
-          appliquerFiltreModuleRequete(
-            supabase
-              .from('ecritures_comptables')
-              .select(
-                'debit, credit, montant, sens, type_ecriture, date_ecriture, created_at, module'
-              )
-              .eq('id_entreprise', entrepriseId)
+          chargerToutesLesPages((debut, fin) =>
+            appliquerFiltreModuleRequete(
+              supabase
+                .from('ecritures_comptables')
+                .select(
+                  'debit, credit, montant, sens, type_ecriture, date_ecriture, created_at, module'
+                )
+                .eq('id_entreprise', entrepriseId)
+            ).range(debut, fin)
           ),
         ]);
 
@@ -480,14 +495,8 @@ export default function DashboardDirigeant({
 
         let depensesCompta = null;
 
-        if (
-          journalComptaRes.status === 'fulfilled' &&
-          !journalComptaRes.value.error &&
-          Array.isArray(journalComptaRes.value.data) &&
-          journalComptaRes.value.data.length > 0
-        ) {
-          sourceDisponible = true;
-          depensesCompta = journalComptaRes.value.data
+        const sommeChargesJournal = (rows) =>
+          rows
             .filter((row) => correspondModuleFiltre(row.module))
             .reduce((acc, row) => {
               if (!dansPeriode(row.date_ecriture || row.created_at)) return acc;
@@ -503,14 +512,9 @@ export default function DashboardDirigeant({
                   : Number(row.credit || row.montant || 0);
               return estCharge ? acc + Math.max(0, montant) : acc;
             }, 0);
-        } else if (
-          mouvementsCaisseRes.status === 'fulfilled' &&
-          !mouvementsCaisseRes.value.error &&
-          Array.isArray(mouvementsCaisseRes.value.data) &&
-          mouvementsCaisseRes.value.data.length > 0
-        ) {
-          sourceDisponible = true;
-          depensesCompta = mouvementsCaisseRes.value.data
+
+        const sommeSortiesCaisse = (rows) =>
+          rows
             .filter((row) => correspondModuleFiltre(row.module))
             .reduce((acc, row) => {
               if (!dansPeriode(row.created_at)) return acc;
@@ -521,13 +525,9 @@ export default function DashboardDirigeant({
                 typeM === 'SORTIE' || typeM === 'DEPENSE' || typeM === 'DEBIT';
               return estSortie ? acc + Math.max(0, Number(row.montant || 0)) : acc;
             }, 0);
-        } else if (
-          ecrituresRes.status === 'fulfilled' &&
-          !ecrituresRes.value.error &&
-          Array.isArray(ecrituresRes.value.data)
-        ) {
-          sourceDisponible = true;
-          depensesCompta = ecrituresRes.value.data
+
+        const sommeDebitsEcritures = (rows) =>
+          rows
             .filter((row) => correspondModuleFiltre(row.module))
             .reduce((acc, row) => {
               if (!dansPeriode(row.date_ecriture || row.created_at)) return acc;
@@ -537,6 +537,42 @@ export default function DashboardDirigeant({
               const mt = Number(row.debit) > 0 ? Number(row.debit) : Number(row.montant || 0);
               return estCharge ? acc + Math.max(0, mt) : acc;
             }, 0);
+
+        if (
+          journalComptaRes.status === 'fulfilled' &&
+          !journalComptaRes.value.error &&
+          Array.isArray(journalComptaRes.value.data) &&
+          journalComptaRes.value.data.length > 0
+        ) {
+          sourceDisponible = true;
+          const totalJournal = sommeChargesJournal(journalComptaRes.value.data);
+          if (totalJournal > 0) {
+            depensesCompta = totalJournal;
+          } else if (
+            mouvementsCaisseRes.status === 'fulfilled' &&
+            !mouvementsCaisseRes.value.error &&
+            Array.isArray(mouvementsCaisseRes.value.data) &&
+            mouvementsCaisseRes.value.data.length > 0
+          ) {
+            depensesCompta = sommeSortiesCaisse(mouvementsCaisseRes.value.data);
+          } else {
+            depensesCompta = 0;
+          }
+        } else if (
+          mouvementsCaisseRes.status === 'fulfilled' &&
+          !mouvementsCaisseRes.value.error &&
+          Array.isArray(mouvementsCaisseRes.value.data) &&
+          mouvementsCaisseRes.value.data.length > 0
+        ) {
+          sourceDisponible = true;
+          depensesCompta = sommeSortiesCaisse(mouvementsCaisseRes.value.data);
+        } else if (
+          ecrituresRes.status === 'fulfilled' &&
+          !ecrituresRes.value.error &&
+          Array.isArray(ecrituresRes.value.data)
+        ) {
+          sourceDisponible = true;
+          depensesCompta = sommeDebitsEcritures(ecrituresRes.value.data);
         }
 
         const repartitionPaiements = Array.from(mapPaiements.entries()).map(([mode, montant]) => ({
@@ -629,13 +665,14 @@ export default function DashboardDirigeant({
     if (entrepriseId) chargerDashboard({ silencieux: false });
   }, [entrepriseId, chargerDashboard]);
 
-  // Temps réel Supabase + événements locaux/inter-onglets pour refléter chaque saisie sans clic
+  // Temps réel Supabase + reconnexion auto + polling silencieux + événements locaux/inter-onglets
   useEffect(() => {
     if (!entrepriseId) return;
 
     const tablesSurveillees = [
       'ventes_historiques',
       'commandes_livraison',
+      'commandes_livraison_en_tete',
       'mouvements_stock',
       'journal_comptable',
       'mouvements_caisse',
@@ -643,29 +680,59 @@ export default function DashboardDirigeant({
       'articles_stock',
     ];
 
-    canalSeqRef.current += 1;
-    const canalId = `dash-dirigeant-live-${entrepriseId}-${canalSeqRef.current}-${Math.random()
-      .toString(36)
-      .slice(2, 7)}`;
+    let channelActuel = null;
+    let annule = false;
+    let tentatives = 0;
 
-    const channel = supabase.channel(canalId);
-    tablesSurveillees.forEach((table) => {
-      channel.on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table,
-          filter: `id_entreprise=eq.${entrepriseId}`,
-        },
-        () => declencherSynchroInstantanee()
-      );
-    });
+    const connecterCanal = () => {
+      if (annule || !montageActifRef.current) return;
 
-    channel.subscribe((status) => {
-      if (!montageActifRef.current) return;
-      setEnDirect(status === 'SUBSCRIBED');
-    });
+      canalSeqRef.current += 1;
+      const canalId = `dash-dirigeant-live-${entrepriseId}-${canalSeqRef.current}-${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
+
+      const channel = supabase.channel(canalId);
+      tablesSurveillees.forEach((table) => {
+        channel.on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table,
+            filter: `id_entreprise=eq.${entrepriseId}`,
+          },
+          () => declencherSynchroInstantanee()
+        );
+      });
+
+      channel.subscribe((status) => {
+        if (annule || !montageActifRef.current) return;
+        if (status === 'SUBSCRIBED') {
+          tentatives = 0;
+          setEnDirect(true);
+        } else if (
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT' ||
+          status === 'CLOSED'
+        ) {
+          setEnDirect(false);
+          const delai = Math.min(8000, 1000 * 2 ** Math.min(tentatives, 3));
+          tentatives += 1;
+          if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = setTimeout(() => {
+            if (!annule) {
+              supabase.removeChannel(channel);
+              connecterCanal();
+            }
+          }, delai);
+        }
+      });
+
+      channelActuel = channel;
+    };
+
+    connecterCanal();
 
     const onCustomEvent = (evt) => {
       const targetId = evt?.detail?.entrepriseId;
@@ -693,19 +760,32 @@ export default function DashboardDirigeant({
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
 
     let bc = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      bc = new BroadcastChannel(`4ts_live_${entrepriseId}`);
-      bc.onmessage = () => declencherSynchroInstantanee();
-    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(`4ts_live_${entrepriseId}`);
+        bc.onmessage = () => declencherSynchroInstantanee();
+      }
+    } catch {}
+
+    const pollingSecours = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        chargerDashboard({ silencieux: true });
+      }
+    }, 25000);
 
     return () => {
+      annule = true;
       setEnDirect(false);
-      supabase.removeChannel(channel);
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      clearInterval(pollingSecours);
+      if (channelActuel) supabase.removeChannel(channelActuel);
       window.removeEventListener('4ts:data-updated', onCustomEvent);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
-      if (bc) bc.close();
+      try {
+        if (bc) bc.close();
+      } catch {}
     };
   }, [entrepriseId, chargerDashboard, declencherSynchroInstantanee]);
 

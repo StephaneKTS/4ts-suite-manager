@@ -2497,6 +2497,8 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       const nouveauxMouvementsStock = [];
       const idsMouvementsSupprimes = new Set();
 
+      const estEnLigne = typeof navigator === 'undefined' ? true : navigator.onLine;
+
       for (const idArtStr of tousIdsArticles) {
         const qteAvant = mapAvant.get(idArtStr) || 0;
         const qteApres = mapApres.get(idArtStr) || 0;
@@ -2582,7 +2584,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
               id: `local_mvt_${Date.now()}_${idArtStr}`,
               created_at: ticketEnEdition.created_at || new Date().toISOString(),
             });
-          } else if (mvtIns) {
+          } else {
             nouveauxMouvementsStock.push(mvtIns);
           }
         }
@@ -2593,14 +2595,20 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         0
       );
 
-      const ancienRegle = Number(ticketEnEdition.montant_regle ?? ticketEnEdition.total_montant ?? 0);
+      const ancienTotal = Number(ticketEnEdition.total_montant || 0);
+      const ancienRegle = Number(ticketEnEdition.montant_regle ?? ancienTotal);
+      const ancienCredit = Number(
+        ticketEnEdition.montant_credit ?? Math.max(0, ancienTotal - ancienRegle)
+      );
+      const typeReglementActuel = String(ticketEnEdition.type_reglement || 'COMPTANT').toUpperCase();
+
       let nouveauMontantRegle = ancienRegle;
       let nouveauMontantCredit = 0;
 
-      if (ticketEnEdition.type_reglement === 'CREDIT') {
+      if (typeReglementActuel === 'CREDIT') {
         nouveauMontantRegle = 0;
         nouveauMontantCredit = nouveauTotal;
-      } else if (ticketEnEdition.type_reglement === 'AVANCE') {
+      } else if (typeReglementActuel === 'AVANCE') {
         nouveauMontantRegle = Math.min(nouveauTotal, Math.max(0, ancienRegle));
         nouveauMontantCredit = Math.max(0, nouveauTotal - nouveauMontantRegle);
       } else {
@@ -2608,11 +2616,14 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         nouveauMontantCredit = 0;
       }
 
+      const deltaCreditClient = nouveauMontantCredit - ancienCredit;
+
       const payloadUpdate = {
         details_articles: articlesEditionTicket,
         total_montant: nouveauTotal,
         montant_regle: nouveauMontantRegle,
         montant_credit: nouveauMontantCredit,
+        type_reglement: typeReglementActuel,
       };
 
       const ticketMisAJour = {
@@ -2620,25 +2631,44 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         ...payloadUpdate,
       };
 
-      const mouvementsFiltres = mouvements.filter((m) => {
-        if (idsMouvementsSupprimes.has(String(m.id))) return false;
-        const idArtM = String(m.id_article ?? '').trim();
-        const estSortieTicket =
-          String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
-          String(m.motif_remarque || '').toUpperCase().includes(`VENTE TICKET ${numBrutTicket.toUpperCase()}`);
-        if (!estSortieTicket) return true;
-        const qteApresArt = mapApres.get(idArtM) || 0;
-        return qteApresArt > 0;
-      }).map((m) => {
-        const idArtM = String(m.id_article ?? '').trim();
-        const estSortieTicket =
-          String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
-          String(m.motif_remarque || '').toUpperCase().includes(`VENTE TICKET ${numBrutTicket.toUpperCase()}`);
-        if (estSortieTicket && mapApres.has(idArtM)) {
-          return { ...m, quantite: mapApres.get(idArtM) };
+      // Mise à jour locale du solde_credit client si applicable
+      let clientsMaj = clientsList;
+      let nouveauCreditClient = null;
+      if (deltaCreditClient !== 0 && ticketEnEdition.id_client) {
+        const cliRef = clientsList.find((c) => String(c.id) === String(ticketEnEdition.id_client));
+        if (cliRef) {
+          const creditActuel = Number(cliRef.solde_credit || cliRef.credit || 0);
+          nouveauCreditClient = Math.max(0, creditActuel + deltaCreditClient);
+          clientsMaj = clientsList.map((c) =>
+            String(c.id) === String(ticketEnEdition.id_client)
+              ? { ...c, solde_credit: nouveauCreditClient }
+              : c
+          );
+          setClientsList(clientsMaj);
         }
-        return m;
-      });
+      }
+
+      const mouvementsFiltres = mouvements
+        .filter((m) => {
+          if (idsMouvementsSupprimes.has(String(m.id))) return false;
+          const idArtM = String(m.id_article ?? '').trim();
+          const estSortieTicket =
+            String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
+            String(m.motif_remarque || '').toUpperCase().includes(`VENTE TICKET ${numBrutTicket.toUpperCase()}`);
+          if (!estSortieTicket) return true;
+          const qteApresArt = mapApres.get(idArtM) || 0;
+          return qteApresArt > 0;
+        })
+        .map((m) => {
+          const idArtM = String(m.id_article ?? '').trim();
+          const estSortieTicket =
+            String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
+            String(m.motif_remarque || '').toUpperCase().includes(`VENTE TICKET ${numBrutTicket.toUpperCase()}`);
+          if (estSortieTicket && mapApres.has(idArtM)) {
+            return { ...m, quantite: mapApres.get(idArtM) };
+          }
+          return m;
+        });
 
       const mouvementsMaj =
         nouveauxMouvementsStock.length > 0
@@ -2655,31 +2685,31 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setMouvements(mouvementsMaj);
       setArticlesStock(articlesMajStock);
 
-      setVentes((prev) => {
-        const listeMaj = prev.map((v) => (v.id === ticketEnEdition.id ? ticketMisAJour : v));
-        sauvegarderCacheLocal({
-          ventes: listeMaj,
-          articlesStock: articlesMajStock,
-          tarifsCaissesList,
-          famillesArticles,
-          clientsList,
-          categoriesList,
-          caissesList,
-          depotsList,
-          mouvements: mouvementsMaj,
-          approvisionnements,
-          utilisateursList,
-          cloturesList,
-          reglesPromotions,
-          comptesList,
-        });
-        return listeMaj;
-      });
+      const ventesMaj = ventes.map((v) => (v.id === ticketEnEdition.id ? ticketMisAJour : v));
+      setVentes(ventesMaj);
       setVentesHistoriques((prev) =>
         prev.map((v) => (v.id === ticketEnEdition.id ? ticketMisAJour : v))
       );
 
-      if (!String(ticketEnEdition.id).startsWith('local_')) {
+      sauvegarderCacheLocal({
+        ventes: ventesMaj,
+        articlesStock: articlesMajStock,
+        tarifsCaissesList,
+        famillesArticles,
+        clientsList: clientsMaj,
+        categoriesList,
+        caissesList,
+        depotsList,
+        mouvements: mouvementsMaj,
+        approvisionnements,
+        utilisateursList,
+        cloturesList,
+        reglesPromotions,
+        comptesList,
+      });
+
+      const estTicketLocal = String(ticketEnEdition.id).startsWith('local_');
+      if (!estTicketLocal && estEnLigne) {
         const { error } = await executerRequeteSecurisee(
           supabase.from('ventes_historiques').update(payloadUpdate).eq('id', ticketEnEdition.id),
           null
@@ -2690,11 +2720,44 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
             ...payloadUpdate,
           });
         }
-      } else {
+      } else if (!estTicketLocal) {
         localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', {
           id: ticketEnEdition.id,
           ...payloadUpdate,
         });
+      } else {
+        // Ticket encore local : on évite un UPDATE orphelin avant l'INSERT initial en mettant à jour la file existante si possible
+        if (typeof localSync.remplacerOuMettreAJourFileAttente === 'function') {
+          localSync.remplacerOuMettreAJourFileAttente('ventes_historiques', ticketEnEdition.numero_ticket, payloadUpdate);
+        } else if (!estEnLigne) {
+          localSync.ajouterFileAttente('UPDATE', 'ventes_historiques', {
+            id: ticketEnEdition.id,
+            ...payloadUpdate,
+          });
+        }
+      }
+
+      if (nouveauCreditClient !== null && ticketEnEdition.id_client) {
+        if (estEnLigne) {
+          const { error: errCli } = await executerRequeteSecurisee(
+            supabase
+              .from('clients')
+              .update({ solde_credit: nouveauCreditClient })
+              .eq('id', ticketEnEdition.id_client),
+            null
+          );
+          if (errCli) {
+            localSync.ajouterFileAttente('UPDATE', 'clients', {
+              id: ticketEnEdition.id_client,
+              solde_credit: nouveauCreditClient,
+            });
+          }
+        } else {
+          localSync.ajouterFileAttente('UPDATE', 'clients', {
+            id: ticketEnEdition.id_client,
+            solde_credit: nouveauCreditClient,
+          });
+        }
       }
 
       actualiserCompteurSync();
@@ -2870,26 +2933,35 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       }
 
       const numeroTicketConcerne = String(ticketCible.numero_ticket || '').trim();
+      const numeroTicketUpper = numeroTicketConcerne.toUpperCase();
+      const motifExactPrefixe = `VENTE TICKET ${numeroTicketUpper} (`;
+      const correspondAuMotifTicket = (motifBrut) => {
+        const m = String(motifBrut || '').toUpperCase();
+        if (!numeroTicketUpper) return false;
+        if (m.includes(motifExactPrefixe)) return true;
+        const regexMotif = new RegExp(`\\bTICKET\\s+${numeroTicketUpper.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|\\(|$)`);
+        return regexMotif.test(m);
+      };
+
       let mouvementsMaj = mouvements;
 
       if (numeroTicketConcerne) {
-        const motifRecherche = `TICKET ${numeroTicketConcerne}`;
-
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { motif_remarque: motifRecherche });
+          localSync.ajouterFileAttente('DELETE', 'mouvements_stock', { motif_remarque: motifExactPrefixe });
         } else {
-          const { data: mouvementslies, error: errRechercheMvt } = await executerRequeteSecurisee(
+          const { data: mouvementsLies, error: errRechercheMvt } = await executerRequeteSecurisee(
             supabase
               .from('mouvements_stock')
               .select('*')
               .eq('id_entreprise', entrepriseId)
               .eq('module', moduleActuel)
-              .ilike('motif_remarque', `%${motifRecherche}%`),
+              .ilike('motif_remarque', `%VENTE TICKET ${numeroTicketConcerne}%`),
             []
           );
 
-          if (!errRechercheMvt && mouvementslies && mouvementslies.length > 0) {
-            for (const mvt of mouvementslies) {
+          if (!errRechercheMvt && mouvementsLies && mouvementsLies.length > 0) {
+            const mouvementsFiltresExact = mouvementsLies.filter((m) => correspondAuMotifTicket(m.motif_remarque));
+            for (const mvt of mouvementsFiltresExact) {
               const { error: errSuppMvt } = await executerRequeteSecurisee(
                 supabase.from('mouvements_stock').delete().eq('id', mvt.id),
                 null
@@ -2901,10 +2973,31 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
           }
         }
 
-        mouvementsMaj = mouvements.filter(
-          (m) => !String(m.motif_remarque || '').toUpperCase().includes(motifRecherche.toUpperCase())
-        );
+        mouvementsMaj = mouvements.filter((m) => !correspondAuMotifTicket(m.motif_remarque));
         setMouvements(mouvementsMaj);
+      }
+
+      const totalTicket = Number(ticketCible.total_montant || 0);
+      const regleTicket = Number(ticketCible.montant_regle ?? totalTicket);
+      const creditTicket = Number(ticketCible.montant_credit ?? Math.max(0, totalTicket - regleTicket));
+
+      if (creditTicket > 0 && ticketCible.id_client) {
+        const cliRef = clientsList.find((c) => String(c.id) === String(ticketCible.id_client));
+        if (cliRef) {
+          const creditActuel = Number(cliRef.solde_credit || cliRef.credit || 0);
+          const nouveauCredit = Math.max(0, creditActuel - creditTicket);
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            localSync.ajouterFileAttente('UPDATE', 'clients', { id: ticketCible.id_client, solde_credit: nouveauCredit });
+          } else {
+            const { error: errCli } = await executerRequeteSecurisee(
+              supabase.from('clients').update({ solde_credit: nouveauCredit }).eq('id', ticketCible.id_client),
+              null
+            );
+            if (errCli) {
+              localSync.ajouterFileAttente('UPDATE', 'clients', { id: ticketCible.id_client, solde_credit: nouveauCredit });
+            }
+          }
+        }
       }
 
       const articlesMajStock = synchroniserArticlesEtStockPartage(
@@ -3165,10 +3258,54 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const lignesJournalAffichees = lignesJournalDetails.slice(0, limiteJournal);
 
+const normaliserCleCaisse = (val) =>
+    String(val ?? '')
+      .trim()
+      .toUpperCase();
+
+  const normaliserNomCaissier = (val) =>
+    String(val ?? '')
+      .trim()
+      .toUpperCase();
+
+  const resoudreNomCaissierCible = () => {
+    const nomSelectionne = normaliserNomCaissier(clotureCaissierNomSelectionne);
+    if (nomSelectionne && !nomSelectionne.startsWith('--')) {
+      return nomSelectionne;
+    }
+    const idOuNom = normaliserNomCaissier(clotureCaissierId);
+    if (!idOuNom) return '';
+    const userMatch = (utilisateursList || []).find(
+      (u) =>
+        String(u.id ?? '').trim().toUpperCase() === idOuNom ||
+        normaliserNomCaissier(u.nom_complet || u.email) === idOuNom
+    );
+    return userMatch
+      ? normaliserNomCaissier(userMatch.nom_complet || userMatch.email)
+      : idOuNom;
+  };
+
+  const caisseClotureSelectionneeObj = (caissesList || []).find(
+    (c) => String(c.id ?? '').trim() === String(clotureCaisseId ?? '').trim()
+  );
+  const codeCaisseClotureNorm = normaliserCleCaisse(caisseClotureSelectionneeObj?.code_caisse);
+  const nomCaissierClotureCible = resoudreNomCaissierCible();
+
+  const ticketAppartientCaisseCloture = (idCaisseTicket) => {
+    if (!clotureCaisseId) return true;
+    const idCible = String(clotureCaisseId).trim();
+    const idTicket = String(idCaisseTicket ?? '').trim();
+    if (idTicket && idTicket === idCible) return true;
+    if (codeCaisseClotureNorm && normaliserCleCaisse(idCaisseTicket) === codeCaisseClotureNorm) {
+      return true;
+    }
+    return false;
+  };
+
   const ventesClotureFiltrees = ventesNonCloturees.filter((v) => {
     let matchDate = true;
     if (v.created_at) {
-      const dateVente = v.created_at.split('T')[0];
+      const dateVente = String(v.created_at).split('T')[0];
       if (clotureDateDebut && clotureDateFin) {
         matchDate = dateVente >= clotureDateDebut && dateVente <= clotureDateFin;
       } else if (clotureDateDebut) {
@@ -3177,27 +3314,51 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
         matchDate = dateVente <= clotureDateFin;
       }
     }
-    let matchCaisse = !clotureCaisseId || String(v.id_caisse) === String(clotureCaisseId);
-    let matchCaissier = !clotureCaissierId || String(v.caissier || v.caissier_email || '').toUpperCase() === String(clotureCaissierId).toUpperCase();
+
+    const matchCaisse = ticketAppartientCaisseCloture(v.id_caisse);
+    const caissierVente = normaliserNomCaissier(v.caissier || v.caissier_email || '');
+    const matchCaissier = !nomCaissierClotureCible || caissierVente === nomCaissierClotureCible;
 
     return matchDate && matchCaisse && matchCaissier;
   });
 
-  const totalFactureCloture = clotureCaisseId && clotureCaissierId ? ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.total_montant || 0), 0) : 0;
-  const totalEncaisseCloture = clotureCaisseId && clotureCaissierId ? ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.montant_regle ?? 0), 0) : 0;
+  const totalFactureCloture =
+    clotureCaisseId && nomCaissierClotureCible
+      ? ventesClotureFiltrees.reduce((acc, v) => acc + Number(v.total_montant || 0), 0)
+      : 0;
+  const totalEncaisseCloture =
+    clotureCaisseId && nomCaissierClotureCible
+      ? ventesClotureFiltrees.reduce(
+          (acc, v) => acc + Number(v.montant_regle ?? v.total_montant ?? 0),
+          0
+        )
+      : 0;
   const montantAttenduCloture = totalEncaisseCloture;
-  const montantReelClotureNum = montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture;
-  const ecartCaisseCloture = montantReelVerseCloture !== '' ? (montantReelClotureNum - montantAttenduCloture) : 0;
+  const montantReelClotureNum =
+    montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture;
+  const ecartCaisseCloture =
+    montantReelVerseCloture !== '' ? montantReelClotureNum - montantAttenduCloture : 0;
 
   const cloturesHistoriqueFiltrees = cloturesList.filter((cl) => {
     let matchDate = true;
     if (cl.date_debut && cl.date_fin) {
       if (clotureDateDebut && clotureDateFin) {
-        matchDate = cl.date_debut >= clotureDateDebut && cl.date_fin <= clotureDateFin;
+        matchDate = cl.date_debut <= clotureDateFin && cl.date_fin >= clotureDateDebut;
+      } else if (clotureDateDebut) {
+        matchDate = cl.date_fin >= clotureDateDebut;
+      } else if (clotureDateFin) {
+        matchDate = cl.date_debut <= clotureDateFin;
       }
     }
-    let matchCaisse = !clotureCaisseId || String(cl.id_caisse_destination) === String(clotureCaisseId) || String(cl.id_caisse) === String(clotureCaisseId);
-    let matchCaissier = !clotureCaissierId || String(cl.caissier || '').toUpperCase() === String(clotureCaissierId).toUpperCase();
+
+    const matchCaisse =
+      !clotureCaisseId ||
+      ticketAppartientCaisseCloture(cl.id_caisse_destination) ||
+      ticketAppartientCaisseCloture(cl.id_caisse);
+
+    const caissierCloture = normaliserNomCaissier(cl.caissier || '');
+    const matchCaissier =
+      !nomCaissierClotureCible || caissierCloture === nomCaissierClotureCible;
 
     return matchDate && matchCaisse && matchCaissier;
   });
@@ -3241,141 +3402,223 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     );
   };
 
-  const validerClotureCaisseEtVerser = async (e) => {
-    e.preventDefault();
-    if (enTrainDeSauvegarder) return;
-    if (!caisseDestinationVersementId) {
-      setModalAlerteMessage('Veuillez sélectionner la caisse de destination pour le versement.');
-      return;
+const validerClotureCaisseEtVerser = async (e) => {
+  e.preventDefault();
+  if (enTrainDeSauvegarder) return;
+
+  const nomCaissierEffectif =
+    nomCaissierClotureCible || normaliserNomCaissier(clotureCaissierId);
+
+  if (!clotureCaisseId || !nomCaissierEffectif) {
+    setModalAlerteMessage(
+      'Veuillez sélectionner une caisse et un caissier avant de valider la clôture.'
+    );
+    return;
+  }
+
+  if (!caisseDestinationVersementId) {
+    setModalAlerteMessage(
+      'Veuillez sélectionner la caisse de destination pour le versement.'
+    );
+    return;
+  }
+
+  if (!Array.isArray(ventesClotureFiltrees) || ventesClotureFiltrees.length === 0) {
+    setModalAlerteMessage(
+      'Aucun ticket non clôturé à verser pour cette sélection.'
+    );
+    return;
+  }
+
+  const montantAVerser =
+    montantReelVerseCloture !== ''
+      ? Number(montantReelVerseCloture)
+      : Number(montantAttenduCloture || 0);
+
+  if (Number.isNaN(montantAVerser) || montantAVerser < 0) {
+    setModalAlerteMessage('Montant versé invalide.');
+    return;
+  }
+
+  setEnTrainDeSauvegarder(true);
+  try {
+    const caisseDestObj = caissesList.find(
+      (c) => String(c.id) === String(caisseDestinationVersementId)
+    );
+    const nomCaisseDest = caisseDestObj
+      ? caisseDestObj.nom_caisse || caisseDestObj.code_caisse || 'Caisse Principale'
+      : 'Caisse Principale';
+
+    const idsTicketsInclus = ventesClotureFiltrees
+      .map((v) => v.id)
+      .filter((id) => id !== undefined && id !== null);
+
+    const premierTicket = ventesClotureFiltrees[0];
+    const numeroPieceTicket = premierTicket
+      ? formaterNumeroTicket(premierTicket.numero_ticket)
+      : `CL-${(clotureDateFin || dateDuJourStr).replace(/-/g, '')}`;
+
+    const codeClotureRef = numeroPieceTicket;
+    const dateIsoCloture = `${clotureDateFin || dateDuJourStr}T12:00:00.000Z`;
+    const ecartCaisse = montantAVerser - Number(montantAttenduCloture || 0);
+
+    const payloadCloture = {
+      id_entreprise: entrepriseId,
+      module: moduleActuel,
+      code_cloture: codeClotureRef,
+      date_debut: clotureDateDebut,
+      date_fin: clotureDateFin,
+      montant_total_facture: totalFactureCloture,
+      montant_total_encaisse: totalEncaisseCloture,
+      montant_attendu: montantAttenduCloture,
+      montant_reel_verse: montantAVerser,
+      ecart_caisse: ecartCaisse,
+      id_caisse: clotureCaisseId,
+      id_caisse_destination: caisseDestinationVersementId,
+      ids_tickets: idsTicketsInclus,
+      details_tickets: ventesClotureFiltrees,
+      caissier: nomCaissierEffectif,
+      created_at: dateIsoCloture,
+    };
+
+    const { data: dataClotureIns, error: errClotureTable } =
+      await executerRequeteSecurisee(
+        supabase
+          .from('clotures_caisses')
+          .insert([payloadCloture])
+          .select()
+          .single(),
+        null
+      );
+
+    if (errClotureTable || !dataClotureIns) {
+      localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
     }
 
-    setEnTrainDeSauvegarder(true);
-    try {
-      const caisseDestObj = caissesList.find(c => String(c.id) === String(caisseDestinationVersementId));
-      const nomCaisseDest = caisseDestObj ? (caisseDestObj.nom_caisse || caisseDestObj.code_caisse || 'Caisse Principale') : 'Caisse Principale';
-      const montantAVerser = montantReelVerseCloture !== '' ? Number(montantReelVerseCloture) : montantAttenduCloture;
-
-      const idsTicketsInclus = ventesClotureFiltrees.map(v => v.id);
-
-      const premierTicket = ventesClotureFiltrees[0];
-      const numeroPieceTicket = premierTicket ? formaterNumeroTicket(premierTicket.numero_ticket) : `CL-${(clotureDateFin || dateDuJourStr).replace(/-/g, '')}`;
-
-      const codeClotureRef = numeroPieceTicket;
-      const dateIsoCloture = `${clotureDateFin || dateDuJourStr}T12:00:00.000Z`;
-
-      const payloadCloture = {
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        code_cloture: codeClotureRef,
-        date_debut: clotureDateDebut,
-        date_fin: clotureDateFin,
-        montant_total_facture: totalFactureCloture,
-        montant_total_encaisse: totalEncaisseCloture,
-        montant_attendu: montantAttenduCloture,
-        montant_reel_verse: montantAVerser,
-        ecart_caisse: montantAVerser - montantAttenduCloture,
-        id_caisse_destination: caisseDestinationVersementId,
-        ids_tickets: idsTicketsInclus,
-        details_tickets: ventesClotureFiltrees,
-        caissier: clotureCaissierId,
-        created_at: dateIsoCloture
-      };
-
-      const { data: dataClotureIns, error: errClotureTable } = await executerRequeteSecurisee(
-        supabase.from('clotures_caisses').insert([payloadCloture]).select().single(),
-        null
+    const compteVente = trouverCompteVenteBoutique();
+    const tiersAssocie =
+      clientsList.find(
+        (c) =>
+          normaliserNomCaissier(c.nom_client || c.nom) === nomCaissierEffectif
+      ) ||
+      utilisateursList.find(
+        (u) =>
+          normaliserNomCaissier(u.nom_complet || u.email) === nomCaissierEffectif
       );
 
-      if (errClotureTable || !dataClotureIns) {
-        localSync.ajouterFileAttente('INSERT', 'clotures_caisses', payloadCloture);
-      }
+    const payloadMouvementCaisse = {
+      id_entreprise: entrepriseId,
+      module: moduleActuel,
+      id_caisse: caisseDestinationVersementId,
+      type_mouvement: 'ENTREE',
+      montant: montantAVerser,
+      libelle: `VERSEMENT ${nomCaissierEffectif}`,
+      id_compte: compteVente ? compteVente.id : null,
+      piece_physique: codeClotureRef,
+      id_utilisateur_tiers: tiersAssocie ? tiersAssocie.id : null,
+      created_at: dateIsoCloture,
+    };
 
-      const compteVente = trouverCompteVenteBoutique();
+    const { error: errMvtCaisse } = await executerRequeteSecurisee(
+      supabase.from('mouvements_caisse').insert([payloadMouvementCaisse]),
+      null
+    );
 
-      const tiersAssocie = clientsList.find(c => (c.nom_client || c.nom || '').toUpperCase() === clotureCaissierId.toUpperCase()) ||
-                           utilisateursList.find(u => (u.nom_complet || u.email || '').toUpperCase() === clotureCaissierId.toUpperCase());
-
-      const libelleVersementSimple = `VERSEMENT ${clotureCaissierId}`;
-
-      const payloadMouvementCaisse = {
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        id_caisse: caisseDestinationVersementId,
-        type_mouvement: 'ENTREE',
-        montant: montantAVerser,
-        libelle: libelleVersementSimple,
-        id_compte: compteVente ? compteVente.id : null,
-        piece_physique: codeClotureRef,
-        id_utilisateur_tiers: tiersAssocie ? tiersAssocie.id : null,
-        created_at: dateIsoCloture
-      };
-
-      const { error: errMvtCaisse } = await executerRequeteSecurisee(
-        supabase.from('mouvements_caisse').insert([payloadMouvementCaisse]),
-        null
+    if (errMvtCaisse) {
+      localSync.ajouterFileAttente(
+        'INSERT',
+        'mouvements_caisse',
+        payloadMouvementCaisse
       );
-
-      if (errMvtCaisse) {
-        localSync.ajouterFileAttente('INSERT', 'mouvements_caisse', payloadMouvementCaisse);
-      }
-
-      const payloadEtatCaisse = {
-        id_entreprise: entrepriseId,
-        module: moduleActuel,
-        id_caisse: clotureCaisseId,
-        date_debut: clotureDateDebut,
-        date_fin: clotureDateFin,
-        caissier: clotureCaissierId,
-        montant_attendu: montantAttenduCloture,
-        montant_verse: montantAVerser,
-        ecart: montantAVerser - montantAttenduCloture,
-        statut_versement: 'VERSE',
-        responsable: clotureCaissierId,
-        code_piece: codeClotureRef,
-        created_at: dateIsoCloture
-      };
-
-      const { error: errEtatCaisse } = await executerRequeteSecurisee(
-        supabase.from('etats_caisse').insert([payloadEtatCaisse]),
-        null
-      );
-
-      if (errEtatCaisse) {
-        localSync.ajouterFileAttente('INSERT', 'etats_caisse', payloadEtatCaisse);
-      }
-
-      const clotureEnregistree = dataClotureIns || { ...payloadCloture, id: `local_${codeClotureRef}_${Date.now()}` };
-
-      setCloturesList(prev => {
-        const listeMaj = [clotureEnregistree, ...prev.filter(c => c.id !== clotureEnregistree.id)];
-        sauvegarderCacheLocal({ ventes, articlesStock, tarifsCaissesList, famillesArticles, clientsList, categoriesList, caissesList, depotsList, mouvements, approvisionnements, utilisateursList, cloturesList: listeMaj, reglesPromotions, comptesList });
-        return listeMaj;
-      });
-
-      actualiserCompteurSync();
-      const infoCompte = compteVente ? ` sur le compte [${compteVente.code_compte || ''} ${compteVente.intitule_compte}]` : '';
-      setModalAlerteMessage(`Clôture [${codeClotureRef}] validée ! Montant de ${montantAVerser.toLocaleString('fr-FR')} CFA versé dans "${nomCaisseDest}" et reflété dans le journal de caisse${infoCompte}.`);
-
-      setAfficherModalVersementCloture(false);
-      setMontantReelVerseCloture('');
-      setClotureDateDebut(dateDuJourStr);
-      setClotureDateFin(dateDuJourStr);
-      setClotureCaisseId('');
-      setClotureCaisseNomSelectionnee('-- Choisir une caisse facturation --');
-      setClotureCaissierId('');
-      setClotureCaissierNomSelectionne('-- Choisir un caissier --');
-
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        await chargerDonneesEtPermissions({ afficherIndicateur: false });
-      }
-    } catch (err) {
-      setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
-    } finally {
-      actualiserCompteurSync();
-      setEnTrainDeSauvegarder(false);
     }
-  };
 
+    const payloadEtatCaisse = {
+      id_entreprise: entrepriseId,
+      module: moduleActuel,
+      id_caisse: clotureCaisseId,
+      date_debut: clotureDateDebut,
+      date_fin: clotureDateFin,
+      caissier: nomCaissierEffectif,
+      montant_attendu: montantAttenduCloture,
+      montant_verse: montantAVerser,
+      ecart: ecartCaisse,
+      statut_versement: 'VERSE',
+      responsable: nomCaissierEffectif,
+      code_piece: codeClotureRef,
+      created_at: dateIsoCloture,
+    };
+
+    const { error: errEtatCaisse } = await executerRequeteSecurisee(
+      supabase.from('etats_caisse').insert([payloadEtatCaisse]),
+      null
+    );
+
+    if (errEtatCaisse) {
+      localSync.ajouterFileAttente('INSERT', 'etats_caisse', payloadEtatCaisse);
+    }
+
+    const clotureEnregistree = dataClotureIns || {
+      ...payloadCloture,
+      id: `local_${codeClotureRef}_${Date.now()}`,
+    };
+
+    const listeCloturesMaj = [
+      clotureEnregistree,
+      ...cloturesList.filter(
+        (c) => String(c.id) !== String(clotureEnregistree.id)
+      ),
+    ];
+
+    setCloturesList(listeCloturesMaj);
+
+    sauvegarderCacheLocal({
+      ventes,
+      articlesStock,
+      tarifsCaissesList,
+      famillesArticles,
+      clientsList,
+      categoriesList,
+      caissesList,
+      depotsList,
+      mouvements,
+      approvisionnements,
+      utilisateursList,
+      cloturesList: listeCloturesMaj,
+      reglesPromotions,
+      comptesList,
+    });
+
+    actualiserCompteurSync();
+
+    const infoCompte = compteVente
+      ? ` sur le compte [${compteVente.code_compte || ''} ${compteVente.intitule_compte}]`
+      : '';
+
+    setModalAlerteMessage(
+      `Clôture [${codeClotureRef}] validée ! Montant de ${montantAVerser.toLocaleString(
+        'fr-FR'
+      )} CFA versé dans "${nomCaisseDest}" et reflété dans le journal de caisse${infoCompte}.`
+    );
+
+    setAfficherModalVersementCloture(false);
+    setMontantReelVerseCloture('');
+    setClotureDateDebut(dateDuJourStr);
+    setClotureDateFin(dateDuJourStr);
+    setClotureCaisseId('');
+    setClotureCaisseNomSelectionnee('-- Choisir une caisse facturation --');
+    setClotureCaissierId('');
+    setClotureCaissierNomSelectionne('-- Choisir un caissier --');
+
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      await chargerDonneesEtPermissions({ afficherIndicateur: false });
+    }
+  } catch (err) {
+    setModalAlerteMessage('Erreur lors de la clôture : ' + err.message);
+  } finally {
+    actualiserCompteurSync();
+    setEnTrainDeSauvegarder(false);
+  }
+};
   const sourceCaissesPourFiltres =
     caissesAutoriseesUtilisateur.length > 0 ? caissesAutoriseesUtilisateur : caissesList;
 
@@ -3402,14 +3645,49 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     return nat.includes('PRINCIPALE') || nat.includes('PRINCIPAL') || nat.includes('CP') || nom.includes('PRINCIPALE') || nom.includes('CP') || (!nat.includes('FACTURATION') && !nom.includes('FACTURATION'));
   });
 
-  const caissiersClotureDisponibles = utilisateursList.filter(u => {
+  const caissiersClotureDisponibles = (() => {
     const q = rechercheClotureCaissierInput.trim().toUpperCase();
-    if (!q) return true;
-    return (
-      (u.nom_complet || '').toUpperCase().includes(q) ||
-      (u.email || '').toUpperCase().includes(q)
-    );
-  });
+    const mapCaissiers = new Map();
+
+    (utilisateursList || []).forEach((u) => {
+      const nomU = String(u.nom_complet || u.email || '').trim().toUpperCase();
+      if (!nomU) return;
+      mapCaissiers.set(nomU, {
+        id: u.id ?? nomU,
+        nom: nomU,
+        role: (u.nom_role || u.role || 'CAISSIER').toUpperCase(),
+        source: 'UTILISATEURS',
+      });
+    });
+
+    (ventes || []).forEach((v) => {
+      const nomV = String(v.caissier || v.caissier_email || '').trim().toUpperCase();
+      if (!nomV || mapCaissiers.has(nomV)) return;
+      mapCaissiers.set(nomV, {
+        id: `vente_${nomV}`,
+        nom: nomV,
+        role: 'CAISSIER (TICKETS)',
+        source: 'VENTES',
+      });
+    });
+
+    const nomSession = String(caissierNomActuel || '').trim().toUpperCase();
+    if (nomSession && nomSession !== 'UTILISATEUR' && !mapCaissiers.has(nomSession)) {
+      mapCaissiers.set(nomSession, {
+        id: `session_${nomSession}`,
+        nom: nomSession,
+        role: roleNom || 'SESSION ACTIVE',
+        source: 'SESSION',
+      });
+    }
+
+    return Array.from(mapCaissiers.values())
+      .filter((item) => {
+        if (!q) return true;
+        return item.nom.includes(q) || item.role.includes(q);
+      })
+      .sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }));
+  })();
 
   const clientsFiltres = clientsList.filter(c => (c.nom_client || c.nom || c.libelle || '').toLowerCase().includes(rechercheClientInput.toLowerCase()));
   const caissesFiltrees = caissesAutoriseesUtilisateur.filter(c => (c.nom_caisse || '').toLowerCase().includes(rechercheCaisseInput.toLowerCase()));
@@ -3476,7 +3754,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
 
   const articlesFiltresModalAffiches = articlesFiltres.slice(0, limiteArticlesModal);
 
-  const ticketImpressionActif = ticketSelectionne || ticketDernierValide || ventes[0];
+  const ticketImpressionActif = ticketSelectionne || ticketDernierValide || null;
 
   const declencherImpressionSecurisee = () => {
     if (!ticketImpressionActif) {
@@ -5085,62 +5363,89 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
                 {caissiersClotureDisponibles.length === 0 ? (
                   <p className="text-center text-slate-400 py-6 text-xs">Aucun caissier trouvé.</p>
                 ) : (
-                  caissiersClotureDisponibles.map((u) => {
-                    const nomU = (u.nom_complet || u.email || 'UTILISATEUR').toUpperCase();
-                    const roleU = u.nom_role || 'CAISSIER';
-                    return (
-                      <div
-                        key={u.id}
-                        onClick={() => {
-                          if (enTrainDeSauvegarder) return;
-                          setClotureCaissierId(nomU);
-                          setClotureCaissierNomSelectionne(nomU);
-                          setAfficherModalClotureCaissier(false);
-                        }}
-                        className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
-                      >
-                        <div>
-                          <p className="font-extrabold uppercase text-slate-900 text-xs">{nomU}</p>
-                          <span className="text-[8.5px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md font-bold">{roleU}</span>
-                        </div>
-                        <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
+                  caissiersClotureDisponibles.map((u, idx) => {
+                const nomBrut =
+                  u.nom_complet ||
+                  u.nomComplet ||
+                  u.full_name ||
+                  u.nom ||
+                  u.username ||
+                  u.email ||
+                  u.telephone ||
+                  `CAISSIER ${idx + 1}`;
+                const nomU = String(nomBrut).trim().toUpperCase();
+                const roleU = (u.nom_role || u.role || 'CAISSIER').toUpperCase();
+                return (
+                  <div
+                    key={u.id ?? u.email ?? idx}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setClotureCaissierId(u.id ?? nomU);
+                      setClotureCaissierNomSelectionne(nomU);
+                      setAfficherModalClotureCaissier(false);
+                    }}
+                    className="p-3 bg-slate-50 hover:bg-orange-50 border border-slate-200 rounded-xl flex justify-between items-center cursor-pointer transition shadow-2xs"
+                  >
+                    <div>
+                      <p className="font-extrabold uppercase text-slate-900 text-xs">{nomU}</p>
+                      <span className="text-[8.5px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md font-bold">{roleU}</span>
+                    </div>
+                    <span className="font-bold text-orange-600 text-xs bg-orange-100 px-2.5 py-1 rounded-lg">Sélectionner</span>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
-      )}
+      </div>
+    </div>
+  )}
 
-      {afficherModalPaiement && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-xs rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
-            <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
-              <span>💳 MODE DE PAIEMENT</span>
-              <button onClick={() => setAfficherModalPaiement(false)} className="text-slate-300 hover:text-white">✕</button>
-            </div>
-            <div className="p-3 space-y-1.5">
-              {['ESPECES', 'MOBILE_MONEY', 'CARTE'].map((mode) => (
-                <div
-                  key={mode}
-                  onClick={() => {
-                    setModePaiementTicket(mode);
-                    setAfficherModalPaiement(false);
-                  }}
-                  className={`p-2.5 rounded-xl border flex justify-between items-center cursor-pointer transition ${
-                    modePaiementTicket === mode ? 'bg-orange-50 border-orange-500 text-orange-800 shadow-2xs' : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="font-extrabold text-xs">{mode === 'ESPECES' ? 'Espèces' : mode === 'MOBILE_MONEY' ? 'Mobile Money' : 'Carte'}</span>
-                  {modePaiementTicket === mode && <span className="text-orange-600 font-black text-sm">✓</span>}
-                </div>
-              ))}
-            </div>
-          </div>
+  {afficherModalPaiement && (
+    <div
+      onClick={() => setAfficherModalPaiement(false)}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full max-w-xs rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200"
+      >
+        <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+          <span>💳 MODE DE PAIEMENT</span>
+          <button
+            type="button"
+            onClick={() => setAfficherModalPaiement(false)}
+            className="text-slate-300 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
         </div>
-      )}
+        <div className="p-3 space-y-1.5">
+          {['ESPECES', 'MOBILE_MONEY', 'CARTE'].map((mode) => (
+            <div
+              key={mode}
+              onClick={() => {
+                setModePaiementTicket(mode);
+                setAfficherModalPaiement(false);
+              }}
+              className={`p-2.5 rounded-xl border flex justify-between items-center cursor-pointer transition ${
+                modePaiementTicket === mode
+                  ? 'bg-orange-50 border-orange-500 text-orange-800 shadow-2xs'
+                  : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              <span className="font-extrabold text-xs">
+                {mode === 'ESPECES' ? 'Espèces' : mode === 'MOBILE_MONEY' ? 'Mobile Money' : 'Carte'}
+              </span>
+              {modePaiementTicket === mode && (
+                <span className="text-orange-600 font-black text-sm">✓</span>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )}
 
       {afficherModalReglement && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
