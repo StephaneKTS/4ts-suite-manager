@@ -143,6 +143,18 @@ const lireCoffreAuthLocalStorage = () => {
   }
 };
 
+const extraireCleIdempotencePayload = (payload) => {
+  if (!payload) return null;
+  if (Array.isArray(payload)) {
+    const premier = payload.find((item) => item && item.cle_idempotence);
+    return premier ? String(premier.cle_idempotence) : null;
+  }
+  if (typeof payload === 'object' && payload.cle_idempotence) {
+    return String(payload.cle_idempotence);
+  }
+  return null;
+};
+
 export const localSync = {
   // Indique si le navigateur est connecté au réseau
   estEnLigne: () => (typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true),
@@ -505,6 +517,27 @@ export const localSync = {
         nextRetryAt: 0,
       };
 
+      // Déduplication par cle_idempotence (notamment sur mouvements_stock)
+      const cleIdempotence = extraireCleIdempotencePayload(payload);
+      if (action === 'UPSERT' && cleIdempotence) {
+        const idxCle = queue.findIndex(
+          (op) =>
+            op.action === 'UPSERT' &&
+            op.table === table &&
+            extraireCleIdempotencePayload(op.payload) === cleIdempotence
+        );
+        if (idxCle !== -1) {
+          queue[idxCle] = {
+            ...queue[idxCle],
+            payload,
+            timestamp: nouvelleOp.timestamp,
+          };
+          localStorage.setItem(cle, JSON.stringify(queue));
+          notifierMiseAJourQueue(idEntreprise);
+          return;
+        }
+      }
+
       // Évite d'empiler plusieurs UPSERT successifs sur le même enregistrement non synchronisé
       const idCible =
         payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.id : null;
@@ -651,7 +684,7 @@ export const localSync = {
       const erreursIsoles = JSON.parse(localStorage.getItem(cleErr) || '[]');
 
       const estCleRelationTemporaire = (cle) =>
-        cle === 'id' || cle.startsWith('id_') || cle.endsWith('_id');
+        typeof cle === 'string' && (cle === 'id' || cle.startsWith('id_') || cle.endsWith('_id'));
 
       const nettoyerPayload = (tableCourante, obj, { conserverId = false } = {}) => {
         if (!obj || typeof obj !== 'object') return obj;
@@ -690,7 +723,25 @@ export const localSync = {
         let aExpire = false;
 
         try {
-          if (action === 'DELETE') {
+          if (action === 'DELETE_BY_CMD') {
+            const idEnt = payload?.id_entreprise;
+            const idCmd = payload?.id_commande;
+            const mod = payload?.module || 'LIVRAISON';
+            if (!idEnt || !idCmd) {
+              continue;
+            }
+            const res = await localSync.avecTimeout(
+              supabaseClient
+                .from(table)
+                .delete()
+                .eq('id_entreprise', String(idEnt))
+                .eq('module', String(mod))
+                .eq('id_commande', idCmd),
+              timeoutMs
+            );
+            aExpire = Boolean(res?.timeout);
+            error = res?.error || null;
+          } else if (action === 'DELETE') {
             if (
               payload?.id &&
               (String(payload.id).startsWith('local_') || String(payload.id).startsWith('temp_'))
@@ -709,8 +760,13 @@ export const localSync = {
               ? payload.map((itemTab) => nettoyerPayload(table, itemTab))
               : nettoyerPayload(table, payload);
 
-            const requeteUpsert = onConflict
-              ? supabaseClient.from(table).upsert(payloadFinal, { onConflict })
+            const conflitEffectif =
+              table === 'mouvements_stock' && extraireCleIdempotencePayload(payloadFinal)
+                ? 'cle_idempotence'
+                : onConflict;
+
+            const requeteUpsert = conflitEffectif
+              ? supabaseClient.from(table).upsert(payloadFinal, { onConflict: conflitEffectif })
               : supabaseClient.from(table).upsert(payloadFinal);
 
             const res = await localSync.avecTimeout(requeteUpsert, timeoutMs);
@@ -726,13 +782,43 @@ export const localSync = {
         }
 
         if (error) {
-          const errMessage = error.message || '';
+          const errCode = String(error.code || '');
+          const errMessage = String(error.message || '');
+
+          // Conflit d'unicité (ex: cle_idempotence déjà présente) -> déjà synchronisé, retrait de la file
+          const estDoublonExistant =
+            errCode === '23505' ||
+            /duplicate key value|already exists|ux_mouvements_stock_cle_idempotence/i.test(errMessage);
+          if (estDoublonExistant) {
+            console.warn(
+              `ℹ️ Doublon déjà présent en base (${table}), élément marqué synchronisé :`,
+              item?.operationId || extraireCleIdempotencePayload(payload)
+            );
+            continue;
+          }
+
+          // Erreur RLS / permission non rejouable -> isoler immédiatement sans boucle de 5 tentatives
+          const estErreurRlsNonRejouable =
+            errCode === '42501' ||
+            /row-level security policy|permission denied for table/i.test(errMessage);
+          if (estErreurRlsNonRejouable) {
+            console.error(`⛔ Erreur RLS non rejouable (${table}) :`, errMessage);
+            erreursIsoles.push({
+              ...item,
+              retries: MAX_RETRIES,
+              nonRetryable: true,
+              lastError: errMessage,
+              failedAt: Date.now(),
+            });
+            continue;
+          }
+
           const estErreurVerrouillage =
             errMessage.includes('VERROUILLAGE ACTIF') ||
             errMessage.includes('Modification interdite') ||
             errMessage.includes('Action interdite');
 
-          const estErreurSchema = errMessage.includes('schema cache') || error.code === 'PGRST204';
+          const estErreurSchema = errMessage.includes('schema cache') || errCode === 'PGRST204';
 
           const estErreurTemporaire =
             aExpire ||
@@ -741,10 +827,10 @@ export const localSync = {
             errMessage.includes('canceling statement') ||
             errMessage.includes('deadlock') ||
             errMessage.includes('connection') ||
-            error.code === '57014' ||
-            error.code === '40P01' ||
-            error.code === '500' ||
-            error.code === '503';
+            errCode === '57014' ||
+            errCode === '40P01' ||
+            errCode === '500' ||
+            errCode === '503';
 
           if (estErreurVerrouillage || estErreurSchema) {
             console.warn(`⚠️ Sync ignorée (${table}):`, errMessage);

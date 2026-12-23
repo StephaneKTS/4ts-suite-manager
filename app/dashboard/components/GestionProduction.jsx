@@ -118,7 +118,6 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     return () => window.removeEventListener('storage', synchroniserModule);
   }, []);
 
-  // Sélection automatique de tout le contenu au clic dans toute zone de saisie du composant
   useEffect(() => {
     const root = conteneurRef.current;
     if (!root) return;
@@ -528,6 +527,9 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     if (!cles.length) return;
     syncEnCoursRef.current = true;
     const restant = { ...pending };
+    let derniereErreur = null;
+    let synchroniseCount = 0;
+
     try {
       for (const prodKey of cles) {
         const item = pending[prodKey];
@@ -538,9 +540,24 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         try {
           await persisterFicheEtLignesSupabase({ fiche: item.fiche, lignes: item.lignes });
           delete restant[prodKey];
-        } catch {}
+          synchroniseCount += 1;
+        } catch (err) {
+          derniereErreur = err;
+        }
       }
       ecrirePendingNomenclatures(restant);
+
+      if (synchroniseCount > 0) {
+        setFeedback({
+          type: 'succes',
+          texte: `${synchroniseCount} nomenclature(s) synchronisée(s) vers Supabase.`,
+        });
+      } else if (derniereErreur) {
+        setFeedback({
+          type: 'erreur',
+          texte: `Sync nomenclatures bloquée : ${derniereErreur?.message || 'erreur Supabase'}`,
+        });
+      }
     } finally {
       syncEnCoursRef.current = false;
     }
@@ -744,6 +761,13 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
       const rFiches = extraireRes(results[4], []);
       const rProd = extraireRes(results[5], []);
 
+      if (!rFiches.ok && rFiches.error) {
+        setFeedback({
+          type: 'erreur',
+          texte: `Lecture fiches impossible : ${rFiches.error?.message || rFiches.error}`,
+        });
+      }
+
       const fichesDbFiltrees = rFiches.ok
         ? rFiches.data.filter(
             (f) => !f?.module || String(f.module).trim().toUpperCase() === moduleActuel
@@ -857,7 +881,12 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
           lignesData.push(...resChunk.data);
         }
 
-        if (!errLignes && Array.isArray(lignesData) && lignesData.length > 0) {
+        if (errLignes) {
+          setFeedback({
+            type: 'erreur',
+            texte: `Lecture lignes fiches impossible : ${errLignes?.message || errLignes}`,
+          });
+        } else if (Array.isArray(lignesData) && lignesData.length > 0) {
           const remoteByFiche = {};
           for (const l of lignesData) {
             const key = String(l.id_fiche);

@@ -90,6 +90,61 @@ const normaliserCodeModule = (val) =>
     .toUpperCase()
     .replace('ESPACE_', '');
 
+const lireModuleActifDepuisStorage = (fallback = 'BOUTIQUE') => {
+  if (typeof window === 'undefined') return normaliserCodeModule(fallback) || 'BOUTIQUE';
+  return (
+    normaliserCodeModule(
+      localStorage.getItem('module_actif') || localStorage.getItem('moduleActif') || fallback
+    ) || 'BOUTIQUE'
+  );
+};
+
+const lireHeadersAuth4TS = (entrepriseId) => {
+  if (typeof window === 'undefined') {
+    return {
+      'x-4ts-entreprise-id': String(entrepriseId || '').trim(),
+      'x-4ts-user-email': '',
+      'x-4ts-session-token': '',
+    };
+  }
+  let email = '';
+  let token = '';
+  try {
+    const rawUser =
+      localStorage.getItem('4ts_user') ||
+      localStorage.getItem('utilisateur_actif') ||
+      sessionStorage.getItem('4ts_user') ||
+      '';
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      email = String(parsed?.email || '').trim().toLowerCase();
+      token = String(parsed?.token || parsed?.session_token || parsed?.access_token || '').trim();
+    }
+  } catch {}
+
+  if (!email) {
+    email = String(
+      localStorage.getItem('4ts_user_email') || localStorage.getItem('user_email') || ''
+    )
+      .trim()
+      .toLowerCase();
+  }
+  if (!token) {
+    token = String(
+      localStorage.getItem('4ts_session_token') ||
+        sessionStorage.getItem('4ts_session_token') ||
+        localStorage.getItem('4ts_auth_token') ||
+        ''
+    ).trim();
+  }
+
+  return {
+    'x-4ts-entreprise-id': String(entrepriseId || '').trim(),
+    'x-4ts-user-email': email,
+    'x-4ts-session-token': token,
+  };
+};
+
 const normaliserTelephoneCanonique = (valeur) => {
   const digits = String(valeur || '').replace(/[^0-9]/g, '');
   if (!digits) return '';
@@ -137,19 +192,42 @@ const verifierLicenceExpiree = (entrepriseInfo) => {
   return false;
 };
 
-const cleRegistreDepotsUser = (entrepriseId, moduleActuel) =>
-  `4ts_depots_users_${String(entrepriseId || '').trim()}_${normaliserCodeModule(moduleActuel)}`;
-
-const lireRegistreDepotsLocal = (entrepriseId, moduleActuel) => {
+const lireRegistreLocal = (cle) => {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(cleRegistreDepotsUser(entrepriseId, moduleActuel));
+    const raw = localStorage.getItem(cle);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 };
+
+const ecrireDansRegistreLocal = (cle, userObj, entree) => {
+  if (typeof window === 'undefined' || !userObj) return;
+  try {
+    const registre = lireRegistreLocal(cle);
+    if (userObj.id !== null && userObj.id !== undefined && String(userObj.id).trim() !== '') {
+      registre[`ID:${String(userObj.id).trim()}`] = entree;
+    }
+    const email = String(userObj.email || '').trim().toLowerCase();
+    if (email) registre[`EMAIL:${email}`] = entree;
+    const nom = String(userObj.nom_complet || '').trim().toUpperCase();
+    const prenom = String(userObj.prenom || '').trim().toUpperCase();
+    if (nom || prenom) registre[`NOM:${nom}_${prenom}`] = entree;
+    localStorage.setItem(cle, JSON.stringify(registre));
+  } catch {}
+};
+
+const trouverEntreeRegistreLocal = (registre, u) => {
+  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
+  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
+  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
+  return (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom] || null;
+};
+
+const cleRegistreDepotsUser = (entrepriseId, moduleActuel) =>
+  `4ts_depots_users_${String(entrepriseId || '').trim()}_${normaliserCodeModule(moduleActuel)}`;
 
 const enregistrerDansRegistreDepotsLocal = (
   entrepriseId,
@@ -158,43 +236,17 @@ const enregistrerDansRegistreDepotsLocal = (
   depotsAutorises,
   idDepotDefaut
 ) => {
-  if (typeof window === 'undefined' || !userObj) return;
-  try {
-    const registre = lireRegistreDepotsLocal(entrepriseId, moduleActuel);
-    const listeIds = parseListeIds(depotsAutorises);
-    const defautId = idDepotDefaut ? String(idDepotDefaut).trim() : listeIds[0] || '';
-    const entree = {
-      depots_autorises: listeIds,
-      id_depot_defaut: defautId || null,
-      updated_at: Date.now(),
-    };
-
-    if (userObj.id !== null && userObj.id !== undefined && String(userObj.id).trim() !== '') {
-      registre[`ID:${String(userObj.id).trim()}`] = entree;
-    }
-    const email = String(userObj.email || '').trim().toLowerCase();
-    if (email) registre[`EMAIL:${email}`] = entree;
-    const nom = String(userObj.nom_complet || '').trim().toUpperCase();
-    const prenom = String(userObj.prenom || '').trim().toUpperCase();
-    if (nom || prenom) registre[`NOM:${nom}_${prenom}`] = entree;
-
-    localStorage.setItem(cleRegistreDepotsUser(entrepriseId, moduleActuel), JSON.stringify(registre));
-  } catch {}
+  const listeIds = parseListeIds(depotsAutorises);
+  const defautId = idDepotDefaut ? String(idDepotDefaut).trim() : listeIds[0] || '';
+  ecrireDansRegistreLocal(cleRegistreDepotsUser(entrepriseId, moduleActuel), userObj, {
+    depots_autorises: listeIds,
+    id_depot_defaut: defautId || null,
+    updated_at: Date.now(),
+  });
 };
 
 const cleRegistreBureauxUser = (entrepriseId) =>
   `4ts_bureaux_users_${String(entrepriseId || '').trim()}_ELECTORAT`;
-
-const lireRegistreBureauxLocal = (entrepriseId) => {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(cleRegistreBureauxUser(entrepriseId));
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-};
 
 const enregistrerDansRegistreBureauxLocal = (
   entrepriseId,
@@ -202,28 +254,13 @@ const enregistrerDansRegistreBureauxLocal = (
   bureauxAutorises,
   idBureauDefaut
 ) => {
-  if (typeof window === 'undefined' || !userObj) return;
-  try {
-    const registre = lireRegistreBureauxLocal(entrepriseId);
-    const listeIds = parseListeIds(bureauxAutorises);
-    const defautId = idBureauDefaut ? String(idBureauDefaut).trim() : listeIds[0] || '';
-    const entree = {
-      bureaux_vote_autorises: listeIds,
-      id_bureau_vote_defaut: defautId || null,
-      updated_at: Date.now(),
-    };
-
-    if (userObj.id !== null && userObj.id !== undefined && String(userObj.id).trim() !== '') {
-      registre[`ID:${String(userObj.id).trim()}`] = entree;
-    }
-    const email = String(userObj.email || '').trim().toLowerCase();
-    if (email) registre[`EMAIL:${email}`] = entree;
-    const nom = String(userObj.nom_complet || '').trim().toUpperCase();
-    const prenom = String(userObj.prenom || '').trim().toUpperCase();
-    if (nom || prenom) registre[`NOM:${nom}_${prenom}`] = entree;
-
-    localStorage.setItem(cleRegistreBureauxUser(entrepriseId), JSON.stringify(registre));
-  } catch {}
+  const listeIds = parseListeIds(bureauxAutorises);
+  const defautId = idBureauDefaut ? String(idBureauDefaut).trim() : listeIds[0] || '';
+  ecrireDansRegistreLocal(cleRegistreBureauxUser(entrepriseId), userObj, {
+    bureaux_vote_autorises: listeIds,
+    id_bureau_vote_defaut: defautId || null,
+    updated_at: Date.now(),
+  });
 };
 
 const extraireModulesUtilisateur = (u, moduleDefaut = 'BOUTIQUE') => {
@@ -265,11 +302,10 @@ const extraireDepotsAutorisesUtilisateur = (u, entrepriseId = '', moduleActuel =
   }
   if (ids.length > 0) return [...new Set(ids)];
 
-  const registre = lireRegistreDepotsLocal(entrepriseId, moduleActuel);
-  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
-  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
-  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
-  const entreeLocale = (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom];
+  const entreeLocale = trouverEntreeRegistreLocal(
+    lireRegistreLocal(cleRegistreDepotsUser(entrepriseId, moduleActuel)),
+    u
+  );
   return entreeLocale?.depots_autorises ? parseListeIds(entreeLocale.depots_autorises) : [];
 };
 
@@ -289,12 +325,10 @@ const extraireDepotDefautUtilisateur = (
   if (u?.id_depot !== null && u?.id_depot !== undefined && String(u.id_depot).trim() !== '') {
     return String(u.id_depot).trim();
   }
-  const registre = lireRegistreDepotsLocal(entrepriseId, moduleActuel);
-  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
-  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
-  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
-  const entreeLocale = (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom];
-
+  const entreeLocale = trouverEntreeRegistreLocal(
+    lireRegistreLocal(cleRegistreDepotsUser(entrepriseId, moduleActuel)),
+    u
+  );
   if (entreeLocale?.id_depot_defaut) return String(entreeLocale.id_depot_defaut).trim();
   return depotsAutorises[0] || '';
 };
@@ -307,12 +341,10 @@ const extraireBureauxAutorisesUtilisateur = (u, entrepriseId = '') => {
   }
   if (ids.length > 0) return [...new Set(ids)];
 
-  const registre = lireRegistreBureauxLocal(entrepriseId);
-  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
-  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
-  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
-  const entreeLocale = (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom];
-
+  const entreeLocale = trouverEntreeRegistreLocal(
+    lireRegistreLocal(cleRegistreBureauxUser(entrepriseId)),
+    u
+  );
   return entreeLocale?.bureaux_vote_autorises
     ? parseListeIds(entreeLocale.bureaux_vote_autorises)
     : [];
@@ -323,12 +355,10 @@ const extraireBureauDefautUtilisateur = (u, bureauxAutorises = [], entrepriseId 
   if (rawDef !== null && rawDef !== undefined && String(rawDef).trim() !== '') {
     return String(rawDef).trim();
   }
-  const registre = lireRegistreBureauxLocal(entrepriseId);
-  const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
-  const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
-  const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
-  const entreeLocale = (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom];
-
+  const entreeLocale = trouverEntreeRegistreLocal(
+    lireRegistreLocal(cleRegistreBureauxUser(entrepriseId)),
+    u
+  );
   if (entreeLocale?.id_bureau_vote_defaut) return String(entreeLocale.id_bureau_vote_defaut).trim();
   return bureauxAutorises[0] || '';
 };
@@ -429,19 +459,44 @@ const ecrireCacheSecurise = (cle, valeur) => {
   } catch {}
 };
 
-export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkMode = false }) {
-  const obtenirModuleActuel = () => {
-    if (typeof window !== 'undefined') {
-      return (
-        normaliserCodeModule(
-          localStorage.getItem('module_actif') || localStorage.getItem('moduleActif') || 'BOUTIQUE'
-        ) || 'BOUTIQUE'
-      );
-    }
-    return 'BOUTIQUE';
-  };
+export default function GestionUtilisateurs({
+  entrepriseId = '4TS-TEST',
+  isDarkMode = false,
+  moduleActif = null,
+}) {
+  const [moduleActuel, setModuleActuel] = useState(() =>
+    moduleActif ? normaliserCodeModule(moduleActif) : lireModuleActifDepuisStorage('BOUTIQUE')
+  );
 
-  const moduleActuel = obtenirModuleActuel();
+  useEffect(() => {
+    if (moduleActif) {
+      const norm = normaliserCodeModule(moduleActif);
+      if (norm && norm !== moduleActuel) {
+        setModuleActuel(norm);
+      }
+    }
+  }, [moduleActif, moduleActuel]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncModule = () => {
+      if (moduleActif) return;
+      const courant = lireModuleActifDepuisStorage('BOUTIQUE');
+      setModuleActuel((prev) => (prev !== courant ? courant : prev));
+    };
+    const handleStorage = (e) => {
+      if (e.key === 'module_actif' || e.key === 'moduleActif') {
+        syncModule();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('4ts_module_updated', syncModule);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('4ts_module_updated', syncModule);
+    };
+  }, [moduleActif]);
+
   const estElectorat = moduleActuel === 'ELECTORAT';
   const modulesApp = useMemo(() => obtenirModulesAppPourModule(moduleActuel), [moduleActuel]);
   const estModeLivraison = moduleActuel === 'LIVRAISON';
@@ -603,14 +658,42 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     return base;
   };
 
+  const appelApiUtilisateurs = useCallback(
+    async (method, { id = null, payload = null } = {}) => {
+      const headers = {
+        ...lireHeadersAuth4TS(entrepriseId),
+        'Content-Type': 'application/json',
+      };
+      const query =
+        method === 'GET'
+          ? `?entrepriseId=${encodeURIComponent(entrepriseId)}`
+          : method === 'DELETE'
+            ? `?entrepriseId=${encodeURIComponent(entrepriseId)}&id=${encodeURIComponent(id)}`
+            : '';
+
+      const res = await fetch(`/api/utilisateurs${query}`, {
+        method,
+        headers,
+        body: method === 'POST' || method === 'PATCH' ? JSON.stringify({ entrepriseId, id, payload }) : undefined,
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data?.error || `Erreur API (${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    },
+    [entrepriseId]
+  );
+
   const rafraichirCaissesDepuisBase = async () => {
     if (!entrepriseId) return [];
     setChargementCaissesModale(true);
     try {
-      const { data: dataCaisses } = await supabase
-        .from('caisses')
-        .select('*')
-        .eq('id_entreprise', entrepriseId);
+      const apiData = await appelApiUtilisateurs('GET');
+      const dataCaisses = apiData?.caisses;
       if (Array.isArray(dataCaisses)) {
         const caissesEntreprise = dataCaisses.filter(
           (c) => String(c.id_entreprise || '').trim() === String(entrepriseId).trim()
@@ -635,10 +718,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     if (!entrepriseId) return [];
     setChargementDepotsModale(true);
     try {
-      const { data: dataDepots } = await supabase
-        .from('depots_stock')
-        .select('*')
-        .eq('id_entreprise', entrepriseId);
+      const apiData = await appelApiUtilisateurs('GET');
+      const dataDepots = apiData?.depots;
       if (Array.isArray(dataDepots)) {
         const depotsEntreprise = dataDepots.filter(
           (d) => String(d.id_entreprise || '').trim() === String(entrepriseId).trim()
@@ -663,11 +744,8 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     if (!entrepriseId) return [];
     setChargementBureauxModale(true);
     try {
-      const { data: dataBureaux } = await supabase
-        .from('electorat_bureaux_vote')
-        .select('*')
-        .eq('id_entreprise', entrepriseId)
-        .order('commune', { ascending: true });
+      const apiData = await appelApiUtilisateurs('GET');
+      const dataBureaux = apiData?.bureauxVote;
       if (Array.isArray(dataBureaux)) {
         const bureauxEntreprise = dataBureaux.filter(
           (b) => String(b.id_entreprise || '').trim() === String(entrepriseId).trim()
@@ -769,33 +847,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     }
 
     try {
-      const [
-        { data: dataEnt },
-        { data: dataRoles },
-        { data: dataCaisses },
-        { data: dataDepots },
-        { data: dataBureaux },
-        { data: dataEmplacements },
-        { data: dataUsers, error },
-      ] = await Promise.all([
-        supabase.from('entreprises').select('*').eq('id_entreprise', entrepriseId).maybeSingle(),
-        supabase.from('roles').select('*').eq('id_entreprise', entrepriseId),
-        supabase.from('caisses').select('*').eq('id_entreprise', entrepriseId),
-        supabase.from('depots_stock').select('*').eq('id_entreprise', entrepriseId),
-        supabase
-          .from('electorat_bureaux_vote')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .order('commune', { ascending: true }),
-        supabase.from('emplacements_stock').select('*').eq('id_entreprise', entrepriseId),
-        supabase
-          .from('utilisateurs')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .order('created_at', { ascending: true }),
-      ]);
-
-      if (error) throw error;
+      const apiData = await appelApiUtilisateurs('GET');
+      const dataEnt = apiData?.entreprise || null;
+      const dataRoles = apiData?.roles || [];
+      const dataCaisses = apiData?.caisses || [];
+      const dataDepots = apiData?.depots || [];
+      const dataBureaux = apiData?.bureauxVote || [];
+      const dataEmplacements = apiData?.emplacements || [];
+      const dataUsers = apiData?.utilisateurs || [];
 
       let listeModulesSouscrits = IDS_MODULES_VALIDES;
       if (dataEnt) {
@@ -899,7 +958,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
       setRoles(rolesNettoyes);
       ecrireCacheSecurise(cleCacheRoles, rolesNettoyes);
 
-      if (rawUsersModule.length === 0 && dataEnt) {
+      if (rawUsersModule.length === 0 && dataEnt && !verifierLicenceExpiree(dataEnt)) {
         const payloadAdminAuto = {
           id_entreprise: entrepriseId,
           module: moduleActuel,
@@ -916,19 +975,16 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           permissions: { _plein_acces: true },
         };
 
-        const { data: insertedAdmin, error: errInsAdmin } = await supabase
-          .from('utilisateurs')
-          .insert([payloadAdminAuto])
-          .select()
-          .maybeSingle();
-
-        if (
-          !errInsAdmin &&
-          insertedAdmin &&
-          appartientStrictementEntrepriseEtModule(insertedAdmin, entrepriseId, moduleActuel)
-        ) {
-          rawUsersModule = [insertedAdmin];
-        }
+        try {
+          const insRes = await appelApiUtilisateurs('POST', { payload: payloadAdminAuto });
+          const insertedAdmin = Array.isArray(insRes?.data) ? insRes.data[0] : insRes?.data;
+          if (
+            insertedAdmin &&
+            appartientStrictementEntrepriseEtModule(insertedAdmin, entrepriseId, moduleActuel)
+          ) {
+            rawUsersModule = [insertedAdmin];
+          }
+        } catch {}
       }
 
       const listUsers = normaliserListeUtilisateurs(
@@ -942,7 +998,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     } catch (err) {
       console.error('Erreur chargement utilisateurs :', err?.message || err);
       setErreurChargement(
-        `Synchronisation Supabase impossible (${err?.message || 'réseau'}). Affichage du cache local.`
+        `Synchronisation API impossible (${err?.message || 'réseau'}). Affichage du cache local.`
       );
     } finally {
       setChargement(false);
@@ -955,6 +1011,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     cleCacheCaisses,
     cleCacheDepots,
     cleCacheBureaux,
+    appelApiUtilisateurs,
     modulesApp,
   ]);
 
@@ -999,7 +1056,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     };
   }, [entrepriseId, chargerDonnees]);
 
-  // Synchronisation inter-appareils en direct via Supabase Realtime (canal unique par montage)
   useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
 
@@ -1323,60 +1379,14 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
     });
   };
 
-  // Ne supprime plus silencieusement les colonnes bureaux_vote_autorises / id_bureau_vote_defaut
-  const sauvegarderAvecRepliColonnes = async (table, mode, payload, filtres = {}) => {
-    const tentativePrincipale =
+  const sauvegarderUtilisateurViaApi = async (mode, payload, id = null) => {
+    const res =
       mode === 'update'
-        ? await supabase
-            .from(table)
-            .update(payload)
-            .eq('id', filtres.id)
-            .eq('id_entreprise', filtres.id_entreprise)
-            .select()
-        : await supabase.from(table).insert([payload]).select();
+        ? await appelApiUtilisateurs('PATCH', { id, payload })
+        : await appelApiUtilisateurs('POST', { payload });
 
-    if (!tentativePrincipale.error) {
-      return tentativePrincipale;
-    }
-
-    const msgErr = String(tentativePrincipale.error.message || '').toLowerCase();
-    const manqueBureaux =
-      msgErr.includes('bureaux_vote_autorises') || msgErr.includes('id_bureau_vote_defaut');
-
-    if (manqueBureaux) {
-      return {
-        data: null,
-        error: new Error(
-          'Les colonnes bureaux_vote_autorises / id_bureau_vote_defaut sont absentes dans Supabase. Exécutez la migration SQL pour synchroniser les bureaux sur tous les téléphones.'
-        ),
-      };
-    }
-
-    if (
-      msgErr.includes('caisses_autorisees') ||
-      msgErr.includes('id_caisse_defaut') ||
-      msgErr.includes('depots_autorises') ||
-      msgErr.includes('id_depot_defaut') ||
-      msgErr.includes('column') ||
-      tentativePrincipale.error.code === 'PGRST204'
-    ) {
-      const payloadSansColonnesAdditionnelles = { ...payload };
-      delete payloadSansColonnesAdditionnelles.caisses_autorisees;
-      delete payloadSansColonnesAdditionnelles.id_caisse_defaut;
-      delete payloadSansColonnesAdditionnelles.depots_autorises;
-      delete payloadSansColonnesAdditionnelles.id_depot_defaut;
-
-      return mode === 'update'
-        ? await supabase
-            .from(table)
-            .update(payloadSansColonnesAdditionnelles)
-            .eq('id', filtres.id)
-            .eq('id_entreprise', filtres.id_entreprise)
-            .select()
-        : await supabase.from(table).insert([payloadSansColonnesAdditionnelles]).select();
-    }
-
-    return tentativePrincipale;
+    const rows = Array.isArray(res?.data) ? res.data : res?.data ? [res.data] : [];
+    return { data: rows };
   };
 
   const enregistrerUtilisateurDefinitif = async () => {
@@ -1520,13 +1530,11 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
 
       let savedUser = null;
       if (userEnEdition && userEnEdition.id) {
-        const { data: updRows, error: errUpd } = await sauvegarderAvecRepliColonnes(
-          'utilisateurs',
+        const { data: updRows } = await sauvegarderUtilisateurViaApi(
           'update',
           { ...basePayload, module: modulePrincipal },
-          { id: userEnEdition.id, id_entreprise: entrepriseId }
+          userEnEdition.id
         );
-        if (errUpd) throw errUpd;
         savedUser = {
           ...(updRows && updRows[0] ? updRows[0] : {}),
           ...basePayload,
@@ -1534,12 +1542,10 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           module: modulePrincipal,
         };
       } else {
-        const { data: insRows, error: errIns } = await sauvegarderAvecRepliColonnes(
-          'utilisateurs',
-          'insert',
-          { ...basePayload, module: modulePrincipal }
-        );
-        if (errIns) throw errIns;
+        const { data: insRows } = await sauvegarderUtilisateurViaApi('insert', {
+          ...basePayload,
+          module: modulePrincipal,
+        });
         savedUser = {
           ...(insRows && insRows[0] ? insRows[0] : {}),
           ...basePayload,
@@ -1571,14 +1577,6 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
           listeBureauxFinale,
           bureauDefautNettoye
         );
-      }
-
-      if (typeof window !== 'undefined') {
-        Object.keys(localStorage).forEach((key) => {
-          if (key.startsWith(`utilisateurs_${entrepriseId}`) && key !== cleCacheUtilisateurs) {
-            localStorage.removeItem(key);
-          }
-        });
       }
 
       const userNormalise = {
@@ -1739,12 +1737,7 @@ export default function GestionUtilisateurs({ entrepriseId = '4TS-TEST', isDarkM
         setEnTrainDeSauvegarder(true);
         try {
           const userSupprime = { ...userEnEdition };
-          const { error } = await supabase
-            .from('utilisateurs')
-            .delete()
-            .eq('id', userEnEdition.id)
-            .eq('id_entreprise', entrepriseId);
-          if (error) throw error;
+          await appelApiUtilisateurs('DELETE', { id: userEnEdition.id });
 
           setUtilisateursBruts((prev) => {
             const prochaineListe = prev.filter((u) => String(u.id) !== String(userSupprime.id));
