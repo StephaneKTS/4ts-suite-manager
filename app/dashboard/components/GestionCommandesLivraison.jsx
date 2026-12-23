@@ -3035,50 +3035,68 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
 
   return (
     <div className="space-y-3 text-[11px] font-sans px-1 max-w-full overflow-x-hidden">
-      {/* Barre de navigation supérieure */}
-      <div className="bg-white px-4 py-2.5 rounded-2xl border border-slate-200 shadow-xs flex flex-row justify-between items-center gap-2 overflow-hidden">
-        <div className="flex items-center gap-2 min-w-0 shrink-0">
-          <h3 className="font-black text-slate-900 uppercase text-[11px] flex items-center gap-1.5 shrink-0 tracking-wide">
-            <span>📦</span> LIVRAISON
-          </h3>
-          {(estSuperAdministrateurActif() || roleUtilisateur) && (
-            <span className="text-[8.5px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-extrabold border border-slate-200 uppercase truncate max-w-[120px]">
-              {estSuperAdministrateurActif() ? 'ADMINISTRATEUR' : (roleUtilisateur?.nom_role || roleUtilisateur?.nom || 'EMPLOYÉ')}
-            </span>
-          )}
-          {!estConnecteReseau && (
-            <span className="text-[8px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md font-black border border-amber-300 shrink-0">
-              HORS-LIGNE
-            </span>
-          )}
-          {livraisonsNonSynchronisees > 0 && (
-            <button
-              type="button"
-              onClick={async () => {
-                if (estConnecteReseau) {
-                  await localSync.forcerSynchronisationVersCloud(supabase, {
-                    idEntreprise: entrepriseId || propEntrepriseId || '4TS-234321',
-                  });
-                  rafraichirCompteurNonSynchro();
-                } else {
-                  setModalDoublonMessage(`${livraisonsNonSynchronisees} livraison(s) enregistrée(s) en local en attente de connexion réseau pour synchronisation automatique.`);
-                }
-              }}
-              className="text-[8px] bg-orange-100 hover:bg-orange-200 text-orange-800 px-2 py-0.5 rounded-md font-black border border-orange-300 shrink-0 transition"
-            >
-              ⏳ {livraisonsNonSynchronisees} non synchro
-            </button>
-          )}
+    {/* Barre de navigation supérieure */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden divide-y divide-slate-100">
+        {/* Ligne 1 : Titre du module + Rôle connecté + statuts réseau/synchro */}
+        <div className="px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h3 className="font-black text-slate-900 uppercase text-[11px] flex items-center gap-1 shrink-0 tracking-wide">
+              <span>📦</span> LIVRAISON
+            </h3>
+            {(estSuperAdministrateurActif() || roleUtilisateur) && (
+              <span className="text-[8.5px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-extrabold border border-slate-200 uppercase truncate max-w-[135px]">
+                {estSuperAdministrateurActif()
+                  ? 'ADMINISTRATEUR'
+                  : (roleUtilisateur?.nom_role || roleUtilisateur?.nom || 'EMPLOYÉ')}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {!estConnecteReseau && (
+              <span className="text-[8px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md font-black border border-amber-300 whitespace-nowrap">
+                HORS-LIGNE
+              </span>
+            )}
+            {livraisonsNonSynchronisees > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (estConnecteReseau) {
+                    await localSync.forcerSynchronisationVersCloud(supabase, {
+                      idEntreprise: entrepriseId || propEntrepriseId || '4TS-234321',
+                    });
+                    rafraichirCompteurNonSynchro();
+                  } else {
+                    setModalDoublonMessage(
+                      `${livraisonsNonSynchronisees} livraison(s) enregistrée(s) en local en attente de connexion réseau pour synchronisation automatique.`
+                    );
+                  }
+                }}
+                className="text-[8px] bg-orange-100 hover:bg-orange-200 text-orange-800 px-1.5 py-0.5 rounded-md font-black border border-orange-300 whitespace-nowrap transition"
+              >
+                ⏳ {livraisonsNonSynchronisees}
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Ligne 2 : Tous les boutons alignés sur toute la largeur (aucun masquage mobile) */}
+        <div
+          className={`px-2 py-1.5 bg-slate-50/70 grid gap-1.5 ${
+            permissions.peut_creer ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
           <button
             type="button"
-            onClick={() => { setVueActive('LISTE'); setDocumentEnLectureSeule(false); }}
-            className={`font-extrabold px-3 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap ${
+            onClick={() => {
+              setVueActive('LISTE');
+              setDocumentEnLectureSeule(false);
+            }}
+            className={`min-w-0 w-full font-extrabold px-1.5 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap truncate ${
               vueActive === 'LISTE'
                 ? 'bg-slate-950 text-white border-slate-950 shadow-xs'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
             }`}
           >
             Liste
@@ -3109,7 +3127,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
                 setStocksArticlesCache({});
                 setVueActive('CREATION');
               }}
-              className={`font-extrabold px-3 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap ${
+              className={`min-w-0 w-full font-extrabold px-1.5 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap truncate ${
                 vueActive === 'CREATION'
                   ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
                   : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
@@ -3121,8 +3139,11 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
 
           <button
             type="button"
-            onClick={() => { setVueActive('RAPPORT'); setDocumentEnLectureSeule(false); }}
-            className={`font-extrabold px-3 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap ${
+            onClick={() => {
+              setVueActive('RAPPORT');
+              setDocumentEnLectureSeule(false);
+            }}
+            className={`min-w-0 w-full font-extrabold px-1.5 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap truncate ${
               vueActive === 'RAPPORT'
                 ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
                 : 'bg-blue-50/90 hover:bg-blue-100 text-blue-700 border-blue-200'
@@ -3133,8 +3154,11 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
 
           <button
             type="button"
-            onClick={() => { setVueActive('CLOTURE'); setDocumentEnLectureSeule(false); }}
-            className={`font-extrabold px-3 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap ${
+            onClick={() => {
+              setVueActive('CLOTURE');
+              setDocumentEnLectureSeule(false);
+            }}
+            className={`min-w-0 w-full font-extrabold px-1.5 py-1.5 rounded-lg transition text-[10px] border whitespace-nowrap truncate ${
               vueActive === 'CLOTURE'
                 ? 'bg-emerald-900 text-white border-emerald-900 shadow-xs'
                 : 'bg-emerald-50/90 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
@@ -4372,6 +4396,9 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
                       <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
                         <span className="font-mono font-black text-[12px] text-orange-600 shrink-0">{cmd.numero_commande}</span>
                         <span className="font-black text-[12px] text-slate-900 uppercase truncate">{cmd.nom_partenaire}</span>
+<span className="text-[10px] font-bold text-slate-500 whitespace-nowrap shrink-0">
+  📅 {formaterDateCourte(cmd.date_commande)}
+</span>
                         {cmd._horsLigne && (
                           <span className="text-[8px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-black border border-amber-300 shrink-0">
                             LOCAL
@@ -4390,8 +4417,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px]">
-                      <span className="font-bold text-slate-600">📅 {formaterDateCourte(cmd.date_commande)}</span>
-                      {cmd.numero_client && (
+                   {cmd.numero_client && (
                         <span className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md">
                           <span className="font-mono font-black text-blue-700">📞 {cmd.numero_client}</span>
                           {lienAppel && (

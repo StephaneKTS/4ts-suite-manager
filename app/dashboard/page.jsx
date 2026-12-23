@@ -61,6 +61,7 @@ const TIMEOUT_DASHBOARD_MS = 4000;
 const CLE_BATCŒUR_SESSION = '4ts_session_alive_ts';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 const CLE_NOEL_ACTIF = '4ts_noel_actif';
+const CLE_NOEL_DERNIER_JOUR = '4ts_noel_artifice_dernier_jour';
 
 const BOUQUETS_FEUX_ARTIFICE = [
   { top: '28%', left: '22%', baseDelay: 0, colors: ['#f97316', '#facc15', '#ef4444', '#ffffff'] },
@@ -71,6 +72,13 @@ const BOUQUETS_FEUX_ARTIFICE = [
 ];
 
 const ANGLES_ETINCELLES = Array.from({ length: 14 }, (_, i) => (i * 360) / 14);
+
+function obtenirCleJourLocal(date = new Date()) {
+  const annee = date.getFullYear();
+  const mois = String(date.getMonth() + 1).padStart(2, '0');
+  const jour = String(date.getDate()).padStart(2, '0');
+  return `${annee}-${mois}-${jour}`;
+}
 
 function ChapeauNoelSvg() {
   return (
@@ -467,11 +475,23 @@ function DashboardContent() {
     }
   }, [entrepriseIdParam, router, searchParams]);
 
+  // ✅ 1 seule fois par jour, dès la première ouverture dans la journée
   useEffect(() => {
     if (!mounted || !authentifie || !estMoisDeDecembre || !themeNoelActif || artificeLanceRef.current) {
       return;
     }
     artificeLanceRef.current = true;
+
+    const jourCourant = obtenirCleJourLocal();
+    let dernierJour = '';
+    try {
+      dernierJour = localStorage.getItem(CLE_NOEL_DERNIER_JOUR) || '';
+      if (dernierJour === jourCourant) {
+        return;
+      }
+      localStorage.setItem(CLE_NOEL_DERNIER_JOUR, jourCourant);
+    } catch (e) {}
+
     setAfficherArtifice(true);
     if (timerArtificeRef.current) clearTimeout(timerArtificeRef.current);
     timerArtificeRef.current = setTimeout(() => setAfficherArtifice(false), 5000);
@@ -786,6 +806,9 @@ function DashboardContent() {
     }
     if (timerArtificeRef.current) clearTimeout(timerArtificeRef.current);
     if (prochainEtat && estMoisDeDecembre) {
+      try {
+        localStorage.setItem(CLE_NOEL_DERNIER_JOUR, obtenirCleJourLocal());
+      } catch (e) {}
       setAfficherArtifice(true);
       timerArtificeRef.current = setTimeout(() => setAfficherArtifice(false), 5000);
     } else {
@@ -887,7 +910,6 @@ function DashboardContent() {
         }
       }
 
-      // ✅ Calcul strict des modules autorisés pour CET utilisateur précis
       const estAdmin =
         emailCourantNorm === EMAIL_SUPER_ADMIN ||
         (exactUser?.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR' ||
@@ -923,7 +945,6 @@ function DashboardContent() {
               .toUpperCase()
           : '';
 
-      // ✅ Auto-nettoyage : si le module en cache n'est PAS autorisé pour cet utilisateur, on le force au 1er module autorisé
       if (modulesAutorisesFinal.length > 0 && !modulesAutorisesFinal.includes(modActuelStorage)) {
         const moduleSecours = modulesAutorisesFinal[0];
         setModuleCourant(moduleSecours);
