@@ -1,13 +1,12 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 
 const PERIODES = [
   { id: 'TODAY', label: "Aujourd'hui" },
   { id: 'YESTERDAY', label: 'Hier' },
   { id: '7D', label: '7 jours' },
-  { id: '30D', label: '30 jours' },
   { id: 'MONTH', label: 'Ce mois' },
   { id: 'CUSTOM', label: 'Période' },
 ];
@@ -51,7 +50,6 @@ const calculerBornesPeriode = (periodeId, dateDebutStr, dateFinStr) => {
     debut.setDate(1);
     debut.setHours(0, 0, 0, 0);
   } else {
-    debut.setDate(debut.getDate() - 30);
     debut.setHours(0, 0, 0, 0);
   }
 
@@ -156,9 +154,22 @@ export default function DashboardDirigeant({
   });
 
   const [chargement, setChargement] = useState(true);
+  const [enDirect, setEnDirect] = useState(false);
   const [erreur, setErreur] = useState('');
   const [detailModale, setDetailModale] = useState(null);
   const [modaleChoixModuleOuverte, setModaleChoixModuleOuverte] = useState(false);
+
+  const debounceTimerRef = useRef(null);
+  const montageActifRef = useRef(true);
+  const canalSeqRef = useRef(0);
+
+  useEffect(() => {
+    montageActifRef.current = true;
+    return () => {
+      montageActifRef.current = false;
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (estMonoModule && moduleUnique && moduleFiltre !== moduleUnique) {
@@ -225,7 +236,6 @@ export default function DashboardDirigeant({
               )
               .eq('id_entreprise', entrepriseId)
           ),
-          // Articles BOUTIQUE pour valoriser les achats (les achats existent uniquement en BOUTIQUE)
           chargerToutesLesPages((debut, fin) =>
             supabase
               .from('articles_stock')
@@ -244,7 +254,6 @@ export default function DashboardDirigeant({
             .from('tarifs_articles_caisses')
             .select('id_article, id_caisse, prix_vente, actif')
             .eq('id_entreprise', entrepriseId),
-          // Table GestionMouvements -> mouvements_stock, strictement module BOUTIQUE (select * pour ne pas échouer si prix_unitaire/montant_total absents)
           chargerToutesLesPages((debut, fin) =>
             supabase
               .from('mouvements_stock')
@@ -270,12 +279,13 @@ export default function DashboardDirigeant({
           appliquerFiltreModuleRequete(
             supabase
               .from('ecritures_comptables')
-              .select('debit, credit, montant, sens, type_ecriture, date_ecriture, created_at, module')
+              .select(
+                'debit, credit, montant, sens, type_ecriture, date_ecriture, created_at, module'
+              )
               .eq('id_entreprise', entrepriseId)
           ),
         ]);
 
-        // Index articles (périmètre actif + BOUTIQUE pour achats)
         const mapArticles = new Map();
         if (
           articlesFiltreRes.status === 'fulfilled' &&
@@ -325,7 +335,6 @@ export default function DashboardDirigeant({
           return Number(artObj.Prix_Vente ?? artObj.prix_vente ?? 0);
         };
 
-        // 1. CA, Trésorerie encaissée & Marge brute strictement filtrés par module
         let caBoutique = null;
         let margeBoutique = null;
         let nbCommandesBoutique = 0;
@@ -393,7 +402,6 @@ export default function DashboardDirigeant({
             });
         }
 
-        // 2. DEPENSES ACHAT : uniquement depuis BOUTIQUE via mouvements_stock (onglet ACHATS de GestionMouvements)
         let achatsBoutique = 0;
         let sourceDisponible = caBoutique !== null;
 
@@ -420,7 +428,6 @@ export default function DashboardDirigeant({
               const motifUpper = motif.toUpperCase();
               const typeM = String(row.type_mouvement || '').toUpperCase().trim();
 
-              // Exclure les mouvements système auto (identique à GestionMouvements)
               const estSystemeAuto =
                 motifUpper.includes('CMD-') ||
                 motifUpper.includes('LIVRAISON') ||
@@ -429,7 +436,6 @@ export default function DashboardDirigeant({
                 motifUpper.includes('VENTE TICKET');
               if (estSystemeAuto) return;
 
-              // Onglet ACHATS dans GestionMouvements : type_mouvement === 'ENTREE' ou 'APPROVISIONNEMENT'
               const estAchat = typeM === 'ENTREE' || typeM === 'APPROVISIONNEMENT';
               if (!estAchat) return;
 
@@ -472,7 +478,6 @@ export default function DashboardDirigeant({
           }
         }
 
-        // 3. Dépenses comptables (strictement filtrées par module)
         let depensesCompta = null;
 
         if (
@@ -539,6 +544,7 @@ export default function DashboardDirigeant({
           montant,
         }));
 
+        if (!montageActifRef.current) return;
         setMetriquesReelles({
           caBoutique,
           margeBoutique,
@@ -550,64 +556,158 @@ export default function DashboardDirigeant({
           sourceDisponible,
         });
       } catch {
+        if (!montageActifRef.current) return;
         setMetriquesReelles((prev) => ({ ...prev, sourceDisponible: false }));
       }
     },
     [entrepriseId, moduleFiltre, modulesActifs, correspondModuleFiltre]
   );
 
-  const chargerDashboard = useCallback(async () => {
-    setChargement(true);
-    setErreur('');
+  const chargerDashboard = useCallback(
+    async ({ silencieux = false } = {}) => {
+      if (!entrepriseId) return;
+      if (!silencieux) setChargement(true);
+      setErreur('');
 
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) setData(JSON.parse(cached));
-      } catch {}
-    }
-
-    const { debut, fin } = calculerBornesPeriode(periode, dateDebutPerso, dateFinPerso);
-
-    try {
-      const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_dirigeant', {
-        p_entreprise_id: entrepriseId,
-        p_date_debut: debut,
-        p_date_fin: fin,
-        p_module: moduleFiltre,
-      });
-
-      if (rpcError) throw rpcError;
-
-      const payload = Array.isArray(rpcData)
-        ? rpcData[0]?.get_dashboard_dirigeant || rpcData[0]
-        : rpcData?.get_dashboard_dirigeant || rpcData;
-
-      setData(payload || null);
-      if (typeof window !== 'undefined' && payload) {
+      if (typeof window !== 'undefined' && !silencieux) {
         try {
-          localStorage.setItem(cacheKey, JSON.stringify(payload));
+          const cached = localStorage.getItem(cacheKey);
+          if (cached) setData(JSON.parse(cached));
         } catch {}
       }
-    } catch (err) {
-      setErreur(err.message || 'Impossible de charger le tableau de bord.');
-    } finally {
-      await chargerRelationsTables(debut, fin);
-      setChargement(false);
-    }
-  }, [
-    entrepriseId,
-    periode,
-    dateDebutPerso,
-    dateFinPerso,
-    moduleFiltre,
-    cacheKey,
-    chargerRelationsTables,
-  ]);
+
+      const { debut, fin } = calculerBornesPeriode(periode, dateDebutPerso, dateFinPerso);
+
+      try {
+        const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_dirigeant', {
+          p_entreprise_id: entrepriseId,
+          p_date_debut: debut,
+          p_date_fin: fin,
+          p_module: moduleFiltre,
+        });
+
+        if (rpcError) throw rpcError;
+
+        const payload = Array.isArray(rpcData)
+          ? rpcData[0]?.get_dashboard_dirigeant || rpcData[0]
+          : rpcData?.get_dashboard_dirigeant || rpcData;
+
+        if (!montageActifRef.current) return;
+        setData(payload || null);
+        if (typeof window !== 'undefined' && payload) {
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(payload));
+          } catch {}
+        }
+      } catch (err) {
+        if (!montageActifRef.current) return;
+        setErreur(err.message || 'Impossible de charger le tableau de bord.');
+      } finally {
+        await chargerRelationsTables(debut, fin);
+        if (montageActifRef.current) setChargement(false);
+      }
+    },
+    [
+      entrepriseId,
+      periode,
+      dateDebutPerso,
+      dateFinPerso,
+      moduleFiltre,
+      cacheKey,
+      chargerRelationsTables,
+    ]
+  );
+
+  const declencherSynchroInstantanee = useCallback(() => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      chargerDashboard({ silencieux: true });
+    }, 220);
+  }, [chargerDashboard]);
 
   useEffect(() => {
-    if (entrepriseId) chargerDashboard();
+    if (entrepriseId) chargerDashboard({ silencieux: false });
   }, [entrepriseId, chargerDashboard]);
+
+  // Temps réel Supabase + événements locaux/inter-onglets pour refléter chaque saisie sans clic
+  useEffect(() => {
+    if (!entrepriseId) return;
+
+    const tablesSurveillees = [
+      'ventes_historiques',
+      'commandes_livraison',
+      'mouvements_stock',
+      'journal_comptable',
+      'mouvements_caisse',
+      'ecritures_comptables',
+      'articles_stock',
+    ];
+
+    canalSeqRef.current += 1;
+    const canalId = `dash-dirigeant-live-${entrepriseId}-${canalSeqRef.current}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+
+    const channel = supabase.channel(canalId);
+    tablesSurveillees.forEach((table) => {
+      channel.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table,
+          filter: `id_entreprise=eq.${entrepriseId}`,
+        },
+        () => declencherSynchroInstantanee()
+      );
+    });
+
+    channel.subscribe((status) => {
+      if (!montageActifRef.current) return;
+      setEnDirect(status === 'SUBSCRIBED');
+    });
+
+    const onCustomEvent = (evt) => {
+      const targetId = evt?.detail?.entrepriseId;
+      if (!targetId || targetId === entrepriseId) {
+        declencherSynchroInstantanee();
+      }
+    };
+
+    const onStorage = (evt) => {
+      if (!evt?.key) return;
+      if (evt.key.includes(entrepriseId) || evt.key.includes('4ts_sync')) {
+        declencherSynchroInstantanee();
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        chargerDashboard({ silencieux: true });
+      }
+    };
+
+    window.addEventListener('4ts:data-updated', onCustomEvent);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    let bc = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel(`4ts_live_${entrepriseId}`);
+      bc.onmessage = () => declencherSynchroInstantanee();
+    }
+
+    return () => {
+      setEnDirect(false);
+      supabase.removeChannel(channel);
+      window.removeEventListener('4ts:data-updated', onCustomEvent);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      if (bc) bc.close();
+    };
+  }, [entrepriseId, chargerDashboard, declencherSynchroInstantanee]);
 
   const kpis = data?.kpis || {};
   const boutiqueRpc = data?.boutique || {};
@@ -707,13 +807,6 @@ export default function DashboardDirigeant({
     moduleFiltre === 'LIVRAISON' ||
     (!estMonoModule && moduleFiltre === 'GLOBAL' && modulesActifs.includes('LIVRAISON'));
 
-  // Ordre strict demandé :
-  // 1. Chiffre d'affaires
-  // 2. Trésorerie encaissée
-  // 3. Marge brute
-  // 4. DEPENSES ACHAT
-  // 5. Dépenses comptables
-  // 6. Bénéfice estimé
   const cartesKpi = useMemo(() => {
     const detailCa = estMonoModule
       ? `Revenus bruts facturés (${libelleModule(moduleUnique)})`
@@ -799,26 +892,7 @@ export default function DashboardDirigeant({
     beneficeNetEstime,
   ]);
 
-  const exporterResumeWhatsApp = () => {
-    const texte = [
-      `*BILAN DIRIGEANT — ${entrepriseId}*`,
-      `Période : ${periode === 'CUSTOM' ? `${dateDebutPerso} → ${dateFinPerso}` : periode} | Module : ${libelleModule(moduleFiltre)}`,
-      `Chiffre d'affaires : ${formaterFCFA(caActif)}`,
-      `Trésorerie encaissée : ${formaterFCFA(tresorerieEncaissee)}`,
-      `Marge brute : ${formaterFCFA(margeBruteActuelle)} (${margePctActuelle}%)`,
-      `DEPENSES ACHAT : ${formaterFCFA(depensesAchatsAppro)}`,
-      `Dépenses comptables : ${formaterFCFA(depensesComptabilite)}`,
-      `Bénéfice estimé : ${formaterFCFA(beneficeNetEstime)}`,
-    ].join('\n');
-
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(texte);
-      setDetailModale({
-        titre: 'Résumé copié',
-        texte: 'Le bilan détaillé a été copié.',
-      });
-    }
-  };
+  const moduleAffiche = estMonoModule ? libelleModule(moduleUnique) : libelleModule(moduleFiltre);
 
   return (
     <div className="space-y-4 text-slate-900">
@@ -828,67 +902,62 @@ export default function DashboardDirigeant({
         </div>
       )}
 
-      {/* Barre de pilotage */}
+      {/* Barre de pilotage épurée */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-black uppercase tracking-tight">
-                Tableau de bord Directeur
-              </h2>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-black uppercase text-slate-700">
-                {estMonoModule ? libelleModule(moduleUnique) : libelleModule(moduleFiltre)}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500">
-              {entrepriseId} ·{' '}
-              {periode === 'CUSTOM'
-                ? `Du ${dateDebutPerso} au ${dateFinPerso}`
-                : `Période : ${PERIODES.find((p) => p.id === periode)?.label || periode}`}
-            </p>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-black uppercase tracking-tight">
+              Tableau de bord Directeur
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                enDirect ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  enDirect ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                }`}
+              />
+              {enDirect ? 'Live' : 'Auto'}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOuvrirModules && (
+              <button
+                type="button"
+                onClick={onOuvrirModules}
+                aria-label="Retourner à l'accueil de l'application"
+                className="rounded-xl border-2 border-orange-700 bg-orange-600 px-4 py-2 text-xs font-black uppercase tracking-wide text-white shadow-sm hover:bg-orange-700 active:scale-[0.99] transition cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+              >
+                <span aria-hidden="true">🏠</span>
+                <span>Accueil</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            )}
+
             {!estMonoModule && (
               <button
                 type="button"
                 onClick={() => setModaleChoixModuleOuverte(true)}
                 className="rounded-xl border border-slate-900 bg-slate-900 px-3.5 py-1.5 text-xs font-black text-white hover:bg-slate-800 transition cursor-pointer flex items-center gap-1.5"
               >
-                <span>🧩</span> Choix du module
+                <span>🧩</span> {moduleAffiche}
               </button>
             )}
 
             <button
               type="button"
-              onClick={chargerDashboard}
+              onClick={() => chargerDashboard({ silencieux: false })}
               className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold hover:bg-slate-50 cursor-pointer"
             >
               {chargement ? 'Synchro...' : 'Actualiser'}
             </button>
-
-            <button
-              type="button"
-              disabled={licenceExpiree}
-              onClick={exporterResumeWhatsApp}
-              className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
-            >
-              Copier bilan
-            </button>
-
-            {onOuvrirModules && (
-              <button
-                type="button"
-                onClick={onOuvrirModules}
-                className="rounded-xl bg-orange-600 px-3.5 py-1.5 text-xs font-black text-white hover:bg-orange-700 cursor-pointer"
-              >
-                Accueil
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Filtre de date + filtre module */}
+        {/* Filtre de date */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1">
             {PERIODES.map((p) => (
@@ -907,42 +976,24 @@ export default function DashboardDirigeant({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {periode === 'CUSTOM' && (
-              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
-                <span className="font-bold text-slate-500">Du</span>
-                <input
-                  type="date"
-                  value={dateDebutPerso}
-                  onChange={(e) => setDateDebutPerso(e.target.value)}
-                  className="bg-transparent font-bold text-slate-900 outline-none"
-                />
-                <span className="font-bold text-slate-500">au</span>
-                <input
-                  type="date"
-                  value={dateFinPerso}
-                  onChange={(e) => setDateFinPerso(e.target.value)}
-                  className="bg-transparent font-bold text-slate-900 outline-none"
-                />
-              </div>
-            )}
-
-            {!estMonoModule && (
-              <select
-                value={moduleFiltre}
-                onChange={(e) => setModuleFiltre(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800"
-              >
-                <option value="GLOBAL">Module : Consolidé</option>
-                {modulesActifs.includes('BOUTIQUE') && (
-                  <option value="BOUTIQUE">Boutiques</option>
-                )}
-                {modulesActifs.includes('LIVRAISON') && (
-                  <option value="LIVRAISON">Livraison</option>
-                )}
-              </select>
-            )}
-          </div>
+          {periode === 'CUSTOM' && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+              <span className="font-bold text-slate-500">Du</span>
+              <input
+                type="date"
+                value={dateDebutPerso}
+                onChange={(e) => setDateDebutPerso(e.target.value)}
+                className="bg-transparent font-bold text-slate-900 outline-none"
+              />
+              <span className="font-bold text-slate-500">au</span>
+              <input
+                type="date"
+                value={dateFinPerso}
+                onChange={(e) => setDateFinPerso(e.target.value)}
+                className="bg-transparent font-bold text-slate-900 outline-none"
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -983,7 +1034,7 @@ export default function DashboardDirigeant({
         ))}
       </div>
 
-      {/* Blocs modules (ordre aligné : CA / Trésorerie / Marge / Achats) */}
+      {/* Blocs modules */}
       <div
         className={`grid grid-cols-1 gap-4 ${
           afficherBoutique && afficherLivraison ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
@@ -1162,7 +1213,7 @@ export default function DashboardDirigeant({
         </div>
       )}
 
-      {/* Modale détail KPI / copie */}
+      {/* Modale détail KPI */}
       {detailModale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-3">

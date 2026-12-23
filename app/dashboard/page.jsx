@@ -349,7 +349,7 @@ function DashboardContent() {
   const enTrainDeJouerAudio = useRef(false);
   const idsCommandesConnuesGlobal = useRef(new Set());
 
-  const [vueDirigeantActive, setVueDirigeantActive] = useState(true);
+  const [vueDirigeantActive, setVueDirigeantActive] = useState(false);
   const initDirigeantRef = useRef(false);
 
   const estMoisDeDecembre = new Date().getMonth() === 11;
@@ -366,6 +366,18 @@ function DashboardContent() {
   const mettreAJourCompteurSync = () => {
     if (typeof localSync?.compterFileAttente === 'function') {
       setNbEnAttenteSync(localSync.compterFileAttente());
+    }
+  };
+
+  const allerAccueilModule = () => {
+    maintenirContinuitéSessionLocale();
+    setVueDirigeantActive(false);
+    setModuleActif(null);
+    setOngletNavigation('accueil');
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('4ts_onglet_dashboard', 'accueil');
+      } catch (e) {}
     }
   };
 
@@ -445,6 +457,7 @@ function DashboardContent() {
     if (entrepriseIdParam && entrepriseIdParam !== session.entLocal) {
       setModuleActif(null);
       setOngletNavigation('accueil');
+      setVueDirigeantActive(false);
     }
     setAuthentifie(true);
 
@@ -955,6 +968,7 @@ function DashboardContent() {
         }
         setModuleActif(null);
         setOngletNavigation('accueil');
+        setVueDirigeantActive(false);
       } else if (modActuelStorage && modulesAutorisesFinal.includes(modActuelStorage)) {
         setModuleCourant(modActuelStorage);
       }
@@ -1055,13 +1069,39 @@ function DashboardContent() {
     return ['BOUTIQUE', 'LIVRAISON'];
   })();
 
+  // ✅ À la première connexion du Directeur (une seule fois par session), ouverture directe du Dashboard Directeur
   useEffect(() => {
     if (!mounted || !authentifie || modeExplorerPublic) return;
-    if (!initDirigeantRef.current) {
-      initDirigeantRef.current = true;
-      setVueDirigeantActive(Boolean(estAdministrateurGlobal));
+    if (!estAdministrateurGlobal) {
+      setVueDirigeantActive(false);
+      return;
     }
-  }, [mounted, authentifie, modeExplorerPublic, estAdministrateurGlobal]);
+    if (initDirigeantRef.current) return;
+    initDirigeantRef.current = true;
+
+    const cleSessionDirigeant = `4ts_dirigeant_init_${entrepriseIdEffectifDirigeant}_${emailActuel || utilisateurConnecte || 'admin'}`;
+    let dejaOuvertCetteSession = false;
+    try {
+      dejaOuvertCetteSession = sessionStorage.getItem(cleSessionDirigeant) === '1';
+      if (!dejaOuvertCetteSession) {
+        sessionStorage.setItem(cleSessionDirigeant, '1');
+      }
+    } catch (e) {}
+
+    if (!dejaOuvertCetteSession && ongletNavigation === 'accueil' && !moduleActif) {
+      setVueDirigeantActive(true);
+    }
+  }, [
+    mounted,
+    authentifie,
+    modeExplorerPublic,
+    estAdministrateurGlobal,
+    entrepriseIdEffectifDirigeant,
+    emailActuel,
+    utilisateurConnecte,
+    ongletNavigation,
+    moduleActif,
+  ]);
 
   useEffect(() => {
     if (!mounted || !licenceExpiree) return;
@@ -1297,10 +1337,7 @@ function DashboardContent() {
           <GestionTarifsCaisses
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            onRetourAccueil={() => {
-              setModuleActif(null);
-              setOngletNavigation('accueil');
-            }}
+            onRetourAccueil={allerAccueilModule}
           />
         );
       case 'emplacements':
@@ -1687,9 +1724,7 @@ function DashboardContent() {
                     setModuleActif(null);
                     setOngletNavigation('rapports');
                   } else {
-                    setModuleActif(null);
-                    setOngletNavigation('accueil');
-                    if (estAdministrateurGlobal) setVueDirigeantActive(true);
+                    allerAccueilModule();
                   }
                 }}
                 className={`${
@@ -1736,7 +1771,7 @@ function DashboardContent() {
               entrepriseId={entrepriseIdEffectifDirigeant}
               modulesSouscrits={modulesSouscrits}
               licenceExpiree={estSuperAdmin ? false : licenceExpiree}
-              onOuvrirModules={() => setVueDirigeantActive(false)}
+              onOuvrirModules={allerAccueilModule}
             />
           </div>
         ) : ongletEffectif === 'rapports' && !moduleEffectif && !estModeElectorat ? (
@@ -2187,14 +2222,9 @@ function DashboardContent() {
       >
         {!modeExplorerPublic && (
           <button
-            onClick={() => {
-              maintenirContinuitéSessionLocale();
-              setOngletNavigation('accueil');
-              setModuleActif(null);
-              if (estAdministrateurGlobal) setVueDirigeantActive(true);
-            }}
+            onClick={allerAccueilModule}
             className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
-              ongletEffectif === 'accueil' && !moduleEffectif
+              ongletEffectif === 'accueil' && !moduleEffectif && !afficherDashboardDirigeant
                 ? isDarkMode
                   ? 'text-cyan-400 font-extrabold scale-105'
                   : 'text-blue-600 font-extrabold scale-105'
@@ -2204,9 +2234,7 @@ function DashboardContent() {
             }`}
           >
             <span className="text-lg">🏠</span>
-            <span className="text-[10px]">
-              {estAdministrateurGlobal ? 'Directeur' : 'Accueil'}
-            </span>
+            <span className="text-[10px]">Accueil</span>
           </button>
         )}
 
