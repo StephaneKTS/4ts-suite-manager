@@ -99,29 +99,50 @@ const lireModuleActifDepuisStorage = (fallback = 'BOUTIQUE') => {
   );
 };
 
-const lireHeadersAuth4TS = (entrepriseId) => {
-  if (typeof window === 'undefined') {
-    return {
-      'x-4ts-entreprise-id': String(entrepriseId || '').trim(),
-      'x-4ts-user-email': '',
-      'x-4ts-session-token': '',
-    };
-  }
+const lireHeadersAuth4TS = async (entrepriseId) => {
+  const baseHeaders = {
+    'x-4ts-entreprise-id': String(entrepriseId || '').trim(),
+    'x-4ts-user-email': '',
+    'x-4ts-session-token': '',
+    'x-4ts-role': '',
+  };
+  if (typeof window === 'undefined') return baseHeaders;
+
   let email = '';
   let token = '';
-  try {
-    const rawUser =
-      localStorage.getItem('4ts_user') ||
-      localStorage.getItem('utilisateur_connecte') ||
-      localStorage.getItem('utilisateur_actif') ||
-      sessionStorage.getItem('4ts_user') ||
-      '';
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      email = String(parsed?.email || '').trim().toLowerCase();
-      token = String(parsed?.token || parsed?.session_token || parsed?.access_token || '').trim();
-    }
-  } catch {}
+  let role = '';
+
+  const clesUsers = [
+    '4ts_user',
+    'utilisateur_connecte',
+    'utilisateur_actif',
+    '4ts_super_admin',
+    'super_admin_user',
+  ];
+
+  for (const cle of clesUsers) {
+    try {
+      const raw = localStorage.getItem(cle) || sessionStorage.getItem(cle) || '';
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!email) email = String(parsed?.email || '').trim().toLowerCase();
+      if (!token) {
+        token = String(
+          parsed?.token ||
+            parsed?.session_token ||
+            parsed?.access_token ||
+            parsed?.jwt ||
+            parsed?.super_admin_token ||
+            ''
+        ).trim();
+      }
+      if (!role) {
+        role = String(parsed?.role || parsed?.nom_role || parsed?.type_compte || '')
+          .trim()
+          .toUpperCase();
+      }
+    } catch {}
+  }
 
   if (!email) {
     email = String(
@@ -133,20 +154,51 @@ const lireHeadersAuth4TS = (entrepriseId) => {
       .trim()
       .toLowerCase();
   }
+
   if (!token) {
-    token = String(
-      localStorage.getItem('4ts_session_token') ||
-        sessionStorage.getItem('4ts_session_token') ||
-        localStorage.getItem('4ts_auth_token') ||
-        ''
-    ).trim();
+    const clesTokens = [
+      '4ts_session_token',
+      '4ts_auth_token',
+      '4ts_super_admin_token',
+      'sb-access-token',
+      'supabase_access_token',
+    ];
+    for (const cle of clesTokens) {
+      const val = String(localStorage.getItem(cle) || sessionStorage.getItem(cle) || '').trim();
+      if (val) {
+        token = val;
+        break;
+      }
+    }
   }
 
-  return {
+  if (!token) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const accessToken = data?.session?.access_token;
+      if (accessToken) token = String(accessToken).trim();
+      if (!email && data?.session?.user?.email) {
+        email = String(data.session.user.email).trim().toLowerCase();
+      }
+    } catch {}
+  }
+
+  if (!role) {
+    role = String(localStorage.getItem('4ts_role') || sessionStorage.getItem('4ts_role') || '')
+      .trim()
+      .toUpperCase();
+  }
+
+  const headers = {
     'x-4ts-entreprise-id': String(entrepriseId || '').trim(),
     'x-4ts-user-email': email,
     'x-4ts-session-token': token,
+    'x-4ts-role': role,
   };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 };
 
 const normaliserTelephoneCanonique = (valeur) => {
@@ -223,11 +275,51 @@ const ecrireDansRegistreLocal = (cle, userObj, entree) => {
   } catch {}
 };
 
+const supprimerDansRegistreLocal = (cle, userObj) => {
+  if (typeof window === 'undefined' || !userObj) return;
+  try {
+    const registre = lireRegistreLocal(cle);
+    if (userObj.id !== null && userObj.id !== undefined && String(userObj.id).trim() !== '') {
+      delete registre[`ID:${String(userObj.id).trim()}`];
+    }
+    const email = String(userObj.email || '').trim().toLowerCase();
+    if (email) delete registre[`EMAIL:${email}`];
+    const nom = String(userObj.nom_complet || '').trim().toUpperCase();
+    const prenom = String(userObj.prenom || '').trim().toUpperCase();
+    if (nom || prenom) delete registre[`NOM:${nom}_${prenom}`];
+    localStorage.setItem(cle, JSON.stringify(registre));
+  } catch {}
+};
+
 const trouverEntreeRegistreLocal = (registre, u) => {
   const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
   const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
   const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
   return (cleId && registre[cleId]) || (cleEmail && registre[cleEmail]) || registre[cleNom] || null;
+};
+
+const cleRegistreMdpUser = (entrepriseId) =>
+  `4ts_mdp_users_${String(entrepriseId || '').trim()}`;
+
+const enregistrerMotDePasseLocal = (entrepriseId, userObj, motDePasse) => {
+  const mdp = String(motDePasse || '').trim();
+  if (!mdp) return;
+  ecrireDansRegistreLocal(cleRegistreMdpUser(entrepriseId), userObj, {
+    mot_de_passe: mdp,
+    updated_at: Date.now(),
+  });
+};
+
+const lireMotDePasseLocal = (entrepriseId, userObj) => {
+  const entree = trouverEntreeRegistreLocal(
+    lireRegistreLocal(cleRegistreMdpUser(entrepriseId)),
+    userObj
+  );
+  return entree?.mot_de_passe ? String(entree.mot_de_passe) : '';
+};
+
+const effacerMotDePasseLocal = (entrepriseId, userObj) => {
+  supprimerDansRegistreLocal(cleRegistreMdpUser(entrepriseId), userObj);
 };
 
 const cleRegistreDepotsUser = (entrepriseId, moduleActuel) =>
@@ -463,6 +555,14 @@ const ecrireCacheSecurise = (cle, valeur) => {
   } catch {}
 };
 
+const handleInputFocusSelect = (e) => {
+  try {
+    if (e?.target && typeof e.target.select === 'function') {
+      e.target.select();
+    }
+  } catch {}
+};
+
 export default function GestionUtilisateurs({
   entrepriseId = '4TS-TEST',
   isDarkMode = false,
@@ -606,6 +706,7 @@ export default function GestionUtilisateurs({
     pays: 'cmr',
     telephone: '',
     mot_de_passe: '',
+    has_password: false,
     id_role: '',
     nom_role: '',
     id_caisse: '',
@@ -664,13 +765,14 @@ export default function GestionUtilisateurs({
 
   const appelApiUtilisateurs = useCallback(
     async (method, { id = null, payload = null } = {}) => {
+      const authHeaders = await lireHeadersAuth4TS(entrepriseId);
       const headers = {
-        ...lireHeadersAuth4TS(entrepriseId),
+        ...authHeaders,
         'Content-Type': 'application/json',
       };
       const query =
         method === 'GET'
-          ? `?entrepriseId=${encodeURIComponent(entrepriseId)}`
+          ? `?entrepriseId=${encodeURIComponent(entrepriseId)}&module=${encodeURIComponent(moduleActuel)}`
           : method === 'DELETE'
             ? `?entrepriseId=${encodeURIComponent(entrepriseId)}&id=${encodeURIComponent(id)}`
             : '';
@@ -692,7 +794,7 @@ export default function GestionUtilisateurs({
       }
       return data;
     },
-    [entrepriseId]
+    [entrepriseId, moduleActuel]
   );
 
   const rafraichirCaissesDepuisBase = async () => {
@@ -714,7 +816,7 @@ export default function GestionUtilisateurs({
         return listeFinale;
       }
     } catch (err) {
-      console.error('Erreur chargement caisses :', err.message);
+      console.warn('Chargement caisses (repli cache) :', err?.message || err);
     } finally {
       setChargementCaissesModale(false);
     }
@@ -740,7 +842,7 @@ export default function GestionUtilisateurs({
         return listeFinale;
       }
     } catch (err) {
-      console.error('Erreur chargement dépôts :', err.message);
+      console.warn('Chargement dépôts (repli cache) :', err?.message || err);
     } finally {
       setChargementDepotsModale(false);
     }
@@ -762,7 +864,7 @@ export default function GestionUtilisateurs({
         return bureauxEntreprise;
       }
     } catch (err) {
-      console.error('Erreur chargement bureaux de vote :', err.message);
+      console.warn('Chargement bureaux de vote (repli cache) :', err?.message || err);
     } finally {
       setChargementBureauxModale(false);
     }
@@ -814,6 +916,15 @@ export default function GestionUtilisateurs({
         );
       }
 
+      const mdpLocal = aDroitAppli
+        ? String(u.mot_de_passe || '').trim() || lireMotDePasseLocal(entrepriseId, u)
+        : '';
+      if (aDroitAppli && mdpLocal) {
+        enregistrerMotDePasseLocal(entrepriseId, u, mdpLocal);
+      } else if (!aDroitAppli) {
+        effacerMotDePasseLocal(entrepriseId, u);
+      }
+
       const cleUnique = u.id
         ? String(u.id)
         : `${(u.nom_complet || '').trim().toUpperCase()}_${(u.prenom || '').trim().toUpperCase()}_${(u.nom_role || '').trim().toUpperCase()}`;
@@ -832,7 +943,8 @@ export default function GestionUtilisateurs({
           id_bureau_vote_defaut: bureauDefautFinal || null,
           bureaux_vote_autorises: bureauxAutorisesFinal,
           acces_application: aDroitAppli,
-          mot_de_passe: aDroitAppli ? u.mot_de_passe || '' : null,
+          has_password: Boolean(u.has_password || mdpLocal),
+          mot_de_passe: aDroitAppli ? mdpLocal : null,
           permissions: permissionsFinal,
         });
       }
@@ -979,13 +1091,14 @@ export default function GestionUtilisateurs({
         rolesNettoyes,
         listeModulesSouscrits
       );
-      setUtilisateursBruts(listUsers);
+      setUtilisateursBruts(usersStrictEntreprise.length > 0 ? usersStrictEntreprise : listUsers);
       setUtilisateurs(listUsers);
       ecrireCacheSecurise(cleCacheUtilisateurs, listUsers);
     } catch (err) {
-      console.error('Erreur chargement utilisateurs :', err?.message || err);
+      const msg = err?.message || 'réseau';
+      console.warn('Erreur chargement utilisateurs (repli cache) :', msg);
       setErreurChargement(
-        `Synchronisation API impossible (${err?.message || 'réseau'}). Affichage du cache local.`
+        `Synchronisation API impossible (${msg}). Affichage du cache local.`
       );
     } finally {
       setChargement(false);
@@ -1288,6 +1401,9 @@ export default function GestionUtilisateurs({
     const paysObj = LISTE_PAYS.find((p) => p.code === nouveauUser.pays) || LISTE_PAYS[0];
     const chiffresPur = (nouveauUser.telephone || '').replace(/[^0-9]/g, '');
     const mdpNettoye = String(nouveauUser.mot_de_passe || '').trim();
+    const mdpDejaEnregistre =
+      Boolean(nouveauUser.has_password) ||
+      Boolean(userEnEdition && lireMotDePasseLocal(entrepriseId, userEnEdition));
 
     if (nouveauUser.acces_application) {
       const avaitDejaLicence = Boolean(userEnEdition?.acces_application);
@@ -1312,7 +1428,7 @@ export default function GestionUtilisateurs({
         });
         return;
       }
-      if (!mdpNettoye) {
+      if (!mdpNettoye && !mdpDejaEnregistre) {
         setEtatModale({
           ouverte: true,
           titre: 'Mot de passe requis',
@@ -1462,20 +1578,38 @@ export default function GestionUtilisateurs({
       const prenomCollab = (nouveauUser.prenom || '').trim().toUpperCase();
 
       if (estRoleLivreurStrict && !emplacementIdFinal) {
-        const { data: empCree, error: errEmp } = await supabase
-          .from('emplacements_stock')
-          .insert([
-            {
-              id_entreprise: entrepriseId,
-              module: 'LIVRAISON',
-              nom_emplacement: nomNomCollab,
-              responsable_emplacement: nomNomCollab,
-            },
-          ])
-          .select()
-          .maybeSingle();
-        if (!errEmp && empCree) emplacementIdFinal = empCree.id;
+        const existant = emplacements.find(
+          (e) =>
+            String(e.nom_emplacement || '').trim().toUpperCase() === nomNomCollab &&
+            normaliserCodeModule(e.module) === 'LIVRAISON'
+        );
+        if (existant?.id) {
+          emplacementIdFinal = existant.id;
+        } else {
+          try {
+            const { data: empCree, error: errEmp } = await supabase
+              .from('emplacements_stock')
+              .insert([
+                {
+                  id_entreprise: entrepriseId,
+                  module: 'LIVRAISON',
+                  nom_emplacement: nomNomCollab,
+                  responsable_emplacement: nomNomCollab,
+                },
+              ])
+              .select()
+              .maybeSingle();
+            if (!errEmp && empCree) {
+              emplacementIdFinal = empCree.id;
+              setEmplacements((prev) => [...prev, empCree]);
+            }
+          } catch {}
+        }
       }
+
+      const mdpSaisi = String(nouveauUser.mot_de_passe || '').trim();
+      const mdpPrecedent = userEnEdition ? lireMotDePasseLocal(entrepriseId, userEnEdition) : '';
+      const mdpEffectif = aDroitAppli ? mdpSaisi || mdpPrecedent || null : null;
 
       const basePayload = {
         id_entreprise: entrepriseId,
@@ -1497,7 +1631,7 @@ export default function GestionUtilisateurs({
         email: emailFinal,
         pays: nouveauUser.pays,
         telephone: numeroComplet,
-        mot_de_passe: aDroitAppli ? String(nouveauUser.mot_de_passe || '').trim() : null,
+        mot_de_passe: mdpEffectif,
         id_role: nouveauUser.id_role || null,
         nom_role: nomRoleFinal,
         id_caisse: caisseDefautNettoyee,
@@ -1540,6 +1674,12 @@ export default function GestionUtilisateurs({
         };
       }
 
+      if (aDroitAppli && mdpEffectif) {
+        enregistrerMotDePasseLocal(entrepriseId, savedUser, mdpEffectif);
+      } else if (!aDroitAppli) {
+        effacerMotDePasseLocal(entrepriseId, savedUser);
+      }
+
       enregistrerDansRegistreDepotsLocal(
         entrepriseId,
         moduleActuel,
@@ -1577,7 +1717,8 @@ export default function GestionUtilisateurs({
         id_bureau_vote_defaut: bureauDefautNettoye || null,
         bureaux_vote_autorises: listeBureauxFinale,
         acces_application: aDroitAppli,
-        mot_de_passe: aDroitAppli ? savedUser.mot_de_passe || '' : null,
+        has_password: Boolean(aDroitAppli && (savedUser.has_password || mdpEffectif)),
+        mot_de_passe: aDroitAppli ? mdpEffectif || '' : null,
         permissions: permissionsEffectives,
       };
 
@@ -1589,15 +1730,15 @@ export default function GestionUtilisateurs({
 
       setUtilisateursBruts((prev) => {
         const sansAncien = prev.filter((u) => String(u.id) !== String(userNormalise.id));
+        return [...sansAncien, userNormalise];
+      });
+      setUtilisateurs((prev) => {
+        const sansAncien = prev.filter((u) => String(u.id) !== String(userNormalise.id));
         const prochaineListe = appartientModuleCourant
           ? [...sansAncien, userNormalise]
           : sansAncien;
         ecrireCacheSecurise(cleCacheUtilisateurs, prochaineListe);
         return prochaineListe;
-      });
-      setUtilisateurs((prev) => {
-        const sansAncien = prev.filter((u) => String(u.id) !== String(userNormalise.id));
-        return appartientModuleCourant ? [...sansAncien, userNormalise] : sansAncien;
       });
 
       notifierChangementPersonnel(entrepriseId, userEnEdition ? 'UPDATE' : 'INSERT', savedUser);
@@ -1653,6 +1794,9 @@ export default function GestionUtilisateurs({
       modulesSouscrits.includes(m)
     );
     const aDroitAppli = Boolean(user.acces_application);
+    const mdpLocal = aDroitAppli
+      ? String(user.mot_de_passe || '').trim() || lireMotDePasseLocal(entrepriseId, user)
+      : '';
     const caissesAutoriseesDetectees = extraireCaissesAutoriseesUtilisateur(user);
     const caisseDefautDetectee =
       user.id_caisse_defaut || user.id_caisse || caissesAutoriseesDetectees[0] || '';
@@ -1685,7 +1829,8 @@ export default function GestionUtilisateurs({
       email: (user.email || '').toLowerCase(),
       pays: user.pays || paysTrouve.code,
       telephone: telLocal.replace(/[^0-9]/g, ''),
-      mot_de_passe: aDroitAppli ? user.mot_de_passe || '' : '',
+      mot_de_passe: mdpLocal,
+      has_password: Boolean(user.has_password || mdpLocal),
       id_role: roleIdMatch,
       nom_role: user.nom_role || '',
       id_caisse: caisseDefautDetectee ? String(caisseDefautDetectee) : '',
@@ -1725,13 +1870,14 @@ export default function GestionUtilisateurs({
         try {
           const userSupprime = { ...userEnEdition };
           await appelApiUtilisateurs('DELETE', { id: userEnEdition.id });
+          effacerMotDePasseLocal(entrepriseId, userSupprime);
 
-          setUtilisateursBruts((prev) => {
+          setUtilisateursBruts((prev) => prev.filter((u) => String(u.id) !== String(userSupprime.id)));
+          setUtilisateurs((prev) => {
             const prochaineListe = prev.filter((u) => String(u.id) !== String(userSupprime.id));
             ecrireCacheSecurise(cleCacheUtilisateurs, prochaineListe);
             return prochaineListe;
           });
-          setUtilisateurs((prev) => prev.filter((u) => String(u.id) !== String(userSupprime.id)));
           notifierChangementPersonnel(entrepriseId, 'DELETE', userSupprime);
           annulerForm();
           await chargerDonnees();
@@ -1772,10 +1918,16 @@ export default function GestionUtilisateurs({
     [utilisateurs, entrepriseId, moduleActuel]
   );
 
-  const nbLicencesUtilisees = useMemo(
-    () => utilisateursStricts.filter((u) => Boolean(u.acces_application)).length,
-    [utilisateursStricts]
-  );
+  const nbLicencesUtilisees = useMemo(() => {
+    const source = utilisateursBruts.length > 0 ? utilisateursBruts : utilisateursStricts;
+    const parIdentifiant = new Map();
+    source.forEach((u, idx) => {
+      const cle = u?.id ? String(u.id) : `idx_${idx}`;
+      parIdentifiant.set(cle, Boolean(u?.acces_application));
+    });
+    return Array.from(parIdentifiant.values()).filter(Boolean).length;
+  }, [utilisateursBruts, utilisateursStricts]);
+
   const limiteLicenceMax = entrepriseInfo?.limite_utilisateurs || 5;
 
   const mapIdStables = useMemo(() => {
@@ -2074,6 +2226,7 @@ export default function GestionUtilisateurs({
                           ...prev,
                           acces_application: coche,
                           mot_de_passe: coche ? prev.mot_de_passe : '',
+                          has_password: coche ? prev.has_password : false,
                         }));
                       }}
                       className="sr-only peer cursor-pointer"
@@ -2122,6 +2275,7 @@ export default function GestionUtilisateurs({
                       required
                       disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.nom_complet}
+                      onFocus={handleInputFocusSelect}
                       onChange={(e) =>
                         setNouveauUser({ ...nouveauUser, nom_complet: e.target.value.toUpperCase() })
                       }
@@ -2137,6 +2291,7 @@ export default function GestionUtilisateurs({
                       type="text"
                       disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.prenom}
+                      onFocus={handleInputFocusSelect}
                       onChange={(e) =>
                         setNouveauUser({ ...nouveauUser, prenom: e.target.value.toUpperCase() })
                       }
@@ -2237,16 +2392,22 @@ export default function GestionUtilisateurs({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
-                        Mot de Passe de Connexion *
+                        Mot de Passe de Connexion {nouveauUser.has_password ? '(enregistré)' : '*'}
                       </label>
                       <div className="relative flex items-center">
                         <input
                           type={afficherMotDePasse ? 'text' : 'password'}
                           disabled={enTrainDeSauvegarder || estLectureSeule}
-                          required={nouveauUser.acces_application}
+                          required={nouveauUser.acces_application && !nouveauUser.has_password}
                           value={nouveauUser.mot_de_passe}
+                          onFocus={handleInputFocusSelect}
                           onChange={(e) =>
                             setNouveauUser({ ...nouveauUser, mot_de_passe: e.target.value })
+                          }
+                          placeholder={
+                            nouveauUser.has_password
+                              ? 'Défini (saisir pour modifier)'
+                              : 'Mot de passe ou PIN'
                           }
                           autoComplete="new-password"
                           className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-bold text-slate-900 text-[10px] focus:ring-1 focus:ring-orange-500 focus:outline-none font-mono pr-7"
@@ -2269,6 +2430,7 @@ export default function GestionUtilisateurs({
                         type="email"
                         disabled={enTrainDeSauvegarder || estLectureSeule}
                         value={nouveauUser.email}
+                        onFocus={handleInputFocusSelect}
                         onChange={(e) =>
                           setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })
                         }
@@ -2310,6 +2472,7 @@ export default function GestionUtilisateurs({
                         disabled={enTrainDeSauvegarder || estLectureSeule}
                         maxLength={paysActuelObj.longueur}
                         value={nouveauUser.telephone}
+                        onFocus={handleInputFocusSelect}
                         onChange={gererSaisieTelephone}
                         className="w-full p-1.5 font-mono text-[10px] font-bold bg-slate-50 text-slate-900 focus:outline-none"
                       />
@@ -2326,6 +2489,7 @@ export default function GestionUtilisateurs({
                       type="email"
                       disabled={enTrainDeSauvegarder || estLectureSeule}
                       value={nouveauUser.email}
+                      onFocus={handleInputFocusSelect}
                       onChange={(e) =>
                         setNouveauUser({ ...nouveauUser, email: e.target.value.toLowerCase() })
                       }
@@ -2511,6 +2675,7 @@ export default function GestionUtilisateurs({
         </div>
       )}
 
+      {/* Modales inchangées */}
       {afficherModaleBureaux && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[82vh] p-4 flex flex-col space-y-3">
@@ -2536,6 +2701,7 @@ export default function GestionUtilisateurs({
               <input
                 type="text"
                 value={rechercheBureauModale}
+                onFocus={handleInputFocusSelect}
                 onChange={(e) => setRechercheBureauModale(e.target.value.toUpperCase())}
                 placeholder="Rechercher un bureau, commune ou centre..."
                 autoFocus
@@ -2664,6 +2830,7 @@ export default function GestionUtilisateurs({
               <input
                 type="text"
                 value={rechercheCaisseModale}
+                onFocus={handleInputFocusSelect}
                 onChange={(e) => setRechercheCaisseModale(e.target.value.toUpperCase())}
                 placeholder="Rechercher une caisse..."
                 autoFocus
@@ -2792,6 +2959,7 @@ export default function GestionUtilisateurs({
               <input
                 type="text"
                 value={rechercheDepotModale}
+                onFocus={handleInputFocusSelect}
                 onChange={(e) => setRechercheDepotModale(e.target.value.toUpperCase())}
                 placeholder="Rechercher un dépôt..."
                 autoFocus
@@ -2918,6 +3086,7 @@ export default function GestionUtilisateurs({
               <input
                 type="text"
                 value={rechercheRoleModale}
+                onFocus={handleInputFocusSelect}
                 onChange={(e) => setRechercheRoleModale(e.target.value.toUpperCase())}
                 placeholder="Rechercher un rôle..."
                 autoFocus
@@ -3166,6 +3335,7 @@ export default function GestionUtilisateurs({
               type="text"
               disabled={enTrainDeSauvegarder}
               value={recherche}
+              onFocus={handleInputFocusSelect}
               onChange={(e) => setRecherche(e.target.value.toUpperCase())}
               placeholder="RECHERCHER PAR NOM, RÔLE, EMAIL OU TÉLÉPHONE..."
               className={inputStyle}
