@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { usePermissions } from '@/lib/usePermissions';
 import { localSync } from '../../lib/localSync';
@@ -33,49 +33,14 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
     onConfirmer: null
   });
 
-  useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      verifierEtSynchroniserFileAttente();
-    };
-    const handleOffline = () => {
-      setIsOnline(false);
-    };
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    mettreAJourCompteurFileAttente();
-
-    if (typeof window !== 'undefined') {
-      const userLocal = localStorage.getItem('utilisateurConnecte') || localStorage.getItem('utilisateur_connecte');
-      const emailLocal = localStorage.getItem('emailConnecte') || localStorage.getItem('email_connecte');
-      if (userLocal) {
-        try {
-          const parsed = JSON.parse(userLocal);
-          setUtilisateurConnecte((parsed.nom_complet || parsed.nom || userLocal).toUpperCase());
-          if (parsed.email) setEmailConnecte(parsed.email);
-        } catch {
-          setUtilisateurConnecte(userLocal.toUpperCase());
-        }
-      }
-      if (emailLocal) setEmailConnecte(emailLocal);
-    }
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, [entrepriseId, moduleActuel]);
-
-  const mettreAJourCompteurFileAttente = () => {
+  const mettreAJourCompteurFileAttente = useCallback(() => {
     try {
       const queue = JSON.parse(localStorage.getItem(`4ts_depots_queue_${entrepriseId}_${moduleActuel}`) || '[]');
       setPendingActionsCount(queue.length);
     } catch (e) {
       setPendingActionsCount(0);
     }
-  };
+  }, [entrepriseId, moduleActuel]);
 
   const ajouterActionHorsLigne = (typeAction, payload) => {
     try {
@@ -88,95 +53,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
     }
   };
 
-  const verifierEtSynchroniserFileAttente = async () => {
-    if (!navigator.onLine) return;
-    try {
-      const queue = JSON.parse(localStorage.getItem(`4ts_depots_queue_${entrepriseId}_${moduleActuel}`) || '[]');
-      if (queue.length === 0) return;
-
-      const resteQueue = [];
-
-      for (const action of queue) {
-        try {
-          if (action.type === 'INSERT_DEPOT') {
-            const { error } = await supabase.from('depots_stock').insert([action.payload]);
-            if (error) throw error;
-          } else if (action.type === 'UPDATE_DEPOT') {
-            const { error } = await supabase.from('depots_stock').update(action.payload.data).eq('id', action.payload.id);
-            if (error) throw error;
-          } else if (action.type === 'DELETE_DEPOT') {
-            const { error } = await supabase.from('depots_stock').delete().eq('id', action.payload.id);
-            if (error) throw error;
-          }
-        } catch (err) {
-          resteQueue.push(action);
-        }
-      }
-
-      localStorage.setItem(`4ts_depots_queue_${entrepriseId}_${moduleActuel}`, JSON.stringify(resteQueue));
-      mettreAJourCompteurFileAttente();
-      if (resteQueue.length === 0) {
-        chargerDepots(true);
-      }
-    } catch (err) {
-      console.error('Erreur globale synchronisation dépôts :', err);
-    }
-  };
-
-  const emailActuel = emailConnecte || '';
-  const estSuperAdmin = emailActuel.toLowerCase().trim() === 'stephs7352@gmail.com';
-
-  const { verifierPermission, verifierCreation, verifierModification, verifierSuppression } = usePermissions(
-    entrepriseId,
-    utilisateurConnecte,
-    emailConnecte,
-    moduleActuel
-  );
-
-  const permissions = {
-    lecture: verifierPermission('depots_stock', estSuperAdmin),
-    creation: verifierCreation('depots_stock', estSuperAdmin),
-    modification: verifierModification('depots_stock', estSuperAdmin),
-    suppression: verifierSuppression('depots_stock', estSuperAdmin),
-  };
-
-  const [depots, setDepots] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localSync.recupererDonneesLocales(cleCacheDepots) || [];
-    }
-    return [];
-  });
-
-  const [emplacementsParDepot, setEmplacementsParDepot] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localSync.recupererDonneesLocales(cleCacheEmplacements) || {};
-    }
-    return {};
-  });
-
-  const [chargement, setChargement] = useState(false);
-  const [afficherFormDepot, setAfficherFormDepot] = useState(false);
-  const [depotEnEdition, setDepotEnEdition] = useState(null);
-
-  const [limiteDepots, setLimiteDepots] = useState(20);
-  const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
-
-  const [depotOuvertId, setDepotOuvertId] = useState(null);
-
-  const [nouveauDepot, setNouveauDepot] = useState({
-    nom_depot: '',
-    adresse_localisation: '',
-    responsable_depot: '',
-    est_depot_par_defaut: false,
-  });
-
-  const listePersonnel = [
-    { id: '1', nom: 'THÉODORE STÉPHANE' },
-    { id: '2', nom: 'ORNELLA' },
-    { id: '3', nom: 'RESPONSABLE MAGASIN A' },
-  ];
-
-  const chargerDepots = async (silencieux = false) => {
+  const chargerDepots = useCallback(async (silencieux = false) => {
     const donneesLocales = localSync.recupererDonneesLocales(cleCacheDepots);
     if (donneesLocales && donneesLocales.length > 0) {
       setDepots(donneesLocales);
@@ -229,12 +106,128 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
     } finally {
       setChargement(false);
     }
+  }, [entrepriseId, moduleActuel, cleCacheDepots, cleCacheEmplacements]);
+
+  const verifierEtSynchroniserFileAttente = useCallback(async () => {
+    if (!navigator.onLine) return;
+    try {
+      const queue = JSON.parse(localStorage.getItem(`4ts_depots_queue_${entrepriseId}_${moduleActuel}`) || '[]');
+      if (queue.length === 0) return;
+
+      const resteQueue = [];
+
+      for (const action of queue) {
+        try {
+          if (action.type === 'INSERT_DEPOT') {
+            const { error } = await supabase.from('depots_stock').insert([action.payload]);
+            if (error) throw error;
+          } else if (action.type === 'UPDATE_DEPOT') {
+            const { error } = await supabase.from('depots_stock').update(action.payload.data).eq('id', action.payload.id);
+            if (error) throw error;
+          } else if (action.type === 'DELETE_DEPOT') {
+            const { error } = await supabase.from('depots_stock').delete().eq('id', action.payload.id);
+            if (error) throw error;
+          }
+        } catch (err) {
+          resteQueue.push(action);
+        }
+      }
+
+      localStorage.setItem(`4ts_depots_queue_${entrepriseId}_${moduleActuel}`, JSON.stringify(resteQueue));
+      mettreAJourCompteurFileAttente();
+      if (resteQueue.length === 0) {
+        chargerDepots(true);
+      }
+    } catch (err) {
+      console.error('Erreur globale synchronisation dépôts :', err);
+    }
+  }, [entrepriseId, moduleActuel, mettreAJourCompteurFileAttente, chargerDepots]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      verifierEtSynchroniserFileAttente();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    mettreAJourCompteurFileAttente();
+
+    if (typeof window !== 'undefined') {
+      const userLocal = localStorage.getItem('utilisateurConnecte') || localStorage.getItem('utilisateur_connecte');
+      const emailLocal = localStorage.getItem('emailConnecte') || localStorage.getItem('email_connecte');
+      if (userLocal) {
+        try {
+          const parsed = JSON.parse(userLocal);
+          setUtilisateurConnecte((parsed.nom_complet || parsed.nom || userLocal).toUpperCase());
+          if (parsed.email) setEmailConnecte(parsed.email);
+        } catch {
+          setUtilisateurConnecte(userLocal.toUpperCase());
+        }
+      }
+      if (emailLocal) setEmailConnecte(emailLocal);
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [entrepriseId, moduleActuel, mettreAJourCompteurFileAttente, verifierEtSynchroniserFileAttente]);
+
+  const emailActuel = emailConnecte || '';
+  const estSuperAdmin = emailActuel.toLowerCase().trim() === 'stephs7352@gmail.com';
+
+  const { verifierPermission, verifierCreation, verifierModification, verifierSuppression } = usePermissions(
+    entrepriseId,
+    utilisateurConnecte,
+    emailConnecte,
+    moduleActuel
+  );
+
+  const permissions = {
+    lecture: verifierPermission('depots_stock', estSuperAdmin),
+    creation: verifierCreation('depots_stock', estSuperAdmin),
+    modification: verifierModification('depots_stock', estSuperAdmin),
+    suppression: verifierSuppression('depots_stock', estSuperAdmin),
   };
+
+  const [depots, setDepots] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localSync.recupererDonneesLocales(cleCacheDepots) || [];
+    }
+    return [];
+  });
+
+  const [emplacementsParDepot, setEmplacementsParDepot] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localSync.recupererDonneesLocales(cleCacheEmplacements) || {};
+    }
+    return {};
+  });
+
+  const [chargement, setChargement] = useState(false);
+  const [afficherFormDepot, setAfficherFormDepot] = useState(false);
+  const [depotEnEdition, setDepotEnEdition] = useState(null);
+
+  const [limiteDepots, setLimiteDepots] = useState(20);
+  const [enTrainDeSauvegarder, setEnTrainDeSauvegarder] = useState(false);
+
+  const [depotOuvertId, setDepotOuvertId] = useState(null);
+
+  const [nouveauDepot, setNouveauDepot] = useState({
+    nom_depot: '',
+    adresse_localisation: '',
+    est_depot_par_defaut: false,
+  });
 
   useEffect(() => {
     chargerDepots();
     localSync.synchroniserVersCloud(supabase);
-  }, [entrepriseId, moduleActuel]);
+  }, [entrepriseId, moduleActuel, chargerDepots]);
 
   const preparerEnregistrementDepot = (e) => {
     e.preventDefault();
@@ -253,7 +246,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
     if (!nomDepotClean) return;
 
     if (!depotEnEdition) {
-      const depotExistant = depots.find(d => 
+      const depotExistant = depots.find(d =>
         (d.nom_depot || d.Nom_Depot || '').trim().toUpperCase() === nomDepotClean
       );
       if (depotExistant) {
@@ -278,12 +271,9 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
 
     setEnTrainDeSauvegarder(true);
     try {
-      // Plusieurs dépôts peuvent être définis comme dépôt de vente / facturation simultanément
-      // (ex: Terrasse, Comptoir/Salle principale) sans désactiver les autres dépôts de vente.
       const payload = {
         nom_depot: nomDepotClean,
         adresse_localisation: nouveauDepot.adresse_localisation.trim().toUpperCase(),
-        responsable_depot: nouveauDepot.responsable_depot,
         est_depot_par_defaut: Boolean(nouveauDepot.est_depot_par_defaut),
         id_entreprise: entrepriseId,
         module: moduleActuel,
@@ -314,11 +304,10 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
         const listeMaj = depots.map(d => (d.id || d.ID) === depotIdCible ? { ...d, ...payload } : d);
         setDepots(listeMaj);
         localSync.sauvegarderDonneesLocales(cleCacheDepots, listeMaj);
-
       } else {
         const idTemp = 'temp_' + Date.now();
         const nouvelObjet = { ...payload, id: idTemp, created_at: new Date().toISOString() };
-        
+
         if (!navigator.onLine) {
           ajouterActionHorsLigne('INSERT_DEPOT', nouvelObjet);
           const listeMaj = [nouvelObjet, ...depots];
@@ -352,7 +341,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
         type: 'succes',
         onConfirmer: null
       });
-
     } catch (err) {
       setEtatModale({ ouverte: true, titre: 'Erreur', message: 'Erreur lors de l’enregistrement : ' + err.message, type: 'erreur', onConfirmer: null });
     } finally {
@@ -370,7 +358,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
     setNouveauDepot({
       nom_depot: depot.nom_depot || depot.Nom_Depot || '',
       adresse_localisation: depot.adresse_localisation || depot.Adresse_Localisation || '',
-      responsable_depot: depot.responsable_depot || depot.Responsable_Depot || '',
       est_depot_par_defaut: depot.est_depot_par_defaut ?? depot.Est_Depot_Par_Defaut ?? false,
     });
     setAfficherFormDepot(true);
@@ -382,7 +369,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
     setNouveauDepot({
       nom_depot: '',
       adresse_localisation: '',
-      responsable_depot: '',
       est_depot_par_defaut: false,
     });
     setAfficherFormDepot(false);
@@ -432,12 +418,12 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
         .eq('id_depot_destination', depotIdCible);
 
       if (!errSrc && !errDest && ((countSource || 0) > 0 || (countDest || 0) > 0)) {
-        setEtatModale({ 
-          ouverte: true, 
-          titre: 'Suppression bloquée', 
-          message: `Impossible de supprimer ! Le dépôt "${depotNomCible}" a déjà enregistré au moins un mouvement de stock.`, 
-          type: 'erreur', 
-          onConfirmer: null 
+        setEtatModale({
+          ouverte: true,
+          titre: 'Suppression bloquée',
+          message: `Impossible de supprimer ! Le dépôt "${depotNomCible}" a déjà enregistré au moins un mouvement de stock.`,
+          type: 'erreur',
+          onConfirmer: null
         });
         setEnTrainDeSauvegarder(false);
         return;
@@ -454,7 +440,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
         .eq('id', depotIdCible);
 
       if (errDep) throw errDep;
-      
+
       const listeMaj = depots.filter(d => (d.id || d.ID) !== depotIdCible);
       setDepots(listeMaj);
       localSync.sauvegarderDonneesLocales(cleCacheDepots, listeMaj);
@@ -471,7 +457,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
         type: 'succes',
         onConfirmer: null
       });
-
     } catch (err) {
       setEtatModale({ ouverte: true, titre: 'Erreur', message: 'Erreur lors de la suppression : ' + err.message, type: 'erreur', onConfirmer: null });
     } finally {
@@ -483,7 +468,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
 
   return (
     <div className="space-y-2.5 font-sans text-xs">
-      
       {/* BANDEAU DE STATUT CONNEXION ÉPURÉ */}
       <div className={`flex justify-between items-center px-3 py-1 rounded-lg text-[10px] font-bold ${isOnline ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`}>
         <div className="flex items-center gap-1.5">
@@ -491,8 +475,8 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
           <span>{isOnline ? 'En ligne' : 'Hors ligne'}</span>
         </div>
         {pendingActionsCount > 0 && (
-          <button 
-            type="button" 
+          <button
+            type="button"
             onClick={verifierEtSynchroniserFileAttente}
             className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1"
           >
@@ -512,7 +496,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
             </span>
           )}
         </div>
-        
+
         {permissions.creation && (
           <button
             type="button"
@@ -520,7 +504,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
             onClick={() => {
               if (enTrainDeSauvegarder) return;
               setDepotEnEdition(null);
-              setNouveauDepot({ nom_depot: '', adresse_localisation: '', responsable_depot: '', est_depot_par_defaut: false });
+              setNouveauDepot({ nom_depot: '', adresse_localisation: '', est_depot_par_defaut: false });
               setAfficherFormDepot(true);
             }}
             className="bg-orange-600 hover:bg-orange-500 disabled:bg-orange-400 text-white font-bold px-3 py-1.5 rounded-lg transition shadow-2xs text-xs cursor-pointer"
@@ -541,7 +525,7 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
           {depotsAffiches.map((dep) => {
             const depId = dep.id || dep.ID;
             const depNom = dep.nom_depot || dep.Nom_Depot || '';
-            const depResp = dep.responsable_depot || dep.Responsable_Depot || '';
+            const depLoc = dep.adresse_localisation || dep.Adresse_Localisation || '';
             const estDefaut = dep.est_depot_par_defaut ?? dep.Est_Depot_Par_Defaut ?? false;
 
             return (
@@ -562,9 +546,11 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                           <span className="bg-amber-100 text-amber-900 text-[8.5px] font-black px-1.5 py-0.5 rounded-full shrink-0 border border-amber-200">Facturation / Vente</span>
                         )}
                       </div>
-                      <p className="text-[9.5px] text-slate-700 truncate mt-0.5 font-bold">
-                        Responsable : <strong className="text-orange-700">{depResp || 'NON ASSIGNÉ'}</strong>
-                      </p>
+                      {depLoc && (
+                        <p className="text-[9.5px] text-slate-700 truncate mt-0.5 font-bold">
+                          Localisation : <strong className="text-orange-700">{depLoc}</strong>
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -588,12 +574,11 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
       )}
 
       {/* 🪟 MODALE DE FORMULAIRE (CRÉATION / MODIFICATION) */}
-      {afficherFormDepot && permissions.creation && (
+      {afficherFormDepot && (depotEnEdition ? permissions.modification : permissions.creation) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 animate-fadeIn">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border-3 border-[#0a1931] overflow-hidden flex flex-col">
-            
             <div className="p-3.5 flex justify-between items-center text-xs font-black bg-[#0a1931] text-white border-b-2 border-blue-900">
-              <span>{depotEnEdition ? `MODIFIER UN DÉPÔT` : `CRÉER UN DÉPÔT`}</span>
+              <span>{depotEnEdition ? 'MODIFIER UN DÉPÔT' : 'CRÉER UN DÉPÔT'}</span>
               <button disabled={enTrainDeSauvegarder} onClick={annulerFormDepot} className="text-slate-300 hover:text-white font-black text-sm cursor-pointer p-1">✕</button>
             </div>
 
@@ -624,21 +609,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                 />
               </div>
 
-              <div>
-                <label className="block font-black text-[9px] uppercase text-[#0a1931] mb-1">Responsable</label>
-                <select
-                  disabled={enTrainDeSauvegarder}
-                  value={nouveauDepot.responsable_depot}
-                  onChange={(e) => setNouveauDepot({ ...nouveauDepot, responsable_depot: e.target.value })}
-                  className="w-full bg-white border-2 border-slate-400 rounded-lg p-2 text-xs font-black text-black shadow-xs cursor-pointer focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                >
-                  <option value="">-- Choisir --</option>
-                  {listePersonnel.map((p) => (
-                    <option key={p.id} value={p.nom}>{p.nom}</option>
-                  ))}
-                </select>
-              </div>
-
               <div className="p-2.5 rounded-xl border-2 border-orange-300 bg-orange-50/70 flex items-center space-x-2">
                 <input
                   type="checkbox"
@@ -655,10 +625,10 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
 
               <div className="pt-2 border-t-2 border-slate-400/40 flex justify-between items-center">
                 {depotEnEdition && permissions.suppression ? (
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     disabled={enTrainDeSauvegarder}
-                    onClick={preparerSuppressionDepot} 
+                    onClick={preparerSuppressionDepot}
                     className="bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white font-black px-3.5 py-2 rounded-lg text-xs shadow-md cursor-pointer transition"
                   >
                     {enTrainDeSauvegarder ? 'Patientez...' : '🗑️ Supprimer'}
@@ -666,18 +636,18 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                 ) : <div />}
 
                 <div className="flex gap-2 ml-auto">
-                  <button 
-                    type="button" 
-                    disabled={enTrainDeSauvegarder} 
-                    onClick={annulerFormDepot} 
+                  <button
+                    type="button"
+                    disabled={enTrainDeSauvegarder}
+                    onClick={annulerFormDepot}
                     className="bg-slate-200 text-slate-900 border-2 border-slate-400 hover:bg-slate-300 font-bold px-4 py-2 rounded-lg text-xs transition cursor-pointer"
                   >
                     Annuler
                   </button>
-                  
-                  {permissions.modification && (
-                    <button 
-                      type="submit" 
+
+                  {(depotEnEdition ? permissions.modification : permissions.creation) && (
+                    <button
+                      type="submit"
                       disabled={enTrainDeSauvegarder}
                       className="bg-[#0a1931] hover:bg-[#132d5c] text-white border-2 border-[#0a1931] font-black px-5 py-2 rounded-lg text-xs shadow-md transition cursor-pointer"
                     >
@@ -695,7 +665,6 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
       {etatModale.ouverte && (
         <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className="bg-white border-2 border-[#0a1931] text-[#0a1931] rounded-2xl max-w-sm w-full p-5 space-y-4 text-center shadow-2xl">
-            
             <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-black ${
               etatModale.type === 'confirmation' ? 'bg-amber-500/20 text-amber-600 border-2 border-amber-500/40' :
               etatModale.type === 'succes' ? 'bg-emerald-500/20 text-emerald-600 border-2 border-emerald-500/40' : 'bg-rose-500/20 text-rose-600 border-2 border-rose-500/40'
@@ -745,11 +714,9 @@ export default function GestionDepots({ entrepriseId = '4TS-TEST' }) {
                 </button>
               )}
             </div>
-
           </div>
         </div>
       )}
-
     </div>
   );
 }
