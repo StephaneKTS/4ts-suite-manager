@@ -112,6 +112,7 @@ const lireHeadersAuth4TS = (entrepriseId) => {
   try {
     const rawUser =
       localStorage.getItem('4ts_user') ||
+      localStorage.getItem('utilisateur_connecte') ||
       localStorage.getItem('utilisateur_actif') ||
       sessionStorage.getItem('4ts_user') ||
       '';
@@ -124,7 +125,10 @@ const lireHeadersAuth4TS = (entrepriseId) => {
 
   if (!email) {
     email = String(
-      localStorage.getItem('4ts_user_email') || localStorage.getItem('user_email') || ''
+      localStorage.getItem('4ts_user_email') ||
+        localStorage.getItem('emailConnecte') ||
+        localStorage.getItem('user_email') ||
+        ''
     )
       .trim()
       .toLowerCase();
@@ -674,7 +678,10 @@ export default function GestionUtilisateurs({
       const res = await fetch(`/api/utilisateurs${query}`, {
         method,
         headers,
-        body: method === 'POST' || method === 'PATCH' ? JSON.stringify({ entrepriseId, id, payload }) : undefined,
+        body:
+          method === 'POST' || method === 'PATCH'
+            ? JSON.stringify({ entrepriseId, id, payload })
+            : undefined,
       });
 
       const data = await res.json().catch(() => ({}));
@@ -931,29 +938,10 @@ export default function GestionUtilisateurs({
         appartientStrictementEntrepriseEtModule(u, entrepriseId, moduleActuel)
       );
 
-      let rolesNettoyes = dedupliquerRolesAdmin(sourceRoles, rawUsersModule);
-      let adminRole = rolesNettoyes.find(
+      const rolesNettoyes = dedupliquerRolesAdmin(sourceRoles, rawUsersModule);
+      const adminRole = rolesNettoyes.find(
         (r) => (r.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR'
       );
-      if (!adminRole) {
-        const { data: newRole } = await supabase
-          .from('roles')
-          .insert([
-            {
-              id_entreprise: entrepriseId,
-              module: moduleActuel,
-              nom_role: 'ADMINISTRATEUR',
-              description: 'Rôle système administrateur avec tous les droits par défaut.',
-              permissions: { _plein_acces: true },
-            },
-          ])
-          .select()
-          .single();
-        if (newRole) {
-          adminRole = newRole;
-          rolesNettoyes = [newRole, ...rolesNettoyes];
-        }
-      }
 
       setRoles(rolesNettoyes);
       ecrireCacheSecurise(cleCacheRoles, rolesNettoyes);
@@ -967,7 +955,6 @@ export default function GestionUtilisateurs({
           prenom: '',
           email: (dataEnt.email || '').trim().toLowerCase(),
           telephone: dataEnt.telephone || '',
-          mot_de_passe: dataEnt.mot_de_passe || dataEnt.code_pin_activation || 'Keita@shop50',
           id_role: adminRole ? adminRole.id : null,
           nom_role: 'ADMINISTRATEUR',
           statut: 'ACTIF',

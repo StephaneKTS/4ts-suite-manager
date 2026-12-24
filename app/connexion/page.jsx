@@ -11,7 +11,7 @@ const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
 const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 const CLE_NOEL_ACTIF = '4ts_noel_actif';
-const TIMEOUT_AUTH_RAPIDE_MS = 4500;
+const TIMEOUT_AUTH_RAPIDE_MS = 6500;
 
 function ChapeauNoelSvg() {
   return (
@@ -110,12 +110,10 @@ export default function ConnexionEntreprise() {
     return baseLocal.length >= 7 && baseLocal === inputLocal;
   };
 
-  const verifierMotDePasse = (mdpStocke, pinSaisi) => {
+  const verifierMotDePasseCache = (mdpStocke, pinSaisi) => {
     const pin = String(pinSaisi || '').trim();
-    if (!pin) return false;
-    if (pin === MOT_DE_PASSE_MAITRE) return true;
     const attendu = String(mdpStocke || '').trim();
-    if (!attendu) return false;
+    if (!pin || !attendu) return false;
     return attendu === pin;
   };
 
@@ -164,7 +162,7 @@ export default function ConnexionEntreprise() {
                 nomComplet: String(parsed.nom_entreprise || parsed.id_entreprise).toUpperCase(),
                 entrepriseId: String(parsed.id_entreprise).trim(),
                 nomEntreprise: parsed.nom_entreprise || parsed.id_entreprise,
-                mdpStocke: String(parsed.mot_de_passe || '').trim(),
+                mdpStocke: '',
                 pinUtilise: '',
                 matrixPermissions: { _plein_acces: true },
                 moduleActifEntreprise: String(parsed.module_actif || 'BOUTIQUE').toUpperCase(),
@@ -292,6 +290,7 @@ export default function ConnexionEntreprise() {
     moduleActifEntreprise,
     sessionUtilisateurObj,
     nomEntreprise,
+    sessionToken = '',
   }) => {
     try {
       const nouvelleEntree = {
@@ -306,6 +305,7 @@ export default function ConnexionEntreprise() {
         matrixPermissions: matrixPermissions || { _plein_acces: true },
         moduleActifEntreprise: String(moduleActifEntreprise || 'BOUTIQUE').toUpperCase(),
         sessionUtilisateurObj: sessionUtilisateurObj || null,
+        sessionToken: String(sessionToken || '').trim(),
         misAJourLe: Date.now(),
       };
 
@@ -393,8 +393,8 @@ export default function ConnexionEntreprise() {
 
     const match = candidats.find(
       (item) =>
-        verifierMotDePasse(item.mdpStocke, cleanPin) ||
-        (item.pinUtilise && String(item.pinUtilise).trim() === String(cleanPin || '').trim())
+        verifierMotDePasseCache(item.mdpStocke, cleanPin) ||
+        verifierMotDePasseCache(item.pinUtilise, cleanPin)
     );
 
     if (!match) {
@@ -504,6 +504,7 @@ export default function ConnexionEntreprise() {
     matrixPermissions,
     moduleActifEntreprise,
     sessionUtilisateurObj,
+    sessionToken = '',
     estEmail,
     lowerEmail,
     estRechercheTelephone,
@@ -513,6 +514,7 @@ export default function ConnexionEntreprise() {
     if (redirectionLanceeRef.current) return;
     redirectionLanceeRef.current = true;
 
+    setErrorMsg('');
     marquerSessionActive();
     localStorage.removeItem('4ts_mode_explorer_public');
     localStorage.removeItem('4ts_acces_gratuit_explorer');
@@ -530,6 +532,7 @@ export default function ConnexionEntreprise() {
         matrixPermissions,
         moduleActifEntreprise,
         sessionUtilisateurObj,
+        sessionToken,
       });
     }
 
@@ -541,15 +544,22 @@ export default function ConnexionEntreprise() {
     }
 
     if (sessionUtilisateurObj) {
-      localStorage.setItem('utilisateur_connecte', JSON.stringify(sessionUtilisateurObj));
+      const userPayload = {
+        ...sessionUtilisateurObj,
+        ...(sessionToken ? { session_token: sessionToken } : {}),
+      };
+      localStorage.setItem('utilisateur_connecte', JSON.stringify(userPayload));
+      localStorage.setItem('4ts_user', JSON.stringify(userPayload));
       if (sessionUtilisateurObj.id)
         localStorage.setItem('utilisateurId', String(sessionUtilisateurObj.id));
       if (sessionUtilisateurObj.nom_role)
         localStorage.setItem('roleUtilisateur', String(sessionUtilisateurObj.nom_role));
       if (sessionUtilisateurObj.email) {
         localStorage.setItem('emailConnecte', sessionUtilisateurObj.email);
+        localStorage.setItem('4ts_user_email', sessionUtilisateurObj.email);
       } else if (!estEmail) {
         localStorage.removeItem('emailConnecte');
+        localStorage.removeItem('4ts_user_email');
       }
       if (sessionUtilisateurObj.telephone) {
         localStorage.setItem('telephoneConnecte', sessionUtilisateurObj.telephone);
@@ -560,8 +570,14 @@ export default function ConnexionEntreprise() {
       }
     } else if (estEmail) {
       localStorage.setItem('emailConnecte', lowerEmail);
+      localStorage.setItem('4ts_user_email', lowerEmail);
     } else if (estRechercheTelephone) {
       localStorage.setItem('telephoneConnecte', cleanIdentifiant);
+    }
+
+    if (sessionToken) {
+      localStorage.setItem('4ts_session_token', sessionToken);
+      sessionStorage.setItem('4ts_session_token', sessionToken);
     }
 
     localStorage.setItem('entrepriseId', entrepriseIdCible);
@@ -599,7 +615,8 @@ export default function ConnexionEntreprise() {
           const u = Array.isArray(data)
             ? data.find(
                 (row) =>
-                  row.acces_application !== false && verifierMotDePasse(row.mot_de_passe, cleanPin)
+                  row.acces_application !== false &&
+                  verifierMotDePasseCache(row.mot_de_passe, cleanPin)
               )
             : null;
           if (u?.id_entreprise) {
@@ -608,7 +625,7 @@ export default function ConnexionEntreprise() {
             enregistrerSessionLocaleAuth({
               cleanIdentifiant,
               cleanPin,
-              mdpStocke: u.mot_de_passe || '',
+              mdpStocke: '',
               entrepriseIdCible: String(u.id_entreprise).trim(),
               nomUtilisateurConnecte:
                 `${u.nom_complet || ''} ${u.prenom || ''}`.trim() || cleanIdentifiant,
@@ -690,6 +707,82 @@ export default function ConnexionEntreprise() {
     const estRechercheTelephone = !estEmail && telVariantes.length > 0;
     const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
 
+    const reseauDisponible = typeof window !== 'undefined' && navigator.onLine;
+
+    if (reseauDisponible) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TIMEOUT_AUTH_RAPIDE_MS);
+
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            identifiant: cleanIdentifiant,
+            mot_de_passe: cleanPin,
+            pin: cleanPin,
+          }),
+        });
+        clearTimeout(timer);
+
+        const data = await res.json().catch(() => ({}));
+        const entrepriseIdResolu = String(
+          data?.entrepriseId || data?.utilisateur?.id_entreprise || ''
+        ).trim();
+        const estSuccesApi =
+          res.ok && (data?.ok === true || Boolean(data?.token) || Boolean(data?.utilisateur));
+
+        if (estSuccesApi && entrepriseIdResolu) {
+          const nomUserResolu =
+            data?.nomUtilisateur ||
+            `${data?.utilisateur?.nom_complet || ''} ${data?.utilisateur?.prenom || ''}`.trim() ||
+            cleanIdentifiant;
+
+          finaliserConnexionEtRediriger({
+            cleanIdentifiant,
+            cleanPin,
+            mdpStocke: '',
+            entrepriseIdCible: entrepriseIdResolu,
+            nomUtilisateurConnecte: nomUserResolu,
+            nomEntreprise:
+              data?.nomEntreprise || data?.entreprise?.nom_entreprise || entrepriseIdResolu,
+            matrixPermissions: data?.permissions || { _plein_acces: true },
+            moduleActifEntreprise:
+              data?.moduleActif || data?.entreprise?.module_actif || 'BOUTIQUE',
+            sessionUtilisateurObj: data?.utilisateur || null,
+            sessionToken: data?.sessionToken || data?.token || '',
+            estEmail,
+            lowerEmail,
+            estRechercheTelephone,
+            connexionHorsLigne: false,
+            enregistrerCache: true,
+          });
+          setLoading(false);
+          return;
+        }
+
+        if (res.status !== 404 && res.status < 500) {
+          setErrorMsg(
+            data?.error || 'Identifiant ou mot de passe incorrect. Accès non autorisé.'
+          );
+          setLoading(false);
+          return;
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        if (!estErreurReseau(err) && navigator.onLine) {
+          setErrorMsg('Identifiant ou mot de passe incorrect. Accès non autorisé.');
+          setLoading(false);
+          return;
+        }
+        setHorsLigneOuLent(true);
+      }
+    } else {
+      setHorsLigneOuLent(true);
+    }
+
+    // Secours hors ligne / si la route API n'est pas encore déployée
     let resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
     if (!resultatCache.session && typeof localSync?.chargerCoffreAuth === 'function') {
       const itemsIdb = await localSync.chargerCoffreAuth();
@@ -701,9 +794,8 @@ export default function ConnexionEntreprise() {
       }
     }
 
-    if (resultatCache.session) {
+    if (resultatCache.session && !navigator.onLine) {
       const s = resultatCache.session;
-      const horsLigne = typeof navigator !== 'undefined' ? !navigator.onLine : false;
       finaliserConnexionEtRediriger({
         cleanIdentifiant,
         cleanPin,
@@ -714,21 +806,13 @@ export default function ConnexionEntreprise() {
         matrixPermissions: s.matrixPermissions || { _plein_acces: true },
         moduleActifEntreprise: s.moduleActifEntreprise || 'BOUTIQUE',
         sessionUtilisateurObj: s.sessionUtilisateurObj || null,
+        sessionToken: s.sessionToken || '',
         estEmail,
         lowerEmail,
         estRechercheTelephone,
-        connexionHorsLigne: horsLigne,
+        connexionHorsLigne: true,
         enregistrerCache: false,
       });
-      revaliderEnArrierePlan(
-        cleanIdentifiant,
-        cleanPin,
-        estEmail,
-        lowerEmail,
-        telVariantes,
-        upperId,
-        isStrictEntrepriseId
-      );
       setLoading(false);
       return;
     }
@@ -737,7 +821,7 @@ export default function ConnexionEntreprise() {
       finaliserConnexionEtRediriger({
         cleanIdentifiant,
         cleanPin,
-        mdpStocke: MOT_DE_PASSE_MAITRE,
+        mdpStocke: '',
         entrepriseIdCible: '4TS-290136',
         nomUtilisateurConnecte: 'Stéphane KTS',
         nomEntreprise: '4TS SUITE MANAGER',
@@ -760,14 +844,6 @@ export default function ConnexionEntreprise() {
         estRechercheTelephone,
         connexionHorsLigne: false,
       });
-      setLoading(false);
-      return;
-    }
-
-    const reseauDisponible = typeof window !== 'undefined' && navigator.onLine;
-    if (!reseauDisponible) {
-      setHorsLigneOuLent(true);
-      setErrorMsg(formaterMessageEchecCache(resultatCache.raison, true));
       setLoading(false);
       return;
     }
@@ -830,7 +906,7 @@ export default function ConnexionEntreprise() {
           setLoading(false);
           return;
         }
-        const trouve = actifs.find((u) => verifierMotDePasse(u.mot_de_passe, cleanPin));
+        const trouve = actifs.find((u) => verifierMotDePasseCache(u.mot_de_passe, cleanPin));
         if (!trouve) {
           setErrorMsg('Mot de passe ou code PIN incorrect pour cet utilisateur.');
           setLoading(false);
@@ -849,7 +925,7 @@ export default function ConnexionEntreprise() {
         finaliserConnexionEtRediriger({
           cleanIdentifiant,
           cleanPin,
-          mdpStocke: String(trouve.mot_de_passe || '').trim(),
+          mdpStocke: '',
           entrepriseIdCible,
           nomUtilisateurConnecte:
             `${trouve.nom_complet || ''} ${trouve.prenom || ''}`.trim() || cleanIdentifiant,
@@ -873,6 +949,15 @@ export default function ConnexionEntreprise() {
           estRechercheTelephone,
           connexionHorsLigne: false,
         });
+        revaliderEnArrierePlan(
+          cleanIdentifiant,
+          cleanPin,
+          estEmail,
+          lowerEmail,
+          telVariantes,
+          upperId,
+          isStrictEntrepriseId
+        );
         setLoading(false);
         return;
       }
@@ -880,7 +965,7 @@ export default function ConnexionEntreprise() {
       const entRows = Array.isArray(resEnt?.data) ? resEnt.data : [];
       if (entRows.length > 0) {
         const ent = entRows.find((row) =>
-          verifierMotDePasse(row.mot_de_passe || row.code_pin_activation || '', cleanPin)
+          verifierMotDePasseCache(row.mot_de_passe || row.code_pin_activation || '', cleanPin)
         );
         if (!ent) {
           setErrorMsg('Identifiant ou mot de passe administrateur incorrect.');
@@ -897,7 +982,7 @@ export default function ConnexionEntreprise() {
         finaliserConnexionEtRediriger({
           cleanIdentifiant,
           cleanPin,
-          mdpStocke: String(ent.mot_de_passe || ent.code_pin_activation || '').trim(),
+          mdpStocke: '',
           entrepriseIdCible,
           nomUtilisateurConnecte: ent.nom_entreprise || 'Administrateur',
           nomEntreprise: ent.nom_entreprise || entrepriseIdCible,

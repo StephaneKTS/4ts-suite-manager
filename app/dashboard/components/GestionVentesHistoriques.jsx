@@ -474,6 +474,9 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [afficherModalPaiement, setAfficherModalPaiement] = useState(false);
   const [afficherModalReglement, setAfficherModalReglement] = useState(false);
 
+  const [zoneAvanceOuverteModal, setZoneAvanceOuverteModal] = useState(false);
+  const [montantAvanceDraft, setMontantAvanceDraft] = useState('');
+
   const [afficherModalRemise, setAfficherModalRemise] = useState(false);
   const [afficherModalTva, setAfficherModalTva] = useState(false);
 
@@ -2074,7 +2077,35 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     montantRegleEffectif = Math.min(totalFinal, Math.max(0, Number(montantAvance || 0)));
     montantCreditRestant = Math.max(0, totalFinal - montantRegleEffectif);
   }
+const ouvrirModaleReglement = () => {
+    if (enTrainDeSauvegarder) return;
+    const estAvance = typeReglementVente === 'AVANCE';
+    setZoneAvanceOuverteModal(estAvance);
+    setMontantAvanceDraft(estAvance ? String(Math.min(totalFinal, Number(montantAvance || 0))) : '');
+    setAfficherModalReglement(true);
+  };
 
+  const fermerModaleReglement = () => {
+    setZoneAvanceOuverteModal(false);
+    setAfficherModalReglement(false);
+  };
+
+  const avanceDraftNum = Math.max(0, Number(montantAvanceDraft || 0));
+  const avanceDraftBornee = Math.min(totalFinal, avanceDraftNum);
+  const reliquatDraftModal = Math.max(0, totalFinal - avanceDraftBornee);
+  const avanceDepasseTotalModal = avanceDraftNum > totalFinal;
+
+  const validerAvanceDansModal = () => {
+    if (avanceDepasseTotalModal) {
+      setModalAlerteMessage(
+        `Le montant avancé (${avanceDraftNum.toLocaleString('fr-FR')} F) ne peut pas dépasser le montant initial de la facture (${totalFinal.toLocaleString('fr-FR')} F).`
+      );
+      return;
+    }
+    setTypeReglementVente('AVANCE');
+    setMontantAvance(avanceDraftBornee);
+    fermerModaleReglement();
+  };
   const validerEtEnregistrerVente = async () => {
     if (enTrainDeSauvegarder) return;
     if (!permissions.creation) {
@@ -5448,32 +5479,124 @@ const validerClotureCaisseEtVerser = async (e) => {
   )}
 
       {afficherModalReglement && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-xs rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
+        <div
+          onClick={fermerModaleReglement}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200"
+          >
             <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
               <span>💰 TYPE DE RÈGLEMENT</span>
-              <button onClick={() => setAfficherModalReglement(false)} className="text-slate-300 hover:text-white">✕</button>
+              <button type="button" onClick={fermerModaleReglement} className="text-slate-300 hover:text-white">✕</button>
             </div>
-            <div className="p-3 space-y-1.5">
+
+            <div className="p-3 space-y-2">
               {[
                 { val: 'COMPTANT', label: 'Comptant (Payé en totalité)' },
                 { val: 'CREDIT', label: 'Crédit (Impayé / Facture à terme)' },
                 { val: 'AVANCE', label: 'Avance (Paiement partiel)' }
-              ].map((reg) => (
-                <div
-                  key={reg.val}
-                  onClick={() => {
-                    setTypeReglementVente(reg.val);
-                    setAfficherModalReglement(false);
-                  }}
-                  className={`p-2.5 rounded-xl border flex justify-between items-center cursor-pointer transition ${
-                    typeReglementVente === reg.val ? 'bg-orange-50 border-orange-500 text-orange-800 shadow-2xs' : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="font-extrabold text-xs">{reg.label}</span>
-                  {typeReglementVente === reg.val && <span className="text-orange-600 font-black text-sm">✓</span>}
+              ].map((reg) => {
+                const estActif =
+                  reg.val === 'AVANCE'
+                    ? zoneAvanceOuverteModal || typeReglementVente === 'AVANCE'
+                    : typeReglementVente === reg.val && !zoneAvanceOuverteModal;
+
+                return (
+                  <div
+                    key={reg.val}
+                    onClick={() => {
+                      if (reg.val === 'AVANCE') {
+                        setTypeReglementVente('AVANCE');
+                        setZoneAvanceOuverteModal(true);
+                        setMontantAvanceDraft(
+                          montantAvance > 0 ? String(Math.min(totalFinal, Number(montantAvance))) : ''
+                        );
+                        return;
+                      }
+                      setTypeReglementVente(reg.val);
+                      setMontantAvance(0);
+                      setMontantAvanceDraft('');
+                      fermerModaleReglement();
+                    }}
+                    className={`p-2.5 rounded-xl border flex justify-between items-center cursor-pointer transition ${
+                      estActif
+                        ? 'bg-orange-50 border-orange-500 text-orange-800 shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="font-extrabold text-xs">{reg.label}</span>
+                    {estActif && <span className="text-orange-600 font-black text-sm">✓</span>}
+                  </div>
+                );
+              })}
+
+              {zoneAvanceOuverteModal && (
+                <div className="mt-2 p-3 rounded-xl bg-amber-50/90 border border-amber-300 space-y-2.5">
+                  <div className="flex justify-between items-center text-[10.5px]">
+                    <span className="font-extrabold text-slate-600 uppercase">Montant initial facture</span>
+                    <span className="font-mono font-black text-slate-900 text-xs">
+                      {totalFinal.toLocaleString('fr-FR')} CFA
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[9.5px] font-black text-slate-700 uppercase mb-1">
+                      Montant avancé (CFA) *
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={totalFinal}
+                      autoFocus
+                      value={montantAvanceDraft}
+                      onChange={(e) => setMontantAvanceDraft(e.target.value)}
+                      onFocus={selectionnerToutLeContenu}
+                      onClick={selectionnerToutLeContenu}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          validerAvanceDansModal();
+                        }
+                      }}
+                      placeholder={`Max ${totalFinal.toLocaleString('fr-FR')}`}
+                      className={`w-full bg-white border rounded-lg px-2.5 py-1.5 text-right font-mono font-black text-xs text-slate-900 focus:outline-none ${
+                        avanceDepasseTotalModal ? 'border-rose-500 ring-1 ring-rose-400' : 'border-orange-400 focus:border-orange-600'
+                      }`}
+                    />
+                    {avanceDepasseTotalModal && (
+                      <p className="text-[9px] font-bold text-rose-600 mt-1">
+                        Dépasse le montant initial ({totalFinal.toLocaleString('fr-FR')} CFA).
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex justify-between items-center pt-1.5 border-t border-amber-200/80 text-[10.5px]">
+                    <span className="font-extrabold text-slate-700 uppercase">Reliquat (Reste dû)</span>
+                    <span className={`font-mono font-black text-xs ${reliquatDraftModal > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                      {reliquatDraftModal.toLocaleString('fr-FR')} CFA
+                    </span>
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={fermerModaleReglement}
+                      className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-1.5 rounded-xl text-[10px]"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      onClick={validerAvanceDansModal}
+                      className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-1.5 rounded-xl text-[10px] shadow-2xs"
+                    >
+                      Valider l’avance
+                    </button>
+                  </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>

@@ -1,11 +1,49 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY,
-  { auth: { persistSession: false } }
-);
+const SUPER_ADMIN_EMAIL = 'stephs7352@gmail.com';
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+const supabaseAdmin =
+  supabaseUrl && serviceRoleKey
+    ? createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
+    : null;
+
+const ALLOWED_USER_FIELDS = [
+  'module',
+  'modules_cibles',
+  'nom_complet',
+  'prenom',
+  'date_naissance',
+  'lieu_naissance',
+  'statut_matrimonial',
+  'nombre_enfants',
+  'lieu_residence',
+  'numero_cni',
+  'type_collaborateur',
+  'categorie_permis',
+  'numero_permis',
+  'email',
+  'pays',
+  'telephone',
+  'mot_de_passe',
+  'id_role',
+  'nom_role',
+  'id_caisse',
+  'id_caisse_defaut',
+  'caisses_autorisees',
+  'id_depot_defaut',
+  'depots_autorises',
+  'id_bureau_vote_defaut',
+  'bureaux_vote_autorises',
+  'id_emplacement',
+  'photo',
+  'statut',
+  'acces_application',
+  'permissions',
+];
 
 function estLicenceExpiree(ent) {
   if (!ent) return false;
@@ -19,10 +57,23 @@ function estLicenceExpiree(ent) {
   return false;
 }
 
+function normaliserTelephone(val) {
+  if (val === null || val === undefined) return null;
+  const cleaned = String(val).trim();
+  return cleaned || null;
+}
+
+function normaliserEmail(val) {
+  if (val === null || val === undefined) return null;
+  const cleaned = String(val).trim().toLowerCase();
+  return cleaned || null;
+}
+
 async function autoriserAppel(req, entrepriseCible = '') {
-  const emailHeader = String(req.headers.get('x-4ts-user-email') || '')
-    .trim()
-    .toLowerCase();
+  if (!supabaseAdmin) {
+    return { ok: false, status: 500, error: 'Configuration Supabase serveur manquante' };
+  }
+
   const entrepriseHeader = String(req.headers.get('x-4ts-entreprise-id') || '').trim();
   const entrepriseId = String(entrepriseCible || entrepriseHeader || '').trim();
   const sessionToken = String(req.headers.get('x-4ts-session-token') || '').trim();
@@ -30,49 +81,90 @@ async function autoriserAppel(req, entrepriseCible = '') {
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
     ? authHeader.slice(7).trim()
     : '';
+  const tokenToVerify = bearerToken || sessionToken;
 
   if (!entrepriseId) {
     return { ok: false, status: 400, error: 'id_entreprise manquant' };
   }
 
-  if (emailHeader === 'stephs7352@gmail.com') {
-    return { ok: true, isSuperAdmin: true };
-  }
-
-  const tokenToVerify = bearerToken || sessionToken;
   if (tokenToVerify) {
     const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(tokenToVerify);
     if (!userErr && userData?.user) {
-      const userEmail = String(userData.user.email || '').trim().toLowerCase();
+      const userEmail = String(userData.user.email || '')
+        .trim()
+        .toLowerCase();
       return {
         ok: true,
-        isSuperAdmin: userEmail === 'stephs7352@gmail.com',
+        isSuperAdmin: userEmail === SUPER_ADMIN_EMAIL,
+        authEmail: userEmail,
       };
     }
   }
 
-  // Fallback contrôlé pour les sessions locales / sans jeton Supabase (ex. VENDEUSE 01) :
-  // vérifie que l'entreprise existe bien dans Supabase.
-  const { data: ent, error: entErr } = await supabaseAdmin
-    .from('entreprises')
-    .select('id_entreprise')
-    .eq('id_entreprise', entrepriseId)
-    .maybeSingle();
+  // Vérification d'un en-tête de session applicative explicite (fallback contrôlé pour sessions locales)
+  const emailHeader = String(req.headers.get('x-4ts-user-email') || '')
+    .trim()
+    .toLowerCase();
+  if (emailHeader) {
+    if (emailHeader === SUPER_ADMIN_EMAIL) {
+      return { ok: false, status: 401, error: 'Jeton requis pour le compte super-administrateur' };
+    }
+    const { data: membre } = await supabaseAdmin
+      .from('utilisateurs')
+      .select('id, statut, acces_application')
+      .eq('id_entreprise', entrepriseId)
+      .ilike('email', emailHeader)
+      .maybeSingle();
 
-  if (entErr || !ent) {
-    return { ok: false, status: 401, error: 'Session non authentifiée' };
+    if (membre && membre.statut !== 'INACTIF') {
+      return { ok: true, isSuperAdmin: false, authEmail: emailHeader };
+    }
   }
 
-  return { ok: true, isSuperAdmin: false };
+  return { ok: false, status: 401, error: 'Session non authentifiée' };
+}
+
+function construirePayloadSecurise(rawPayload, entrepriseId, { isUpdate = false } = {}) {
+  const safePayload = { id_entreprise: entrepriseId };
+
+  ALLOWED_USER_FIELDS.forEach((field) => {
+    if (Object.prototype.hasOwnProperty.call(rawPayload, field)) {
+      safePayload[field] = rawPayload[field];
+    }
+  });
+
+  if (Object.prototype.hasOwnProperty.call(safePayload, 'email')) {
+    safePayload.email = normaliserEmail(safePayload.email);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePayload, 'telephone')) {
+    safePayload.telephone = normaliserTelephone(safePayload.telephone);
+  }
+
+  if (safePayload.acces_application === false) {
+    safePayload.mot_de_passe = null;
+  } else if (isUpdate && Object.prototype.hasOwnProperty.call(safePayload, 'mot_de_passe')) {
+    const mdp = String(safePayload.mot_de_passe ?? '').trim();
+    if (!mdp) {
+      delete safePayload.mot_de_passe;
+    } else {
+      safePayload.mot_de_passe = mdp;
+    }
+  }
+
+  return safePayload;
 }
 
 export async function GET(req) {
   const { searchParams } = new URL(req.url);
   const entrepriseId = String(searchParams.get('entrepriseId') || '').trim();
-  const auth = await autoriserAppel(req, entrepriseId);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (!entrepriseId) {
+    return NextResponse.json({ error: 'entrepriseId requis' }, { status: 400 });
+  }
 
-  if (!entrepriseId) return NextResponse.json({ error: 'entrepriseId requis' }, { status: 400 });
+  const auth = await autoriserAppel(req, entrepriseId);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
 
   const [entRes, rolesRes, usersRes, caissesRes, depotsRes, bvRes, empRes] = await Promise.all([
     supabaseAdmin.from('entreprises').select('*').eq('id_entreprise', entrepriseId).maybeSingle(),
@@ -96,9 +188,34 @@ export async function GET(req) {
     return NextResponse.json({ error: usersRes.error.message }, { status: 500 });
   }
 
+  let rolesList = rolesRes.data || [];
+  const hasAdminRole = rolesList.some(
+    (r) => String(r.nom_role || '').trim().toUpperCase() === 'ADMINISTRATEUR'
+  );
+
+  if (!hasAdminRole && entRes.data && !estLicenceExpiree(entRes.data)) {
+    const { data: createdAdminRole } = await supabaseAdmin
+      .from('roles')
+      .insert([
+        {
+          id_entreprise: entrepriseId,
+          module: String(entRes.data.module || 'BOUTIQUE').toUpperCase(),
+          nom_role: 'ADMINISTRATEUR',
+          description: 'Rôle système administrateur avec tous les droits par défaut.',
+          permissions: { _plein_acces: true },
+        },
+      ])
+      .select()
+      .maybeSingle();
+
+    if (createdAdminRole) {
+      rolesList = [createdAdminRole, ...rolesList];
+    }
+  }
+
   return NextResponse.json({
     entreprise: entRes.data || null,
-    roles: rolesRes.data || [],
+    roles: rolesList,
     utilisateurs: usersRes.data || [],
     caisses: caissesRes.data || [],
     depots: depotsRes.data || [],
@@ -108,14 +225,22 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
-  const body = await req.json();
-  const entrepriseId = String(body?.entrepriseId || '').trim();
-  const auth = await autoriserAppel(req, entrepriseId);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'JSON invalide' }, { status: 400 });
+  }
 
+  const entrepriseId = String(body?.entrepriseId || '').trim();
   const payload = body?.payload;
-  if (!entrepriseId || !payload) {
+  if (!entrepriseId || !payload || typeof payload !== 'object') {
     return NextResponse.json({ error: 'Payload invalide' }, { status: 400 });
+  }
+
+  const auth = await autoriserAppel(req, entrepriseId);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const { data: ent } = await supabaseAdmin
@@ -128,7 +253,11 @@ export async function POST(req) {
     return NextResponse.json({ error: 'Licence expirée : écriture interdite' }, { status: 403 });
   }
 
-  const safePayload = { ...payload, id_entreprise: entrepriseId };
+  const safePayload = construirePayloadSecurise(payload, entrepriseId, { isUpdate: false });
+  if (!String(safePayload.nom_complet || '').trim()) {
+    return NextResponse.json({ error: 'nom_complet requis' }, { status: 400 });
+  }
+
   const { data, error } = await supabaseAdmin.from('utilisateurs').insert([safePayload]).select();
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
@@ -136,15 +265,23 @@ export async function POST(req) {
 }
 
 export async function PATCH(req) {
-  const body = await req.json();
-  const entrepriseId = String(body?.entrepriseId || '').trim();
-  const auth = await autoriserAppel(req, entrepriseId);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'JSON invalide' }, { status: 400 });
+  }
 
+  const entrepriseId = String(body?.entrepriseId || '').trim();
   const id = body?.id;
   const payload = body?.payload;
-  if (!entrepriseId || !id || !payload) {
+  if (!entrepriseId || !id || !payload || typeof payload !== 'object') {
     return NextResponse.json({ error: 'Paramètres manquants' }, { status: 400 });
+  }
+
+  const auth = await autoriserAppel(req, entrepriseId);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const { data: ent } = await supabaseAdmin
@@ -157,7 +294,7 @@ export async function PATCH(req) {
     return NextResponse.json({ error: 'Licence expirée : modification interdite' }, { status: 403 });
   }
 
-  const safePayload = { ...payload, id_entreprise: entrepriseId };
+  const safePayload = construirePayloadSecurise(payload, entrepriseId, { isUpdate: true });
   const { data, error } = await supabaseAdmin
     .from('utilisateurs')
     .update(safePayload)
@@ -172,12 +309,14 @@ export async function PATCH(req) {
 export async function DELETE(req) {
   const { searchParams } = new URL(req.url);
   const entrepriseId = String(searchParams.get('entrepriseId') || '').trim();
-  const auth = await autoriserAppel(req, entrepriseId);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-
   const id = String(searchParams.get('id') || '').trim();
   if (!entrepriseId || !id) {
     return NextResponse.json({ error: 'entrepriseId et id requis' }, { status: 400 });
+  }
+
+  const auth = await autoriserAppel(req, entrepriseId);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const { data: ent } = await supabaseAdmin
