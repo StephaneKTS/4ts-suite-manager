@@ -118,6 +118,8 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
     'utilisateur_actif',
     '4ts_super_admin',
     'super_admin_user',
+    '4ts_session',
+    'session_4ts',
   ];
 
   for (const cle of clesUsers) {
@@ -125,19 +127,26 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
       const raw = localStorage.getItem(cle) || sessionStorage.getItem(cle) || '';
       if (!raw) continue;
       const parsed = JSON.parse(raw);
-      if (!email) email = String(parsed?.email || '').trim().toLowerCase();
+      const source = parsed?.utilisateur || parsed?.user || parsed;
+      if (!email) {
+        email = String(source?.email || parsed?.email || '').trim().toLowerCase();
+      }
       if (!token) {
         token = String(
-          parsed?.token ||
-            parsed?.session_token ||
-            parsed?.access_token ||
-            parsed?.jwt ||
+          parsed?.sessionToken ||
+            parsed?.token ||
+            source?.token ||
+            source?.session_token ||
+            source?.access_token ||
+            source?.jwt ||
             parsed?.super_admin_token ||
             ''
         ).trim();
       }
       if (!role) {
-        role = String(parsed?.role || parsed?.nom_role || parsed?.type_compte || '')
+        role = String(
+          source?.role || source?.nom_role || parsed?.role || parsed?.type_compte || ''
+        )
           .trim()
           .toUpperCase();
       }
@@ -147,6 +156,7 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
   if (!email) {
     email = String(
       localStorage.getItem('4ts_user_email') ||
+        sessionStorage.getItem('4ts_user_email') ||
         localStorage.getItem('emailConnecte') ||
         localStorage.getItem('user_email') ||
         ''
@@ -158,6 +168,7 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
   if (!token) {
     const clesTokens = [
       '4ts_session_token',
+      'sessionToken',
       '4ts_auth_token',
       '4ts_super_admin_token',
       'sb-access-token',
@@ -172,11 +183,11 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
     }
   }
 
-  if (!token) {
+  if (!token || !email) {
     try {
       const { data } = await supabase.auth.getSession();
       const accessToken = data?.session?.access_token;
-      if (accessToken) token = String(accessToken).trim();
+      if (!token && accessToken) token = String(accessToken).trim();
       if (!email && data?.session?.user?.email) {
         email = String(data.session.user.email).trim().toLowerCase();
       }
@@ -2717,7 +2728,6 @@ export default function GestionUtilisateurs({
         </div>
       )}
 
-      {/* Modales inchangées */}
       {afficherModaleBureaux && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[82vh] p-4 flex flex-col space-y-3">
