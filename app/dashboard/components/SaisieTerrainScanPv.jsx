@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 import { jsPDF } from 'jspdf';
@@ -199,7 +199,6 @@ const sauvegarderBrouillonLocalPv = (cle, brouillon) => {
     }
     localStorage.setItem(cleStockage, JSON.stringify(brouillon));
   } catch {
-    // Si le quota localStorage est atteint avec des images, on sauvegarde au moins les champs texte
     try {
       const cleStockage = `4ts_brouillon_pv_${cle}`;
       const { pagesScannees: _ignore, ...texteSeul } = brouillon;
@@ -318,6 +317,22 @@ const extraireBureauxAffectesUtilisateur = (u, entrepriseId = '') => {
   return [];
 };
 
+const appliquerContrasteScanSurCanvas = (canvas, ctx, filtreContrasteActif) => {
+  if (!filtreContrasteActif) return;
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imageData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const gris = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    let contraste = (gris - 128) * 1.65 + 138;
+    if (contraste > 235) contraste = 255;
+    if (contraste < 35) contraste = 0;
+    data[i] = contraste;
+    data[i + 1] = contraste;
+    data[i + 2] = contraste;
+  }
+  ctx.putImageData(imageData, 0, 0);
+};
+
 export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
   const moduleActuel = 'ELECTORAT';
@@ -341,16 +356,13 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [observationsPv, setObservationsPv] = useState('');
   const [certifieAbsenceScan, setCertifieAbsenceScan] = useState(false);
 
-  // Mode édition d'un PV existant (EN_ATTENTE ou réouverture ACCEPTÉE)
   const [pvEnModification, setPvEnModification] = useState(null);
   const [pvExistantScanUrl, setPvExistantScanUrl] = useState(null);
   const [pvExistantScanNom, setPvExistantScanNom] = useState(null);
   const [conserverScanExistant, setConserverScanExistant] = useState(true);
 
-  // Cache mémoire des images scannées par clé PV (utile pour aperçu/modification locale)
   const [scansParClePv, setScansParClePv] = useState({});
 
-  // Alerte / schéma complet de doublon & demande de réouverture
   const [pvDoublonAlerte, setPvDoublonAlerte] = useState(null);
   const [commentaireEditDraft, setCommentaireEditDraft] = useState('');
   const [motifReouvertureDraft, setMotifReouvertureDraft] = useState('');
@@ -388,7 +400,14 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [traitementScanEnCours, setTraitementScanEnCours] = useState(false);
   const fileInputScanRef = useRef(null);
 
-  // Garde la dernière clé (bureau + scrutin + mode édition) chargée pour éviter toute réinitialisation intempestive
+  // État caméra arrière intégrée
+  const [cameraModalOuverte, setCameraModalOuverte] = useState(false);
+  const [cameraErreur, setCameraErreur] = useState('');
+  const [cameraDemarrage, setCameraDemarrage] = useState(false);
+  const [cameraFacingMode, setCameraFacingMode] = useState('environment');
+  const videoCameraRef = useRef(null);
+  const streamCameraRef = useRef(null);
+
   const cleSessionFormulaireRef = useRef('');
   const brouillonsMemoireRef = useRef({});
   const hydratationEnCoursRef = useRef(false);
@@ -397,6 +416,143 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   useEffect(() => {
     entrepriseIdRef.current = entrepriseId;
   }, [entrepriseId]);
+
+  const stopperCameraStream = useCallback(() => {
+    if (streamCameraRef.current) {
+      streamCameraRef.current.getTracks().forEach((track) => track.stop());
+      streamCameraRef.current = null;
+    }
+    if (videoCameraRef.current) {
+      videoCameraRef.current.srcObject = null;
+    }
+  }, []);
+
+  const demarrerCameraArriere = useCallback(
+    async (modeSouhaite = 'environment') => {
+      stopperCameraStream();
+      setCameraErreur('');
+      setCameraDemarrage(true);
+
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia
+      ) {
+        setCameraDemarrage(false);
+        setCameraErreur(
+          'Caméra intégrée non supportée sur ce navigateur. Utilisez l’import photo ci-dessous.'
+        );
+        return;
+      }
+
+      try {
+        let stream = null;
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { exact: modeSouhaite },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                facingMode: { ideal: modeSouhaite },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              },
+              audio: false,
+            });
+          } catch {
+            if (modeSouhaite === 'environment' && navigator.mediaDevices.enumerateDevices) {
+              const devices = await navigator.mediaDevices.enumerateDevices();
+              const cameras = devices.filter((d) => d.kind === 'videoinput');
+              const cameraArriere = cameras.find((d) =>
+                /back|rear|environment|arriere|arrière/i.test(d.label)
+              );
+              if (cameraArriere?.deviceId) {
+                stream = await navigator.mediaDevices.getUserMedia({
+                  video: { deviceId: { exact: cameraArriere.deviceId } },
+                  audio: false,
+                });
+              }
+            }
+            if (!stream) {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: modeSouhaite },
+                audio: false,
+              });
+            }
+          }
+        }
+
+        streamCameraRef.current = stream;
+        setCameraFacingMode(modeSouhaite);
+
+        if (videoCameraRef.current) {
+          videoCameraRef.current.srcObject = stream;
+          await videoCameraRef.current.play().catch(() => {});
+        }
+      } catch (err) {
+        setCameraErreur(
+          err?.name === 'NotAllowedError'
+            ? 'Accès caméra refusé. Autorisez la caméra dans le navigateur ou utilisez l’import photo.'
+            : 'Impossible d’ouvrir la caméra arrière automatiquement. Utilisez l’import photo.'
+        );
+      } finally {
+        setCameraDemarrage(false);
+      }
+    },
+    [stopperCameraStream]
+  );
+
+  useEffect(() => {
+    if (!cameraModalOuverte) {
+      stopperCameraStream();
+      return;
+    }
+    demarrerCameraArriere(cameraFacingMode);
+    return () => stopperCameraStream();
+  }, [cameraModalOuverte, demarrerCameraArriere, stopperCameraStream]);
+
+  const ajouterPageScanDansEtat = useCallback(
+    (dataUrl) => {
+      setPagesScannees((prev) => {
+        const maj = [...prev, dataUrl];
+        if (bureauSelectionneId) {
+          const cle = `${bureauSelectionneId}_${normaliserCodeScrutin(typeScrutinActif)}`;
+          setScansParClePv((m) => ({ ...m, [cle]: maj }));
+        }
+        return maj;
+      });
+    },
+    [bureauSelectionneId, typeScrutinActif]
+  );
+
+  const capturerPhotoCameraArriere = () => {
+    const video = videoCameraRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    setTraitementScanEnCours(true);
+    try {
+      const canvas = document.createElement('canvas');
+      const maxLargeur = 1280;
+      const ratio = video.videoWidth > maxLargeur ? maxLargeur / video.videoWidth : 1;
+      canvas.width = Math.round(video.videoWidth * ratio);
+      canvas.height = Math.round(video.videoHeight * ratio);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      appliquerContrasteScanSurCanvas(canvas, ctx, filtreContrasteActif);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      ajouterPageScanDansEtat(dataUrl);
+    } finally {
+      setTraitementScanEnCours(false);
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -765,7 +921,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     ? bureauxAutorises.find((b) => String(b.id) === String(bureauSelectionneId)) || null
     : null;
 
-  // ✅ Hydratation UNIQUEMENT lorsque la clé (bureau + scrutin + mode édition) change réellement
   useEffect(() => {
     if (!bureauActif) {
       cleSessionFormulaireRef.current = '';
@@ -805,7 +960,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
     const cleScanSimple = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
     const scansCached =
-      (brouillonActif && Array.isArray(brouillonActif.pagesScannees) && brouillonActif.pagesScannees.length > 0
+      (brouillonActif &&
+      Array.isArray(brouillonActif.pagesScannees) &&
+      brouillonActif.pagesScannees.length > 0
         ? brouillonActif.pagesScannees
         : null) ||
       scansParClePv[cleScanSimple] ||
@@ -879,7 +1036,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     }, 0);
   }, [bureauActif, pvEnModification, typeScrutinActif]);
 
-  // ✅ Sauvegarde continue du brouillon (saisies + aperçus des pages scannées)
   useEffect(() => {
     if (!bureauActif || hydratationEnCoursRef.current) return;
     const cleSession = construireCleBrouillonPv(
@@ -1267,7 +1423,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             : 'Vérifiez la cohérence des inscrits, votants et bulletins nuls avant de scanner le PV.',
       });
     }
-    fileInputScanRef.current?.click();
+    setCameraFacingMode('environment');
+    setCameraModalOuverte(true);
   };
 
   const traiterPhotoScan = (e) => {
@@ -1290,29 +1447,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-          if (filtreContrasteActif) {
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const data = imageData.data;
-            for (let i = 0; i < data.length; i += 4) {
-              const gris = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-              let contraste = (gris - 128) * 1.65 + 138;
-              if (contraste > 235) contraste = 255;
-              if (contraste < 35) contraste = 0;
-              data[i] = contraste;
-              data[i + 1] = contraste;
-              data[i + 2] = contraste;
-            }
-            ctx.putImageData(imageData, 0, 0);
-          }
+          appliquerContrasteScanSurCanvas(canvas, ctx, filtreContrasteActif);
           const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-          setPagesScannees((prev) => {
-            const maj = [...prev, dataUrl];
-            if (bureauActif) {
-              const cle = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
-              setScansParClePv((m) => ({ ...m, [cle]: maj }));
-            }
-            return maj;
-          });
+          ajouterPageScanDansEtat(dataUrl);
           restants -= 1;
           if (restants <= 0) setTraitementScanEnCours(false);
         };
@@ -1516,7 +1653,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       });
     }
 
-    // Nettoyage des brouillons locaux pour ce bureau/scrutin après transmission
     const cleBrouillonCourant = construireCleBrouillonPv(
       currentEntId,
       bureauSnapshot.id,
@@ -1842,7 +1978,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         </div>
       </div>
 
-      {/* Schéma complet d'alerte : doublon, autre scrutin, modification ou requête motivée */}
       {pvDoublonAlerte && (
         <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 shadow-lg space-y-3.5">
           <div className="flex items-start justify-between gap-2">
@@ -2212,9 +2347,16 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 ? 'Traitement du scan...'
                 : pagesScannees.length === 0
                   ? aUnScanDisponible
-                    ? '➕ Ajouter / Rescanner des pages'
-                    : '📷 Photographier / Scanner le PV (Requis)'
+                    ? '➕ Ajouter / Rescanner (Caméra arrière)'
+                    : '📷 Photographier / Scanner le PV (Caméra arrière)'
                   : `➕ Ajouter une page (${formaterNombre(pagesScannees.length)} scannée(s))`}
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputScanRef.current?.click()}
+              className="bg-slate-100 border border-slate-300 font-black py-3 px-3 rounded-xl text-xs uppercase cursor-pointer"
+            >
+              🖼️ Galerie
             </button>
             {pagesScannees.length > 0 && (
               <>
@@ -2236,7 +2378,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             )}
           </div>
 
-          {/* Scan PDF déjà enregistré sur le PV en modification */}
           {pvEnModification && pvExistantScanUrl && conserverScanExistant && (
             <div className="bg-blue-50 border border-blue-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-blue-950 font-semibold">
@@ -2263,7 +2404,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             </div>
           )}
 
-          {/* Aperçu visuel des pages scannées conservées au fur et à mesure */}
           {pagesScannees.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
               {pagesScannees.map((imgData, idx) => (
@@ -2324,6 +2464,105 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               : '🚀 Transmettre le PV et les Résultats au QG'}
         </button>
       </form>
+
+      {/* Modale Caméra Arrière Automatique */}
+      {cameraModalOuverte && (
+        <div className="fixed inset-0 bg-slate-950/95 flex flex-col justify-between z-50 p-4 text-white">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+              <h4 className="font-black uppercase text-xs">
+                📷 Caméra {cameraFacingMode === 'environment' ? 'Arrière (Active)' : 'Avant'}
+              </h4>
+              <p className="text-[10px] text-slate-300">
+                Cadrez le procès-verbal puis appuyez sur Capturer ({pagesScannees.length} page(s))
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  demarrerCameraArriere(
+                    cameraFacingMode === 'environment' ? 'user' : 'environment'
+                  )
+                }
+                className="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer"
+              >
+                🔄 Inverser
+              </button>
+              <button
+                type="button"
+                onClick={() => setCameraModalOuverte(false)}
+                className="bg-rose-600 hover:bg-rose-500 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 flex items-center justify-center my-3 overflow-hidden rounded-2xl bg-black relative">
+            {cameraDemarrage && (
+              <div className="text-xs font-bold text-slate-300">
+                Activation de la caméra arrière...
+              </div>
+            )}
+            {cameraErreur ? (
+              <div className="p-5 text-center space-y-3 max-w-sm">
+                <p className="text-xs text-amber-300 font-bold">{cameraErreur}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraModalOuverte(false);
+                    fileInputScanRef.current?.click();
+                  }}
+                  className="bg-orange-600 text-white font-black px-4 py-2 rounded-xl text-xs uppercase cursor-pointer"
+                >
+                  Ouvrir l&apos;appareil photo système
+                </button>
+              </div>
+            ) : (
+              <video
+                ref={videoCameraRef}
+                autoPlay
+                playsInline
+                muted
+                className="max-h-full w-full object-contain"
+              />
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={filtreContrasteActif}
+                onChange={(e) => setFiltreContrasteActif(e.target.checked)}
+                className="accent-red-600 w-4 h-4"
+              />
+              <span>Mode N&amp;B Haute Lisibilité</span>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(cameraErreur) || cameraDemarrage}
+                onClick={capturerPhotoCameraArriere}
+                className="bg-gradient-to-r from-red-600 to-orange-600 disabled:opacity-50 text-white font-black px-5 py-3 rounded-xl text-xs uppercase cursor-pointer"
+              >
+                📸 Capturer la page
+              </button>
+              {pagesScannees.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCameraModalOuverte(false)}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-4 py-3 rounded-xl text-xs uppercase cursor-pointer"
+                >
+                  Terminer ({pagesScannees.length})
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-300 overflow-hidden shadow-xl text-slate-900 mt-6">
         <div className="p-3.5 bg-slate-100 border-b border-slate-200 flex justify-between items-center">
