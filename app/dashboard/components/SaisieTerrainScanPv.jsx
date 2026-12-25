@@ -197,14 +197,9 @@ const sauvegarderBrouillonLocalPv = (cle, brouillon) => {
       localStorage.removeItem(cleStockage);
       return;
     }
-    localStorage.setItem(cleStockage, JSON.stringify(brouillon));
-  } catch {
-    try {
-      const cleStockage = `4ts_brouillon_pv_${cle}`;
-      const { pagesScannees: _ignore, ...texteSeul } = brouillon;
-      localStorage.setItem(cleStockage, JSON.stringify({ ...texteSeul, pagesScannees: [] }));
-    } catch {}
-  }
+    const { pagesScannees: _ignore, ...texteSeul } = brouillon;
+    localStorage.setItem(cleStockage, JSON.stringify({ ...texteSeul, pagesScannees: [] }));
+  } catch {}
 };
 
 const lireBrouillonLocalPv = (cle) => {
@@ -333,6 +328,27 @@ const appliquerContrasteScanSurCanvas = (canvas, ctx, filtreContrasteActif) => {
   ctx.putImageData(imageData, 0, 0);
 };
 
+const avecDelaiMax = (promise, ms = 12000) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Délai réseau dépassé (réessai en file)')), ms)
+    ),
+  ]);
+
+const construireBlobPdfRapide = (pages) => {
+  if (!Array.isArray(pages) || pages.length === 0) return null;
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: false });
+  pages.forEach((imgData, idx) => {
+    if (idx > 0) pdf.addPage();
+    pdf.addImage(imgData, 'JPEG', 5, 5, 200, 287, undefined, 'FAST');
+  });
+  return pdf.output('blob');
+};
+
+const nettoyerPvPourCacheLocal = (liste) =>
+  (Array.isArray(liste) ? liste : []).map(({ scans_locaux: _s, ...reste }) => reste);
+
 export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
   const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
   const moduleActuel = 'ELECTORAT';
@@ -400,6 +416,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [traitementScanEnCours, setTraitementScanEnCours] = useState(false);
   const fileInputScanRef = useRef(null);
 
+  // Cache PDF pré-compilé en arrière-plan
+  const cachePdfRef = useRef({ signature: '', blob: null });
+
   // État caméra arrière intégrée
   const [cameraModalOuverte, setCameraModalOuverte] = useState(false);
   const [cameraErreur, setCameraErreur] = useState('');
@@ -416,6 +435,30 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   useEffect(() => {
     entrepriseIdRef.current = entrepriseId;
   }, [entrepriseId]);
+
+  useEffect(() => {
+    if (pagesScannees.length === 0) {
+      cachePdfRef.current = { signature: '', blob: null };
+      return;
+    }
+    const signature = `${pagesScannees.length}:${pagesScannees[0].slice(0, 48)}:${pagesScannees[pagesScannees.length - 1].slice(-32)}`;
+    if (cachePdfRef.current.signature === signature) return;
+    let annule = false;
+    const planifier =
+      typeof requestIdleCallback === 'function'
+        ? (cb) => requestIdleCallback(cb, { timeout: 400 })
+        : (cb) => setTimeout(cb, 50);
+    const handle = planifier(() => {
+      if (annule) return;
+      const blob = construireBlobPdfRapide(pagesScannees);
+      if (!annule) cachePdfRef.current = { signature, blob };
+    });
+    return () => {
+      annule = true;
+      if (typeof cancelIdleCallback === 'function') cancelIdleCallback(handle);
+      else clearTimeout(handle);
+    };
+  }, [pagesScannees]);
 
   const stopperCameraStream = useCallback(() => {
     if (streamCameraRef.current) {
@@ -452,41 +495,30 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { exact: modeSouhaite },
-              width: { ideal: 1920 },
-              height: { ideal: 1080 },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
             },
             audio: false,
           });
         } catch {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                facingMode: { ideal: modeSouhaite },
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-              },
-              audio: false,
-            });
-          } catch {
-            if (modeSouhaite === 'environment' && navigator.mediaDevices.enumerateDevices) {
-              const devices = await navigator.mediaDevices.enumerateDevices();
-              const cameras = devices.filter((d) => d.kind === 'videoinput');
-              const cameraArriere = cameras.find((d) =>
-                /back|rear|environment|arriere|arrière/i.test(d.label)
-              );
-              if (cameraArriere?.deviceId) {
-                stream = await navigator.mediaDevices.getUserMedia({
-                  video: { deviceId: { exact: cameraArriere.deviceId } },
-                  audio: false,
-                });
-              }
-            }
-            if (!stream) {
+          if (modeSouhaite === 'environment' && navigator.mediaDevices.enumerateDevices) {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const cameras = devices.filter((d) => d.kind === 'videoinput');
+            const cameraArriere = cameras.find((d) =>
+              /back|rear|environment|arriere|arrière/i.test(d.label)
+            );
+            if (cameraArriere?.deviceId) {
               stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: modeSouhaite },
+                video: { deviceId: { exact: cameraArriere.deviceId } },
                 audio: false,
               });
             }
+          }
+          if (!stream) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: modeSouhaite },
+              audio: false,
+            });
           }
         }
 
@@ -540,14 +572,14 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     setTraitementScanEnCours(true);
     try {
       const canvas = document.createElement('canvas');
-      const maxLargeur = 1280;
+      const maxLargeur = 1080;
       const ratio = video.videoWidth > maxLargeur ? maxLargeur / video.videoWidth : 1;
       canvas.width = Math.round(video.videoWidth * ratio);
       canvas.height = Math.round(video.videoHeight * ratio);
       const ctx = canvas.getContext('2d');
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       appliquerContrasteScanSurCanvas(canvas, ctx, filtreContrasteActif);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
       ajouterPageScanDansEtat(dataUrl);
     } finally {
       setTraitementScanEnCours(false);
@@ -842,7 +874,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
         );
         setMesPvTransmis(fusionPv);
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, fusionPv);
+        localSync.sauvegarderDonneesLocales(
+          `electorat_pv_${currentEntId}`,
+          nettoyerPvPourCacheLocal(fusionPv)
+        );
       }
     } catch (err) {
       console.error('Mode hors-ligne actif ou erreur réseau :', err.message);
@@ -1122,7 +1157,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
       setMesPvTransmis((prev) => {
         const maj = majListe(prev);
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        localSync.sauvegarderDonneesLocales(
+          `electorat_pv_${currentEntId}`,
+          nettoyerPvPourCacheLocal(maj)
+        );
         return maj;
       });
 
@@ -1187,7 +1225,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
       setMesPvTransmis((prev) => {
         const maj = majListeLocale(prev);
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        localSync.sauvegarderDonneesLocales(
+          `electorat_pv_${currentEntId}`,
+          nettoyerPvPourCacheLocal(maj)
+        );
         return maj;
       });
 
@@ -1200,9 +1241,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         if (error) {
           if (estErreurColonneObservationsManquante(error)) {
             observationIgnoreeDb = true;
-            console.warn(
-              'Colonne observations_scrutateur absente du cache Supabase : observation conservée en local.'
-            );
           } else {
             localSync.ajouterFileAttente('UPSERT', 'electorat_pv_resultats', {
               id: pvCible.id,
@@ -1440,7 +1478,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const maxLargeur = 1280;
+          const maxLargeur = 1080;
           const ratio = img.width > maxLargeur ? maxLargeur / img.width : 1;
           canvas.width = Math.round(img.width * ratio);
           canvas.height = Math.round(img.height * ratio);
@@ -1448,7 +1486,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
           appliquerContrasteScanSurCanvas(canvas, ctx, filtreContrasteActif);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
           ajouterPageScanDansEtat(dataUrl);
           restants -= 1;
           if (restants <= 0) setTraitementScanEnCours(false);
@@ -1482,6 +1520,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const effacerTousScans = () => {
     setPagesScannees([]);
     setConserverScanExistant(false);
+    cachePdfRef.current = { signature: '', blob: null };
     if (bureauActif) {
       const cle = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
       setScansParClePv((m) => {
@@ -1494,12 +1533,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
   const genererPdfDepuisScans = () => {
     if (pagesScannees.length === 0) return null;
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    pagesScannees.forEach((imgData, idx) => {
-      if (idx > 0) pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', 5, 5, 200, 287, undefined, 'FAST');
-    });
-    return pdf.output('blob');
+    if (cachePdfRef.current.blob) return cachePdfRef.current.blob;
+    const blob = construireBlobPdfRapide(pagesScannees);
+    cachePdfRef.current = { signature: 'on-demand', blob };
+    return blob;
   };
 
   const telechargerPdfLocal = () => {
@@ -1679,11 +1716,15 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           )
       );
       const maj = [pvOptimiste, ...filtres];
-      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+      localSync.sauvegarderDonneesLocales(
+        `electorat_pv_${currentEntId}`,
+        nettoyerPvPourCacheLocal(maj)
+      );
       return maj;
     });
 
     cleSessionFormulaireRef.current = '';
+    cachePdfRef.current = { signature: '', blob: null };
     setPagesScannees([]);
     setVoixParListe({});
     setVotantsPv('');
@@ -1707,71 +1748,89 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         return;
       }
 
-      let urlPdfFinale = conserverScanExistant ? editionSnapshot?.url_pv_pdf || null : null;
+      const cheminStockage = pdfBlob ? `${currentEntId}/${nomFichierPdf}` : null;
       const uploadPromise = pdfBlob
-        ? (async () => {
-            const cheminStockage = `${currentEntId}/${nomFichierPdf}`;
-            const { error: errUpload } = await supabase.storage
+        ? avecDelaiMax(
+            supabase.storage
               .from('electorat-pv-scans')
               .upload(cheminStockage, pdfBlob, {
                 contentType: 'application/pdf',
                 upsert: true,
                 cacheControl: '3600',
-              });
-            if (!errUpload) {
+              }),
+            15000
+          )
+            .then(({ error }) => {
+              if (error) return null;
               const { data: publicUrlData } = supabase.storage
                 .from('electorat-pv-scans')
                 .getPublicUrl(cheminStockage);
-              urlPdfFinale = publicUrlData?.publicUrl || null;
-            }
-          })()
-        : Promise.resolve();
-
-      const candidatsScrutin = obtenirCandidatsTypeScrutin(typeScrutinActif);
-      let resDb = null;
-      let observationIgnoreeDb = false;
-
-      for (const codeCandidat of candidatsScrutin) {
-        const payloadCandidatBase = { ...payloadPvBase, type_scrutin: codeCandidat };
-        const payloadCandidatObs =
-          observationTrim && !observationIgnoreeDb
-            ? { ...payloadCandidatBase, observations_scrutateur: observationTrim }
-            : payloadCandidatBase;
-
-        resDb = await supabase
-          .from('electorat_pv_resultats')
-          .upsert(payloadCandidatObs, {
-            onConflict: 'id_entreprise,id_bureau,type_scrutin',
-            ignoreDuplicates: false,
-          })
-          .select('id, created_at, type_scrutin')
-          .maybeSingle();
-
-        if (
-          resDb.error &&
-          estErreurColonneObservationsManquante(resDb.error) &&
-          observationTrim
-        ) {
-          observationIgnoreeDb = true;
-          resDb = await supabase
-            .from('electorat_pv_resultats')
-            .upsert(payloadCandidatBase, {
-              onConflict: 'id_entreprise,id_bureau,type_scrutin',
-              ignoreDuplicates: false,
+              return publicUrlData?.publicUrl || null;
             })
-            .select('id, created_at, type_scrutin')
-            .maybeSingle();
+            .catch(() => null)
+        : Promise.resolve(conserverScanExistant ? editionSnapshot?.url_pv_pdf || null : null);
+
+      const upsertPvAvecRepli = async (urlPdfInitiale) => {
+        const candidatsScrutin = obtenirCandidatsTypeScrutin(typeScrutinActif);
+        let resDb = null;
+        let observationIgnoreeDb = false;
+        const baseAvecUrl = { ...payloadPvBase, url_pv_pdf: urlPdfInitiale };
+
+        for (const codeCandidat of candidatsScrutin) {
+          const payloadCandidatBase = { ...baseAvecUrl, type_scrutin: codeCandidat };
+          const payloadCandidatObs =
+            observationTrim && !observationIgnoreeDb
+              ? { ...payloadCandidatBase, observations_scrutateur: observationTrim }
+              : payloadCandidatBase;
+
+          resDb = await avecDelaiMax(
+            supabase
+              .from('electorat_pv_resultats')
+              .upsert(payloadCandidatObs, {
+                onConflict: 'id_entreprise,id_bureau,type_scrutin',
+                ignoreDuplicates: false,
+              })
+              .select('id, created_at, type_scrutin')
+              .maybeSingle(),
+            12000
+          );
+
+          if (
+            resDb.error &&
+            estErreurColonneObservationsManquante(resDb.error) &&
+            observationTrim
+          ) {
+            observationIgnoreeDb = true;
+            resDb = await avecDelaiMax(
+              supabase
+                .from('electorat_pv_resultats')
+                .upsert(payloadCandidatBase, {
+                  onConflict: 'id_entreprise,id_bureau,type_scrutin',
+                  ignoreDuplicates: false,
+                })
+                .select('id, created_at, type_scrutin')
+                .maybeSingle(),
+              12000
+            );
+          }
+
+          const estErreurCheckScrutin =
+            resDb.error &&
+            String(resDb.error.code || '') === '23514' &&
+            `${resDb.error.message || ''}`.includes('electorat_pv_resultats_type_scrutin_check');
+
+          if (!resDb.error || !estErreurCheckScrutin) break;
         }
 
-        const estErreurCheckScrutin =
-          resDb.error &&
-          String(resDb.error.code || '') === '23514' &&
-          `${resDb.error.message || ''}`.includes('electorat_pv_resultats_type_scrutin_check');
+        return { resDb, observationIgnoreeDb };
+      };
 
-        if (!resDb.error || !estErreurCheckScrutin) break;
-      }
+      // Exécution parallèle : upsert chiffres et upload PDF démarrent en même temps
+      const [{ resDb, observationIgnoreeDb }, urlPdfFinale] = await Promise.all([
+        upsertPvAvecRepli(conserverScanExistant ? editionSnapshot?.url_pv_pdf || null : null),
+        uploadPromise,
+      ]);
 
-      await uploadPromise;
       if (resDb?.error) throw new Error(resDb.error.message);
 
       const idReel = resDb?.data?.id || pvOptimiste.id;
@@ -1781,7 +1840,11 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         sauvegarderObservationLocaleSecours(currentEntId, idReel, observationTrim);
       }
 
-      if (urlPdfFinale && !String(idReel).startsWith('local_')) {
+      if (
+        urlPdfFinale &&
+        urlPdfFinale !== editionSnapshot?.url_pv_pdf &&
+        !String(idReel).startsWith('local_')
+      ) {
         supabase
           .from('electorat_pv_resultats')
           .update({ url_pv_pdf: urlPdfFinale })
@@ -1807,7 +1870,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             )
         );
         const maj = [pvConfirme, ...filtres];
-        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        localSync.sauvegarderDonneesLocales(
+          `electorat_pv_${currentEntId}`,
+          nettoyerPvPourCacheLocal(maj)
+        );
         return maj;
       });
 
@@ -1820,7 +1886,11 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             : `✅ PV transmis au QG pour ${bureauSnapshot.nom_bureau}.`,
       });
     } catch (err) {
-      setNotificationMsg({ type: 'erreur', texte: err.message });
+      localSync.ajouterFileAttente('UPSERT', 'electorat_pv_resultats', payloadPvBase);
+      setNotificationMsg({
+        type: 'succes',
+        texte: `⚡ Mis en file de synchro rapide (${err.message}).`,
+      });
     } finally {
       setSauvegardeEnCours(false);
     }
@@ -1847,7 +1917,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       sauvegarderObservationLocaleSecours(currentEntId, pvId, null);
       const majPv = mesPvTransmis.filter((p) => p.id !== pvId);
       setMesPvTransmis(majPv);
-      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
+      localSync.sauvegarderDonneesLocales(
+        `electorat_pv_${currentEntId}`,
+        nettoyerPvPourCacheLocal(majPv)
+      );
 
       setModaleConfirmationSuppressionOuverte(false);
       setPvASupprimer(null);
@@ -2458,7 +2531,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           className="w-full bg-gradient-to-r from-red-600 to-orange-600 disabled:opacity-50 text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer"
         >
           {sauvegardeEnCours
-            ? 'Transmission au QG...'
+            ? '⚡ Transmission rapide au QG...'
             : pvEnModification
               ? '💾 Enregistrer la modification et renvoyer au QG'
               : '🚀 Transmettre le PV et les Résultats au QG'}
