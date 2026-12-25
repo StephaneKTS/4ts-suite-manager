@@ -7,6 +7,12 @@ import { supabaseAncien } from '@/lib/supabaseAncien';
 import { usePermissions } from '@/lib/usePermissions';
 import { localSync } from '@/lib/localSync';
 import { verifierLicenceExpiree } from '@/lib/licenceLectureSeule';
+import {
+  CLE_CONFIG_ALERTE_LICENCE,
+  CONFIG_ALERTE_DEFAUT,
+  chargerConfigAlerteLicence,
+  evaluerEtatLicence,
+} from '@/lib/licenceAlertes';
 import SimulateurCadre from './components/SimulateurCadre';
 import PanneauSuperAdmin from '../components/PanneauSuperAdmin';
 import BoutonMiseAJour from '../components/BoutonMiseAJour';
@@ -78,6 +84,25 @@ function obtenirCleJourLocal(date = new Date()) {
   const mois = String(date.getMonth() + 1).padStart(2, '0');
   const jour = String(date.getDate()).padStart(2, '0');
   return `${annee}-${mois}-${jour}`;
+}
+
+function lireConfigAlerteLocale() {
+  if (typeof window === 'undefined') return CONFIG_ALERTE_DEFAUT;
+  try {
+    const brut = localStorage.getItem(CLE_CONFIG_ALERTE_LICENCE);
+    if (!brut) return CONFIG_ALERTE_DEFAUT;
+    const parsed = typeof brut === 'string' ? JSON.parse(brut) : brut;
+    return {
+      ...CONFIG_ALERTE_DEFAUT,
+      ...(parsed || {}),
+      paliersJours: {
+        ...CONFIG_ALERTE_DEFAUT.paliersJours,
+        ...(parsed?.paliersJours || {}),
+      },
+    };
+  } catch (e) {
+    return CONFIG_ALERTE_DEFAUT;
+  }
 }
 
 function ChapeauNoelSvg() {
@@ -326,7 +351,12 @@ function DashboardContent() {
     module_actif: 'BOUTIQUE',
     logo: '',
     mot_de_passe: '',
+    date_expiration: null,
+    duree_abonnement_mois: 1,
+    statut_licence: 'ACTIF',
   });
+
+  const [configAlerteLicence, setConfigAlerteLicence] = useState(() => lireConfigAlerteLocale());
 
   const [moduleActif, setModuleActif] = useState(null);
   const [ongletNavigation, setOngletNavigation] = useState('accueil');
@@ -387,6 +417,7 @@ function DashboardContent() {
     if (typeof window === 'undefined') return;
 
     maintenirContinuitéSessionLocale();
+    setConfigAlerteLicence(lireConfigAlerteLocale());
 
     const enLigneActuel = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setIsOnline(enLigneActuel);
@@ -466,14 +497,14 @@ function DashboardContent() {
         ignorerExpiration: true,
       });
       if (objetCache && typeof objetCache === 'object') {
-        setInfosEntreprise(objetCache);
+        setInfosEntreprise((prev) => ({ ...prev, ...objetCache }));
         setLogoEntreprise(objetCache.logo || '');
       } else {
         const cacheVal = localStorage.getItem(`4ts_dashboard_cache_${entrepriseFinale}`);
         if (cacheVal) {
           try {
             const parsedEnt = JSON.parse(cacheVal);
-            setInfosEntreprise(parsedEnt);
+            setInfosEntreprise((prev) => ({ ...prev, ...parsedEnt }));
             setLogoEntreprise(parsedEnt.logo || '');
           } catch (e) {}
         }
@@ -487,6 +518,41 @@ function DashboardContent() {
       }
     }
   }, [entrepriseIdParam, router, searchParams]);
+
+  // ✅ Chargement de la configuration du compteur d'alerte de licence (sync localStorage + Supabase)
+  useEffect(() => {
+    if (!mounted || modeExplorerPublic) return;
+
+    let actif = true;
+    const rafraichirConfig = async () => {
+      const locale = lireConfigAlerteLocale();
+      if (actif) setConfigAlerteLicence(locale);
+      if (!isOnline) return;
+      try {
+        const distante = await chargerConfigAlerteLicence();
+        if (actif && distante) {
+          setConfigAlerteLicence(distante);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(CLE_CONFIG_ALERTE_LICENCE, JSON.stringify(distante));
+          }
+        }
+      } catch (e) {}
+    };
+
+    rafraichirConfig();
+
+    const onStorage = (e) => {
+      if (e.key === CLE_CONFIG_ALERTE_LICENCE) {
+        setConfigAlerteLicence(lireConfigAlerteLocale());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    return () => {
+      actif = false;
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [mounted, modeExplorerPublic, isOnline]);
 
   // ✅ 1 seule fois par jour, dès la première ouverture dans la journée
   useEffect(() => {
@@ -995,7 +1061,7 @@ function DashboardContent() {
         );
 
         if (entData) {
-          setInfosEntreprise(entData);
+          setInfosEntreprise((prev) => ({ ...prev, ...entData }));
           setEntrepriseId(entData.id_entreprise);
           setLogoEntreprise(entData.logo || '');
 
@@ -1048,7 +1114,23 @@ function DashboardContent() {
     !modeExplorerPublic &&
     (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
-  const licenceExpiree = !modeExplorerPublic && verifierLicenceExpiree(infosEntreprise, entrepriseId);
+  const etatLicence = !modeExplorerPublic
+    ? evaluerEtatLicence(infosEntreprise, configAlerteLicence)
+    : {
+        dateExpiration: null,
+        joursRestants: null,
+        seuilJours: 7,
+        enAlerte: false,
+        estExpiree: false,
+        libelleJour: '',
+      };
+
+  const licenceExpiree =
+    !modeExplorerPublic &&
+    (etatLicence.estExpiree || verifierLicenceExpiree(infosEntreprise, entrepriseId));
+
+  const afficherAlerteLicence =
+    !modeExplorerPublic && !licenceExpiree && Boolean(etatLicence.enAlerte);
 
   const entrepriseIdEffectifDirigeant =
     entrepriseId ||
@@ -1593,6 +1675,30 @@ function DashboardContent() {
         </div>
       )}
 
+      {afficherAlerteLicence && (
+        <div className="bg-amber-950/95 text-amber-100 border-b border-amber-500/40 px-3 py-2 text-[10px] sm:text-xs font-bold flex flex-wrap items-center justify-between gap-2 shrink-0 z-30 w-full">
+          <span>
+            ⏱️ Rappel licence ({etatLicence.libelleJour}) : expiration prévue le{' '}
+            {etatLicence.dateExpiration
+              ? etatLicence.dateExpiration.toLocaleDateString('fr-FR')
+              : 'N/A'}{' '}
+            (seuil configuré : {etatLicence.seuilJours}j avant fin).
+          </span>
+          <button
+            type="button"
+            data-allow-renouvellement="true"
+            onClick={() => {
+              maintenirContinuitéSessionLocale();
+              setVueDirigeantActive(false);
+              setModuleActif('souscription');
+            }}
+            className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-3 py-1 rounded-lg text-[10px] uppercase cursor-pointer shrink-0"
+          >
+            Renouveler
+          </button>
+        </div>
+      )}
+
       {!isOnline && (
         <div className="bg-red-600 text-white px-3 py-1.5 text-[10px] sm:text-xs font-black flex items-center justify-between gap-2 shrink-0 shadow-lg z-30 w-full">
           <div className="flex items-center gap-1.5">
@@ -1637,7 +1743,11 @@ function DashboardContent() {
               {modeExplorerPublic ? 'EXPLORER GRATUIT' : moduleCourant} | 👤 {utilisateurConnecte}{' '}
               {estSuperAdmin ? ' [🛡️ SUPER-ADMIN]' : ''}
               {!modeExplorerPublic && baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
-              {licenceExpiree ? ' [🔒 LECTURE SEULE]' : ''}
+              {licenceExpiree
+                ? ' [🔒 LECTURE SEULE]'
+                : afficherAlerteLicence
+                  ? ` [${etatLicence.libelleJour}]`
+                  : ''}
             </p>
           </div>
         </div>

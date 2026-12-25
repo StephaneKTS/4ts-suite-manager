@@ -8,14 +8,27 @@ export const CONFIG_ALERTE_DEFAUT = {
   mode: 'regle_de_trois', // 'regle_de_trois' | 'jours_fixes'
   joursFixesAlerte: 7,
   bloquerApresExpiration: false, // false = alerte seule par défaut pour préserver l'existant
+  delaiGraceApresSouscriptionJours: 5, // Évite toute alerte sur une souscription récente (ex: 2 jours)
   paliersJours: {
     1: 7,
-    2: 30,
-    3: 45,
-    6: 60,
-    12: 90,
+    2: 10,
+    3: 15,
+    6: 20,
+    12: 30,
   },
 };
+
+export function obtenirDateDebutAbonnement(entreprise) {
+  if (!entreprise) return null;
+  const brut =
+    entreprise?.date_debut_abonnement ||
+    entreprise?.date_souscription ||
+    entreprise?.updated_at ||
+    entreprise?.created_at;
+  if (!brut) return null;
+  const d = new Date(brut);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
 export function obtenirDateExpirationEffective(entreprise) {
   if (!entreprise) return null;
@@ -37,7 +50,14 @@ export function obtenirDateExpirationEffective(entreprise) {
  */
 export function calculerSeuilAlerteJours(dureeMois, config = CONFIG_ALERTE_DEFAUT) {
   const mois = Math.max(1, Number(dureeMois) || 1);
-  const cfg = { ...CONFIG_ALERTE_DEFAUT, ...(config || {}) };
+  const cfg = {
+    ...CONFIG_ALERTE_DEFAUT,
+    ...(config || {}),
+    paliersJours: {
+      ...CONFIG_ALERTE_DEFAUT.paliersJours,
+      ...(config?.paliersJours || {}),
+    },
+  };
 
   if (cfg.mode === 'jours_fixes') {
     return Math.max(1, Number(cfg.joursFixesAlerte) || 7);
@@ -101,18 +121,39 @@ export function calculerJoursRestantsCalendaires(dateExpiration, dateReference =
 }
 
 export function evaluerEtatLicence(entreprise, config = CONFIG_ALERTE_DEFAUT, dateReference = new Date()) {
+  const cfg = {
+    ...CONFIG_ALERTE_DEFAUT,
+    ...(config || {}),
+    paliersJours: {
+      ...CONFIG_ALERTE_DEFAUT.paliersJours,
+      ...(config?.paliersJours || {}),
+    },
+  };
+
   const dateExp = obtenirDateExpirationEffective(entreprise);
-  const joursRestants = dateExp ? calculerJoursRestantsCalendaires(dateExp, dateReference) : 30;
+  const joursRestants = dateExp ? calculerJoursRestantsCalendaires(dateExp, dateReference) : null;
+  const dateDebut = obtenirDateDebutAbonnement(entreprise);
+  const ancienneteJours = dateDebut
+    ? Math.max(0, calculerJoursRestantsCalendaires(dateReference, dateDebut) ?? 0)
+    : null;
 
   const dureeMois = Number(entreprise?.duree_abonnement_mois) || 1;
-  const seuilJours = calculerSeuilAlerteJours(dureeMois, config);
+  const seuilJours = calculerSeuilAlerteJours(dureeMois, cfg);
   const statutBrut = String(entreprise?.statut_licence || 'ACTIF').toUpperCase();
 
   const estExpiree =
     statutBrut.includes('EXPIRE') || (joursRestants !== null ? joursRestants < 0 : false);
 
+  const souscriptionTropRecente =
+    ancienneteJours !== null &&
+    ancienneteJours < (cfg.delaiGraceApresSouscriptionJours ?? 5);
+
   const enAlerte =
-    !estExpiree && joursRestants !== null && joursRestants >= 0 && joursRestants <= seuilJours;
+    !estExpiree &&
+    !souscriptionTropRecente &&
+    joursRestants !== null &&
+    joursRestants >= 0 &&
+    joursRestants <= seuilJours;
 
   let libelleJour = '';
   if (joursRestants !== null) {
@@ -128,6 +169,7 @@ export function evaluerEtatLicence(entreprise, config = CONFIG_ALERTE_DEFAUT, da
   return {
     dateExpiration: dateExp,
     joursRestants,
+    ancienneteJours,
     seuilJours,
     enAlerte,
     estExpiree,

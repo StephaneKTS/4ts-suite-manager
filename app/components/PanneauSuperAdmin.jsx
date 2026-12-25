@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { preparerRechargementSession } from '../lib/sessionGuard';
 import CentreNotificationSuperAdmin from './CentreNotificationSuperAdmin';
 
 const LISTE_MODULES_DISPONIBLES = ['BOUTIQUE', 'LIVRAISON', 'LOGISTIQUE', 'TONTINE', 'ELECTORAT'];
@@ -132,7 +133,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const [colonnesTableau, setColonnesTableau] = useState([
     { id: 1, nom: 'Nom et Prénom', type: 'texte' }
   ]);
-  
+
   const [modalRemplissageOuverte, setModalRemplissageOuverte] = useState(false);
   const [tableauEnCoursRemplissage, setTableauEnCoursRemplissage] = useState(null);
   const [nouvelleLigneDonnees, setNouvelleLigneDonnees] = useState({});
@@ -148,16 +149,16 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     ouverte: false,
     idModule: null,
     nomModule: '',
-    champ: '', 
+    champ: '',
     valeurActuelle: true
   });
 
   const [listeEntreprises, setListeEntreprises] = useState([]);
   const [chargementEntreprises, setChargementEntreprises] = useState(false);
   const [utilisateursParEntreprise, setUtilisateursParEntreprise] = useState({});
-  
+
   const [entrepriseCibleAcces, setEntrepriseCibleAcces] = useState(null);
-  
+
   const [utilisateursEntrepriseSelectionnee, setUtilisateursEntrepriseSelectionnee] = useState([]);
   const [rolesEntrepriseSelectionnee, setRolesEntrepriseSelectionnee] = useState([]);
   const [chargementUtilisateursEnt, setChargementUtilisateursEnt] = useState(false);
@@ -261,7 +262,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
 
         if (tarifsRes.data && tarifsRes.data.valeur) {
           const parsedTarifs = typeof tarifsRes.data.valeur === 'string' ? JSON.parse(tarifsRes.data.valeur) : tarifsRes.data.valeur;
-          
+
           if (!parsedTarifs.Electorat) {
             parsedTarifs.Electorat = { installation: 30000, mensuelPerUser: 5000 };
           }
@@ -309,7 +310,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
           entreprisesData.forEach(ent => {
             let espaces = ent.espaces_souscrits;
             if (!espaces && ent.module_actif) espaces = [ent.module_actif];
-            
+
             if (typeof espaces === 'string') {
               espaces = espaces.split(',').map(s => s.trim().toUpperCase());
             } else if (Array.isArray(espaces)) {
@@ -334,7 +335,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
           });
           setListeModulesSupabase(modulesFiltres);
         }
-
       } catch (err) {
         console.warn("Erreur chargement initial superadmin :", err);
       }
@@ -675,6 +675,9 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     if (!moduleActifCible) moduleActifCible = 'LIVRAISON';
 
     if (typeof window !== 'undefined') {
+      // Prépare la fenêtre de grâce avant navigation pleine page pour éviter un faux logout
+      preparerRechargementSession();
+
       localStorage.setItem('entreprise_id', String(idEnt));
       localStorage.setItem('entrepriseId', String(idEnt));
       localStorage.setItem('id_entreprise', String(idEnt));
@@ -725,7 +728,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
 
         if (usersRes.data) setUtilisateursEntrepriseSelectionnee(usersRes.data);
         if (rolesRes.data) setRolesEntrepriseSelectionnee(rolesRes.data);
-
       } catch (errU) {
         console.warn("Erreur chargement utilisateurs/rôles de l'entreprise :", errU);
         setUtilisateursEntrepriseSelectionnee([]);
@@ -770,7 +772,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       if (error) throw error;
 
       setUtilisateursEntrepriseSelectionnee(prev => prev.filter(u => u.id !== userId));
-      
+
       if (entrepriseSelectionnee) {
         const idEnt = entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id;
         setUtilisateursParEntreprise(prev => ({
@@ -802,7 +804,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const basculerModuleEntreprise = (nomModule) => {
     if (!donneesEdition) return;
     let espacesActuels = donneesEdition.espaces_souscrits;
-    
+
     if (!espacesActuels) {
       espacesActuels = [donneesEdition.module_actif || 'BOUTIQUE'];
     } else if (typeof espacesActuels === 'string') {
@@ -1035,20 +1037,20 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const cardBg = isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-100 shadow-xl' : 'bg-white border-[#0d2347]/30 text-slate-900 shadow-xl';
   const innerCardBg = isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-100 border-slate-300 text-slate-900';
   const inputBg = isDarkMode ? 'bg-slate-950 text-white border-slate-700' : 'bg-white text-slate-900 border-slate-300 font-bold';
-  
+
   const titleColor = isDarkMode ? 'text-slate-200' : 'text-[#0d2347]';
   const subTitleColor = isDarkMode ? 'text-slate-400' : 'text-slate-600';
-  
+
   const accentBtnBg = isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700' : 'bg-[#0d2347] hover:bg-[#133265] text-white';
   const secondaryBtnBg = isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-[#0d2347] font-bold border border-slate-300';
-  
-  const menuButtonClass = isDarkMode 
-    ? 'py-3 px-2 rounded-xl font-black uppercase text-[10px] transition border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 shadow-sm cursor-pointer flex items-center justify-center text-center gap-1.5' 
+
+  const menuButtonClass = isDarkMode
+    ? 'py-3 px-2 rounded-xl font-black uppercase text-[10px] transition border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 shadow-sm cursor-pointer flex items-center justify-center text-center gap-1.5'
     : 'py-3 px-2 rounded-xl font-black uppercase text-[10px] transition border border-[#0d2347]/30 bg-white hover:bg-slate-50 text-[#0d2347] shadow-sm cursor-pointer flex items-center justify-center text-center gap-1.5';
 
   return (
     <div className={`w-full min-w-full space-y-4 px-2 sm:px-4 py-3 text-xs font-sans box-border overflow-x-hidden ${mainBg}`} style={{ width: '100%', maxWidth: '100%' }}>
-      
+
       <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-3 gap-3 w-full ${isDarkMode ? 'border-slate-800' : 'border-slate-300'}`}>
         <div>
           <h2 className={`font-black uppercase text-xs sm:text-sm tracking-wide ${titleColor}`}>
@@ -1059,7 +1061,10 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
           </p>
         </div>
         <button
-          onClick={() => window.location.reload()}
+          onClick={() => {
+            preparerRechargementSession();
+            window.location.reload();
+          }}
           className={`${secondaryBtnBg} px-3 py-1.5 rounded-xl text-[10px] sm:text-[11px] transition cursor-pointer flex items-center gap-1.5 shrink-0`}
         >
           <span>🔄</span> Actualiser
@@ -1073,11 +1078,11 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         <button onClick={() => setModalActive('tarifs')} className={menuButtonClass}>
           <span>🏷️</span> Tarifs
         </button>
-        <button 
+        <button
           onClick={() => {
             setModalActive('entreprises');
             chargerListeEntreprises();
-          }} 
+          }}
           className={menuButtonClass}
         >
           <span>🏢</span> Entreprises
@@ -1085,11 +1090,11 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         <button onClick={() => setModalActive('notifications')} className={menuButtonClass}>
           <span>📢</span> Notifications
         </button>
-        <button 
+        <button
           onClick={() => {
             setModalActive('modules');
             chargerModulesSupabase();
-          }} 
+          }}
           className={menuButtonClass}
         >
           <span>🧩</span> Modules
@@ -1384,7 +1389,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                   const dateExpStr = formaterDateExpirationEntreprise(ent);
 
                   return (
-                    <div 
+                    <div
                       key={idEnt}
                       className={`p-3 rounded-xl border transition flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-300'}`}
                     >
@@ -1431,8 +1436,8 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                             <span>🚀</span> Accéder
                           </button>
 
-                          <button 
-                            type="button" 
+                          <button
+                            type="button"
                             onClick={() => ouvrirDetailsEntreprise(ent)}
                             className={`font-black text-[10px] px-3 py-1.5 rounded-lg shadow-sm transition uppercase cursor-pointer ${accentBtnBg}`}
                           >
@@ -1542,7 +1547,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
 
                   const codeUpper = (mod.code_espace || '').toUpperCase();
                   const nomCleMatching = LISTE_MODULES_DISPONIBLES.find(m => codeUpper.includes(m)) || codeUpper;
-                  
+
                   const nombreEntreprisesInscrites = comptageSouscriptionsModules[nomCleMatching] || 0;
                   const moduleEnProduction = nombreEntreprisesInscrites > 0;
 
@@ -1694,7 +1699,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                 <h4 className={`font-black uppercase text-xs ${titleColor}`}>
                   {tableauEnEditionId ? '✏️ Modifier la structure du tableau' : '➕ Créer un nouveau tableau personnalisé'}
                 </h4>
-                
+
                 <div>
                   <label className="block text-[9px] uppercase font-bold mb-1">Nom du tableau</label>
                   <input
@@ -1809,7 +1814,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                       setColonnesTableau([{ id: 1, nom: 'Nom et Prénom', type: 'texte' }]);
                       await chargerTableauxSupabase();
                       setSousVueTableau('liste');
-
                     } catch (err) {
                       afficherMessageModal("Erreur de synchronisation", "Impossible d'enregistrer sur Supabase : " + err.message, "erreur");
                     } finally {
@@ -1857,7 +1861,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                           >
                             Remplir / Consulter 📝
                           </button>
-                          
+
                           <button
                             onClick={() => {
                               setTableauEnEditionId(tab.id);
@@ -1910,7 +1914,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       {modalRemplissageOuverte && tableauEnCoursRemplissage && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className={`w-full max-w-4xl rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
-            
+
             <div className="flex items-center justify-between border-b pb-3 border-slate-300/40">
               <div className="flex items-center gap-2.5">
                 <span className="text-xl">📊</span>
@@ -1931,8 +1935,8 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                 >
                   <span>🖨️</span> Imprimer / Exporter
                 </button>
-                <button 
-                  onClick={() => { setModalRemplissageOuverte(false); setTableauEnCoursRemplissage(null); }} 
+                <button
+                  onClick={() => { setModalRemplissageOuverte(false); setTableauEnCoursRemplissage(null); }}
                   className={`font-bold px-3 py-1 rounded-lg text-xs cursor-pointer ${secondaryBtnBg}`}
                 >
                   Fermer ✕
@@ -1982,8 +1986,8 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                     </tr>
                   ) : (
                     tableauEnCoursRemplissage.lignes.map((ligne, lIndex) => (
-                      <tr 
-                        key={lIndex} 
+                      <tr
+                        key={lIndex}
                         onClick={() => {
                           setNouvelleLigneDonnees({ ...ligne });
                           setIndexLigneEnEdition(lIndex);
@@ -2119,7 +2123,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       {entrepriseSelectionnee && donneesEdition && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className={`w-full max-w-lg rounded-2xl shadow-2xl border p-5 space-y-4 max-h-[90vh] overflow-y-auto ${cardBg}`}>
-            
+
             <div className="flex justify-between items-center border-b pb-3 border-slate-300/40">
               <div>
                 <span className={`font-mono text-[10px] font-bold ${titleColor}`}>{idEntEdition}</span>
@@ -2176,7 +2180,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                     <option value="suspendu">SUSPENDU</option>
                   </select>
                 </div>
-                
+
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-[10px] font-bold text-slate-400">Mois :</span>
                   <div className="flex items-center gap-1.5">
@@ -2241,7 +2245,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                   <button type="button" onClick={() => modifierLicences(1)} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-xs">+</button>
                 </div>
               </div>
-              
+
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className={`p-2 rounded-lg border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}>
                   <span className="text-[9px] uppercase block text-slate-400">Total</span>
@@ -2327,7 +2331,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
                         </div>
                         <p className="text-[10px] text-slate-400">{usr.email || 'N/A'} | {usr.telephone || 'N/A'}</p>
                       </div>
-                      
+
                       <div className="flex items-center gap-2 w-full sm:w-auto justify-end border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-300/40">
                         <button onClick={() => basculerAccesUtilisateur(userId, aAcces)} className={`px-2.5 py-1 rounded text-[10px] font-black uppercase ${aAcces ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}>
                           {aAcces ? 'Bloquer 🔒' : 'Activer 🔓'}

@@ -9,7 +9,7 @@ const CLE_DASH_ACTIVITY = '4ts_session_last_activity';
 const CLE_DASH_CLOSED = '4ts_app_closed';
 
 export const DUREE_MAX_ABSENCE_MS = 0; // Pas de déconnexion automatique par inactivité
-export const FENETRE_RELOAD_MS = 15 * 1000; // Fenêtre de grâce pour absorber un reload()
+export const FENETRE_RELOAD_MS = 30 * 1000; // Fenêtre de grâce pour absorber un reload() ou switch d'entreprise
 
 const CLES_SESSION_LOCAL = [
   'utilisateurConnecte',
@@ -50,6 +50,17 @@ function possedeIdentiteLocale() {
   }
 }
 
+function estNavigationReload() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const navEntries = performance.getEntriesByType?.('navigation');
+    if (Array.isArray(navEntries) && navEntries.length > 0) {
+      return navEntries[0].type === 'reload';
+    }
+  } catch (e) {}
+  return false;
+}
+
 export function marquerSessionActive() {
   if (typeof window === 'undefined') return;
   const maintenant = Date.now();
@@ -84,6 +95,7 @@ export function toucherActiviteSession() {
   try {
     sessionStorage.setItem(CLE_SESSION_ACTIVE, '1');
     sessionStorage.setItem(CLE_DASH_ACTIVITY, String(maintenant));
+    sessionStorage.removeItem(CLE_DASH_CLOSED);
     localStorage.setItem(CLE_LAST_ACTIVE, String(maintenant));
     localStorage.setItem(CLE_HEARTBEAT_TS, String(maintenant));
   } catch (e) {}
@@ -93,6 +105,10 @@ export function marquerFermetureApplication() {
   if (typeof window === 'undefined') return;
   const maintenant = Date.now();
   try {
+    const reloadUntil = Number(localStorage.getItem(CLE_RELOAD_UNTIL) || '0');
+    if (reloadUntil > maintenant) {
+      return;
+    }
     localStorage.setItem(CLE_CLOSED_AT, String(maintenant));
     sessionStorage.setItem(CLE_DASH_CLOSED, '1');
   } catch (e) {}
@@ -130,8 +146,7 @@ export function verifierSessionExpireeOuFermee() {
     const dashClosed = sessionStorage.getItem(CLE_DASH_CLOSED) === '1';
     const sessionActive = sessionStorage.getItem(CLE_SESSION_ACTIVE) === '1';
 
-    // Réchargement volontaire dans la fenêtre de grâce
-    if (reloadUntil > maintenant) {
+    if (reloadUntil > maintenant || estNavigationReload()) {
       sessionStorage.setItem(CLE_SESSION_ACTIVE, '1');
       sessionStorage.removeItem(CLE_DASH_CLOSED);
       localStorage.removeItem(CLE_RELOAD_UNTIL);
@@ -141,7 +156,6 @@ export function verifierSessionExpireeOuFermee() {
       return false;
     }
 
-    // Fermeture détectée (croix rouge / onglet fermé puis réouvert)
     if (closedAt > 0 || dashClosed || !sessionActive) {
       return true;
     }
