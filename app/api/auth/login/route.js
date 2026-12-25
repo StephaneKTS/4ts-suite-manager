@@ -44,6 +44,18 @@ const verifierMotDePasse = (stocke, fourni) => {
   }
 };
 
+const estLicenceExpiree = (ent) => {
+  if (!ent) return false;
+  const statut = String(ent.statut_licence || ent.statut || '').trim().toUpperCase();
+  if (['EXPIREE', 'EXPIRED', 'SUSPENDUE', 'BLOQUEE'].includes(statut)) return true;
+  const dateFin = ent.date_expiration || ent.date_fin_licence || ent.expiration_licence;
+  if (dateFin) {
+    const ts = Date.parse(dateFin);
+    if (!Number.isNaN(ts) && ts < Date.now()) return true;
+  }
+  return false;
+};
+
 export async function POST(request) {
   try {
     if (!supabaseAdmin) {
@@ -131,6 +143,20 @@ export async function POST(request) {
           .maybeSingle()
       : { data: null };
 
+    const emailUser = String(user.email || '').trim().toLowerCase();
+    const estSuperAdmin = emailUser === 'stephs7352@gmail.com';
+
+    if (entreprise && estLicenceExpiree(entreprise) && !estSuperAdmin) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'LICENCE_EXPIREE',
+          error: 'La licence de cette entreprise est expirée ou suspendue.',
+        },
+        { status: 403 }
+      );
+    }
+
     let permissions = { _aucun_acces: true };
     const roleUpper = String(user.nom_role || '').trim().toUpperCase();
     if (['ADMINISTRATEUR', 'ADMIN', 'SUPER ADMINISTRATEUR'].includes(roleUpper)) {
@@ -176,7 +202,7 @@ export async function POST(request) {
       idBrut;
 
     const sessionToken = crypto.randomBytes(24).toString('hex');
-    const { mot_de_passe: _mdp, ...utilisateurSafe } = user;
+    const { mot_de_passe: _mdp, password_hash: _hash, ...utilisateurSafe } = user;
 
     return NextResponse.json({
       ok: true,
@@ -187,7 +213,10 @@ export async function POST(request) {
       nomEntreprise: entreprise?.nom_entreprise || entrepriseId || '4TS SUITE MANAGER',
       permissions,
       moduleActif: moduleActif || 'BOUTIQUE',
-      utilisateur: utilisateurSafe,
+      utilisateur: {
+        ...utilisateurSafe,
+        has_password: Boolean(mdpStocke || _hash),
+      },
       entreprise: entreprise || null,
     });
   } catch (err) {
