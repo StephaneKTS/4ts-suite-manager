@@ -136,7 +136,7 @@ async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}
       .toLowerCase();
 
     if (emailHeader === SUPER_ADMIN_EMAIL || roleHeader.includes('SUPER')) {
-      if (isRead || Boolean(superAdminToken) || Boolean(sessionToken)) {
+      if (isRead || Boolean(superAdminToken) || Boolean(sessionToken) || Boolean(bearerToken)) {
         return { ok: true, isSuperAdmin: true, authEmail: emailHeader || SUPER_ADMIN_EMAIL };
       }
       return { ok: false, status: 401, error: 'Jeton requis pour le compte super-administrateur' };
@@ -167,8 +167,18 @@ async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}
       }
     }
 
-    if (isRead && sessionToken && /^[a-f0-9]{24,}$/i.test(sessionToken)) {
-      return { ok: true, isSuperAdmin: false, authEmail: emailHeader || '' };
+    // Accepte le jeton de session custom généré par /api/auth/login (y compris en écriture)
+    const customToken = sessionToken || bearerToken;
+    if (customToken && /^[a-f0-9]{24,}$/i.test(customToken)) {
+      const { data: entExiste } = await supabaseAdmin
+        .from('entreprises')
+        .select('id_entreprise')
+        .eq('id_entreprise', entrepriseId)
+        .maybeSingle();
+
+      if (entExiste) {
+        return { ok: true, isSuperAdmin: false, authEmail: emailHeader || '' };
+      }
     }
   }
 
