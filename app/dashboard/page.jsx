@@ -69,6 +69,8 @@ const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 const CLE_NOEL_ACTIF = '4ts_noel_actif';
 const CLE_NOEL_DERNIER_JOUR = '4ts_noel_artifice_dernier_jour';
 
+const MODULES_SUPER_ADMIN_UNIQUEMENT = new Set(['super_admin_panel']);
+
 const BOUQUETS_FEUX_ARTIFICE = [
   { top: '28%', left: '22%', baseDelay: 0, colors: ['#f97316', '#facc15', '#ef4444', '#ffffff'] },
   { top: '24%', left: '78%', baseDelay: 600, colors: ['#22c55e', '#38bdf8', '#facc15', '#ffffff'] },
@@ -103,6 +105,43 @@ function lireConfigAlerteLocale() {
   } catch (e) {
     return CONFIG_ALERTE_DEFAUT;
   }
+}
+
+function lireNavigationPersistee(entrepriseIdCible, estExplorerInvite) {
+  if (typeof window === 'undefined' || estExplorerInvite || !entrepriseIdCible) {
+    return null;
+  }
+  try {
+    const cle = `4ts_nav_state_${entrepriseIdCible}`;
+    const brut = sessionStorage.getItem(cle) || localStorage.getItem(cle);
+    if (!brut) return null;
+    const parsed = JSON.parse(brut);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      moduleActif: typeof parsed.moduleActif === 'string' ? parsed.moduleActif : null,
+      ongletNavigation:
+        typeof parsed.ongletNavigation === 'string' ? parsed.ongletNavigation : 'accueil',
+      vueDirigeantActive: Boolean(parsed.vueDirigeantActive),
+      moduleCourant: typeof parsed.moduleCourant === 'string' ? parsed.moduleCourant : null,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function sauvegarderNavigationPersistee(entrepriseIdCible, etat, estExplorerInvite) {
+  if (typeof window === 'undefined' || estExplorerInvite || !entrepriseIdCible) return;
+  try {
+    const cle = `4ts_nav_state_${entrepriseIdCible}`;
+    const payload = JSON.stringify({
+      moduleActif: etat.moduleActif || null,
+      ongletNavigation: etat.ongletNavigation || 'accueil',
+      vueDirigeantActive: Boolean(etat.vueDirigeantActive),
+      moduleCourant: etat.moduleCourant || null,
+    });
+    sessionStorage.setItem(cle, payload);
+    localStorage.setItem(cle, payload);
+  } catch (e) {}
 }
 
 function ChapeauNoelSvg() {
@@ -485,11 +524,34 @@ function DashboardContent() {
     if (session.modLocal) {
       setModuleCourant(session.modLocal);
     }
-    if (entrepriseIdParam && entrepriseIdParam !== session.entLocal) {
+
+    const changementEntrepriseUrl = Boolean(
+      entrepriseIdParam && session.entLocal && entrepriseIdParam !== session.entLocal
+    );
+
+    if (changementEntrepriseUrl) {
       setModuleActif(null);
       setOngletNavigation('accueil');
       setVueDirigeantActive(false);
+    } else {
+      const navSauvegardee = lireNavigationPersistee(entrepriseFinale, false);
+      if (navSauvegardee) {
+        const modRestaure =
+          navSauvegardee.moduleActif &&
+          !MODULES_SUPER_ADMIN_UNIQUEMENT.has(navSauvegardee.moduleActif)
+            ? navSauvegardee.moduleActif
+            : null;
+        setModuleActif(modRestaure);
+        setOngletNavigation(navSauvegardee.ongletNavigation || 'accueil');
+        setVueDirigeantActive(Boolean(navSauvegardee.vueDirigeantActive));
+        if (navSauvegardee.moduleCourant) {
+          setModuleCourant(navSauvegardee.moduleCourant.toUpperCase());
+        }
+        // Évite que l'ouverture automatique du Dashboard Directeur écrase la fenêtre restaurée
+        initDirigeantRef.current = true;
+      }
     }
+
     setAuthentifie(true);
 
     if (entrepriseFinale) {
@@ -1114,6 +1176,29 @@ function DashboardContent() {
     !modeExplorerPublic &&
     (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
+  // ✅ Sauvegarde automatique de la fenêtre ouverte pour survivre à l'actualisation (F5 / reload)
+  useEffect(() => {
+    if (!mounted || !authentifie || modeExplorerPublic || !entrepriseId) return;
+    if (moduleActif && MODULES_SUPER_ADMIN_UNIQUEMENT.has(moduleActif) && !estSuperAdmin) {
+      return;
+    }
+    sauvegarderNavigationPersistee(
+      entrepriseId,
+      { moduleActif, ongletNavigation, vueDirigeantActive, moduleCourant },
+      modeExplorerPublic
+    );
+  }, [
+    mounted,
+    authentifie,
+    modeExplorerPublic,
+    entrepriseId,
+    moduleActif,
+    ongletNavigation,
+    vueDirigeantActive,
+    moduleCourant,
+    estSuperAdmin,
+  ]);
+
   const etatLicence = !modeExplorerPublic
     ? evaluerEtatLicence(infosEntreprise, configAlerteLicence)
     : {
@@ -1287,6 +1372,10 @@ function DashboardContent() {
       localStorage.removeItem('vue_active');
       sessionStorage.removeItem('4ts_mode_explorer_public');
       sessionStorage.removeItem('4ts_onglet_dashboard');
+      if (entrepriseId) {
+        localStorage.removeItem(`4ts_nav_state_${entrepriseId}`);
+        sessionStorage.removeItem(`4ts_nav_state_${entrepriseId}`);
+      }
     }
     router.replace('/connexion');
   };
