@@ -184,6 +184,42 @@ const lireObservationLocaleSecours = (entrepriseCible, pvId) => {
   }
 };
 
+const construireCleBrouillonPv = (entrepriseCible, bureauId, codeScrutin, pvId = '') => {
+  const base = `${String(entrepriseCible || '').trim()}_${String(bureauId || '').trim()}_${normaliserCodeScrutin(codeScrutin)}`;
+  return pvId ? `${base}_EDIT_${String(pvId)}` : base;
+};
+
+const sauvegarderBrouillonLocalPv = (cle, brouillon) => {
+  if (typeof window === 'undefined' || !cle) return;
+  try {
+    const cleStockage = `4ts_brouillon_pv_${cle}`;
+    if (!brouillon) {
+      localStorage.removeItem(cleStockage);
+      return;
+    }
+    localStorage.setItem(cleStockage, JSON.stringify(brouillon));
+  } catch {
+    // Si le quota localStorage est atteint avec des images, on sauvegarde au moins les champs texte
+    try {
+      const cleStockage = `4ts_brouillon_pv_${cle}`;
+      const { pagesScannees: _ignore, ...texteSeul } = brouillon;
+      localStorage.setItem(cleStockage, JSON.stringify({ ...texteSeul, pagesScannees: [] }));
+    } catch {}
+  }
+};
+
+const lireBrouillonLocalPv = (cle) => {
+  if (typeof window === 'undefined' || !cle) return null;
+  try {
+    const raw = localStorage.getItem(`4ts_brouillon_pv_${cle}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 const normaliserTel = (val) => {
   const digits = String(val || '').replace(/[^0-9]/g, '');
   if (!digits) return '';
@@ -351,6 +387,11 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [filtreContrasteActif, setFiltreContrasteActif] = useState(false);
   const [traitementScanEnCours, setTraitementScanEnCours] = useState(false);
   const fileInputScanRef = useRef(null);
+
+  // Garde la dernière clé (bureau + scrutin + mode édition) chargée pour éviter toute réinitialisation intempestive
+  const cleSessionFormulaireRef = useRef('');
+  const brouillonsMemoireRef = useRef({});
+  const hydratationEnCoursRef = useRef(false);
 
   const entrepriseIdRef = useRef(entrepriseId);
   useEffect(() => {
@@ -724,8 +765,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     ? bureauxAutorises.find((b) => String(b.id) === String(bureauSelectionneId)) || null
     : null;
 
+  // ✅ Hydratation UNIQUEMENT lorsque la clé (bureau + scrutin + mode édition) change réellement
   useEffect(() => {
     if (!bureauActif) {
+      cleSessionFormulaireRef.current = '';
       setInscritsPv('');
       setVotantsPv('');
       setBulletinsNuls('');
@@ -740,44 +783,135 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       return;
     }
 
+    const cleSession = construireCleBrouillonPv(
+      entrepriseIdRef.current,
+      bureauActif.id,
+      typeScrutinActif,
+      pvEnModification?.id || ''
+    );
+
+    if (cleSessionFormulaireRef.current === cleSession) {
+      return;
+    }
+
+    hydratationEnCoursRef.current = true;
+    cleSessionFormulaireRef.current = cleSession;
+
     setInscritsPv(String(bureauActif.nombre_inscrits || '0'));
 
+    const brouillonMemoire = brouillonsMemoireRef.current[cleSession];
+    const brouillonLocal = lireBrouillonLocalPv(cleSession);
+    const brouillonActif = brouillonMemoire || brouillonLocal;
+
+    const cleScanSimple = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
+    const scansCached =
+      (brouillonActif && Array.isArray(brouillonActif.pagesScannees) && brouillonActif.pagesScannees.length > 0
+        ? brouillonActif.pagesScannees
+        : null) ||
+      scansParClePv[cleScanSimple] ||
+      (pvEnModification?.id ? scansParClePv[String(pvEnModification.id)] : null) ||
+      [];
+
     if (pvEnModification && String(pvEnModification.id_bureau) === String(bureauActif.id)) {
-      setVotantsPv(String(pvEnModification.votants_pv ?? ''));
-      setBulletinsNuls(String(pvEnModification.bulletins_nuls ?? ''));
       const mapVoix = {};
       (Array.isArray(pvEnModification.detail_voix) ? pvEnModification.detail_voix : []).forEach(
         (d) => {
           if (d.id_liste) mapVoix[d.id_liste] = String(d.voix ?? 0);
         }
       );
-      setVoixParListe(mapVoix);
-      setObservationsPv(
-        pvEnModification.observations_scrutateur ||
-          lireObservationLocaleSecours(entrepriseIdRef.current, pvEnModification.id)
+
+      setVotantsPv(
+        brouillonActif?.votantsPv !== undefined
+          ? String(brouillonActif.votantsPv)
+          : String(pvEnModification.votants_pv ?? '')
       );
-      setRaisonAbsenceScan(pvEnModification.raison_absence_scan || '');
+      setBulletinsNuls(
+        brouillonActif?.bulletinsNuls !== undefined
+          ? String(brouillonActif.bulletinsNuls)
+          : String(pvEnModification.bulletins_nuls ?? '')
+      );
+      setVoixParListe(
+        brouillonActif?.voixParListe && Object.keys(brouillonActif.voixParListe).length > 0
+          ? brouillonActif.voixParListe
+          : mapVoix
+      );
+      setObservationsPv(
+        brouillonActif?.observationsPv !== undefined
+          ? String(brouillonActif.observationsPv)
+          : pvEnModification.observations_scrutateur ||
+              lireObservationLocaleSecours(entrepriseIdRef.current, pvEnModification.id)
+      );
+      setRaisonAbsenceScan(
+        brouillonActif?.raisonAbsenceScan !== undefined
+          ? String(brouillonActif.raisonAbsenceScan)
+          : pvEnModification.raison_absence_scan || ''
+      );
       setPvExistantScanUrl(pvEnModification.url_pv_pdf || null);
       setPvExistantScanNom(pvEnModification.nom_fichier_pdf || null);
-      setConserverScanExistant(Boolean(pvEnModification.url_pv_pdf || pvEnModification.nom_fichier_pdf));
-
-      const cleScan = `${bureauActif.id}_${normaliserCodeScrutin(
-        pvEnModification.type_scrutin || typeScrutinActif
-      )}`;
-      const scansCached = scansParClePv[cleScan] || scansParClePv[String(pvEnModification.id)] || [];
+      setConserverScanExistant(
+        brouillonActif?.conserverScanExistant !== undefined
+          ? Boolean(brouillonActif.conserverScanExistant)
+          : Boolean(pvEnModification.url_pv_pdf || pvEnModification.nom_fichier_pdf)
+      );
       setPagesScannees(Array.isArray(scansCached) ? scansCached : []);
     } else {
-      setVotantsPv('');
-      setBulletinsNuls('');
-      setVoixParListe({});
-      setObservationsPv('');
-      setRaisonAbsenceScan('');
-      setPagesScannees([]);
+      setVotantsPv(brouillonActif?.votantsPv ? String(brouillonActif.votantsPv) : '');
+      setBulletinsNuls(brouillonActif?.bulletinsNuls ? String(brouillonActif.bulletinsNuls) : '');
+      setVoixParListe(
+        brouillonActif?.voixParListe && typeof brouillonActif.voixParListe === 'object'
+          ? brouillonActif.voixParListe
+          : {}
+      );
+      setObservationsPv(
+        brouillonActif?.observationsPv ? String(brouillonActif.observationsPv) : ''
+      );
+      setRaisonAbsenceScan(
+        brouillonActif?.raisonAbsenceScan ? String(brouillonActif.raisonAbsenceScan) : ''
+      );
+      setPagesScannees(Array.isArray(scansCached) ? scansCached : []);
       setPvExistantScanUrl(null);
       setPvExistantScanNom(null);
       setConserverScanExistant(true);
     }
-  }, [bureauActif, pvEnModification, typeScrutinActif, scansParClePv]);
+
+    setTimeout(() => {
+      hydratationEnCoursRef.current = false;
+    }, 0);
+  }, [bureauActif, pvEnModification, typeScrutinActif]);
+
+  // ✅ Sauvegarde continue du brouillon (saisies + aperçus des pages scannées)
+  useEffect(() => {
+    if (!bureauActif || hydratationEnCoursRef.current) return;
+    const cleSession = construireCleBrouillonPv(
+      entrepriseIdRef.current,
+      bureauActif.id,
+      typeScrutinActif,
+      pvEnModification?.id || ''
+    );
+    const snapshot = {
+      votantsPv,
+      bulletinsNuls,
+      voixParListe,
+      observationsPv,
+      raisonAbsenceScan,
+      conserverScanExistant,
+      pagesScannees,
+      misAJourLe: Date.now(),
+    };
+    brouillonsMemoireRef.current[cleSession] = snapshot;
+    sauvegarderBrouillonLocalPv(cleSession, snapshot);
+  }, [
+    bureauActif,
+    typeScrutinActif,
+    pvEnModification,
+    votantsPv,
+    bulletinsNuls,
+    voixParListe,
+    observationsPv,
+    raisonAbsenceScan,
+    conserverScanExistant,
+    pagesScannees,
+  ]);
 
   const gererSelectionBureau = (bureau) => {
     const pvExistant = recupererPvExistantPourBureau(bureau.id);
@@ -1141,6 +1275,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     if (files.length === 0) return;
     setTraitementScanEnCours(true);
 
+    let restants = files.length;
+
     files.forEach((file) => {
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -1177,9 +1313,18 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             }
             return maj;
           });
-          setTraitementScanEnCours(false);
+          restants -= 1;
+          if (restants <= 0) setTraitementScanEnCours(false);
+        };
+        img.onerror = () => {
+          restants -= 1;
+          if (restants <= 0) setTraitementScanEnCours(false);
         };
         img.src = event.target.result;
+      };
+      reader.onerror = () => {
+        restants -= 1;
+        if (restants <= 0) setTraitementScanEnCours(false);
       };
       reader.readAsDataURL(file);
     });
@@ -1371,6 +1516,24 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       });
     }
 
+    // Nettoyage des brouillons locaux pour ce bureau/scrutin après transmission
+    const cleBrouillonCourant = construireCleBrouillonPv(
+      currentEntId,
+      bureauSnapshot.id,
+      typeScrutinActif,
+      editionSnapshot?.id || ''
+    );
+    const cleBrouillonStandard = construireCleBrouillonPv(
+      currentEntId,
+      bureauSnapshot.id,
+      typeScrutinActif,
+      ''
+    );
+    delete brouillonsMemoireRef.current[cleBrouillonCourant];
+    delete brouillonsMemoireRef.current[cleBrouillonStandard];
+    sauvegarderBrouillonLocalPv(cleBrouillonCourant, null);
+    sauvegarderBrouillonLocalPv(cleBrouillonStandard, null);
+
     setMesPvTransmis((prev) => {
       const filtres = prev.filter(
         (p) =>
@@ -1384,6 +1547,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       return maj;
     });
 
+    cleSessionFormulaireRef.current = '';
     setPagesScannees([]);
     setVoixParListe({});
     setVotantsPv('');
@@ -1619,6 +1783,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           <button
             type="button"
             onClick={() => {
+              cleSessionFormulaireRef.current = '';
               setPvEnModification(null);
               setBureauSelectionneId('');
             }}
@@ -1657,6 +1822,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                   key={s.id}
                   type="button"
                   onClick={() => {
+                    cleSessionFormulaireRef.current = '';
                     setTypeScrutinActif(s.code_scrutin);
                     setBureauSelectionneId('');
                     setPvEnModification(null);
@@ -1720,6 +1886,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                     key={scr.id}
                     type="button"
                     onClick={() => {
+                      cleSessionFormulaireRef.current = '';
                       setTypeScrutinActif(scr.code_scrutin);
                       setBureauSelectionneId(pvDoublonAlerte.bureau.id);
                       setPvDoublonAlerte(null);
@@ -2096,7 +2263,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             </div>
           )}
 
-          {/* Aperçu visuel des pages scannées */}
+          {/* Aperçu visuel des pages scannées conservées au fur et à mesure */}
           {pagesScannees.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
               {pagesScannees.map((imgData, idx) => (
