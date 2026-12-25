@@ -2048,25 +2048,13 @@ function DashboardContent() {
                 <span className="text-3xl group-hover:scale-110 transition">🗳️</span>
                 <span className="font-bold text-xs leading-tight">Organisation des Élections</span>
               </div>
-              <div onClick={() => setModuleActif('electorat_terrain')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">📱</span>
-                <span className="font-bold text-xs leading-tight">Saisie Terrain & Scan PV</span>
-              </div>
-              <div onClick={() => setModuleActif('electorat_qg')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
-                <span className="font-bold text-xs leading-tight">War Room QG & Compilation</span>
-              </div>
-              <div onClick={() => setModuleActif('electorat_bureaux')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">📍</span>
-                <span className="font-bold text-xs leading-tight">Bureaux de Vote</span>
-              </div>
               <div onClick={() => setModuleActif('electorat_partis')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                 <span className="text-3xl group-hover:scale-110 transition">🏳️</span>
                 <span className="font-bold text-xs leading-tight">Listes & Partis</span>
               </div>
-              <div onClick={() => setModuleActif('electorat_cartographie')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">🗺️</span>
-                <span className="font-bold text-xs leading-tight">Cartographie Cameroun</span>
+              <div onClick={() => setModuleActif('electorat_bureaux')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <span className="text-3xl group-hover:scale-110 transition">📍</span>
+                <span className="font-bold text-xs leading-tight">Bureaux de Vote</span>
               </div>
               {autoriserLecture('roles_utilisateurs') && (
                 <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion des Scrutateurs')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
@@ -2074,12 +2062,24 @@ function DashboardContent() {
                   <span className="font-bold text-xs leading-tight">Gestion des Scrutateurs</span>
                 </div>
               )}
+              <div onClick={() => setModuleActif('electorat_terrain')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <span className="text-3xl group-hover:scale-110 transition">📱</span>
+                <span className="font-bold text-xs leading-tight">Saisie Terrain & Scan PV</span>
+              </div>
               {autoriserLecture('roles_utilisateurs') && (
                 <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
                   <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
+              <div onClick={() => setModuleActif('electorat_qg')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
+                <span className="font-bold text-xs leading-tight">War Room QG & Compilation</span>
+              </div>
+              <div onClick={() => setModuleActif('electorat_cartographie')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
+                <span className="text-3xl group-hover:scale-110 transition">🗺️</span>
+                <span className="font-bold text-xs leading-tight">Cartographie Cameroun</span>
+              </div>
             </div>
           </div>
         ) : !moduleEffectif ? (

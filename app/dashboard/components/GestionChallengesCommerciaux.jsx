@@ -17,6 +17,24 @@ const obtenirDateLocaleIso = (dateInput = new Date()) => {
   }
 };
 
+const normaliserDateIso = (rawDate) => {
+  if (!rawDate) return '';
+  const str = String(rawDate).split('T')[0].trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
+    const [jj, mm, aaaa] = str.split('/');
+    return `${aaaa}-${mm}-${jj}`;
+  }
+  return str;
+};
+
+const formaterDateAffichage = (dateStr) => {
+  const iso = normaliserDateIso(dateStr);
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return dateStr || '-';
+  const [aaaa, mm, jj] = iso.split('-');
+  return `${jj}/${mm}/${aaaa}`;
+};
+
 const obtenirDateHeureImpressionFr = () => {
   try {
     const now = new Date();
@@ -37,24 +55,6 @@ const obtenirDateHeureImpressionFr = () => {
   }
 };
 
-const normaliserDateIso = (rawDate) => {
-  if (!rawDate) return '';
-  const str = String(rawDate).split('T')[0].trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
-    const [jj, mm, aaaa] = str.split('/');
-    return `${aaaa}-${mm}-${jj}`;
-  }
-  return str;
-};
-
-const formaterDateAffichage = (dateStr) => {
-  const iso = normaliserDateIso(dateStr);
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return dateStr || '-';
-  const [aaaa, mm, jj] = iso.split('-');
-  return `${jj}/${mm}/${aaaa}`;
-};
-
 const echapperHtml = (val) =>
   String(val ?? '')
     .replace(/&/g, '&amp;')
@@ -68,10 +68,27 @@ const GRILLE_DEFAUT_LIVREUR = [
   { id: 'palier-2', min: 8000, max: 9500, salaire_journalier: 2500 },
 ];
 
-// Prime exceptionnelle basée UNIQUEMENT sur le cumul global des frais de livraison réalisé
 const PRIMES_EXCEPTIONNELLES_DEFAUT = [
   { id: 'prime-exc-1', cumul_min: 336000, cumul_max: 479999, prime: 25000 },
   { id: 'prime-exc-2', cumul_min: 480000, cumul_max: '', prime: 35000 },
+];
+
+const TYPES_AJUSTEMENT_OPTIONS = [
+  {
+    value: 'GRATIFICATION',
+    label: 'Gratification / Bonus (+)',
+    desc: 'Prime ou bonus ajouté à la rémunération du livreur.',
+  },
+  {
+    value: 'AJUSTEMENT_FRAIS',
+    label: 'Ajustement frais / jour (+/-)',
+    desc: 'Corrige les frais de livraison pris en compte sur la journée.',
+  },
+  {
+    value: 'AJUSTEMENT_SALAIRE',
+    label: 'Ajustement salaire (+/-)',
+    desc: 'Ajoute ou déduit un montant directement sur le salaire.',
+  },
 ];
 
 const ROLES_PAR_MODULE_DEFAUT = {
@@ -226,6 +243,65 @@ const extraireBlocPermissionChallenge = (permsMap) => {
   );
 };
 
+const estErreurTableAbsente = (err) => {
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    (msg.includes('relation') && msg.includes('does not exist')) ||
+    msg.includes('could not find the table')
+  );
+};
+
+const estErreurRls = (err) => {
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code === '42501' || msg.includes('row-level security') || msg.includes('violates row-level');
+};
+
+const formaterErreurSupabase = (err) => {
+  if (!err) return 'Erreur inconnue.';
+  const parts = [
+    err.code ? `[${err.code}]` : '',
+    err.message || '',
+    err.details ? `(${err.details})` : '',
+    err.hint ? `Indice : ${err.hint}` : '',
+  ].filter(Boolean);
+  return parts.join(' ') || 'Erreur Supabase inconnue.';
+};
+
+const normaliserSnapshotAjustement = (form) => ({
+  challenge_id: String(form?.challenge_id || ''),
+  date_ajustement: normaliserDateIso(form?.date_ajustement || ''),
+  livreur_nom: normaliserTexteRole(form?.livreur_nom || ''),
+  type_ajustement: String(form?.type_ajustement || 'GRATIFICATION'),
+  montant: String(form?.montant ?? '').trim(),
+  motif: String(form?.motif || '').trim(),
+});
+
+const normaliserSnapshotChallenge = (form) =>
+  JSON.stringify({
+    nom_challenge: String(form?.nom_challenge || '').trim().toUpperCase(),
+    type_commission: String(form?.type_commission || 'INTERVALLES_JOUR'),
+    valeur_commission: String(form?.valeur_commission ?? 0),
+    applique_sur: String(form?.applique_sur || 'FRAIS_DE_LIVRAISON'),
+    date_debut: normaliserDateIso(form?.date_debut || ''),
+    date_fin: normaliserDateIso(form?.date_fin || ''),
+    employes_concernes: [...(form?.employes_concernes || [])].map(String).sort(),
+    statuts_concernes: [...(form?.statuts_concernes || [])].map(normaliserTexteRole).sort(),
+    intervalles_journaliers: (form?.intervalles_journaliers || []).map((t) => ({
+      min: Number(t.min ?? 0),
+      max: t.max === '' ? '' : Number(t.max ?? 0),
+      salaire_journalier: Number(t.salaire_journalier ?? 0),
+    })),
+    primes_exceptionnelles: (form?.primes_exceptionnelles || []).map((p) => ({
+      cumul_min: Number(p.cumul_min ?? 0),
+      cumul_max: p.cumul_max === '' ? '' : Number(p.cumul_max ?? 0),
+      prime: Number(p.prime ?? 0),
+    })),
+  });
+
 export default function GestionChallengesCommerciaux({
   entrepriseId,
   autoriserCreation,
@@ -256,6 +332,43 @@ export default function GestionChallengesCommerciaux({
   const dateDuJourStr = obtenirDateLocaleIso();
   const cleCacheChallenges = `challenges_commerciaux_${entrepriseIdActif}_${moduleActuel}`;
   const cleCacheCommandesLivraison = `commandes_livraison_${entrepriseIdActif}`;
+  const cleCacheAjustements = `ajustements_challenges_livreurs_${entrepriseIdActif}_${moduleActuel}`;
+  const cleBackupAjustements = `4ts_ajustements_backup_${entrepriseIdActif}_${moduleActuel}`;
+  const cleQueueAjustements = `4ts_ajustements_queue_${entrepriseIdActif}_${moduleActuel}`;
+
+  const lireAjustementsLocaux = useCallback(() => {
+    const cache = localSync.recupererDonneesLocales(cleCacheAjustements);
+    const listeCache = Array.isArray(cache) ? cache : [];
+    if (typeof window === 'undefined') return listeCache;
+    try {
+      const rawBackup = localStorage.getItem(cleBackupAjustements);
+      const parsedBackup = rawBackup ? JSON.parse(rawBackup) : [];
+      const listeBackup = Array.isArray(parsedBackup) ? parsedBackup : [];
+      const map = new Map();
+      [...listeCache, ...listeBackup].forEach((item) => {
+        if (item && item.id !== undefined) {
+          map.set(String(item.id), item);
+        }
+      });
+      return Array.from(map.values());
+    } catch (e) {
+      return listeCache;
+    }
+  }, [cleCacheAjustements, cleBackupAjustements]);
+
+  const persisterAjustementsLocaux = useCallback(
+    (liste) => {
+      const propre = Array.isArray(liste) ? liste : [];
+      localSync.sauvegarderDonneesLocales(cleCacheAjustements, propre);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(cleBackupAjustements, JSON.stringify(propre.slice(0, 2000)));
+        } catch (e) {}
+      }
+    },
+    [cleCacheAjustements, cleBackupAjustements]
+  );
+
   const rolesDefautModuleActuel =
     ROLES_PAR_MODULE_DEFAUT[moduleActuel] || ['LIVREUR', 'SUPERVISEUR', 'ADMINISTRATEUR'];
 
@@ -294,6 +407,8 @@ export default function GestionChallengesCommerciaux({
     const cacheCmds = localSync.recupererDonneesLocales(cleCacheCommandesLivraison);
     return Array.isArray(cacheCmds) ? cacheCmds : [];
   });
+  const [ajustementsLivreurs, setAjustementsLivreurs] = useState(() => lireAjustementsLocaux());
+  const [tableAjustementsDispo, setTableAjustementsDispo] = useState(true);
   const [chargementCommandesChallenge, setChargementCommandesChallenge] = useState(false);
 
   const [employesList, setEmployesList] = useState([]);
@@ -307,6 +422,18 @@ export default function GestionChallengesCommerciaux({
   const [modalChallengeOuverte, setModalChallengeOuverte] = useState(false);
   const [modalSimulationOuverte, setModalSimulationOuverte] = useState(false);
   const [modalListeChallengesEnCours, setModalListeChallengesEnCours] = useState(false);
+  const [modalAjustementOuverte, setModalAjustementOuverte] = useState(false);
+  const [modalFiltreLivreurEtatOuverte, setModalFiltreLivreurEtatOuverte] = useState(false);
+  const [rechercheFiltreLivreurEtat, setRechercheFiltreLivreurEtat] = useState('');
+
+  const [sousModaleAjustement, setSousModaleAjustement] = useState(null);
+  const [rechercheLivreurModale, setRechercheLivreurModale] = useState('');
+  const [ajustementEnEditionId, setAjustementEnEditionId] = useState(null);
+
+  const [snapshotAjustementInitial, setSnapshotAjustementInitial] = useState(null);
+  const [snapshotChallengeInitial, setSnapshotChallengeInitial] = useState('');
+  const [snapshotSimulationInitial, setSnapshotSimulationInitial] = useState('');
+
   const [challengeEtatActuel, setChallengeEtatActuel] = useState(null);
   const [filtreLivreurEtat, setFiltreLivreurEtat] = useState('TOUS');
 
@@ -315,6 +442,16 @@ export default function GestionChallengesCommerciaux({
 
   const [modalNotification, setModalNotification] = useState(null);
   const [modalConfirmation, setModalConfirmation] = useState(null);
+
+  const [formAjustement, setFormAjustement] = useState({
+    challenge_id: '',
+    date_ajustement: dateDuJourStr,
+    livreur_nom: '',
+    type_ajustement: 'GRATIFICATION',
+    montant: '',
+    motif: '',
+  });
+  const [filtreAjustementLivreur, setFiltreAjustementLivreur] = useState('TOUS');
 
   const afficherNotif = (message, type = 'info', titre = 'Notification') => {
     setModalNotification({ message, type, titre });
@@ -364,6 +501,16 @@ export default function GestionChallengesCommerciaux({
 
   const [triCol, setTriCol] = useState('nom_challenge');
   const [triOrdre, setTriOrdre] = useState('asc');
+
+  const obtenirNomEmploye = useCallback(
+    (emp) =>
+      emp.nom_complet ||
+      emp.nom ||
+      emp.nom_employe ||
+      [emp.prenom, emp.nom].filter(Boolean).join(' ') ||
+      'Nom non renseigné',
+    []
+  );
 
   const resoudrePermissionsUtilisateur = useCallback(async () => {
     const sess = lireSessionUtilisateurLocale();
@@ -697,6 +844,79 @@ export default function GestionChallengesCommerciaux({
     return [...new Set(mods)];
   }, []);
 
+  const synchroniserAjustementsLivreurs = useCallback(
+    async (silencieux = true) => {
+      const listeLocale = lireAjustementsLocaux();
+      const ajustementsLocauxUniquement = listeLocale.filter(
+        (a) => a && (a._local_only || String(a.id || '').startsWith('local_aj_'))
+      );
+
+      if (!silencieux && listeLocale.length > 0) {
+        setAjustementsLivreurs(listeLocale);
+      }
+
+      if (!entrepriseIdActif || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setAjustementsLivreurs(listeLocale);
+        return;
+      }
+
+      try {
+        const { data, error } = await supabase
+          .from('ajustements_challenges_livreurs')
+          .select('*')
+          .eq('id_entreprise', entrepriseIdActif)
+          .eq('module', moduleActuel)
+          .order('date_ajustement', { ascending: false })
+          .order('created_at', { ascending: false })
+          .limit(2000);
+
+        if (error) {
+          if (estErreurTableAbsente(error)) {
+            setTableAjustementsDispo(false);
+            setAjustementsLivreurs(listeLocale);
+            return;
+          }
+          throw error;
+        }
+
+        setTableAjustementsDispo(true);
+        const rows = Array.isArray(data) ? data : [];
+
+        const mapFusion = new Map();
+        rows.forEach((r) => {
+          if (r && r.id !== undefined) mapFusion.set(String(r.id), r);
+        });
+        ajustementsLocauxUniquement.forEach((locItem) => {
+          const doublonDistant = rows.some(
+            (r) =>
+              normaliserDateIso(r.date_ajustement) === normaliserDateIso(locItem.date_ajustement) &&
+              normaliserTexteRole(r.livreur_nom) === normaliserTexteRole(locItem.livreur_nom) &&
+              String(r.type_ajustement || '') === String(locItem.type_ajustement || '') &&
+              Number(r.montant || 0) === Number(locItem.montant || 0) &&
+              String(r.motif || '').trim() === String(locItem.motif || '').trim()
+          );
+          if (!doublonDistant) {
+            mapFusion.set(String(locItem.id), locItem);
+          }
+        });
+
+        const fusionnee = Array.from(mapFusion.values()).sort((a, b) => {
+          const da = normaliserDateIso(a.date_ajustement);
+          const db = normaliserDateIso(b.date_ajustement);
+          if (da !== db) return db.localeCompare(da);
+          return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+        });
+
+        setAjustementsLivreurs(fusionnee);
+        persisterAjustementsLocaux(fusionnee);
+      } catch (err) {
+        console.warn('Synchronisation ajustements livreurs :', formaterErreurSupabase(err));
+        setAjustementsLivreurs(listeLocale);
+      }
+    },
+    [entrepriseIdActif, moduleActuel, lireAjustementsLocaux, persisterAjustementsLocaux]
+  );
+
   const synchroniserCommandesLivraisonTempsReel = useCallback(
     async (silencieux = true) => {
       if (!entrepriseIdActif) return;
@@ -873,10 +1093,14 @@ export default function GestionChallengesCommerciaux({
             synchroniserNomEntreprise(),
             synchroniserPersonnelEtRolesTempsReel(),
             synchroniserCommandesLivraisonTempsReel(true),
+            synchroniserAjustementsLivreurs(true),
           ]);
         } else {
           setRolesList(rolesDefautModuleActuel);
-          synchroniserCommandesLivraisonTempsReel(true);
+          await Promise.all([
+            synchroniserCommandesLivraisonTempsReel(true),
+            synchroniserAjustementsLivreurs(true),
+          ]);
         }
       } catch (err) {
         console.error('Erreur chargement challenges :', err.message);
@@ -896,20 +1120,22 @@ export default function GestionChallengesCommerciaux({
       synchroniserNomEntreprise,
       synchroniserPersonnelEtRolesTempsReel,
       synchroniserCommandesLivraisonTempsReel,
+      synchroniserAjustementsLivreurs,
       rolesDefautModuleActuel,
     ]
   );
 
   const mettreAJourCompteurFileAttente = useCallback(() => {
     try {
-      const queue = JSON.parse(
+      const queueChallenges = JSON.parse(
         localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
       );
-      setPendingActionsCount(queue.length);
+      const queueAjustements = JSON.parse(localStorage.getItem(cleQueueAjustements) || '[]');
+      setPendingActionsCount(queueChallenges.length + queueAjustements.length);
     } catch (e) {
       setPendingActionsCount(0);
     }
-  }, [entrepriseIdActif, moduleActuel]);
+  }, [entrepriseIdActif, moduleActuel, cleQueueAjustements]);
 
   const ajouterActionHorsLigne = (typeAction, payload) => {
     try {
@@ -927,14 +1153,25 @@ export default function GestionChallengesCommerciaux({
     }
   };
 
+  const ajouterAjustementHorsLigne = useCallback(
+    (typeAction, payload) => {
+      try {
+        const queue = JSON.parse(localStorage.getItem(cleQueueAjustements) || '[]');
+        queue.push({ id: Date.now(), type: typeAction, payload, timestamp: new Date().toISOString() });
+        localStorage.setItem(cleQueueAjustements, JSON.stringify(queue));
+        mettreAJourCompteurFileAttente();
+      } catch (err) {
+        console.error('Erreur mise en cache hors ligne ajustements :', err);
+      }
+    },
+    [cleQueueAjustements, mettreAJourCompteurFileAttente]
+  );
+
   const verifierEtSynchroniserFileAttente = useCallback(async () => {
     if (!navigator.onLine) return;
     try {
-      const queue = JSON.parse(
-        localStorage.getItem(`4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`) || '[]'
-      );
-      if (queue.length === 0) return;
-
+      const cleQueueChallenges = `4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`;
+      const queue = JSON.parse(localStorage.getItem(cleQueueChallenges) || '[]');
       const resteQueue = [];
 
       for (const action of queue) {
@@ -974,12 +1211,40 @@ export default function GestionChallengesCommerciaux({
         }
       }
 
-      localStorage.setItem(
-        `4ts_challenges_queue_${entrepriseIdActif}_${moduleActuel}`,
-        JSON.stringify(resteQueue)
-      );
+      localStorage.setItem(cleQueueChallenges, JSON.stringify(resteQueue));
+
+      const queueAj = JSON.parse(localStorage.getItem(cleQueueAjustements) || '[]');
+      const resteAj = [];
+      for (const action of queueAj) {
+        try {
+          if (action.type === 'INSERT_AJUSTEMENT') {
+            const { id, _local_only, updated_at, ...cleanPayload } = action.payload || {};
+            const { error } = await supabase
+              .from('ajustements_challenges_livreurs')
+              .insert([cleanPayload]);
+            if (error) throw error;
+          } else if (action.type === 'UPDATE_AJUSTEMENT') {
+            const { updated_at, ...cleanData } = action.payload.data || {};
+            const { error } = await supabase
+              .from('ajustements_challenges_livreurs')
+              .update(cleanData)
+              .eq('id', action.payload.id);
+            if (error) throw error;
+          } else if (action.type === 'DELETE_AJUSTEMENT') {
+            const { error } = await supabase
+              .from('ajustements_challenges_livreurs')
+              .delete()
+              .eq('id', action.payload.id);
+            if (error) throw error;
+          }
+        } catch (err) {
+          if (!estErreurTableAbsente(err)) resteAj.push(action);
+        }
+      }
+      localStorage.setItem(cleQueueAjustements, JSON.stringify(resteAj));
+
       mettreAJourCompteurFileAttente();
-      if (resteQueue.length === 0) {
+      if (resteQueue.length === 0 && resteAj.length === 0) {
         chargerChallenges(true);
       }
     } catch (err) {
@@ -988,6 +1253,7 @@ export default function GestionChallengesCommerciaux({
   }, [
     entrepriseIdActif,
     moduleActuel,
+    cleQueueAjustements,
     permissions.creation,
     permissions.modification,
     permissions.suppression,
@@ -1012,6 +1278,7 @@ export default function GestionChallengesCommerciaux({
       if (estMonte) {
         resoudrePermissionsUtilisateur();
         synchroniserCommandesLivraisonTempsReel(true);
+        synchroniserAjustementsLivreurs(true);
         if (navigator.onLine) {
           synchroniserNomEntreprise();
           synchroniserPersonnelEtRolesTempsReel();
@@ -1117,6 +1384,19 @@ export default function GestionChallengesCommerciaux({
         }
       );
 
+      nouveauCanal.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'ajustements_challenges_livreurs',
+          filter: `id_entreprise=eq.${entrepriseIdActif}`,
+        },
+        () => {
+          if (estMonte) synchroniserAjustementsLivreurs(true);
+        }
+      );
+
       realtimeChannel = nouveauCanal;
       nouveauCanal.subscribe((status) => {
         if (status === 'CHANNEL_ERROR') {
@@ -1156,6 +1436,7 @@ export default function GestionChallengesCommerciaux({
     synchroniserNomEntreprise,
     synchroniserPersonnelEtRolesTempsReel,
     synchroniserCommandesLivraisonTempsReel,
+    synchroniserAjustementsLivreurs,
     mettreAJourCompteurFileAttente,
     verifierEtSynchroniserFileAttente,
   ]);
@@ -1185,17 +1466,6 @@ export default function GestionChallengesCommerciaux({
   const [intervallesSimulation, setIntervallesSimulation] = useState(GRILLE_DEFAUT_LIVREUR);
   const [primesSimulation, setPrimesSimulation] = useState(PRIMES_EXCEPTIONNELLES_DEFAUT);
 
-  const obtenirNomEmploye = useCallback(
-    (emp) =>
-      emp.nom_complet ||
-      emp.nom ||
-      emp.nom_employe ||
-      [emp.prenom, emp.nom].filter(Boolean).join(' ') ||
-      'Nom non renseigné',
-    []
-  );
-
-  // Challenges actifs / en cours (selon date_debut / date_fin ou statut non clôturé)
   const challengesEnCours = useMemo(() => {
     if (!permissions.lecture) return [];
     return challenges.filter((c) => {
@@ -1211,10 +1481,26 @@ export default function GestionChallengesCommerciaux({
     });
   }, [challenges, dateDuJourStr, permissions.lecture]);
 
-  // --- RÉSOLUTION DES LIVREURS CIBLÉS POUR UN CHALLENGE DONNÉ ---
+  const livreursSuggestions = useMemo(() => {
+    const noms = new Set();
+    employesList.forEach((emp) => {
+      const n = normaliserTexteRole(obtenirNomEmploye(emp));
+      if (n) noms.add(n);
+    });
+    commandesLivraison.forEach((c) => {
+      const n = normaliserTexteRole(c.vendeur_livreur);
+      if (n) noms.add(n);
+    });
+    ajustementsLivreurs.forEach((a) => {
+      const n = normaliserTexteRole(a.livreur_nom);
+      if (n) noms.add(n);
+    });
+    return Array.from(noms).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [employesList, commandesLivraison, ajustementsLivreurs, obtenirNomEmploye]);
+
   const resoudreLivreursCiblesChallenge = useCallback(
     (challengeObj) => {
-      if (!challengeObj) return { ids: new Set(), noms: new Set(), filtrageActif: false };
+      if (!challengeObj) return { noms: new Set(), filtrageActif: false };
 
       let employesParsed = [];
       let statutsParsed = [];
@@ -1267,7 +1553,6 @@ export default function GestionChallengesCommerciaux({
     [employesList, obtenirNomEmploye]
   );
 
-  // --- CALCUL INSTANTANÉ ET TEMPS RÉEL DES LIGNES + PRIMES EXCEPTIONNELLES SUR CUMUL GLOBAL ---
   const etatChallengeCalcule = useMemo(() => {
     if (!challengeEtatActuel || !permissions.lecture) {
       return {
@@ -1276,10 +1561,13 @@ export default function GestionChallengesCommerciaux({
         feuillesParLivreur: [],
         resumeParLivreur: [],
         resumeFiltre: [],
+        ajustementsFiltres: [],
         livreursDisponibles: [],
         totalFraisPeriode: 0,
         totalSalairePeriode: 0,
         totalPrimesExceptionnelles: 0,
+        totalGratificationsPeriode: 0,
+        totalAjustementsSalairePeriode: 0,
         totalGeneralPeriode: 0,
         totalCommandesPeriode: 0,
       };
@@ -1324,26 +1612,92 @@ export default function GestionChallengesCommerciaux({
           cle,
           date: dateCmd,
           livreur: livreurNom,
-          montantFrais: 0,
+          montantFraisCommandes: 0,
+          ajustementFrais: 0,
+          gratification: 0,
+          ajustementSalaire: 0,
           nbCommandes: 0,
+          nbAjustements: 0,
         });
       }
 
       const entry = mapJourLivreur.get(cle);
-      entry.montantFrais += fraisCmd;
+      entry.montantFraisCommandes += fraisCmd;
       entry.nbCommandes += 1;
     });
 
-    const entreesTriees = Array.from(mapJourLivreur.values()).sort((a, b) => {
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
-      return a.livreur.localeCompare(b.livreur);
+    const ajustementsPertinents = ajustementsLivreurs.filter((aj) => {
+      if (aj.challenge_id && String(aj.challenge_id) !== String(challengeEtatActuel.id)) {
+        return false;
+      }
+      const dateAj = normaliserDateIso(aj.date_ajustement);
+      if (!dateAj) return false;
+      if (dateDebut && dateAj < dateDebut) return false;
+      if (dateFin && dateAj > dateFin) return false;
+
+      const livreurNom = normaliserTexteRole(aj.livreur_nom);
+      if (!livreurNom) return false;
+      if (filtrageActif && !nomsCibles.has(livreurNom)) return false;
+      return true;
     });
 
+    ajustementsPertinents.forEach((aj) => {
+      const dateAj = normaliserDateIso(aj.date_ajustement);
+      const livreurNom = normaliserTexteRole(aj.livreur_nom);
+      const cle = `${dateAj}__${livreurNom}`;
+      const montant = Number(aj.montant) || 0;
+
+      if (!mapJourLivreur.has(cle)) {
+        mapJourLivreur.set(cle, {
+          cle,
+          date: dateAj,
+          livreur: livreurNom,
+          montantFraisCommandes: 0,
+          ajustementFrais: 0,
+          gratification: 0,
+          ajustementSalaire: 0,
+          nbCommandes: 0,
+          nbAjustements: 0,
+        });
+      }
+
+      const entry = mapJourLivreur.get(cle);
+      entry.nbAjustements += 1;
+      if (aj.type_ajustement === 'AJUSTEMENT_FRAIS') {
+        entry.ajustementFrais += montant;
+      } else if (aj.type_ajustement === 'AJUSTEMENT_SALAIRE') {
+        entry.ajustementSalaire += montant;
+      } else {
+        entry.gratification += montant;
+      }
+    });
+
+    const entreesTriees = Array.from(mapJourLivreur.values())
+      .map((item) => ({
+        ...item,
+        montantFrais: Math.max(0, item.montantFraisCommandes + item.ajustementFrais),
+      }))
+      .sort((a, b) => {
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return a.livreur.localeCompare(b.livreur);
+      });
+
     const fraisParLivreurGlobal = new Map();
+    const gratifParLivreurGlobal = new Map();
+    const ajustSalaireParLivreurGlobal = new Map();
+
     entreesTriees.forEach((item) => {
       fraisParLivreurGlobal.set(
         item.livreur,
         (fraisParLivreurGlobal.get(item.livreur) || 0) + item.montantFrais
+      );
+      gratifParLivreurGlobal.set(
+        item.livreur,
+        (gratifParLivreurGlobal.get(item.livreur) || 0) + item.gratification
+      );
+      ajustSalaireParLivreurGlobal.set(
+        item.livreur,
+        (ajustSalaireParLivreurGlobal.get(item.livreur) || 0) + item.ajustementSalaire
       );
     });
 
@@ -1358,20 +1712,23 @@ export default function GestionChallengesCommerciaux({
         typeComm,
         valComm
       );
-      const salaireJour = Number(evalJour.salaire) || 0;
-      const cumulPrecedentSalaire = cumulSalaireParLivreur.get(item.livreur) || 0;
-      const cumulSalaireLivreur = cumulPrecedentSalaire + salaireJour;
-      cumulSalaireParLivreur.set(item.livreur, cumulSalaireLivreur);
+      const salaireStandardJour = Number(evalJour.salaire) || 0;
+      const salaireJourEffectif = salaireStandardJour + item.gratification + item.ajustementSalaire;
 
-      const cumulPrecedentFrais = cumulFraisParLivreur.get(item.livreur) || 0;
-      const cumulFraisLivreur = cumulPrecedentFrais + item.montantFrais;
+      const cumulFraisLivreur = (cumulFraisParLivreur.get(item.livreur) || 0) + item.montantFrais;
       cumulFraisParLivreur.set(item.livreur, cumulFraisLivreur);
+
+      const cumulSalaireLivreur =
+        (cumulSalaireParLivreur.get(item.livreur) || 0) + salaireJourEffectif;
+      cumulSalaireParLivreur.set(item.livreur, cumulSalaireLivreur);
 
       const totalFraisLivreurPeriode = fraisParLivreurGlobal.get(item.livreur) || 0;
       const evalPrimeLivreur = calculerPrimeExceptionnelleGlobale(
         totalFraisLivreurPeriode,
         primesExc
       );
+      const totalGratifLivreur = gratifParLivreurGlobal.get(item.livreur) || 0;
+      const totalAjustSalLivreur = ajustSalaireParLivreurGlobal.get(item.livreur) || 0;
 
       if (!resumeMap.has(item.livreur)) {
         resumeMap.set(item.livreur, {
@@ -1379,6 +1736,9 @@ export default function GestionChallengesCommerciaux({
           joursActifs: 0,
           nbCommandes: 0,
           totalFrais: 0,
+          cumulSalaireStandard: 0,
+          totalGratifications: 0,
+          totalAjustementsSalaire: 0,
           cumulSalaire: 0,
           primeExceptionnelle: 0,
           libellePrime: evalPrimeLivreur.libellePrime,
@@ -1389,6 +1749,9 @@ export default function GestionChallengesCommerciaux({
       resLiv.joursActifs += 1;
       resLiv.nbCommandes += item.nbCommandes;
       resLiv.totalFrais += item.montantFrais;
+      resLiv.cumulSalaireStandard += salaireStandardJour;
+      resLiv.totalGratifications = totalGratifLivreur;
+      resLiv.totalAjustementsSalaire = totalAjustSalLivreur;
       resLiv.cumulSalaire = cumulSalaireLivreur;
       resLiv.primeExceptionnelle = evalPrimeLivreur.prime;
       resLiv.libellePrime = evalPrimeLivreur.libellePrime;
@@ -1399,12 +1762,17 @@ export default function GestionChallengesCommerciaux({
         date: item.date,
         livreur: item.livreur,
         montantFrais: item.montantFrais,
+        ajustementFrais: item.ajustementFrais,
+        gratification: item.gratification,
+        ajustementSalaire: item.ajustementSalaire,
         cumulFraisLivreur,
-        montantSalaire: salaireJour,
+        montantSalaireStandard: salaireStandardJour,
+        montantSalaire: salaireJourEffectif,
         cumulSalaireLivreur,
         primeExceptionnelleLivreur: evalPrimeLivreur.prime,
         libellePrimeLivreur: evalPrimeLivreur.libellePrime,
         nbCommandes: item.nbCommandes,
+        nbAjustements: item.nbAjustements,
         palier: evalJour.libellePalier,
       };
     });
@@ -1421,7 +1789,13 @@ export default function GestionChallengesCommerciaux({
         ? Array.from(resumeMap.values()).filter((r) => r.livreur === filtreLivreurEtat)
         : Array.from(resumeMap.values());
 
-    // Regroupement en une feuille dédiée par livreur (trié chronologiquement par date pour chaque livreur)
+    const ajustementsFiltres =
+      filtreLivreurEtat && filtreLivreurEtat !== 'TOUS'
+        ? ajustementsPertinents.filter(
+            (a) => normaliserTexteRole(a.livreur_nom) === filtreLivreurEtat
+          )
+        : ajustementsPertinents;
+
     const feuillesMap = new Map();
     lignesFiltrees.forEach((ligne) => {
       if (!feuillesMap.has(ligne.livreur)) {
@@ -1449,6 +1823,14 @@ export default function GestionChallengesCommerciaux({
 
     const totalFraisPeriode = lignesFiltrees.reduce((acc, l) => acc + l.montantFrais, 0);
     const totalSalairePeriode = lignesFiltrees.reduce((acc, l) => acc + l.montantSalaire, 0);
+    const totalGratificationsPeriode = resumeFiltre.reduce(
+      (acc, r) => acc + (Number(r.totalGratifications) || 0),
+      0
+    );
+    const totalAjustementsSalairePeriode = resumeFiltre.reduce(
+      (acc, r) => acc + (Number(r.totalAjustementsSalaire) || 0),
+      0
+    );
     const totalPrimesExceptionnelles = resumeFiltre.reduce(
       (acc, r) => acc + (Number(r.primeExceptionnelle) || 0),
       0
@@ -1462,9 +1844,12 @@ export default function GestionChallengesCommerciaux({
       feuillesParLivreur,
       resumeParLivreur: Array.from(resumeMap.values()),
       resumeFiltre,
+      ajustementsFiltres,
       livreursDisponibles,
       totalFraisPeriode,
       totalSalairePeriode,
+      totalGratificationsPeriode,
+      totalAjustementsSalairePeriode,
       totalPrimesExceptionnelles,
       totalGeneralPeriode,
       totalCommandesPeriode,
@@ -1473,6 +1858,7 @@ export default function GestionChallengesCommerciaux({
     challengeEtatActuel,
     permissions.lecture,
     commandesLivraison,
+    ajustementsLivreurs,
     dateDuJourStr,
     normaliserIntervalles,
     normaliserPrimesExceptionnelles,
@@ -1482,7 +1868,363 @@ export default function GestionChallengesCommerciaux({
     filtreLivreurEtat,
   ]);
 
-  // --- IMPRESSION PROFESSIONNELLE DE L'ÉTAT ACTUALISÉ DES LIVREURS ---
+  const reinitialiserFormAjustement = useCallback(
+    (challengeRef = null, livreurPreselectionne = '') => {
+      const cibleChallenge =
+        challengeRef || challengeEtatActuel || challengesEnCours[0] || challenges[0] || null;
+      const initial = {
+        challenge_id: cibleChallenge?.id ? String(cibleChallenge.id) : '',
+        date_ajustement: dateDuJourStr,
+        livreur_nom: livreurPreselectionne
+          ? normaliserTexteRole(livreurPreselectionne)
+          : livreursSuggestions[0] || '',
+        type_ajustement: 'GRATIFICATION',
+        montant: '',
+        motif: '',
+      };
+      setAjustementEnEditionId(null);
+      setFormAjustement(initial);
+      setSnapshotAjustementInitial(normaliserSnapshotAjustement(initial));
+    },
+    [challengeEtatActuel, challengesEnCours, challenges, dateDuJourStr, livreursSuggestions]
+  );
+
+  const ouvrirModaleAjustement = useCallback(
+    (challengeRef = null, livreurPreselectionne = '') => {
+      if (!permissions.creation && !permissions.modification) {
+        afficherNotif(
+          'Votre profil n’a pas le droit d’ajouter une gratification ou un ajustement.',
+          'erreur',
+          'Accès refusé'
+        );
+        return;
+      }
+      reinitialiserFormAjustement(challengeRef, livreurPreselectionne);
+      setFiltreAjustementLivreur(
+        livreurPreselectionne ? normaliserTexteRole(livreurPreselectionne) : 'TOUS'
+      );
+      setSousModaleAjustement(null);
+      setRechercheLivreurModale('');
+      setModalAjustementOuverte(true);
+      synchroniserAjustementsLivreurs(true);
+    },
+    [
+      permissions.creation,
+      permissions.modification,
+      reinitialiserFormAjustement,
+      synchroniserAjustementsLivreurs,
+    ]
+  );
+
+  const chargerAjustementPourEdition = useCallback(
+    (ajItem) => {
+      if (!permissions.modification) {
+        afficherNotif('Vous n’avez pas le droit de modifier cet ajustement.', 'erreur', 'Accès refusé');
+        return;
+      }
+      const nextForm = {
+        challenge_id: ajItem.challenge_id ? String(ajItem.challenge_id) : '',
+        date_ajustement: normaliserDateIso(ajItem.date_ajustement) || dateDuJourStr,
+        livreur_nom: normaliserTexteRole(ajItem.livreur_nom),
+        type_ajustement: ajItem.type_ajustement || 'GRATIFICATION',
+        montant: String(ajItem.montant ?? ''),
+        motif: ajItem.motif || '',
+      };
+      setAjustementEnEditionId(ajItem.id);
+      setFormAjustement(nextForm);
+      setSnapshotAjustementInitial(normaliserSnapshotAjustement(nextForm));
+    },
+    [permissions.modification, dateDuJourStr]
+  );
+
+  const aChangeAjustement = useMemo(() => {
+    const courant = normaliserSnapshotAjustement(formAjustement);
+    const montantNum = Number(courant.montant);
+    const valide =
+      Boolean(courant.livreur_nom) &&
+      Number.isFinite(montantNum) &&
+      montantNum !== 0 &&
+      !(courant.type_ajustement === 'GRATIFICATION' && montantNum < 0);
+
+    if (!valide) return false;
+    if (!snapshotAjustementInitial) return true;
+    return JSON.stringify(courant) !== JSON.stringify(snapshotAjustementInitial);
+  }, [formAjustement, snapshotAjustementInitial]);
+
+  const enregistrerAjustementLivreur = async (e) => {
+    e.preventDefault();
+    if (enTrainDeSauvegarder || !aChangeAjustement) return;
+
+    const estEdition = Boolean(ajustementEnEditionId);
+    if (estEdition && !permissions.modification) {
+      afficherNotif('Modification non autorisée.', 'erreur', 'Accès refusé');
+      return;
+    }
+    if (!estEdition && !permissions.creation) {
+      afficherNotif('Création non autorisée.', 'erreur', 'Accès refusé');
+      return;
+    }
+
+    const livreurNom = normaliserTexteRole(formAjustement.livreur_nom);
+    const montantNum = Number(formAjustement.montant);
+    const dateAj = normaliserDateIso(formAjustement.date_ajustement) || dateDuJourStr;
+
+    if (!livreurNom) {
+      afficherNotif('Veuillez sélectionner le livreur.', 'erreur', 'Champ requis');
+      return;
+    }
+    if (!Number.isFinite(montantNum) || montantNum === 0) {
+      afficherNotif('Veuillez saisir un montant différent de 0.', 'erreur', 'Montant invalide');
+      return;
+    }
+    if (formAjustement.type_ajustement === 'GRATIFICATION' && montantNum < 0) {
+      afficherNotif(
+        'Une gratification doit être positive. Pour réduire, choisissez « Ajustement salaire (+/-) ».',
+        'erreur',
+        'Montant invalide'
+      );
+      return;
+    }
+
+    setEnTrainDeSauvegarder(true);
+    try {
+      const payloadBase = {
+        id_entreprise: entrepriseIdActif,
+        module: moduleActuel,
+        challenge_id: formAjustement.challenge_id || null,
+        date_ajustement: dateAj,
+        livreur_nom: livreurNom,
+        type_ajustement: formAjustement.type_ajustement,
+        montant: montantNum,
+        motif: String(formAjustement.motif || '').trim() || 'Ajustement manuel challenge',
+        created_by: sessionLocale.email || sessionLocale.nom || 'UTILISATEUR',
+      };
+
+      const executerEcritureAjustement = async (ecrireFn) => {
+        const res = await ecrireFn(payloadBase);
+        if (
+          res.error &&
+          String(res.error.code || '').toUpperCase() === 'PGRST204' &&
+          String(res.error.message || '').includes('updated_at')
+        ) {
+          return await ecrireFn({ ...payloadBase, updated_at: new Date().toISOString() });
+        }
+        return res;
+      };
+
+      const estLigneLocale =
+        estEdition &&
+        (String(ajustementEnEditionId).startsWith('local_aj_') ||
+          ajustementsLivreurs.find((a) => a.id === ajustementEnEditionId)?._local_only);
+
+      const finaliserResetForm = () => {
+        const nextForm = { ...formAjustement, montant: '', motif: '' };
+        setAjustementEnEditionId(null);
+        setFormAjustement(nextForm);
+        setSnapshotAjustementInitial(normaliserSnapshotAjustement(nextForm));
+      };
+
+      const sauvegarderLocalement = (messageNotif, typeNotif = 'info', titreNotif = 'Cache local') => {
+        const payloadLocal = { ...payloadBase, updated_at: new Date().toISOString() };
+        let nextListe;
+        if (estEdition) {
+          nextListe = ajustementsLivreurs.map((a) =>
+            a.id === ajustementEnEditionId ? { ...a, ...payloadLocal, _local_only: true } : a
+          );
+          if (!navigator.onLine && !estLigneLocale) {
+            ajouterAjustementHorsLigne('UPDATE_AJUSTEMENT', {
+              id: ajustementEnEditionId,
+              data: payloadBase,
+            });
+          }
+        } else {
+          const localItem = {
+            ...payloadLocal,
+            id: `local_aj_${Date.now()}`,
+            created_at: new Date().toISOString(),
+            _local_only: true,
+          };
+          nextListe = [localItem, ...ajustementsLivreurs];
+          if (!navigator.onLine) {
+            ajouterAjustementHorsLigne('INSERT_AJUSTEMENT', payloadBase);
+          }
+        }
+        setAjustementsLivreurs(nextListe);
+        persisterAjustementsLocaux(nextListe);
+        finaliserResetForm();
+        afficherNotif(messageNotif, typeNotif, titreNotif);
+      };
+
+      if (!navigator.onLine) {
+        sauvegarderLocalement(
+          'Ajustement enregistré hors ligne (sera synchronisé au retour réseau).',
+          'info',
+          'Hors ligne'
+        );
+        return;
+      }
+
+      if (estEdition && !estLigneLocale) {
+        const { data, error } = await executerEcritureAjustement((p) =>
+          supabase
+            .from('ajustements_challenges_livreurs')
+            .update(p)
+            .eq('id', ajustementEnEditionId)
+            .select()
+        );
+
+        if (error) {
+          if (estErreurTableAbsente(error)) {
+            setTableAjustementsDispo(false);
+            sauvegarderLocalement(
+              'Table SQL absente : ajustement conservé en cache local. Exécutez le script SQL fourni.',
+              'info',
+              'Cache local'
+            );
+            return;
+          }
+          throw error;
+        }
+
+        setTableAjustementsDispo(true);
+        const updated = (Array.isArray(data) && data[0]) || {
+          ...payloadBase,
+          id: ajustementEnEditionId,
+        };
+        const nextListe = ajustementsLivreurs.map((a) =>
+          a.id === ajustementEnEditionId ? updated : a
+        );
+        setAjustementsLivreurs(nextListe);
+        persisterAjustementsLocaux(nextListe);
+        finaliserResetForm();
+        afficherNotif('Ajustement mis à jour avec succès.', 'succes', 'Mis à jour');
+      } else {
+        const { data, error } = await executerEcritureAjustement((p) =>
+          supabase.from('ajustements_challenges_livreurs').insert([p]).select()
+        );
+
+        if (error) {
+          if (estErreurTableAbsente(error)) {
+            setTableAjustementsDispo(false);
+            sauvegarderLocalement(
+              'Table SQL absente : ajustement conservé en cache local. Exécutez le script SQL fourni.',
+              'info',
+              'Cache local'
+            );
+            return;
+          }
+          throw error;
+        }
+
+        setTableAjustementsDispo(true);
+        const inserted = (Array.isArray(data) && data[0]) || {
+          ...payloadBase,
+          id: `aj_${Date.now()}`,
+          created_at: new Date().toISOString(),
+        };
+        const nextListe = estLigneLocale
+          ? ajustementsLivreurs.map((a) => (a.id === ajustementEnEditionId ? inserted : a))
+          : [inserted, ...ajustementsLivreurs];
+        setAjustementsLivreurs(nextListe);
+        persisterAjustementsLocaux(nextListe);
+        finaliserResetForm();
+        afficherNotif('Gratification / ajustement enregistré dans Supabase.', 'succes', 'Enregistré');
+      }
+    } catch (err) {
+      const msg = estErreurRls(err)
+        ? `Politique RLS Supabase bloquée sur "ajustements_challenges_livreurs". ${formaterErreurSupabase(err)}`
+        : formaterErreurSupabase(err);
+      afficherNotif(msg, 'erreur', 'Erreur Supabase');
+    } finally {
+      setEnTrainDeSauvegarder(false);
+    }
+  };
+
+  const supprimerAjustementLivreur = async (ajItem) => {
+    if (!permissions.suppression || enTrainDeSauvegarder) return;
+    setEnTrainDeSauvegarder(true);
+    try {
+      const estLocal =
+        String(ajItem.id).startsWith('local_aj_') || Boolean(ajItem._local_only);
+      if (navigator.onLine && tableAjustementsDispo && !estLocal) {
+        const { error } = await supabase
+          .from('ajustements_challenges_livreurs')
+          .delete()
+          .eq('id', ajItem.id);
+        if (error && !estErreurTableAbsente(error)) throw error;
+      } else if (!navigator.onLine && !estLocal) {
+        ajouterAjustementHorsLigne('DELETE_AJUSTEMENT', { id: ajItem.id });
+      }
+      const nextListe = ajustementsLivreurs.filter((a) => a.id !== ajItem.id);
+      setAjustementsLivreurs(nextListe);
+      persisterAjustementsLocaux(nextListe);
+      if (ajustementEnEditionId === ajItem.id) {
+        const nextForm = { ...formAjustement, montant: '', motif: '' };
+        setAjustementEnEditionId(null);
+        setFormAjustement(nextForm);
+        setSnapshotAjustementInitial(normaliserSnapshotAjustement(nextForm));
+      }
+      afficherNotif('Ajustement supprimé.', 'succes', 'Supprimé');
+    } catch (err) {
+      const msg = estErreurRls(err)
+        ? `Suppression bloquée par RLS Supabase. ${formaterErreurSupabase(err)}`
+        : formaterErreurSupabase(err);
+      afficherNotif(msg, 'erreur', 'Erreur Supabase');
+    } finally {
+      setEnTrainDeSauvegarder(false);
+    }
+  };
+
+  const demanderSuppressionAjustement = (ajItem) => {
+    if (!permissions.suppression || enTrainDeSauvegarder) return;
+    setModalConfirmation({
+      titre: 'Supprimer l’ajustement',
+      message: `Supprimer l’ajustement de ${Number(ajItem.montant || 0).toLocaleString('fr-FR')} F pour ${ajItem.livreur_nom} (${formaterDateAffichage(ajItem.date_ajustement)}) ?`,
+      onConfirm: () => {
+        setModalConfirmation(null);
+        supprimerAjustementLivreur(ajItem);
+      },
+    });
+  };
+
+  const ajustementsModaleFiltres = useMemo(() => {
+    return ajustementsLivreurs.filter((aj) => {
+      if (
+        filtreAjustementLivreur !== 'TOUS' &&
+        normaliserTexteRole(aj.livreur_nom) !== filtreAjustementLivreur
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [ajustementsLivreurs, filtreAjustementLivreur]);
+
+  const livreursFiltresModale = useMemo(() => {
+    const q = rechercheLivreurModale.trim().toUpperCase();
+    if (!q) return livreursSuggestions;
+    return livreursSuggestions.filter((n) => n.toUpperCase().includes(q));
+  }, [livreursSuggestions, rechercheLivreurModale]);
+
+  const livreursEtatFiltresModale = useMemo(() => {
+    const q = rechercheFiltreLivreurEtat.trim().toUpperCase();
+    const liste = etatChallengeCalcule.livreursDisponibles || [];
+    if (!q) return liste;
+    return liste.filter((n) => n.toUpperCase().includes(q));
+  }, [etatChallengeCalcule.livreursDisponibles, rechercheFiltreLivreurEtat]);
+
+  const labelTypeAjustementActuel = useMemo(() => {
+    const found = TYPES_AJUSTEMENT_OPTIONS.find(
+      (t) => t.value === formAjustement.type_ajustement
+    );
+    return found ? found.label : 'Gratification / Bonus (+)';
+  }, [formAjustement.type_ajustement]);
+
+  const labelChallengeLieActuel = useMemo(() => {
+    if (!formAjustement.challenge_id) return 'Tous les challenges du module';
+    const found = challenges.find((c) => String(c.id) === String(formAjustement.challenge_id));
+    return found ? found.nom_challenge : 'Tous les challenges du module';
+  }, [formAjustement.challenge_id, challenges]);
+
   const imprimerEtatActualiseProfessionnel = useCallback(() => {
     if (!permissions.lecture) {
       afficherNotif(
@@ -1509,33 +2251,26 @@ export default function GestionChallengesCommerciaux({
     const resumeClassesParPerformance = [...etatChallengeCalcule.resumeFiltre].sort((a, b) => {
       const diffTotal = (Number(b.totalGeneral) || 0) - (Number(a.totalGeneral) || 0);
       if (diffTotal !== 0) return diffTotal;
-
-      const diffFrais = (Number(b.totalFrais) || 0) - (Number(a.totalFrais) || 0);
-      if (diffFrais !== 0) return diffFrais;
-
-      const diffSalaire = (Number(b.cumulSalaire) || 0) - (Number(a.cumulSalaire) || 0);
-      if (diffSalaire !== 0) return diffSalaire;
-
-      const diffCmd = (Number(b.nbCommandes) || 0) - (Number(a.nbCommandes) || 0);
-      if (diffCmd !== 0) return diffCmd;
-
       return String(a.livreur || '').localeCompare(String(b.livreur || ''), 'fr');
     });
 
     const lignesResumeHtml = resumeClassesParPerformance
-      .map(
-        (res, index) => `
+      .map((res, index) => {
+        const ajustTotalLiv =
+          (Number(res.totalGratifications) || 0) + (Number(res.totalAjustementsSalaire) || 0);
+        return `
         <tr>
           <td class="num-col">${index + 1}</td>
           <td class="bold uppercase">${echapperHtml(res.livreur)}</td>
           <td class="center">${Number(res.joursActifs || 0)} j</td>
           <td class="center">${Number(res.nbCommandes || 0)}</td>
           <td class="right mono">${Number(res.totalFrais || 0).toLocaleString('fr-FR')} F</td>
-          <td class="right mono text-emerald">${Number(res.cumulSalaire || 0).toLocaleString('fr-FR')} F</td>
+          <td class="right mono text-emerald">${Number(res.cumulSalaireStandard || 0).toLocaleString('fr-FR')} F</td>
+          <td class="right mono">${ajustTotalLiv >= 0 ? '+' : ''}${ajustTotalLiv.toLocaleString('fr-FR')} F</td>
           <td class="right mono text-purple">+${Number(res.primeExceptionnelle || 0).toLocaleString('fr-FR')} F<div class="sub-note">${echapperHtml(res.libellePrime)}</div></td>
           <td class="right mono total-cell">${Number(res.totalGeneral || 0).toLocaleString('fr-FR')} F</td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join('');
 
     const feuillesParLivreurHtml = etatChallengeCalcule.feuillesParLivreur
@@ -1546,7 +2281,11 @@ export default function GestionChallengesCommerciaux({
             <tr>
               <td class="mono">${echapperHtml(formaterDateAffichage(ligne.date))}</td>
               <td class="center">${Number(ligne.nbCommandes || 0)}</td>
-              <td>${echapperHtml(ligne.palier)}</td>
+              <td>${echapperHtml(ligne.palier)}${
+                ligne.gratification || ligne.ajustementSalaire || ligne.ajustementFrais
+                  ? `<div class="sub-note">Ajust. : frais ${ligne.ajustementFrais >= 0 ? '+' : ''}${Number(ligne.ajustementFrais || 0).toLocaleString('fr-FR')} F, gratif/sal ${ligne.gratification + ligne.ajustementSalaire >= 0 ? '+' : ''}${Number((ligne.gratification || 0) + (ligne.ajustementSalaire || 0)).toLocaleString('fr-FR')} F</div>`
+                  : ''
+              }</td>
               <td class="right mono">${Number(ligne.montantFrais || 0).toLocaleString('fr-FR')} F<div class="sub-note">Cumul : ${Number(ligne.cumulFraisLivreur || 0).toLocaleString('fr-FR')} F</div></td>
               <td class="right mono text-emerald">${Number(ligne.montantSalaire || 0).toLocaleString('fr-FR')} F<div class="sub-note">Cumul : ${Number(ligne.cumulSalaireLivreur || 0).toLocaleString('fr-FR')} F</div></td>
             </tr>`
@@ -1564,14 +2303,12 @@ export default function GestionChallengesCommerciaux({
                 <tr>
                   <th>Date</th>
                   <th class="center">Cmd</th>
-                  <th>Palier / Règle</th>
+                  <th>Palier / Règle & Ajustements</th>
                   <th class="right">Montant Frais / Jour</th>
                   <th class="right">Montant Salaire / Jour</th>
                 </tr>
               </thead>
-              <tbody>
-                ${lignesFeuilleHtml}
-              </tbody>
+              <tbody>${lignesFeuilleHtml}</tbody>
               <tfoot>
                 <tr>
                   <td>TOTAL LIVREUR (${feuille.lignes.length} jour(s))</td>
@@ -1592,379 +2329,62 @@ export default function GestionChallengesCommerciaux({
   <meta charset="UTF-8" />
   <title>État Actualisé — ${nomChallengeStr}</title>
   <style>
-    @page {
-      size: A4 portrait;
-      margin: 9mm 9mm 10mm 9mm;
-    }
-    * {
-      box-sizing: border-box;
-    }
-    body {
-      font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      color: #0f172a;
-      background: #ffffff;
-      margin: 0;
-      padding: 0;
-      font-size: 12px;
-      line-height: 1.38;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .doc-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      border-bottom: 2.5px solid #0f172a;
-      padding-bottom: 8px;
-      margin-bottom: 10px;
-      gap: 10px;
-    }
-    .brand-tag {
-      display: inline-block;
-      background: #0f172a;
-      color: #ffffff;
-      font-size: 9.5px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      padding: 2px 7px;
-      border-radius: 3px;
-      margin-bottom: 4px;
-    }
-    .doc-title {
-      font-size: 18px;
-      font-weight: 900;
-      text-transform: uppercase;
-      color: #0f172a;
-      margin: 0 0 3px 0;
-    }
-    .doc-subtitle {
-      font-size: 11px;
-      color: #334155;
-      margin: 0 0 1px 0;
-    }
-    .meta-box {
-      text-align: right;
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      padding: 6px 9px;
-      font-size: 10.5px;
-      min-width: 195px;
-      margin-left: auto;
-    }
-    .meta-company {
-      font-size: 12px;
-      font-weight: 900;
-      text-transform: uppercase;
-      color: #0f172a;
-      margin-bottom: 2px;
-    }
-    .meta-box div {
-      margin-bottom: 2px;
-    }
-    .meta-box div:last-child {
-      margin-bottom: 0;
-    }
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 7px;
-      margin-bottom: 11px;
-    }
-    .kpi-card {
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      padding: 6px 8px;
-      background: #f8fafc;
-    }
-    .kpi-card.highlight {
-      background: #fffbeb;
-      border-color: #d97706;
-    }
-    .kpi-label {
-      font-size: 9px;
-      font-weight: 800;
-      text-transform: uppercase;
-      color: #475569;
-      display: block;
-      margin-bottom: 2px;
-    }
-    .kpi-value {
-      font-size: 14px;
-      font-weight: 900;
-      font-family: "Consolas", "Courier New", monospace;
-      color: #0f172a;
-    }
-    .kpi-card.highlight .kpi-value {
-      color: #92400e;
-    }
-    .section-title {
-      font-size: 11.5px;
-      font-weight: 900;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      color: #0f172a;
-      background: #f1f5f9;
-      border-left: 4px solid #059669;
-      padding: 5px 8px;
-      margin: 10px 0 6px 0;
-    }
-    .driver-sheet {
-      margin-top: 8px;
-    }
-    .page-break-sheet {
-      page-break-before: always;
-      break-before: page;
-    }
-    .driver-sheet-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 4px 8px;
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      border-left: 4px solid #1d4ed8;
-      border-radius: 6px;
-      padding: 5px 9px;
-      margin-bottom: 5px;
-      font-size: 11px;
-      color: #1e3a8a;
-    }
-    .driver-sheet-meta {
-      font-size: 9.5px;
-      color: #475569;
-      font-weight: 600;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 10px;
-      font-size: 11px;
-      table-layout: auto;
-    }
-    thead {
-      display: table-header-group;
-    }
-    tr {
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
-    th {
-      background: #0f172a;
-      color: #ffffff;
-      font-weight: 800;
-      text-transform: uppercase;
-      font-size: 9px;
-      letter-spacing: 0.02em;
-      padding: 5px 6px;
-      border: 1px solid #0f172a;
-      text-align: left;
-    }
-    td {
-      padding: 4.5px 6px;
-      border: 1px solid #e2e8f0;
-      vertical-align: top;
-      word-break: break-word;
-    }
-    tbody tr:nth-child(even) {
-      background: #f8fafc;
-    }
-    tfoot td {
-      background: #ecfdf5;
-      border: 1px solid #a7f3d0;
-      font-weight: 900;
-      color: #064e3b;
-      padding: 5.5px 6px;
-      font-size: 11.5px;
-    }
-    .right { text-align: right; }
-    .center { text-align: center; }
-    .num-col { text-align: center; width: 24px; color: #64748b; font-weight: 700; }
-    .bold { font-weight: 800; }
-    .uppercase { text-transform: uppercase; }
-    .mono { font-family: "Consolas", "Courier New", monospace; }
-    .text-emerald { color: #047857; font-weight: 800; }
-    .text-purple { color: #6d28d9; font-weight: 800; }
-    .total-cell {
-      background: #fef3c7 !important;
-      color: #78350f;
-      font-weight: 900;
-    }
-    .sub-note {
-      font-family: "Segoe UI", Arial, sans-serif;
-      font-size: 9px;
-      color: #475569;
-      font-weight: 600;
-      margin-top: 1px;
-    }
-    .signatures {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
-      margin-top: 14px;
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
-    .sig-box {
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      padding: 6px 8px;
-      min-height: 68px;
-      background: #ffffff;
-    }
-    .sig-title {
-      font-size: 9.5px;
-      font-weight: 800;
-      text-transform: uppercase;
-      color: #334155;
-      border-bottom: 1px dashed #cbd5e1;
-      padding-bottom: 3px;
-      margin-bottom: 28px;
-    }
-    .sig-caption {
-      font-size: 8.5px;
-      color: #64748b;
-      text-align: center;
-    }
-    .doc-footer {
-      margin-top: 10px;
-      padding-top: 5px;
-      border-top: 1px solid #e2e8f0;
-      display: flex;
-      justify-content: space-between;
-      font-size: 9px;
-      color: #64748b;
-    }
-    .no-print-bar {
-      text-align: center;
-      padding: 10px;
-      background: #f1f5f9;
-      border-bottom: 1px solid #cbd5e1;
-      margin-bottom: 10px;
-    }
-    .btn-print-now {
-      background: #059669;
-      color: #fff;
-      border: none;
-      padding: 7px 16px;
-      border-radius: 6px;
-      font-weight: 800;
-      font-size: 12px;
-      cursor: pointer;
-      text-transform: uppercase;
-    }
-    @media print {
-      .no-print-bar { display: none !important; }
-    }
+    @page { size: A4 portrait; margin: 9mm; }
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; font-size: 11.5px; margin: 0; }
+    .doc-header { display: flex; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; gap: 10px; }
+    .brand-tag { display: inline-block; background: #0f172a; color: #fff; font-size: 9px; font-weight: 800; padding: 2px 7px; border-radius: 3px; text-transform: uppercase; }
+    .doc-title { font-size: 17px; font-weight: 900; text-transform: uppercase; margin: 3px 0; }
+    .meta-box { text-align: right; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 9px; font-size: 10.5px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+    .kpi-card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #f8fafc; }
+    .kpi-card.highlight { background: #fffbeb; border-color: #d97706; }
+    .kpi-label { font-size: 8.5px; font-weight: 800; text-transform: uppercase; color: #475569; display: block; }
+    .kpi-value { font-size: 13.5px; font-weight: 900; font-family: monospace; }
+    .section-title { font-size: 11px; font-weight: 900; text-transform: uppercase; background: #f1f5f9; border-left: 4px solid #059669; padding: 5px 8px; margin: 10px 0 6px; }
+    .page-break-sheet { page-break-before: always; break-before: page; }
+    .driver-sheet-header { display: flex; justify-content: space-between; background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #1d4ed8; border-radius: 6px; padding: 5px 9px; margin-bottom: 5px; font-size: 11px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10.5px; }
+    th { background: #0f172a; color: #fff; font-size: 8.5px; text-transform: uppercase; padding: 5px 6px; border: 1px solid #0f172a; text-align: left; }
+    td { padding: 4.5px 6px; border: 1px solid #e2e8f0; vertical-align: top; }
+    tfoot td { background: #ecfdf5; border: 1px solid #a7f3d0; font-weight: 900; color: #064e3b; }
+    .right { text-align: right; } .center { text-align: center; } .mono { font-family: monospace; } .bold { font-weight: 800; } .uppercase { text-transform: uppercase; }
+    .text-emerald { color: #047857; font-weight: 800; } .text-purple { color: #6d28d9; font-weight: 800; }
+    .total-cell { background: #fef3c7 !important; color: #78350f; font-weight: 900; }
+    .sub-note { font-size: 8.5px; color: #475569; margin-top: 1px; }
+    .no-print-bar { text-align: center; padding: 10px; background: #f1f5f9; margin-bottom: 10px; }
+    @media print { .no-print-bar { display: none !important; } }
   </style>
 </head>
 <body>
-  <div class="no-print-bar">
-    <button class="btn-print-now" onclick="window.print()">🖨️ Lancer l'impression / Enregistrer en PDF</button>
-  </div>
-
+  <div class="no-print-bar"><button onclick="window.print()">🖨️ Imprimer / PDF</button></div>
   <div class="doc-header">
     <div>
       <span class="brand-tag">4TS Suite Manager • Module ${echapperHtml(moduleActuel)}</span>
       <h1 class="doc-title">État Actualisé des Livreurs — Challenge</h1>
-      <p class="doc-subtitle">
-        <strong>Challenge :</strong> ${nomChallengeStr} &nbsp;|&nbsp;
-        <strong>Période :</strong> du <strong>${echapperHtml(periodeDebutStr)}</strong> au <strong>${echapperHtml(periodeFinStr)}</strong>
-      </p>
-      <p class="doc-subtitle">
-        <strong>Périmètre :</strong> ${livreurFiltreLabel} &nbsp;|&nbsp;
-        <strong>Commandes livrées :</strong> ${Number(etatChallengeCalcule.totalCommandesPeriode || 0)}
-      </p>
+      <div><strong>Challenge :</strong> ${nomChallengeStr} | <strong>Période :</strong> ${echapperHtml(periodeDebutStr)} → ${echapperHtml(periodeFinStr)}</div>
+      <div><strong>Périmètre :</strong> ${livreurFiltreLabel} | <strong>Commandes :</strong> ${Number(etatChallengeCalcule.totalCommandesPeriode || 0)}</div>
     </div>
     <div class="meta-box">
-      <div class="meta-company">${nomEntrepriseAffiche}</div>
+      <div class="bold">${nomEntrepriseAffiche}</div>
       <div><strong>Édité le :</strong> ${echapperHtml(dateEditionStr)}</div>
-      <div><strong>Format date :</strong> JJ/MM/AAAA</div>
     </div>
   </div>
-
   <div class="kpi-grid">
-    <div class="kpi-card">
-      <span class="kpi-label">Cumul Global Frais</span>
-      <span class="kpi-value">${Number(etatChallengeCalcule.totalFraisPeriode || 0).toLocaleString('fr-FR')} F</span>
-    </div>
-    <div class="kpi-card">
-      <span class="kpi-label">Rémunération Standard</span>
-      <span class="kpi-value">${Number(etatChallengeCalcule.totalSalairePeriode || 0).toLocaleString('fr-FR')} F</span>
-    </div>
-    <div class="kpi-card">
-      <span class="kpi-label">Primes Exceptionnelles</span>
-      <span class="kpi-value">+${Number(etatChallengeCalcule.totalPrimesExceptionnelles || 0).toLocaleString('fr-FR')} F</span>
-    </div>
-    <div class="kpi-card highlight">
-      <span class="kpi-label">Total Général à Verser</span>
-      <span class="kpi-value">${Number(etatChallengeCalcule.totalGeneralPeriode || 0).toLocaleString('fr-FR')} F</span>
-    </div>
+    <div class="kpi-card"><span class="kpi-label">Cumul Frais</span><span class="kpi-value">${Number(etatChallengeCalcule.totalFraisPeriode || 0).toLocaleString('fr-FR')} F</span></div>
+    <div class="kpi-card"><span class="kpi-label">Rémunération + Ajust.</span><span class="kpi-value">${Number(etatChallengeCalcule.totalSalairePeriode || 0).toLocaleString('fr-FR')} F</span></div>
+    <div class="kpi-card"><span class="kpi-label">Primes Exceptionnelles</span><span class="kpi-value">+${Number(etatChallengeCalcule.totalPrimesExceptionnelles || 0).toLocaleString('fr-FR')} F</span></div>
+    <div class="kpi-card highlight"><span class="kpi-label">Total Général</span><span class="kpi-value">${Number(etatChallengeCalcule.totalGeneralPeriode || 0).toLocaleString('fr-FR')} F</span></div>
   </div>
-
-  <div class="section-title">1. Synthèse Consolidée par Livreur (Standard + Prime Exceptionnelle sur Cumul Global)</div>
+  <div class="section-title">1. Synthèse Consolidée par Livreur</div>
   <table>
     <thead>
-      <tr>
-        <th class="center">#</th>
-        <th>Livreur</th>
-        <th class="center">Jours</th>
-        <th class="center">Cmd</th>
-        <th class="right">Cumul Frais</th>
-        <th class="right">Salaire Standard</th>
-        <th class="right">Prime Exceptionnelle</th>
-        <th class="right">Total à Verser</th>
-      </tr>
+      <tr><th>#</th><th>Livreur</th><th class="center">Jours</th><th class="center">Cmd</th><th class="right">Frais</th><th class="right">Base</th><th class="right">Gratif./Ajust.</th><th class="right">Prime Exc.</th><th class="right">Total</th></tr>
     </thead>
-    <tbody>
-      ${
-        lignesResumeHtml ||
-        '<tr><td colspan="8" class="center">Aucune donnée consolidée sur la période.</td></tr>'
-      }
-    </tbody>
-    ${
-      resumeClassesParPerformance.length > 0
-        ? `<tfoot>
-          <tr>
-            <td colspan="3">TOTAL GÉNÉRAL (${resumeClassesParPerformance.length} livreur(s))</td>
-            <td class="center mono">${Number(etatChallengeCalcule.totalCommandesPeriode || 0)}</td>
-            <td class="right mono">${Number(etatChallengeCalcule.totalFraisPeriode || 0).toLocaleString('fr-FR')} F</td>
-            <td class="right mono">${Number(etatChallengeCalcule.totalSalairePeriode || 0).toLocaleString('fr-FR')} F</td>
-            <td class="right mono">+${Number(etatChallengeCalcule.totalPrimesExceptionnelles || 0).toLocaleString('fr-FR')} F</td>
-            <td class="right mono">${Number(etatChallengeCalcule.totalGeneralPeriode || 0).toLocaleString('fr-FR')} F</td>
-          </tr>
-        </tfoot>`
-        : ''
-    }
+    <tbody>${lignesResumeHtml || '<tr><td colspan="9" class="center">Aucune donnée.</td></tr>'}</tbody>
   </table>
-
-  <div class="section-title">2. Détail Chronologique par Journée — Une Feuille par Livreur</div>
-  ${
-    feuillesParLivreurHtml ||
-    '<table><tbody><tr><td class="center">Aucune ligne journalière enregistrée sur cette période.</td></tr></tbody></table>'
-  }
-
-  <div class="signatures">
-    <div class="sig-box">
-      <div class="sig-title">Superviseur / Exploitation</div>
-      <div class="sig-caption">Date, cachet et signature</div>
-    </div>
-    <div class="sig-box">
-      <div class="sig-title">Comptabilité / Validation</div>
-      <div class="sig-caption">Contrôle des cumuls et primes</div>
-    </div>
-    <div class="sig-box">
-      <div class="sig-title">Direction Générale</div>
-      <div class="sig-caption">Bon pour accord et paiement</div>
-    </div>
-  </div>
-
-  <div class="doc-footer">
-    <span>${nomEntrepriseAffiche} — ${nomChallengeStr}</span>
-    <span>Édité le ${echapperHtml(dateEditionStr)}</span>
-  </div>
+  <div class="section-title">2. Détail par Livreur</div>
+  ${feuillesParLivreurHtml || ''}
 </body>
 </html>`;
 
@@ -1979,12 +2399,6 @@ export default function GestionChallengesCommerciaux({
           fenetreImpression.print();
         } catch (e) {}
       }, 300);
-    } else {
-      afficherNotif(
-        'Veuillez autoriser les fenêtres contextuelles (pop-ups) dans votre navigateur pour lancer l’impression professionnelle.',
-        'info',
-        'Impression bloquée'
-      );
     }
   }, [
     permissions.lecture,
@@ -1996,80 +2410,69 @@ export default function GestionChallengesCommerciaux({
     moduleActuel,
   ]);
 
-  // --- OUVERTURE INSTANTANÉE DE L'ÉTAT ACTUALISÉ ---
   const ouvrirEtatChallengeActualise = useCallback(
     (challengeItem) => {
       if (!permissions.lecture) {
-        afficherNotif(
-          'Votre profil n’a pas le droit de consulter l’état actualisé des challenges.',
-          'erreur',
-          'Accès refusé'
-        );
+        afficherNotif('Accès refusé.', 'erreur', 'Accès refusé');
         return;
       }
       setChallengeEtatActuel(challengeItem);
       setFiltreLivreurEtat('TOUS');
-      if (commandesLivraison.length === 0) {
-        const cacheCmds = localSync.recupererDonneesLocales(cleCacheCommandesLivraison);
-        if (Array.isArray(cacheCmds) && cacheCmds.length > 0) {
-          setCommandesLivraison(cacheCmds);
-        }
-      }
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        synchroniserCommandesLivraisonTempsReel(true);
-      }
+      setModalFiltreLivreurEtatOuverte(false);
+      setRechercheFiltreLivreurEtat('');
+      synchroniserCommandesLivraisonTempsReel(true);
+      synchroniserAjustementsLivreurs(true);
     },
-    [
-      permissions.lecture,
-      commandesLivraison.length,
-      cleCacheCommandesLivraison,
-      synchroniserCommandesLivraisonTempsReel,
-    ]
+    [permissions.lecture, synchroniserCommandesLivraisonTempsReel, synchroniserAjustementsLivreurs]
   );
 
-  // --- OUVERTURE INSTANTANÉE DU SIMULATEUR ---
   const ouvrirModaleSimulation = useCallback(
     (challengeRef = null) => {
-      if (challengeRef) {
-        setModeSimulation(challengeRef.type_commission || 'INTERVALLES_JOUR');
-        setValeurSimFixe(Number(challengeRef.valeur_commission) || 0);
-        setIntervallesSimulation(normaliserIntervalles(challengeRef.intervalles_journaliers));
-        setPrimesSimulation(normaliserPrimesExceptionnelles(challengeRef.primes_exceptionnelles));
-      } else {
-        setModeSimulation(nouveauChallenge.type_commission || 'INTERVALLES_JOUR');
-        setValeurSimFixe(Number(nouveauChallenge.valeur_commission) || 0);
-        setIntervallesSimulation(normaliserIntervalles(nouveauChallenge.intervalles_journaliers));
-        setPrimesSimulation(normaliserPrimesExceptionnelles(nouveauChallenge.primes_exceptionnelles));
-      }
+      const ref = challengeRef || nouveauChallenge;
+      const modeInit = ref.type_commission || 'INTERVALLES_JOUR';
+      const valInit = Number(ref.valeur_commission) || 0;
+      const intInit = normaliserIntervalles(ref.intervalles_journaliers);
+      const primesInit = normaliserPrimesExceptionnelles(ref.primes_exceptionnelles);
+
+      setModeSimulation(modeInit);
+      setValeurSimFixe(valInit);
+      setIntervallesSimulation(intInit);
+      setPrimesSimulation(primesInit);
+      setSnapshotSimulationInitial(
+        JSON.stringify({
+          modeSimulation: modeInit,
+          valeurSimFixe: valInit,
+          intervallesSimulation: intInit,
+          primesSimulation: primesInit,
+        })
+      );
       setModalSimulationOuverte(true);
     },
-    [
-      nouveauChallenge.type_commission,
-      nouveauChallenge.valeur_commission,
-      nouveauChallenge.intervalles_journaliers,
-      nouveauChallenge.primes_exceptionnelles,
-      normaliserIntervalles,
-      normaliserPrimesExceptionnelles,
-    ]
+    [nouveauChallenge, normaliserIntervalles, normaliserPrimesExceptionnelles]
   );
 
+  const aChangeSimulation = useMemo(() => {
+    const courant = JSON.stringify({
+      modeSimulation,
+      valeurSimFixe: Number(valeurSimFixe) || 0,
+      intervallesSimulation: normaliserIntervalles(intervallesSimulation),
+      primesSimulation: normaliserPrimesExceptionnelles(primesSimulation),
+    });
+    return courant !== snapshotSimulationInitial;
+  }, [
+    modeSimulation,
+    valeurSimFixe,
+    intervallesSimulation,
+    primesSimulation,
+    snapshotSimulationInitial,
+    normaliserIntervalles,
+    normaliserPrimesExceptionnelles,
+  ]);
+
   const appliquerSimulationAuChallenge = () => {
-    if (challengeEnEdition && !permissions.modification) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de modifier ce challenge.',
-        'erreur',
-        'Action non autorisée'
-      );
-      return;
-    }
-    if (!challengeEnEdition && !permissions.creation) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de créer un challenge.',
-        'erreur',
-        'Action non autorisée'
-      );
-      return;
-    }
+    if (!aChangeSimulation) return;
+    if (challengeEnEdition && !permissions.modification) return;
+    if (!challengeEnEdition && !permissions.creation) return;
     setNouveauChallenge((prev) => ({
       ...prev,
       type_commission: modeSimulation,
@@ -2105,11 +2508,8 @@ export default function GestionChallengesCommerciaux({
       },
     ];
 
-    if (cible === 'SIM') {
-      setIntervallesSimulation(nouvelleListe);
-    } else {
-      setNouveauChallenge({ ...nouveauChallenge, intervalles_journaliers: nouvelleListe });
-    }
+    if (cible === 'SIM') setIntervallesSimulation(nouvelleListe);
+    else setNouveauChallenge({ ...nouveauChallenge, intervalles_journaliers: nouvelleListe });
   };
 
   const modifierIntervalleJournalier = (idTranche, champ, valeur, cible = 'FORM') => {
@@ -2117,17 +2517,12 @@ export default function GestionChallengesCommerciaux({
     const tranchesActuelles = normaliserIntervalles(source);
     const maj = tranchesActuelles.map((t) => {
       if (t.id !== idTranche) return t;
-      if (champ === 'max') {
-        return { ...t, max: valeur === '' ? '' : Number(valeur) };
-      }
+      if (champ === 'max') return { ...t, max: valeur === '' ? '' : Number(valeur) };
       return { ...t, [champ]: valeur === '' ? 0 : Number(valeur) };
     });
 
-    if (cible === 'SIM') {
-      setIntervallesSimulation(maj);
-    } else {
-      setNouveauChallenge({ ...nouveauChallenge, intervalles_journaliers: maj });
-    }
+    if (cible === 'SIM') setIntervallesSimulation(maj);
+    else setNouveauChallenge({ ...nouveauChallenge, intervalles_journaliers: maj });
   };
 
   const supprimerIntervalleJournalier = (idTranche, cible = 'FORM') => {
@@ -2135,12 +2530,8 @@ export default function GestionChallengesCommerciaux({
     const tranchesActuelles = normaliserIntervalles(source);
     if (tranchesActuelles.length <= 1) return;
     const filtre = tranchesActuelles.filter((t) => t.id !== idTranche);
-
-    if (cible === 'SIM') {
-      setIntervallesSimulation(filtre);
-    } else {
-      setNouveauChallenge({ ...nouveauChallenge, intervalles_journaliers: filtre });
-    }
+    if (cible === 'SIM') setIntervallesSimulation(filtre);
+    else setNouveauChallenge({ ...nouveauChallenge, intervalles_journaliers: filtre });
   };
 
   const ajouterPrimeExceptionnelle = (cible = 'FORM') => {
@@ -2162,12 +2553,8 @@ export default function GestionChallengesCommerciaux({
         prime: 25000,
       },
     ];
-
-    if (cible === 'SIM') {
-      setPrimesSimulation(nouvelleListe);
-    } else {
-      setNouveauChallenge({ ...nouveauChallenge, primes_exceptionnelles: nouvelleListe });
-    }
+    if (cible === 'SIM') setPrimesSimulation(nouvelleListe);
+    else setNouveauChallenge({ ...nouveauChallenge, primes_exceptionnelles: nouvelleListe });
   };
 
   const modifierPrimeExceptionnelle = (idPrime, champ, valeur, cible = 'FORM') => {
@@ -2175,29 +2562,19 @@ export default function GestionChallengesCommerciaux({
     const primesActuelles = normaliserPrimesExceptionnelles(source);
     const maj = primesActuelles.map((p) => {
       if (p.id !== idPrime) return p;
-      if (champ === 'cumul_max') {
-        return { ...p, cumul_max: valeur === '' ? '' : Number(valeur) };
-      }
+      if (champ === 'cumul_max') return { ...p, cumul_max: valeur === '' ? '' : Number(valeur) };
       return { ...p, [champ]: valeur === '' ? 0 : Number(valeur) };
     });
-
-    if (cible === 'SIM') {
-      setPrimesSimulation(maj);
-    } else {
-      setNouveauChallenge({ ...nouveauChallenge, primes_exceptionnelles: maj });
-    }
+    if (cible === 'SIM') setPrimesSimulation(maj);
+    else setNouveauChallenge({ ...nouveauChallenge, primes_exceptionnelles: maj });
   };
 
   const supprimerPrimeExceptionnelle = (idPrime, cible = 'FORM') => {
     const source = cible === 'SIM' ? primesSimulation : nouveauChallenge.primes_exceptionnelles;
     const primesActuelles = normaliserPrimesExceptionnelles(source);
     const filtre = primesActuelles.filter((p) => p.id !== idPrime);
-
-    if (cible === 'SIM') {
-      setPrimesSimulation(filtre);
-    } else {
-      setNouveauChallenge({ ...nouveauChallenge, primes_exceptionnelles: filtre });
-    }
+    if (cible === 'SIM') setPrimesSimulation(filtre);
+    else setNouveauChallenge({ ...nouveauChallenge, primes_exceptionnelles: filtre });
   };
 
   const obtenirNombreJoursFacteur = () => {
@@ -2221,13 +2598,9 @@ export default function GestionChallengesCommerciaux({
   );
 
   const calculerSimulationCommission = () => {
-    if (modeSimulation === 'INTERVALLES_JOUR') {
-      return resultatTrancheJour.salaire * nombreJours;
-    }
+    if (modeSimulation === 'INTERVALLES_JOUR') return resultatTrancheJour.salaire * nombreJours;
     const valComm = parseFloat(valeurSimFixe) || 0;
-    if (modeSimulation === 'POURCENTAGE') {
-      return (totalFraisLivraisonSimulation * valComm) / 100;
-    }
+    if (modeSimulation === 'POURCENTAGE') return (totalFraisLivraisonSimulation * valComm) / 100;
     return valComm * volumeTotalPeriode;
   };
 
@@ -2236,54 +2609,22 @@ export default function GestionChallengesCommerciaux({
     primesSimulation
   );
 
+  const aChangeChallenge = useMemo(() => {
+    if (!String(nouveauChallenge.nom_challenge || '').trim()) return false;
+    const courant = normaliserSnapshotChallenge(nouveauChallenge);
+    if (!challengeEnEdition) return true;
+    return courant !== snapshotChallengeInitial;
+  }, [nouveauChallenge, challengeEnEdition, snapshotChallengeInitial]);
+
   const enregistrerChallenge = async (e) => {
     e.preventDefault();
-    if (enTrainDeSauvegarder) return;
+    if (enTrainDeSauvegarder || !aChangeChallenge) return;
 
-    if (challengeEnEdition && !permissions.modification) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de modifier les challenges.',
-        'erreur',
-        'Action non autorisée'
-      );
-      return;
-    }
-    if (!challengeEnEdition && !permissions.creation) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de créer des challenges.',
-        'erreur',
-        'Action non autorisée'
-      );
-      return;
-    }
+    if (challengeEnEdition && !permissions.modification) return;
+    if (!challengeEnEdition && !permissions.creation) return;
 
     const tranchesValides = normaliserIntervalles(nouveauChallenge.intervalles_journaliers);
-    if (nouveauChallenge.type_commission === 'INTERVALLES_JOUR') {
-      const invalide = tranchesValides.some(
-        (t) => t.max !== '' && Number(t.max) < Number(t.min)
-      );
-      if (invalide) {
-        afficherNotif(
-          'Vérifiez vos intervalles journaliers : la borne maximale doit être supérieure ou égale à la borne minimale.',
-          'erreur',
-          'Intervalle invalide'
-        );
-        return;
-      }
-    }
-
     const primesValides = normaliserPrimesExceptionnelles(nouveauChallenge.primes_exceptionnelles);
-    const primeInvalide = primesValides.some(
-      (p) => p.cumul_max !== '' && Number(p.cumul_max) < Number(p.cumul_min)
-    );
-    if (primeInvalide) {
-      afficherNotif(
-        'Vérifiez vos paliers de prime exceptionnelle : le cumul maximum doit être supérieur ou égal au cumul minimum.',
-        'erreur',
-        'Palier de prime invalide'
-      );
-      return;
-    }
 
     setEnTrainDeSauvegarder(true);
     try {
@@ -2292,13 +2633,6 @@ export default function GestionChallengesCommerciaux({
         const { data: authData } = await supabase.auth.getUser();
         if (authData?.user?.id) userIdAuth = authData.user.id;
       } catch (eAuth) {}
-
-      if (!userIdAuth && typeof window !== 'undefined') {
-        const uObj = lireObjetUserLocalStorage();
-        if (uObj) {
-          userIdAuth = uObj.auth_id || uObj.user_id || null;
-        }
-      }
 
       const payloadChallenge = {
         id_entreprise: entrepriseIdActif,
@@ -2349,12 +2683,6 @@ export default function GestionChallengesCommerciaux({
           setChallenges(listeMaj);
           localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
           fermerModaleChallenge();
-          afficherNotif(
-            'Challenge mis à jour localement (mode hors ligne).',
-            'info',
-            'Mode Hors Ligne'
-          );
-          setEnTrainDeSauvegarder(false);
           return;
         }
 
@@ -2373,11 +2701,7 @@ export default function GestionChallengesCommerciaux({
         localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
         fermerModaleChallenge();
         chargerChallenges(true);
-        afficherNotif(
-          'Challenge commercial mis à jour avec succès.',
-          'succes',
-          'Mise à jour réussie'
-        );
+        afficherNotif('Challenge commercial mis à jour avec succès.', 'succes', 'Mise à jour réussie');
       } else {
         if (!navigator.onLine) {
           const nouvelObjetLocal = {
@@ -2390,12 +2714,6 @@ export default function GestionChallengesCommerciaux({
           setChallenges(listeMaj);
           localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
           fermerModaleChallenge();
-          afficherNotif(
-            'Challenge créé localement (mode hors ligne).',
-            'info',
-            'Mode Hors Ligne'
-          );
-          setEnTrainDeSauvegarder(false);
           return;
         }
 
@@ -2413,27 +2731,19 @@ export default function GestionChallengesCommerciaux({
         const listeMaj = [nouvelObjet, ...challenges];
         setChallenges(listeMaj);
         localSync.sauvegarderDonneesLocales(cleCacheChallenges, listeMaj);
-
         fermerModaleChallenge();
         chargerChallenges(true);
-        afficherNotif(
-          'Challenge commercial enregistré avec succès.',
-          'succes',
-          'Enregistrement validé'
-        );
+        afficherNotif('Challenge commercial enregistré avec succès.', 'succes', 'Enregistrement validé');
       }
     } catch (err) {
-      const messageErreur = err?.message || 'Erreur inconnue lors de l’enregistrement.';
-      afficherNotif(messageErreur, 'erreur', 'Erreur d’enregistrement');
+      afficherNotif(formaterErreurSupabase(err), 'erreur', 'Erreur d’enregistrement');
     } finally {
       setEnTrainDeSauvegarder(false);
     }
   };
 
   const reinitialiserFormulaireChallenge = useCallback(() => {
-    setChallengeEnEdition(null);
-    setStatutSelectionnePourAffichage(null);
-    setNouveauChallenge({
+    const initial = {
       nom_challenge: '',
       type_commission: moduleActuel === 'LIVRAISON' ? 'INTERVALLES_JOUR' : 'POURCENTAGE',
       valeur_commission: 0,
@@ -2445,25 +2755,18 @@ export default function GestionChallengesCommerciaux({
         moduleActuel === 'LIVRAISON' ? ['LIVREUR'] : [rolesDefautModuleActuel[0] || 'COMMERCIAL'],
       intervalles_journaliers: GRILLE_DEFAUT_LIVREUR,
       primes_exceptionnelles: PRIMES_EXCEPTIONNELLES_DEFAUT,
-    });
+    };
+    setChallengeEnEdition(null);
+    setStatutSelectionnePourAffichage(null);
+    setNouveauChallenge(initial);
+    setSnapshotChallengeInitial(normaliserSnapshotChallenge(initial));
   }, [moduleActuel, dateDuJourStr, rolesDefautModuleActuel]);
 
-  // --- OUVERTURE INSTANTANÉE DU FORMULAIRE NOUVEAU CHALLENGE ---
   const ouvrirModaleNouveauChallenge = useCallback(() => {
-    if (enTrainDeSauvegarder) return;
-    if (!permissions.creation) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de créer des challenges.',
-        'erreur',
-        'Accès refusé'
-      );
-      return;
-    }
+    if (enTrainDeSauvegarder || !permissions.creation) return;
     reinitialiserFormulaireChallenge();
     setModalChallengeOuverte(true);
-    if (navigator.onLine) {
-      synchroniserPersonnelEtRolesTempsReel();
-    }
+    if (navigator.onLine) synchroniserPersonnelEtRolesTempsReel();
   }, [
     enTrainDeSauvegarder,
     permissions.creation,
@@ -2471,18 +2774,9 @@ export default function GestionChallengesCommerciaux({
     synchroniserPersonnelEtRolesTempsReel,
   ]);
 
-  // --- OUVERTURE INSTANTANÉE DE L'ÉDITION D'UNE LIGNE ---
   const ouvrirEdition = useCallback(
     (item) => {
-      if (enTrainDeSauvegarder) return;
-      if (!permissions.modification) {
-        afficherNotif(
-          'Votre profil n’a pas le droit de modifier des challenges.',
-          'erreur',
-          'Accès refusé'
-        );
-        return;
-      }
+      if (enTrainDeSauvegarder || !permissions.modification) return;
       setChallengeEnEdition(item);
       let employesParsed = [];
       let statutsParsed =
@@ -2500,7 +2794,7 @@ export default function GestionChallengesCommerciaux({
               : item.statuts_concernes;
       } catch (e) {}
 
-      setNouveauChallenge({
+      const nextForm = {
         nom_challenge: item.nom_challenge || '',
         type_commission:
           item.type_commission ||
@@ -2517,11 +2811,11 @@ export default function GestionChallengesCommerciaux({
           : [],
         intervalles_journaliers: normaliserIntervalles(item.intervalles_journaliers),
         primes_exceptionnelles: normaliserPrimesExceptionnelles(item.primes_exceptionnelles),
-      });
+      };
+      setNouveauChallenge(nextForm);
+      setSnapshotChallengeInitial(normaliserSnapshotChallenge(nextForm));
       setModalChallengeOuverte(true);
-      if (navigator.onLine) {
-        synchroniserPersonnelEtRolesTempsReel();
-      }
+      if (navigator.onLine) synchroniserPersonnelEtRolesTempsReel();
     },
     [
       enTrainDeSauvegarder,
@@ -2543,15 +2837,7 @@ export default function GestionChallengesCommerciaux({
   };
 
   const executerSuppressionChallenge = async () => {
-    if (!challengeEnEdition) return;
-    if (!permissions.suppression) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de supprimer des challenges.',
-        'erreur',
-        'Action non autorisée'
-      );
-      return;
-    }
+    if (!challengeEnEdition || !permissions.suppression) return;
     setModalConfirmation(null);
     setEnTrainDeSauvegarder(true);
     try {
@@ -2568,33 +2854,14 @@ export default function GestionChallengesCommerciaux({
       chargerChallenges(true);
       afficherNotif('Challenge supprimé avec succès.', 'succes', 'Suppression confirmée');
     } catch (err) {
-      afficherNotif(err?.message || 'Erreur lors de la suppression.', 'erreur', 'Erreur');
+      afficherNotif(formaterErreurSupabase(err), 'erreur', 'Erreur');
     } finally {
       setEnTrainDeSauvegarder(false);
     }
   };
 
   const supprimerChallenge = () => {
-    if (enTrainDeSauvegarder || !challengeEnEdition) return;
-
-    if (!permissions.suppression) {
-      afficherNotif(
-        'Votre profil n’a pas le droit de supprimer des challenges.',
-        'erreur',
-        'Action non autorisée'
-      );
-      return;
-    }
-
-    if (!navigator.onLine) {
-      afficherNotif(
-        'Impossible de supprimer un challenge en mode hors ligne.',
-        'erreur',
-        'Mode Hors Ligne'
-      );
-      return;
-    }
-
+    if (enTrainDeSauvegarder || !challengeEnEdition || !permissions.suppression) return;
     setModalConfirmation({
       titre: 'Supprimer le challenge',
       message: `Voulez-vous vraiment supprimer définitivement le challenge "${challengeEnEdition.nom_challenge}" ?`,
@@ -2613,7 +2880,7 @@ export default function GestionChallengesCommerciaux({
 
   const rendreFlecheTri = (colonne) =>
     triCol !== colonne ? (
-      <span className="text-slate-400">↕</span>
+      <span className="text-slate-500">↕</span>
     ) : (
       <span className="text-orange-600">{triOrdre === 'asc' ? '↑' : '↓'}</span>
     );
@@ -2657,12 +2924,10 @@ export default function GestionChallengesCommerciaux({
   const roleCorrespondAuStatutClique = (roleEmp, statutCible) => {
     const r = normaliserTexteRole(roleEmp);
     const s = normaliserTexteRole(statutCible);
-    if (!r || !s) return false;
-    return r === s;
+    return Boolean(r && s && r === s);
   };
 
   const employesModuleCourant = employesList.filter((emp) => correspondAuModuleEmploye(emp));
-
   const employesDuStatutClique = statutSelectionnePourAffichage
     ? employesModuleCourant.filter((emp) =>
         roleCorrespondAuStatutClique(obtenirRoleEmploye(emp), statutSelectionnePourAffichage)
@@ -2692,10 +2957,9 @@ export default function GestionChallengesCommerciaux({
         ),
       });
     } else {
-      const fusion = [...new Set([...nouveauChallenge.employes_concernes, ...idsCibles])];
       setNouveauChallenge({
         ...nouveauChallenge,
-        employes_concernes: fusion,
+        employes_concernes: [...new Set([...nouveauChallenge.employes_concernes, ...idsCibles])],
       });
     }
   };
@@ -2709,41 +2973,31 @@ export default function GestionChallengesCommerciaux({
     (challengeEnEdition && permissions.modification) || (!challengeEnEdition && permissions.creation);
 
   return (
-    <div className="space-y-2.5 text-[11px] font-sans">
+    <div className="space-y-2.5 text-[11px] font-sans text-slate-900">
       {modalNotification && (
-        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-60 p-4">
+        <div className="fixed inset-0 bg-slate-950/65 flex items-center justify-center z-60 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-5 space-y-4 text-center">
             <div
               className={`mx-auto flex items-center justify-center h-12 w-12 rounded-full text-xl font-black ${
                 modalNotification.type === 'erreur'
-                  ? 'bg-rose-100 text-rose-600'
+                  ? 'bg-rose-100 text-rose-700'
                   : modalNotification.type === 'succes'
-                    ? 'bg-emerald-100 text-emerald-600'
-                    : 'bg-sky-100 text-sky-600'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-sky-100 text-sky-700'
               }`}
             >
-              {modalNotification.type === 'erreur'
-                ? '⚠️'
-                : modalNotification.type === 'succes'
-                  ? '✅'
-                  : 'ℹ️'}
+              {modalNotification.type === 'erreur' ? '⚠️' : modalNotification.type === 'succes' ? '✅' : 'ℹ️'}
             </div>
             <div className="space-y-1">
               <h3 className="font-black text-slate-900 text-sm uppercase">{modalNotification.titre}</h3>
-              <p className="text-slate-600 font-medium text-xs leading-relaxed break-words">
+              <p className="text-slate-700 font-medium text-xs leading-relaxed break-words">
                 {modalNotification.message}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setModalNotification(null)}
-              className={`w-full py-2.5 px-4 text-white font-black text-xs uppercase rounded-xl transition shadow-md cursor-pointer ${
-                modalNotification.type === 'erreur'
-                  ? 'bg-rose-600 hover:bg-rose-700'
-                  : modalNotification.type === 'succes'
-                    ? 'bg-emerald-600 hover:bg-emerald-700'
-                    : 'bg-orange-600 hover:bg-orange-700'
-              }`}
+              className="w-full py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase rounded-xl cursor-pointer"
             >
               OK
             </button>
@@ -2752,16 +3006,14 @@ export default function GestionChallengesCommerciaux({
       )}
 
       {modalConfirmation && (
-        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-60 p-4">
+        <div className="fixed inset-0 bg-slate-950/65 flex items-center justify-center z-70 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-5 space-y-4 text-center">
-            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-amber-100 text-amber-600 text-xl font-black">
+            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-amber-100 text-amber-700 text-xl font-black">
               ❓
             </div>
             <div className="space-y-1">
-              <h3 className="font-black text-slate-900 text-sm uppercase">
-                {modalConfirmation.titre}
-              </h3>
-              <p className="text-slate-600 font-medium text-xs leading-relaxed">
+              <h3 className="font-black text-slate-900 text-sm uppercase">{modalConfirmation.titre}</h3>
+              <p className="text-slate-700 font-medium text-xs leading-relaxed">
                 {modalConfirmation.message}
               </p>
             </div>
@@ -2769,14 +3021,14 @@ export default function GestionChallengesCommerciaux({
               <button
                 type="button"
                 onClick={() => setModalConfirmation(null)}
-                className="py-2.5 px-4 bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase rounded-xl transition cursor-pointer"
+                className="py-2.5 px-4 bg-slate-200 hover:bg-slate-300 text-slate-900 font-black text-xs uppercase rounded-xl cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="button"
                 onClick={modalConfirmation.onConfirm}
-                className="py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md cursor-pointer"
+                className="py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs uppercase rounded-xl cursor-pointer"
               >
                 Confirmer
               </button>
@@ -2785,31 +3037,505 @@ export default function GestionChallengesCommerciaux({
         </div>
       )}
 
-      {/* MODALE : LISTE DES CHALLENGES EN COURS ET DÉTAILS */}
-      {modalListeChallengesEnCours && permissions.lecture && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-emerald-300 w-full max-w-3xl max-h-[88vh] overflow-y-auto p-4 sm:p-5 space-y-3.5">
+      {/* MODALE : GRATIFICATION & AJUSTEMENT LIVREUR */}
+      {modalAjustementOuverte && (permissions.creation || permissions.modification) && (
+        <div className="fixed inset-0 bg-slate-950/70 flex items-center justify-center z-60 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-amber-400 w-full max-w-3xl max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-3.5 text-slate-900">
             <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
               <div>
                 <h4 className="font-black text-slate-900 uppercase text-xs sm:text-sm">
-                  📋 Challenges en Cours [{moduleActuel}] ({challengesEnCours.length})
+                  🎁 Gratification & Ajustement Livreur [{moduleActuel}]
                 </h4>
-                <p className="text-[10px] text-slate-500">
-                  Sélectionnez un challenge pour consulter son état actualisé
-                  {permissions.modification ? ' ou modifier sa configuration.' : '.'}
+                <p className="text-[10px] text-slate-700 font-medium">
+                  Ajout à la volée ou correction de frais/salaire sans modifier les commandes saisies.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setModalListeChallengesEnCours(false)}
-                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-black px-3 py-1 rounded-xl text-[10px] uppercase cursor-pointer"
+                onClick={() => {
+                  setSousModaleAjustement(null);
+                  setModalAjustementOuverte(false);
+                }}
+                className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-3 py-1 rounded-xl text-[10px] uppercase cursor-pointer"
               >
                 ✕ Fermer
               </button>
             </div>
 
+            <form
+              onSubmit={enregistrerAjustementLivreur}
+              className="space-y-2.5 bg-amber-50 border border-amber-300 rounded-xl p-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-800 mb-0.5">
+                    Livreur *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRechercheLivreurModale('');
+                      setSousModaleAjustement('LIVREUR');
+                    }}
+                    className="w-full bg-white hover:bg-amber-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-extrabold uppercase text-slate-900 flex items-center justify-between gap-2 cursor-pointer text-left"
+                  >
+                    <span className="truncate">{formAjustement.livreur_nom || 'Choisir un livreur'}</span>
+                    <span className="text-slate-600 text-[10px]">▾</span>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-800 mb-0.5">
+                    Date * ({formaterDateAffichage(formAjustement.date_ajustement)})
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={formAjustement.date_ajustement}
+                    onChange={(e) =>
+                      setFormAjustement({ ...formAjustement, date_ajustement: e.target.value })
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-800 mb-0.5">
+                    Type *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setSousModaleAjustement('TYPE')}
+                    className="w-full bg-white hover:bg-amber-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 flex items-center justify-between gap-2 cursor-pointer text-left"
+                  >
+                    <span className="truncate">{labelTypeAjustementActuel}</span>
+                    <span className="text-slate-600 text-[10px]">▾</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-800 mb-0.5">
+                    Challenge lié
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setSousModaleAjustement('CHALLENGE')}
+                    className="w-full bg-white hover:bg-amber-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-900 flex items-center justify-between gap-2 cursor-pointer text-left"
+                  >
+                    <span className="truncate">{labelChallengeLieActuel}</span>
+                    <span className="text-slate-600 text-[10px]">▾</span>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-800 mb-0.5">
+                    Montant (F CFA) *
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    required
+                    value={formAjustement.montant}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) =>
+                      setFormAjustement({ ...formAjustement, montant: e.target.value })
+                    }
+                    placeholder={
+                      formAjustement.type_ajustement === 'GRATIFICATION'
+                        ? 'Ex: 2000'
+                        : 'Ex: 1500 ou -1000'
+                    }
+                    className="w-full bg-white border border-amber-400 rounded-lg px-2 py-1.5 text-xs font-mono font-black text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-800 mb-0.5">
+                    Motif
+                  </label>
+                  <input
+                    type="text"
+                    value={formAjustement.motif}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) =>
+                      setFormAjustement({ ...formAjustement, motif: e.target.value })
+                    }
+                    placeholder="Ex: Performance, erreur saisie..."
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="text-[10px] font-bold text-slate-800">
+                  {ajustementEnEditionId ? (
+                    <span className="text-blue-900 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded-lg">
+                      ✏️ Mode modification de ligne sélectionnée
+                    </span>
+                  ) : (
+                    <span>Astuce : cliquez sur une ligne de l’historique pour la modifier.</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {ajustementEnEditionId && (
+                    <button
+                      type="button"
+                      disabled={enTrainDeSauvegarder}
+                      onClick={() => reinitialiserFormAjustement(challengeEtatActuel, formAjustement.livreur_nom)}
+                      className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-3 py-1.5 rounded-xl text-xs uppercase cursor-pointer"
+                    >
+                      Annuler modif.
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={enTrainDeSauvegarder || !aChangeAjustement}
+                    className="bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white font-black px-4 py-1.5 rounded-xl text-xs uppercase cursor-pointer transition"
+                  >
+                    {enTrainDeSauvegarder
+                      ? 'Enregistrement...'
+                      : ajustementEnEditionId
+                        ? '✓ Mettre à jour l’ajustement'
+                        : '+ Enregistrer l’ajustement'}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <div className="space-y-2">
+              <div className="flex justify-between items-center gap-2">
+                <span className="font-black text-slate-900 uppercase text-[10px]">
+                  Historique récent ({ajustementsModaleFiltres.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRechercheLivreurModale('');
+                    setSousModaleAjustement('FILTRE_LIVREUR');
+                  }}
+                  className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-900 rounded-lg px-3 py-1 text-[10px] font-extrabold uppercase flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>
+                    {filtreAjustementLivreur === 'TOUS'
+                      ? 'Tous les livreurs'
+                      : filtreAjustementLivreur}
+                  </span>
+                  <span className="text-slate-600">▾</span>
+                </button>
+              </div>
+
+              <div className="border border-slate-300 rounded-xl overflow-x-auto max-h-60 overflow-y-auto bg-white">
+                <table className="w-full text-left text-[10.5px]">
+                  <thead className="bg-slate-900 text-white uppercase text-[9px] sticky top-0 z-10">
+                    <tr>
+                      <th className="p-2">Date</th>
+                      <th className="p-2">Livreur</th>
+                      <th className="p-2">Type</th>
+                      <th className="p-2 text-right">Montant</th>
+                      <th className="p-2">Motif</th>
+                      {(permissions.modification || permissions.suppression) && (
+                        <th className="p-2 text-right">Actions</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white text-slate-900">
+                    {ajustementsModaleFiltres.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={permissions.modification || permissions.suppression ? 6 : 5}
+                          className="p-4 text-center text-slate-700 font-semibold italic bg-white"
+                        >
+                          Aucun ajustement enregistré.
+                        </td>
+                      </tr>
+                    ) : (
+                      ajustementsModaleFiltres.map((aj) => {
+                        const estSelectionnee = ajustementEnEditionId === aj.id;
+                        return (
+                          <tr
+                            key={aj.id}
+                            onClick={() => {
+                              if (permissions.modification) chargerAjustementPourEdition(aj);
+                            }}
+                            className={`transition ${
+                              estSelectionnee ? 'bg-amber-100' : 'bg-white hover:bg-slate-100'
+                            } ${permissions.modification ? 'cursor-pointer' : ''}`}
+                          >
+                            <td className="p-2 font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {formaterDateAffichage(aj.date_ajustement)}
+                            </td>
+                            <td className="p-2 font-extrabold uppercase text-blue-950 whitespace-nowrap">
+                              {aj.livreur_nom}
+                            </td>
+                            <td className="p-2 font-bold text-[9.5px] text-slate-800 whitespace-nowrap">
+                              {aj.type_ajustement}
+                            </td>
+                            <td className="p-2 text-right font-mono font-black text-slate-950 whitespace-nowrap">
+                              {Number(aj.montant) >= 0 ? '+' : ''}
+                              {Number(aj.montant || 0).toLocaleString('fr-FR')} F
+                            </td>
+                            <td className="p-2 text-slate-800 font-medium">{aj.motif || '-'}</td>
+                            {(permissions.modification || permissions.suppression) && (
+                              <td
+                                className="p-2 text-right whitespace-nowrap space-x-1.5"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {permissions.modification && (
+                                  <button
+                                    type="button"
+                                    onClick={() => chargerAjustementPourEdition(aj)}
+                                    className="bg-blue-100 hover:bg-blue-200 text-blue-950 border border-blue-300 px-2 py-0.5 rounded font-black text-[9.5px] cursor-pointer"
+                                  >
+                                    ✏️ Modifier
+                                  </button>
+                                )}
+                                {permissions.suppression && (
+                                  <button
+                                    type="button"
+                                    onClick={() => demanderSuppressionAjustement(aj)}
+                                    className="bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 px-2 py-0.5 rounded font-black text-[9.5px] cursor-pointer"
+                                  >
+                                    ✕ Suppr.
+                                  </button>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {sousModaleAjustement && (
+              <div className="fixed inset-0 bg-slate-950/75 flex items-center justify-center z-70 p-4">
+                <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md max-h-[82vh] flex flex-col overflow-hidden text-slate-900">
+                  <div className="flex justify-between items-center px-4 py-3 border-b border-slate-200 bg-slate-50">
+                    <h5 className="font-black text-xs uppercase text-slate-900">
+                      {sousModaleAjustement === 'LIVREUR' && '🛵 Choisir un livreur'}
+                      {sousModaleAjustement === 'FILTRE_LIVREUR' && '🔎 Filtrer l’historique par livreur'}
+                      {sousModaleAjustement === 'TYPE' && '🏷️ Choisir le type d’ajustement'}
+                      {sousModaleAjustement === 'CHALLENGE' && '🏆 Choisir le challenge lié'}
+                    </h5>
+                    <button
+                      type="button"
+                      onClick={() => setSousModaleAjustement(null)}
+                      className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-2.5 py-1 rounded-lg text-[10px] uppercase cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  {(sousModaleAjustement === 'LIVREUR' ||
+                    sousModaleAjustement === 'FILTRE_LIVREUR') && (
+                    <div className="p-3 border-b border-slate-200 bg-white">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={rechercheLivreurModale}
+                        onChange={(e) => setRechercheLivreurModale(e.target.value)}
+                        placeholder="Rechercher ou saisir un livreur..."
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold uppercase text-slate-900 outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  )}
+
+                  <div className="p-3 overflow-y-auto space-y-1.5 flex-1 bg-white">
+                    {sousModaleAjustement === 'LIVREUR' && (
+                      <>
+                        {rechercheLivreurModale.trim() !== '' &&
+                          !livreursFiltresModale.includes(
+                            normaliserTexteRole(rechercheLivreurModale)
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormAjustement({
+                                  ...formAjustement,
+                                  livreur_nom: normaliserTexteRole(rechercheLivreurModale),
+                                });
+                                setSousModaleAjustement(null);
+                              }}
+                              className="w-full text-left px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 font-extrabold text-xs uppercase text-amber-950 cursor-pointer"
+                            >
+                              + Utiliser « {normaliserTexteRole(rechercheLivreurModale)} »
+                            </button>
+                          )}
+                        {livreursFiltresModale.length === 0 ? (
+                          <div className="p-4 text-center text-slate-600 text-xs font-semibold">
+                            Aucun livreur trouvé.
+                          </div>
+                        ) : (
+                          livreursFiltresModale.map((nom) => {
+                            const actif = formAjustement.livreur_nom === nom;
+                            return (
+                              <button
+                                key={nom}
+                                type="button"
+                                onClick={() => {
+                                  setFormAjustement({ ...formAjustement, livreur_nom: nom });
+                                  setSousModaleAjustement(null);
+                                }}
+                                className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-extrabold uppercase flex justify-between items-center cursor-pointer ${
+                                  actif
+                                    ? 'bg-amber-600 text-white border-amber-700'
+                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                                }`}
+                              >
+                                <span>🛵 {nom}</span>
+                                {actif && <span>✓</span>}
+                              </button>
+                            );
+                          })
+                        )}
+                      </>
+                    )}
+
+                    {sousModaleAjustement === 'FILTRE_LIVREUR' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFiltreAjustementLivreur('TOUS');
+                            setSousModaleAjustement(null);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-extrabold uppercase flex justify-between items-center cursor-pointer ${
+                            filtreAjustementLivreur === 'TOUS'
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                          }`}
+                        >
+                          <span>Tous les livreurs</span>
+                          {filtreAjustementLivreur === 'TOUS' && <span>✓</span>}
+                        </button>
+                        {livreursFiltresModale.map((nom) => {
+                          const actif = filtreAjustementLivreur === nom;
+                          return (
+                            <button
+                              key={nom}
+                              type="button"
+                              onClick={() => {
+                                setFiltreAjustementLivreur(nom);
+                                setSousModaleAjustement(null);
+                              }}
+                              className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-extrabold uppercase flex justify-between items-center cursor-pointer ${
+                                actif
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                              }`}
+                            >
+                              <span>🛵 {nom}</span>
+                              {actif && <span>✓</span>}
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+
+                    {sousModaleAjustement === 'TYPE' &&
+                      TYPES_AJUSTEMENT_OPTIONS.map((opt) => {
+                        const actif = formAjustement.type_ajustement === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setFormAjustement({ ...formAjustement, type_ajustement: opt.value });
+                              setSousModaleAjustement(null);
+                            }}
+                            className={`w-full text-left p-3 rounded-xl border flex justify-between items-center cursor-pointer ${
+                              actif
+                                ? 'bg-amber-600 text-white border-amber-700'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                            }`}
+                          >
+                            <div>
+                              <div className="font-black text-xs">{opt.label}</div>
+                              <div
+                                className={`text-[10px] ${
+                                  actif ? 'text-amber-100' : 'text-slate-700'
+                                }`}
+                              >
+                                {opt.desc}
+                              </div>
+                            </div>
+                            {actif && <span className="font-black">✓</span>}
+                          </button>
+                        );
+                      })}
+
+                    {sousModaleAjustement === 'CHALLENGE' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormAjustement({ ...formAjustement, challenge_id: '' });
+                            setSousModaleAjustement(null);
+                          }}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs font-extrabold flex justify-between items-center cursor-pointer ${
+                            !formAjustement.challenge_id
+                              ? 'bg-emerald-700 text-white border-emerald-800'
+                              : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                          }`}
+                        >
+                          <span>Tous les challenges du module</span>
+                          {!formAjustement.challenge_id && <span>✓</span>}
+                        </button>
+                        {challenges.map((c) => {
+                          const actif = String(formAjustement.challenge_id) === String(c.id);
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => {
+                                setFormAjustement({ ...formAjustement, challenge_id: String(c.id) });
+                                setSousModaleAjustement(null);
+                              }}
+                              className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs font-extrabold uppercase flex justify-between items-center cursor-pointer ${
+                                actif
+                                  ? 'bg-emerald-700 text-white border-emerald-800'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                              }`}
+                            >
+                              <span className="truncate">🏆 {c.nom_challenge}</span>
+                              {actif && <span>✓</span>}
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODALE : LISTE DES CHALLENGES EN COURS */}
+      {modalListeChallengesEnCours && permissions.lecture && (
+        <div className="fixed inset-0 bg-slate-950/70 flex items-center justify-center z-50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-emerald-300 w-full max-w-3xl max-h-[88vh] overflow-y-auto p-4 sm:p-5 space-y-3.5 text-slate-900">
+            <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
+              <div>
+                <h4 className="font-black text-slate-900 uppercase text-xs sm:text-sm">
+                  📋 Challenges en Cours [{moduleActuel}] ({challengesEnCours.length})
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalListeChallengesEnCours(false)}
+                className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-3 py-1 rounded-xl text-[10px] uppercase cursor-pointer"
+              >
+                ✕ Fermer
+              </button>
+            </div>
             {challengesEnCours.length === 0 ? (
-              <div className="p-6 text-center bg-slate-50 border border-slate-200 rounded-xl text-slate-500 font-bold text-xs">
+              <div className="p-6 text-center bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-bold text-xs">
                 Aucun challenge actif à la date du {formaterDateAffichage(dateDuJourStr)}.
               </div>
             ) : (
@@ -2820,42 +3546,37 @@ export default function GestionChallengesCommerciaux({
                   return (
                     <div
                       key={item.id}
-                      className="bg-slate-50 hover:bg-emerald-50/40 border border-slate-200 rounded-xl p-3 flex flex-wrap justify-between items-center gap-3 transition"
+                      className="bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl p-3 flex flex-wrap justify-between items-center gap-3 transition"
                     >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-black text-slate-900 uppercase text-xs">
                             🏆 {item.nom_challenge}
                           </span>
-                          <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full font-black text-[9px] uppercase">
+                          <span className="bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 rounded-full font-black text-[9px] uppercase">
                             En cours
                           </span>
                         </div>
-                        <div className="text-[10px] text-slate-600 font-semibold flex flex-wrap gap-x-3 gap-y-0.5">
+                        <div className="text-[10px] text-slate-700 font-semibold flex flex-wrap gap-x-3 gap-y-0.5">
                           <span>
                             Période :{' '}
-                            <strong className="font-mono text-slate-800">
-                              {formaterDateAffichage(item.date_debut)} →{' '}
-                              {formaterDateAffichage(item.date_fin)}
+                            <strong className="font-mono text-slate-900">
+                              {formaterDateAffichage(item.date_debut)} → {formaterDateAffichage(item.date_fin)}
                             </strong>
                           </span>
                           <span>
                             Rémunération :{' '}
-                            <strong className="text-emerald-700">
+                            <strong className="text-emerald-800">
                               {item.type_commission === 'INTERVALLES_JOUR'
                                 ? `${tranchesItem.length} paliers / jour`
-                                : `${item.valeur_commission} ${
-                                    item.type_commission === 'POURCENTAGE' ? '%' : 'F CFA'
-                                  }`}
+                                : `${item.valeur_commission} ${item.type_commission === 'POURCENTAGE' ? '%' : 'F CFA'}`}
                             </strong>
                           </span>
                           <span>
-                            Primes cumul :{' '}
-                            <strong className="text-purple-700">{primesItem.length}</strong>
+                            Primes cumul : <strong className="text-purple-800">{primesItem.length}</strong>
                           </span>
                         </div>
                       </div>
-
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -2863,7 +3584,7 @@ export default function GestionChallengesCommerciaux({
                             setModalListeChallengesEnCours(false);
                             ouvrirEtatChallengeActualise(item);
                           }}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer shadow-2xs"
+                          className="bg-emerald-700 hover:bg-emerald-800 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
                         >
                           📊 Détails & État
                         </button>
@@ -2874,7 +3595,7 @@ export default function GestionChallengesCommerciaux({
                               setModalListeChallengesEnCours(false);
                               ouvrirEdition(item);
                             }}
-                            className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-black px-2.5 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
+                            className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-2.5 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
                           >
                             ✏️ Éditer
                           </button>
@@ -2891,15 +3612,15 @@ export default function GestionChallengesCommerciaux({
 
       {/* MODALE : ÉTAT ACTUALISÉ DU CHALLENGE */}
       {challengeEtatActuel && permissions.lecture && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-2.5 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-emerald-400 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-3.5 sm:p-5 space-y-3.5">
+        <div className="fixed inset-0 bg-slate-950/70 flex items-center justify-center z-50 p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-emerald-400 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-3.5 sm:p-5 space-y-3.5 text-slate-900">
             <div className="flex flex-wrap justify-between items-start gap-2 border-b border-slate-200 pb-2.5">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 rounded-full font-black text-[9px] uppercase">
+                  <span className="bg-emerald-100 text-emerald-950 border border-emerald-300 px-2 py-0.5 rounded-full font-black text-[9px] uppercase">
                     ⚡ ÉTAT ACTUALISÉ TEMPS RÉEL
                   </span>
-                  <span className="font-mono text-[10px] font-bold text-slate-600">
+                  <span className="font-mono text-[10px] font-bold text-slate-700">
                     Période : {formaterDateAffichage(challengeEtatActuel.date_debut)} →{' '}
                     {formaterDateAffichage(challengeEtatActuel.date_fin)}
                   </span>
@@ -2910,77 +3631,87 @@ export default function GestionChallengesCommerciaux({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
+                {(permissions.creation || permissions.modification) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      ouvrirModaleAjustement(
+                        challengeEtatActuel,
+                        filtreLivreurEtat !== 'TOUS' ? filtreLivreurEtat : ''
+                      )
+                    }
+                    className="bg-amber-600 hover:bg-amber-700 text-white font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer"
+                  >
+                    🎁 Gratification / Ajustement
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={imprimerEtatActualiseProfessionnel}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer flex items-center gap-1 shadow-xs"
-                  title="Imprimer l'état professionnel actualisé des livreurs"
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer"
                 >
-                  <span>🖨️</span>
-                  <span>Imprimer</span>
+                  🖨️ Imprimer
                 </button>
                 <button
                   type="button"
                   disabled={chargementCommandesChallenge}
-                  onClick={() => synchroniserCommandesLivraisonTempsReel(false)}
-                  className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer flex items-center gap-1 shadow-xs"
+                  onClick={() => {
+                    synchroniserCommandesLivraisonTempsReel(false);
+                    synchroniserAjustementsLivreurs(false);
+                  }}
+                  className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer"
                 >
-                  <span>{chargementCommandesChallenge ? '⏳' : '🔄'}</span>
-                  <span>Actualiser</span>
+                  {chargementCommandesChallenge ? '⏳' : '🔄'} Actualiser
                 </button>
                 <button
                   type="button"
-                  onClick={() => setChallengeEtatActuel(null)}
-                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer"
+                  onClick={() => {
+                    setModalFiltreLivreurEtatOuverte(false);
+                    setChallengeEtatActuel(null);
+                  }}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-3 py-1.5 rounded-xl text-[10px] uppercase cursor-pointer"
                 >
                   ✕ Fermer
                 </button>
               </div>
             </div>
 
-            {/* Filtre rapide par livreur + synthèse cumul période & primes exceptionnelles */}
             <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
               <div className="flex items-center gap-2 flex-wrap">
-                <label className="font-black text-[9.5px] uppercase text-slate-700">
+                <span className="font-black text-[9.5px] uppercase text-slate-800">
                   Filtrer livreur :
-                </label>
-                <select
-                  value={filtreLivreurEtat}
-                  onChange={(e) => setFiltreLivreurEtat(e.target.value)}
-                  className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-extrabold text-xs text-slate-900 uppercase cursor-pointer"
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRechercheFiltreLivreurEtat('');
+                    setModalFiltreLivreurEtatOuverte(true);
+                  }}
+                  className="bg-white hover:bg-emerald-50 border border-emerald-400 rounded-lg px-3 py-1.5 font-extrabold text-xs text-slate-950 uppercase flex items-center gap-2 cursor-pointer"
                 >
-                  <option value="TOUS">
-                    Tous les livreurs ({etatChallengeCalcule.livreursDisponibles.length})
-                  </option>
-                  {etatChallengeCalcule.livreursDisponibles.map((liv) => (
-                    <option key={liv} value={liv}>
-                      {liv}
-                    </option>
-                  ))}
-                </select>
+                  <span>
+                    {filtreLivreurEtat === 'TOUS'
+                      ? `Tous les livreurs (${etatChallengeCalcule.livreursDisponibles.length})`
+                      : `🛵 ${filtreLivreurEtat}`}
+                  </span>
+                  <span className="text-emerald-800 text-[10px]">▾</span>
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-black">
-                <span className="text-slate-600">
-                  Lignes :{' '}
-                  <strong className="text-slate-900 font-mono">
-                    {etatChallengeCalcule.lignesFiltrees.length}
-                  </strong>{' '}
-                  ({etatChallengeCalcule.totalCommandesPeriode} cmd)
-                </span>
-                <span className="text-blue-800">
+              <div className="flex flex-wrap items-center gap-2 text-[10px] font-black">
+                <span className="text-blue-950 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded-lg">
                   Cumul frais :{' '}
                   <strong className="font-mono">
                     {etatChallengeCalcule.totalFraisPeriode.toLocaleString('fr-FR')} F
                   </strong>
                 </span>
-                <span className="text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-lg">
-                  Standard :{' '}
+                <span className="text-emerald-950 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-lg">
+                  Rémun. + Ajust. :{' '}
                   <strong className="font-mono">
                     {etatChallengeCalcule.totalSalairePeriode.toLocaleString('fr-FR')} F
                   </strong>
                 </span>
-                <span className="text-purple-900 bg-purple-100 border border-purple-300 px-2 py-0.5 rounded-lg">
+                <span className="text-purple-950 bg-purple-100 border border-purple-300 px-2 py-0.5 rounded-lg">
                   Primes exc. :{' '}
                   <strong className="font-mono">
                     {etatChallengeCalcule.totalPrimesExceptionnelles.toLocaleString('fr-FR')} F
@@ -2995,8 +3726,7 @@ export default function GestionChallengesCommerciaux({
               </div>
             </div>
 
-            {/* Tableau principal */}
-            <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
+            <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-slate-900 text-white uppercase text-[9.5px] font-black">
                   <tr>
@@ -3006,38 +3736,51 @@ export default function GestionChallengesCommerciaux({
                     <th className="p-2.5 text-right">4. Montant du salaire</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-[11px]">
+                <tbody className="divide-y divide-slate-200 text-[11px] bg-white text-slate-900">
                   {etatChallengeCalcule.lignesFiltrees.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="p-6 text-center text-slate-400 font-bold italic">
-                        Aucune commande de livraison trouvée sur la période sélectionnée pour ce challenge.
+                      <td colSpan={4} className="p-6 text-center text-slate-700 font-bold italic">
+                        Aucune donnée trouvée sur la période sélectionnée pour ce challenge.
                       </td>
                     </tr>
                   ) : (
                     etatChallengeCalcule.lignesFiltrees.map((ligne) => (
-                      <tr key={ligne.id} className="hover:bg-emerald-50/50 transition">
-                        <td className="p-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">
+                      <tr key={ligne.id} className="hover:bg-emerald-50 transition">
+                        <td className="p-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
                           {formaterDateAffichage(ligne.date)}
                         </td>
-                        <td className="p-2.5 font-black text-blue-800 uppercase">
+                        <td className="p-2.5 font-black text-blue-950 uppercase">
                           <div>🛵 {ligne.livreur}</div>
-                          <div className="text-[9px] font-bold text-slate-500 normal-case">
+                          <div className="text-[9px] font-bold text-slate-700 normal-case">
                             {ligne.nbCommandes} commande(s) • {ligne.palier}
                           </div>
                         </td>
                         <td className="p-2.5 text-right font-mono whitespace-nowrap">
-                          <div className="font-extrabold text-slate-900">
+                          <div className="font-extrabold text-slate-950">
                             {Number(ligne.montantFrais || 0).toLocaleString('fr-FR')} F
                           </div>
-                          <div className="text-[9px] font-bold text-blue-700">
+                          {ligne.ajustementFrais !== 0 && (
+                            <div className="text-[9px] font-bold text-amber-800">
+                              Ajust. frais : {ligne.ajustementFrais > 0 ? '+' : ''}
+                              {Number(ligne.ajustementFrais).toLocaleString('fr-FR')} F
+                            </div>
+                          )}
+                          <div className="text-[9px] font-bold text-blue-900">
                             Cumul frais : {Number(ligne.cumulFraisLivreur || 0).toLocaleString('fr-FR')} F
                           </div>
                         </td>
                         <td className="p-2.5 text-right font-mono whitespace-nowrap">
-                          <div className="font-black text-emerald-700 text-xs">
+                          <div className="font-black text-emerald-800 text-xs">
                             {Number(ligne.montantSalaire || 0).toLocaleString('fr-FR')} F
                           </div>
-                          <div className="text-[9px] font-bold text-emerald-900 bg-emerald-50 inline-block px-1.5 py-0.2 rounded border border-emerald-200 mt-0.5">
+                          {(ligne.gratification !== 0 || ligne.ajustementSalaire !== 0) && (
+                            <div className="text-[9px] font-bold text-amber-900">
+                              Gratif/Ajust. :{' '}
+                              {ligne.gratification + ligne.ajustementSalaire > 0 ? '+' : ''}
+                              {Number(ligne.gratification + ligne.ajustementSalaire).toLocaleString('fr-FR')} F
+                            </div>
+                          )}
+                          <div className="text-[9px] font-bold text-emerald-950 bg-emerald-100 inline-block px-1.5 py-0.5 rounded border border-emerald-300 mt-0.5">
                             Cumul : {Number(ligne.cumulSalaireLivreur || 0).toLocaleString('fr-FR')} F
                           </div>
                         </td>
@@ -3045,74 +3788,56 @@ export default function GestionChallengesCommerciaux({
                     ))
                   )}
                 </tbody>
-                {etatChallengeCalcule.lignesFiltrees.length > 0 && (
-                  <tfoot className="bg-emerald-950 text-white font-black text-xs">
-                    <tr>
-                      <td colSpan={2} className="p-2.5 uppercase">
-                        TOTAL PÉRIODE ({etatChallengeCalcule.lignesFiltrees.length} journée(s))
-                      </td>
-                      <td className="p-2.5 text-right font-mono text-amber-300">
-                        {etatChallengeCalcule.totalFraisPeriode.toLocaleString('fr-FR')} F
-                      </td>
-                      <td className="p-2.5 text-right font-mono text-emerald-300">
-                        {etatChallengeCalcule.totalSalairePeriode.toLocaleString('fr-FR')} F
-                        {etatChallengeCalcule.totalPrimesExceptionnelles > 0 && (
-                          <span className="block text-[10px] text-purple-300">
-                            + {etatChallengeCalcule.totalPrimesExceptionnelles.toLocaleString('fr-FR')} F
-                            primes exc. = {etatChallengeCalcule.totalGeneralPeriode.toLocaleString('fr-FR')} F
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  </tfoot>
-                )}
               </table>
             </div>
 
-            {/* Récapitulatif consolidé par livreur sur la période */}
             {etatChallengeCalcule.resumeFiltre.length > 0 && (
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <span className="block font-black text-[10px] uppercase text-slate-800">
-                  📌 Récapitulatif global par livreur (Prime exceptionnelle selon cumul global des frais)
+                <span className="block font-black text-[10px] uppercase text-slate-900">
+                  📌 Récapitulatif global par livreur
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                   {etatChallengeCalcule.resumeFiltre.map((res) => (
                     <div
                       key={res.livreur}
-                      className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1 shadow-2xs"
+                      className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1"
                     >
                       <div className="flex justify-between items-center border-b border-slate-100 pb-1">
-                        <span className="font-black text-blue-800 uppercase text-[10.5px] truncate">
+                        <span className="font-black text-blue-950 uppercase text-[10.5px] truncate">
                           🛵 {res.livreur}
                         </span>
-                        <span className="text-[9px] font-bold bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded">
+                        <span className="text-[9px] font-bold bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded border border-slate-200">
                           {res.joursActifs} j
                         </span>
                       </div>
                       <div className="flex justify-between text-[10px]">
-                        <span className="text-slate-500 font-bold">Cumul global frais :</span>
-                        <span className="font-mono font-extrabold text-slate-900">
+                        <span className="text-slate-700 font-bold">Cumul global frais :</span>
+                        <span className="font-mono font-extrabold text-slate-950">
                           {res.totalFrais.toLocaleString('fr-FR')} F
                         </span>
                       </div>
                       <div className="flex justify-between text-[10px]">
-                        <span className="text-emerald-800 font-bold">Rémunération standard :</span>
-                        <span className="font-mono font-black text-emerald-700">
-                          {res.cumulSalaire.toLocaleString('fr-FR')} F
+                        <span className="text-emerald-900 font-bold">Salaire standard :</span>
+                        <span className="font-mono font-black text-emerald-800">
+                          {res.cumulSalaireStandard.toLocaleString('fr-FR')} F
                         </span>
                       </div>
                       <div className="flex justify-between text-[10px]">
-                        <span className="text-purple-800 font-bold">Prime exceptionnelle :</span>
-                        <span className="font-mono font-black text-purple-700">
+                        <span className="text-amber-900 font-bold">Gratifications / Ajust. :</span>
+                        <span className="font-mono font-black text-amber-800">
+                          {res.totalGratifications + res.totalAjustementsSalaire >= 0 ? '+' : ''}
+                          {(res.totalGratifications + res.totalAjustementsSalaire).toLocaleString('fr-FR')} F
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[10px]">
+                        <span className="text-purple-900 font-bold">Prime exceptionnelle :</span>
+                        <span className="font-mono font-black text-purple-800">
                           +{Number(res.primeExceptionnelle || 0).toLocaleString('fr-FR')} F
                         </span>
                       </div>
-                      <div className="text-[8.5px] text-slate-500 italic truncate">
-                        {res.libellePrime}
-                      </div>
-                      <div className="flex justify-between text-[10.5px] pt-0.5 border-t border-slate-100">
+                      <div className="flex justify-between text-[10.5px] pt-0.5 border-t border-slate-200">
                         <span className="text-amber-950 font-black">Total à verser :</span>
-                        <span className="font-mono font-black text-amber-800">
+                        <span className="font-mono font-black text-amber-900">
                           {Number(res.totalGeneral || 0).toLocaleString('fr-FR')} F
                         </span>
                       </div>
@@ -3121,95 +3846,159 @@ export default function GestionChallengesCommerciaux({
                 </div>
               </div>
             )}
+
+            {modalFiltreLivreurEtatOuverte && (
+              <div className="fixed inset-0 bg-slate-950/75 flex items-center justify-center z-70 p-4">
+                <div className="bg-white rounded-2xl shadow-2xl border border-emerald-400 w-full max-w-md max-h-[82vh] flex flex-col overflow-hidden text-slate-900">
+                  <div className="flex justify-between items-center px-4 py-3 border-b border-slate-200 bg-emerald-50">
+                    <div>
+                      <h5 className="font-black text-xs uppercase text-emerald-950">
+                        🛵 Filtrer par livreur
+                      </h5>
+                      <p className="text-[10px] text-slate-700 font-medium">
+                        Sélectionnez un livreur ou affichez l’ensemble du challenge.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModalFiltreLivreurEtatOuverte(false)}
+                      className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-black px-2.5 py-1 rounded-lg text-[10px] uppercase cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="p-3 border-b border-slate-200 bg-white">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={rechercheFiltreLivreurEtat}
+                      onChange={(e) => setRechercheFiltreLivreurEtat(e.target.value)}
+                      placeholder="Rechercher un livreur..."
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold uppercase text-slate-900 outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div className="p-3 overflow-y-auto space-y-1.5 flex-1 bg-white">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltreLivreurEtat('TOUS');
+                        setModalFiltreLivreurEtatOuverte(false);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs font-extrabold uppercase flex justify-between items-center cursor-pointer ${
+                        filtreLivreurEtat === 'TOUS'
+                          ? 'bg-emerald-700 text-white border-emerald-800'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                      }`}
+                    >
+                      <span>Tous les livreurs ({etatChallengeCalcule.livreursDisponibles.length})</span>
+                      {filtreLivreurEtat === 'TOUS' && <span>✓</span>}
+                    </button>
+
+                    {livreursEtatFiltresModale.length === 0 ? (
+                      <div className="p-4 text-center text-slate-600 text-xs font-semibold">
+                        Aucun livreur trouvé.
+                      </div>
+                    ) : (
+                      livreursEtatFiltresModale.map((liv) => {
+                        const actif = filtreLivreurEtat === liv;
+                        const resumeLiv = etatChallengeCalcule.resumeParLivreur.find(
+                          (r) => r.livreur === liv
+                        );
+                        return (
+                          <button
+                            key={liv}
+                            type="button"
+                            onClick={() => {
+                              setFiltreLivreurEtat(liv);
+                              setModalFiltreLivreurEtatOuverte(false);
+                            }}
+                            className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs font-extrabold uppercase flex justify-between items-center gap-2 cursor-pointer ${
+                              actif
+                                ? 'bg-emerald-700 text-white border-emerald-800'
+                                : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
+                            }`}
+                          >
+                            <span className="truncate">🛵 {liv}</span>
+                            <span className="flex items-center gap-2 shrink-0">
+                              {resumeLiv && (
+                                <span
+                                  className={`font-mono text-[10px] ${
+                                    actif ? 'text-emerald-100' : 'text-slate-700'
+                                  }`}
+                                >
+                                  {Number(resumeLiv.totalGeneral || 0).toLocaleString('fr-FR')} F
+                                </span>
+                              )}
+                              {actif && <span>✓</span>}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
+      {/* MODALE : SIMULATION */}
       {modalSimulationOuverte && (
-        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-amber-300 w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 space-y-3.5">
+        <div className="fixed inset-0 bg-slate-950/65 flex items-center justify-center z-50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-amber-300 w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 space-y-3.5 text-slate-900">
             <div className="flex justify-between items-center border-b border-amber-200 pb-2.5">
-              <div>
-                <h4 className="font-black text-amber-900 uppercase text-xs sm:text-sm">
-                  📊 Simulateur de Rémunération & Primes [{moduleActuel}]
-                </h4>
-                <p className="text-[10px] text-slate-500">
-                  Rémunération standard par jour/course + prime exceptionnelle sur le cumul global.
-                </p>
-              </div>
+              <h4 className="font-black text-amber-950 uppercase text-xs sm:text-sm">
+                📊 Simulateur de Rémunération & Primes [{moduleActuel}]
+              </h4>
               <button
                 type="button"
                 onClick={() => setModalSimulationOuverte(false)}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-2 py-1 cursor-pointer"
+                className="text-slate-700 hover:text-slate-950 font-black text-sm px-2 py-1 cursor-pointer"
               >
                 ✖
               </button>
             </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block font-bold mb-1 text-[9.5px] text-slate-600 uppercase">
+                <label className="block font-bold mb-1 text-[9.5px] text-slate-700 uppercase">
                   Mode de Calcul Standard
                 </label>
                 <select
                   value={modeSimulation}
                   onChange={(e) => setModeSimulation(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-xs text-slate-800 cursor-pointer"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 font-bold text-xs text-slate-900"
                 >
                   <option value="INTERVALLES_JOUR">Grille d&apos;intervalles / Jour (F)</option>
                   <option value="POURCENTAGE">Pourcentage (%)</option>
                   <option value="MONTANT">Montant fixe par course (F)</option>
                 </select>
               </div>
-
               <div>
-                <label className="block font-bold mb-1 text-[9.5px] text-slate-600 uppercase">
+                <label className="block font-bold mb-1 text-[9.5px] text-slate-700 uppercase">
                   Période de Simulation
                 </label>
                 <div className="flex items-center gap-1 bg-amber-50 border border-amber-300 rounded-lg p-1">
-                  <button
-                    type="button"
-                    onClick={() => setPeriodeSimulation('JOUR')}
-                    className={`flex-1 py-1 rounded font-black text-[9.5px] cursor-pointer ${
-                      periodeSimulation === 'JOUR' ? 'bg-amber-600 text-white' : 'text-slate-700'
-                    }`}
-                  >
-                    Jour
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPeriodeSimulation('SEMAINE')}
-                    className={`flex-1 py-1 rounded font-black text-[9.5px] cursor-pointer ${
-                      periodeSimulation === 'SEMAINE' ? 'bg-amber-600 text-white' : 'text-slate-700'
-                    }`}
-                  >
-                    Semaine (7j)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPeriodeSimulation('MOIS')}
-                    className={`flex-1 py-1 rounded font-black text-[9.5px] cursor-pointer ${
-                      periodeSimulation === 'MOIS' ? 'bg-amber-600 text-white' : 'text-slate-700'
-                    }`}
-                  >
-                    Mois (26j)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPeriodeSimulation('PERSONNALISE')}
-                    className={`flex-1 py-1 rounded font-black text-[9.5px] cursor-pointer ${
-                      periodeSimulation === 'PERSONNALISE' ? 'bg-amber-600 text-white' : 'text-slate-700'
-                    }`}
-                  >
-                    Perso
-                  </button>
+                  {['JOUR', 'SEMAINE', 'MOIS', 'PERSONNALISE'].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPeriodeSimulation(p)}
+                      className={`flex-1 py-1 rounded font-black text-[9.5px] cursor-pointer ${
+                        periodeSimulation === p ? 'bg-amber-600 text-white' : 'text-slate-800'
+                      }`}
+                    >
+                      {p === 'PERSONNALISE' ? 'Perso' : p === 'SEMAINE' ? 'Sem. (7j)' : p === 'MOIS' ? 'Mois (26j)' : 'Jour'}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
-
             {periodeSimulation === 'PERSONNALISE' && (
               <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-lg border text-xs">
-                <span className="font-bold text-slate-700">Nombre de jours :</span>
+                <span className="font-bold text-slate-800">Nombre de jours :</span>
                 <input
                   type="number"
                   min="1"
@@ -3220,95 +4009,74 @@ export default function GestionChallengesCommerciaux({
                 />
               </div>
             )}
-
             {modeSimulation === 'INTERVALLES_JOUR' ? (
-              <div className="space-y-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
+              <div className="space-y-2.5 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
                 <div className="flex justify-between items-center gap-2">
                   <span className="font-black text-emerald-950 uppercase text-[10px]">
-                    📐 Paliers Journaliers testés (Standard)
+                    📐 Paliers Journaliers testés
                   </span>
                   <button
                     type="button"
                     onClick={() => ajouterIntervalleJournalier('SIM')}
-                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-black px-2.5 py-1 rounded text-[10px] cursor-pointer"
+                    className="bg-emerald-700 text-white font-black px-2.5 py-1 rounded text-[10px] cursor-pointer"
                   >
                     + Ajouter un intervalle
                   </button>
                 </div>
-
-                <div className="space-y-1.5">
-                  {intervallesSimForm.map((tranche, index) => (
-                    <div
-                      key={tranche.id}
-                      className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-emerald-200 text-[10px]"
-                    >
-                      <div className="col-span-2 font-black text-slate-700">Palier {index + 1}</div>
-                      <div className="col-span-3">
-                        <label className="block text-[8px] font-bold text-slate-500">Min / j (F)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={tranche.min}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) =>
-                            modifierIntervalleJournalier(tranche.id, 'min', e.target.value, 'SIM')
-                          }
-                          className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                        />
-                      </div>
-                      <div className="col-span-3">
-                        <label className="block text-[8px] font-bold text-slate-500">Max / j (F)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="Illimité"
-                          value={tranche.max}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) =>
-                            modifierIntervalleJournalier(tranche.id, 'max', e.target.value, 'SIM')
-                          }
-                          className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                        />
-                      </div>
-                      <div className="col-span-3">
-                        <label className="block text-[8px] font-bold text-emerald-700">
-                          Salaire / j (F)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={tranche.salaire_journalier}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) =>
-                            modifierIntervalleJournalier(
-                              tranche.id,
-                              'salaire_journalier',
-                              e.target.value,
-                              'SIM'
-                            )
-                          }
-                          className="w-full border border-emerald-300 rounded px-1.5 py-1 font-black text-emerald-800"
-                        />
-                      </div>
-                      <div className="col-span-1 text-right pt-3">
-                        <button
-                          type="button"
-                          disabled={intervallesSimForm.length <= 1}
-                          onClick={() => supprimerIntervalleJournalier(tranche.id, 'SIM')}
-                          className="text-rose-600 hover:text-rose-800 disabled:opacity-30 font-black cursor-pointer"
-                        >
-                          ✕
-                        </button>
-                      </div>
+                {intervallesSimForm.map((tranche, index) => (
+                  <div
+                    key={tranche.id}
+                    className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-emerald-200 text-[10px]"
+                  >
+                    <div className="col-span-2 font-black text-slate-900">Palier {index + 1}</div>
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        min="0"
+                        value={tranche.min}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => modifierIntervalleJournalier(tranche.id, 'min', e.target.value, 'SIM')}
+                        className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                      />
                     </div>
-                  ))}
-                </div>
-
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Illimité"
+                        value={tranche.max}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => modifierIntervalleJournalier(tranche.id, 'max', e.target.value, 'SIM')}
+                        className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        min="0"
+                        value={tranche.salaire_journalier}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) =>
+                          modifierIntervalleJournalier(tranche.id, 'salaire_journalier', e.target.value, 'SIM')
+                        }
+                        className="w-full border border-emerald-300 rounded px-1.5 py-1 font-black text-emerald-900"
+                      />
+                    </div>
+                    <div className="col-span-1 text-right">
+                      <button
+                        type="button"
+                        disabled={intervallesSimForm.length <= 1}
+                        onClick={() => supprimerIntervalleJournalier(tranche.id, 'SIM')}
+                        className="text-rose-700 font-black cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                   <div>
-                    <label className="block text-[9px] text-slate-600 font-bold">
-                      Frais Réalisés / Jour (F)
-                    </label>
+                    <label className="block text-[9px] font-bold text-slate-800">Frais / Jour (F)</label>
                     <input
                       type="number"
                       min="0"
@@ -3318,40 +4086,24 @@ export default function GestionChallengesCommerciaux({
                       className="w-full bg-white border border-amber-300 rounded-lg p-2 font-bold text-xs text-slate-900"
                     />
                   </div>
-                  <div className="bg-white border border-amber-200 rounded-lg p-2">
-                    <span className="block text-[8.5px] text-slate-500 font-bold uppercase">
-                      Palier Détecté
-                    </span>
-                    <span
-                      className={`font-black text-xs ${
-                        resultatTrancheJour.eligible ? 'text-emerald-700' : 'text-rose-600'
-                      }`}
-                    >
-                      {resultatTrancheJour.eligible
-                        ? `${Number(resultatTrancheJour.tranche.min).toLocaleString()} F – ${
-                            resultatTrancheJour.tranche.max === ''
-                              ? '∞'
-                              : `${Number(resultatTrancheJour.tranche.max).toLocaleString()} F`
-                          }`
-                        : 'Hors grille (0 F)'}
+                  <div className="bg-white border rounded-lg p-2">
+                    <span className="block text-[8.5px] text-slate-700 font-bold uppercase">Palier</span>
+                    <span className="font-black text-xs text-emerald-800">
+                      {resultatTrancheJour.eligible ? resultatTrancheJour.libellePalier : 'Hors grille'}
                     </span>
                   </div>
                   <div className="bg-amber-50 border border-amber-300 rounded-lg p-2 text-right">
-                    <span className="block text-[8.5px] text-amber-900 uppercase font-extrabold">
-                      Standard ({periodeSimulation === 'JOUR' ? '1 Jour' : `${nombreJours} Jours`})
-                    </span>
-                    <span className="font-black text-emerald-700 text-sm">
+                    <span className="block text-[8.5px] font-extrabold text-amber-950">Standard</span>
+                    <span className="font-black text-emerald-800 text-sm">
                       {calculerSimulationCommission().toLocaleString()} F CFA
                     </span>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-amber-50/70 border border-amber-200 rounded-xl p-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-amber-50 border border-amber-200 rounded-xl p-3">
                 <div>
-                  <label className="block text-[9px] text-slate-600 font-bold">
-                    Valeur ({modeSimulation === 'POURCENTAGE' ? '%' : 'F'})
-                  </label>
+                  <label className="block text-[9px] font-bold text-slate-800">Valeur</label>
                   <input
                     type="number"
                     step="0.01"
@@ -3362,9 +4114,7 @@ export default function GestionChallengesCommerciaux({
                   />
                 </div>
                 <div>
-                  <label className="block text-[9px] text-slate-600 font-bold">
-                    Frais Moyen (F)
-                  </label>
+                  <label className="block text-[9px] font-bold text-slate-800">Frais Moyen</label>
                   <input
                     type="number"
                     value={fraisMoyen}
@@ -3374,9 +4124,7 @@ export default function GestionChallengesCommerciaux({
                   />
                 </div>
                 <div>
-                  <label className="block text-[9px] text-slate-600 font-bold">
-                    Volume ({periodeSimulation === 'JOUR' ? 'Jour' : 'Total'})
-                  </label>
+                  <label className="block text-[9px] font-bold text-slate-800">Volume</label>
                   <input
                     type="number"
                     value={volumeCourses}
@@ -3385,96 +4133,78 @@ export default function GestionChallengesCommerciaux({
                     className="w-full bg-white border rounded-lg p-1.5 font-bold text-xs text-slate-900"
                   />
                 </div>
-                <div className="bg-white border border-amber-300 rounded-lg p-1.5 text-right">
-                  <span className="block text-[8.5px] text-slate-500 uppercase font-bold">
-                    Commission Estimée
-                  </span>
-                  <span className="font-black text-emerald-700 text-xs">
+                <div className="bg-white border rounded-lg p-1.5 text-right">
+                  <span className="block text-[8.5px] font-bold text-slate-800">Estimé</span>
+                  <span className="font-black text-emerald-800 text-xs">
                     {calculerSimulationCommission().toLocaleString()} F CFA
                   </span>
                 </div>
               </div>
             )}
-
-            <div className="space-y-2 bg-purple-50/70 border border-purple-200 rounded-xl p-3">
+            <div className="space-y-2 bg-purple-50 border border-purple-200 rounded-xl p-3">
               <div className="flex justify-between items-center gap-2">
                 <span className="font-black text-purple-950 uppercase text-[10px]">
-                  🌟 Primes Exceptionnelles sur Cumul Global (Frais / CA cumulé)
+                  🌟 Primes Exceptionnelles sur Cumul Global
                 </span>
                 <button
                   type="button"
                   onClick={() => ajouterPrimeExceptionnelle('SIM')}
-                  className="bg-purple-700 hover:bg-purple-800 text-white font-black px-2.5 py-1 rounded text-[10px] cursor-pointer"
+                  className="bg-purple-700 text-white font-black px-2.5 py-1 rounded text-[10px] cursor-pointer"
                 >
                   + Ajouter une prime
                 </button>
               </div>
-
-              <div className="space-y-1.5">
-                {primesSimForm.map((p, idx) => (
-                  <div
-                    key={p.id}
-                    className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-purple-200 text-[10px]"
-                  >
-                    <div className="col-span-2 font-black text-purple-900">Prime {idx + 1}</div>
-                    <div className="col-span-3">
-                      <label className="block text-[8px] font-bold text-slate-500">Cumul Min (F)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={p.cumul_min}
-                        onFocus={(e) => e.target.select()}
-                        onChange={(e) =>
-                          modifierPrimeExceptionnelle(p.id, 'cumul_min', e.target.value, 'SIM')
-                        }
-                        className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                      />
-                    </div>
-                    <div className="col-span-3">
-                      <label className="block text-[8px] font-bold text-slate-500">Cumul Max (F)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        placeholder="Illimité"
-                        value={p.cumul_max}
-                        onFocus={(e) => e.target.select()}
-                        onChange={(e) =>
-                          modifierPrimeExceptionnelle(p.id, 'cumul_max', e.target.value, 'SIM')
-                        }
-                        className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                      />
-                    </div>
-                    <div className="col-span-3">
-                      <label className="block text-[8px] font-bold text-purple-700">Prime (F)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={p.prime}
-                        onFocus={(e) => e.target.select()}
-                        onChange={(e) =>
-                          modifierPrimeExceptionnelle(p.id, 'prime', e.target.value, 'SIM')
-                        }
-                        className="w-full border border-purple-300 rounded px-1.5 py-1 font-black text-purple-800"
-                      />
-                    </div>
-                    <div className="col-span-1 text-right pt-3">
-                      <button
-                        type="button"
-                        onClick={() => supprimerPrimeExceptionnelle(p.id, 'SIM')}
-                        className="text-rose-600 hover:text-rose-800 font-black cursor-pointer"
-                      >
-                        ✕
-                      </button>
-                    </div>
+              {primesSimForm.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-purple-200 text-[10px]"
+                >
+                  <div className="col-span-2 font-black text-purple-950">Prime {idx + 1}</div>
+                  <div className="col-span-3">
+                    <input
+                      type="number"
+                      min="0"
+                      value={p.cumul_min}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => modifierPrimeExceptionnelle(p.id, 'cumul_min', e.target.value, 'SIM')}
+                      className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                    />
                   </div>
-                ))}
-              </div>
-
+                  <div className="col-span-3">
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Illimité"
+                      value={p.cumul_max}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => modifierPrimeExceptionnelle(p.id, 'cumul_max', e.target.value, 'SIM')}
+                      className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <input
+                      type="number"
+                      min="0"
+                      value={p.prime}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => modifierPrimeExceptionnelle(p.id, 'prime', e.target.value, 'SIM')}
+                      className="w-full border border-purple-300 rounded px-1.5 py-1 font-black text-purple-900"
+                    />
+                  </div>
+                  <div className="col-span-1 text-right">
+                    <button
+                      type="button"
+                      onClick={() => supprimerPrimeExceptionnelle(p.id, 'SIM')}
+                      className="text-rose-700 font-black cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                 <div>
-                  <label className="block text-[9px] text-slate-600 font-bold">
-                    Cumul Global Réalisé Testé (F)
-                  </label>
+                  <label className="block text-[9px] font-bold text-slate-800">Cumul Global Testé (F)</label>
                   <input
                     type="number"
                     min="0"
@@ -3485,29 +4215,27 @@ export default function GestionChallengesCommerciaux({
                   />
                 </div>
                 <div className="bg-white border border-purple-300 rounded-lg p-2 text-right">
-                  <span className="block text-[8.5px] text-purple-900 uppercase font-extrabold">
-                    Prime Exceptionnelle Détectée
-                  </span>
-                  <span className="font-black text-purple-700 text-sm">
+                  <span className="block text-[8.5px] font-extrabold text-purple-950">Prime Détectée</span>
+                  <span className="font-black text-purple-800 text-sm">
                     +{resultatPrimeSimulation.prime.toLocaleString()} F CFA
                   </span>
                 </div>
               </div>
             </div>
-
             <div className="flex justify-end gap-2 pt-2 border-t">
               <button
                 type="button"
                 onClick={() => setModalSimulationOuverte(false)}
-                className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-xs uppercase cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-200 text-slate-900 font-black text-xs uppercase cursor-pointer"
               >
                 Fermer
               </button>
               {modalChallengeOuverte && peutEnregistrerFormulaire && (
                 <button
                   type="button"
+                  disabled={!aChangeSimulation}
                   onClick={appliquerSimulationAuChallenge}
-                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs uppercase shadow-sm cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white font-black text-xs uppercase cursor-pointer transition"
                 >
                   Appliquer au Challenge
                 </button>
@@ -3517,23 +4245,22 @@ export default function GestionChallengesCommerciaux({
         </div>
       )}
 
+      {/* MODALE : CRÉATION / ÉDITION CHALLENGE */}
       {modalChallengeOuverte && peutEnregistrerFormulaire && (
-        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
+        <div className="fixed inset-0 bg-slate-950/65 flex items-center justify-center z-50 p-3 sm:p-4">
           <form
             onSubmit={enregistrerChallenge}
-            className="bg-white border border-orange-500/50 p-4 sm:p-5 rounded-2xl space-y-3.5 shadow-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto"
+            className="bg-white border border-orange-500/50 p-4 sm:p-5 rounded-2xl space-y-3.5 shadow-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto text-slate-900"
           >
             <div className="flex justify-between items-center border-b pb-2">
-              <h4 className="font-black text-orange-600 uppercase text-xs sm:text-sm">
-                {challengeEnEdition
-                  ? '✏️ Édition du Challenge Commercial'
-                  : '➕ Nouveau Challenge Commercial'}
+              <h4 className="font-black text-orange-700 uppercase text-xs sm:text-sm">
+                {challengeEnEdition ? '✏️ Édition du Challenge Commercial' : '➕ Nouveau Challenge Commercial'}
               </h4>
               <button
                 type="button"
                 disabled={enTrainDeSauvegarder}
                 onClick={fermerModaleChallenge}
-                className="text-slate-400 hover:text-slate-700 font-black text-sm px-2 py-1 cursor-pointer"
+                className="text-slate-700 hover:text-slate-950 font-black text-sm px-2 py-1 cursor-pointer"
               >
                 ✖
               </button>
@@ -3541,7 +4268,7 @@ export default function GestionChallengesCommerciaux({
 
             <div className="space-y-3">
               <div>
-                <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                   Nom du Challenge *
                 </label>
                 <input
@@ -3551,19 +4278,15 @@ export default function GestionChallengesCommerciaux({
                   value={nouveauChallenge.nom_challenge}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) =>
-                    setNouveauChallenge({
-                      ...nouveauChallenge,
-                      nom_challenge: e.target.value.toUpperCase(),
-                    })
+                    setNouveauChallenge({ ...nouveauChallenge, nom_challenge: e.target.value.toUpperCase() })
                   }
-                  placeholder="EX: SALAIRE JOURNALIER LIVREUR"
-                  className="w-full bg-slate-50 border rounded-lg p-2 font-extrabold uppercase text-xs text-slate-800"
+                  className="w-full bg-slate-50 border rounded-lg p-2 font-extrabold uppercase text-xs text-slate-900"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
                 <div>
-                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                     Mode de Rémunération Standard *
                   </label>
                   <select
@@ -3572,7 +4295,7 @@ export default function GestionChallengesCommerciaux({
                     onChange={(e) =>
                       setNouveauChallenge({ ...nouveauChallenge, type_commission: e.target.value })
                     }
-                    className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-800 cursor-pointer"
+                    className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-900"
                   >
                     <option value="INTERVALLES_JOUR">Grille d&apos;intervalles / Jour (F)</option>
                     <option value="POURCENTAGE">Pourcentage (%)</option>
@@ -3582,16 +4305,16 @@ export default function GestionChallengesCommerciaux({
 
                 {nouveauChallenge.type_commission === 'INTERVALLES_JOUR' ? (
                   <div>
-                    <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                    <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                       Plancher 1er Palier
                     </label>
-                    <div className="w-full bg-slate-50 border rounded-lg p-2 font-mono font-bold text-xs text-slate-800">
+                    <div className="w-full bg-slate-50 border rounded-lg p-2 font-mono font-bold text-xs text-slate-900">
                       Dès {Number(intervallesForm[0]?.min || 0).toLocaleString()} F / jour
                     </div>
                   </div>
                 ) : (
                   <div>
-                    <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                    <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                       Valeur *
                     </label>
                     <input
@@ -3604,291 +4327,192 @@ export default function GestionChallengesCommerciaux({
                       onChange={(e) =>
                         setNouveauChallenge({ ...nouveauChallenge, valeur_commission: e.target.value })
                       }
-                      className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-800"
+                      className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-900"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                     Application
                   </label>
-                  <div className="w-full bg-emerald-50 border border-emerald-200 rounded-lg p-2 font-black text-[10px] text-emerald-700 truncate text-center">
-                    🎯{' '}
-                    {moduleActuel === 'LIVRAISON'
-                      ? 'Frais de livraison (jour + cumul)'
-                      : "Chiffre d'affaires"}
+                  <div className="w-full bg-emerald-50 border border-emerald-200 rounded-lg p-2 font-black text-[10px] text-emerald-900 truncate text-center">
+                    🎯 {moduleActuel === 'LIVRAISON' ? 'Frais de livraison (jour + cumul)' : "Chiffre d'affaires"}
                   </div>
                 </div>
               </div>
 
               {nouveauChallenge.type_commission === 'INTERVALLES_JOUR' && (
-                <div className="bg-emerald-50/70 border border-emerald-300 rounded-xl p-3 space-y-2">
+                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 space-y-2">
                   <div className="flex flex-wrap justify-between items-center gap-2">
-                    <div>
-                      <span className="font-extrabold text-emerald-950 uppercase text-[10px] block">
-                        📐 Grille des Intervalles Journaliers (Frais de livraison réalisés / jour)
-                      </span>
-                      <span className="text-[9.5px] text-emerald-800">
-                        En dessous du premier seuil (ex. &lt;{' '}
-                        {Number(intervallesForm[0]?.min || 0).toLocaleString()} F) : <strong>0 F</strong>.
-                        Laissez « Max » vide pour un palier ouvert.
-                      </span>
-                    </div>
+                    <span className="font-extrabold text-emerald-950 uppercase text-[10px]">
+                      📐 Grille des Intervalles Journaliers
+                    </span>
                     <button
                       type="button"
                       disabled={enTrainDeSauvegarder}
                       onClick={() => ajouterIntervalleJournalier('FORM')}
-                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-black px-2.5 py-1.5 rounded-lg text-[10px] cursor-pointer shrink-0"
+                      className="bg-emerald-700 text-white font-black px-2.5 py-1.5 rounded-lg text-[10px] cursor-pointer"
                     >
                       + Ajouter un intervalle
                     </button>
                   </div>
-
-                  <div className="space-y-1.5">
-                    {intervallesForm.map((tranche, index) => (
-                      <div
-                        key={tranche.id}
-                        className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-emerald-200 text-[10px]"
-                      >
-                        <div className="col-span-2 font-black text-slate-700">Palier {index + 1}</div>
-                        <div className="col-span-3">
-                          <label className="block text-[8px] font-bold text-slate-500">
-                            Frais Min / j (F)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            disabled={enTrainDeSauvegarder}
-                            value={tranche.min}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) =>
-                              modifierIntervalleJournalier(tranche.id, 'min', e.target.value, 'FORM')
-                            }
-                            className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                          />
-                        </div>
-                        <div className="col-span-3">
-                          <label className="block text-[8px] font-bold text-slate-500">
-                            Frais Max / j (F)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            placeholder="Illimité"
-                            disabled={enTrainDeSauvegarder}
-                            value={tranche.max}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) =>
-                              modifierIntervalleJournalier(tranche.id, 'max', e.target.value, 'FORM')
-                            }
-                            className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                          />
-                        </div>
-                        <div className="col-span-3">
-                          <label className="block text-[8px] font-bold text-emerald-700">
-                            Salaire / Jour (F)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            disabled={enTrainDeSauvegarder}
-                            value={tranche.salaire_journalier}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) =>
-                              modifierIntervalleJournalier(
-                                tranche.id,
-                                'salaire_journalier',
-                                e.target.value,
-                                'FORM'
-                              )
-                            }
-                            className="w-full border border-emerald-300 rounded px-1.5 py-1 font-black text-emerald-800"
-                          />
-                        </div>
-                        <div className="col-span-1 text-right pt-3">
-                          <button
-                            type="button"
-                            disabled={enTrainDeSauvegarder || intervallesForm.length <= 1}
-                            onClick={() => supprimerIntervalleJournalier(tranche.id, 'FORM')}
-                            className="text-rose-600 hover:text-rose-800 disabled:opacity-30 font-black cursor-pointer"
-                            title="Supprimer cet intervalle"
-                          >
-                            ✕
-                          </button>
-                        </div>
+                  {intervallesForm.map((tranche, index) => (
+                    <div
+                      key={tranche.id}
+                      className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-emerald-200 text-[10px]"
+                    >
+                      <div className="col-span-2 font-black text-slate-900">Palier {index + 1}</div>
+                      <div className="col-span-3">
+                        <input
+                          type="number"
+                          min="0"
+                          value={tranche.min}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => modifierIntervalleJournalier(tranche.id, 'min', e.target.value, 'FORM')}
+                          className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                        />
                       </div>
-                    ))}
-                  </div>
+                      <div className="col-span-3">
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Illimité"
+                          value={tranche.max}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => modifierIntervalleJournalier(tranche.id, 'max', e.target.value, 'FORM')}
+                          className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <input
+                          type="number"
+                          min="0"
+                          value={tranche.salaire_journalier}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) =>
+                            modifierIntervalleJournalier(tranche.id, 'salaire_journalier', e.target.value, 'FORM')
+                          }
+                          className="w-full border border-emerald-300 rounded px-1.5 py-1 font-black text-emerald-900"
+                        />
+                      </div>
+                      <div className="col-span-1 text-right">
+                        <button
+                          type="button"
+                          disabled={intervallesForm.length <= 1}
+                          onClick={() => supprimerIntervalleJournalier(tranche.id, 'FORM')}
+                          className="text-rose-700 font-black cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
 
-              <div className="bg-purple-50/75 border border-purple-300 rounded-xl p-3 space-y-2">
+              <div className="bg-purple-50 border border-purple-300 rounded-xl p-3 space-y-2">
                 <div className="flex flex-wrap justify-between items-center gap-2">
-                  <div>
-                    <span className="font-extrabold text-purple-950 uppercase text-[10px] block">
-                      🌟 Primes Exceptionnelles sur Cumul Global (Frais de livraison cumulés)
-                    </span>
-                    <span className="text-[9.5px] text-purple-800">
-                      Liée au cumul global réalisé sur la période (ex. : cumul de{' '}
-                      <strong>336 000</strong> à <strong>479 999 F</strong> →{' '}
-                      <strong>25 000 F</strong> ; à partir de <strong>480 000 F</strong> →{' '}
-                      <strong>35 000 F</strong>). Laissez « Cumul Max » vide pour « et plus ».
-                    </span>
-                  </div>
+                  <span className="font-extrabold text-purple-950 uppercase text-[10px]">
+                    🌟 Primes Exceptionnelles sur Cumul Global
+                  </span>
                   <button
                     type="button"
                     disabled={enTrainDeSauvegarder}
                     onClick={() => ajouterPrimeExceptionnelle('FORM')}
-                    className="bg-purple-700 hover:bg-purple-800 text-white font-black px-2.5 py-1.5 rounded-lg text-[10px] cursor-pointer shrink-0"
+                    className="bg-purple-700 text-white font-black px-2.5 py-1.5 rounded-lg text-[10px] cursor-pointer"
                   >
                     + Ajouter une prime
                   </button>
                 </div>
-
-                {primesForm.length === 0 ? (
-                  <p className="text-[10px] text-purple-800 italic">
-                    Aucune prime exceptionnelle configurée. Cliquez sur « + Ajouter une prime » pour en définir.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {primesForm.map((primeItem, index) => (
-                      <div
-                        key={primeItem.id}
-                        className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-purple-200 text-[10px]"
+                {primesForm.map((primeItem, index) => (
+                  <div
+                    key={primeItem.id}
+                    className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-purple-200 text-[10px]"
+                  >
+                    <div className="col-span-2 font-black text-purple-950">Prime {index + 1}</div>
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        min="0"
+                        value={primeItem.cumul_min}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) =>
+                          modifierPrimeExceptionnelle(primeItem.id, 'cumul_min', e.target.value, 'FORM')
+                        }
+                        className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Illimité"
+                        value={primeItem.cumul_max}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) =>
+                          modifierPrimeExceptionnelle(primeItem.id, 'cumul_max', e.target.value, 'FORM')
+                        }
+                        className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <input
+                        type="number"
+                        min="0"
+                        value={primeItem.prime}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) =>
+                          modifierPrimeExceptionnelle(primeItem.id, 'prime', e.target.value, 'FORM')
+                        }
+                        className="w-full border border-purple-300 rounded px-1.5 py-1 font-black text-purple-900"
+                      />
+                    </div>
+                    <div className="col-span-1 text-right">
+                      <button
+                        type="button"
+                        onClick={() => supprimerPrimeExceptionnelle(primeItem.id, 'FORM')}
+                        className="text-rose-700 font-black cursor-pointer"
                       >
-                        <div className="col-span-2 font-black text-purple-900">
-                          Prime {index + 1}
-                        </div>
-                        <div className="col-span-3">
-                          <label className="block text-[8px] font-bold text-slate-500">
-                            Cumul Global Min (F)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            disabled={enTrainDeSauvegarder}
-                            value={primeItem.cumul_min}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) =>
-                              modifierPrimeExceptionnelle(
-                                primeItem.id,
-                                'cumul_min',
-                                e.target.value,
-                                'FORM'
-                              )
-                            }
-                            className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                          />
-                        </div>
-                        <div className="col-span-3">
-                          <label className="block text-[8px] font-bold text-slate-500">
-                            Cumul Global Max (F)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            placeholder="Illimité"
-                            disabled={enTrainDeSauvegarder}
-                            value={primeItem.cumul_max}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) =>
-                              modifierPrimeExceptionnelle(
-                                primeItem.id,
-                                'cumul_max',
-                                e.target.value,
-                                'FORM'
-                              )
-                            }
-                            className="w-full border rounded px-1.5 py-1 font-bold text-slate-900"
-                          />
-                        </div>
-                        <div className="col-span-3">
-                          <label className="block text-[8px] font-bold text-purple-700">
-                            Montant Prime (F)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            disabled={enTrainDeSauvegarder}
-                            value={primeItem.prime}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) =>
-                              modifierPrimeExceptionnelle(primeItem.id, 'prime', e.target.value, 'FORM')
-                            }
-                            className="w-full border border-purple-300 rounded px-1.5 py-1 font-black text-purple-800"
-                          />
-                        </div>
-                        <div className="col-span-1 text-right pt-3">
-                          <button
-                            type="button"
-                            disabled={enTrainDeSauvegarder}
-                            onClick={() => supprimerPrimeExceptionnelle(primeItem.id, 'FORM')}
-                            className="text-rose-600 hover:text-rose-800 font-black cursor-pointer"
-                            title="Supprimer cette prime exceptionnelle"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                        ✕
+                      </button>
+                    </div>
                   </div>
-                )}
+                ))}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                     Date de Début * ({formaterDateAffichage(nouveauChallenge.date_debut)})
                   </label>
                   <input
                     type="date"
                     required
-                    disabled={enTrainDeSauvegarder}
                     value={nouveauChallenge.date_debut}
-                    onFocus={(e) => e.target.select()}
                     onChange={(e) =>
                       setNouveauChallenge({ ...nouveauChallenge, date_debut: e.target.value })
                     }
-                    className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-800"
+                    className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-500">
+                  <label className="block font-semibold mb-0.5 text-[9.5px] text-slate-700">
                     Date de Fin * ({formaterDateAffichage(nouveauChallenge.date_fin)})
                   </label>
                   <input
                     type="date"
                     required
-                    disabled={enTrainDeSauvegarder}
                     value={nouveauChallenge.date_fin}
-                    onFocus={(e) => e.target.select()}
                     onChange={(e) =>
                       setNouveauChallenge({ ...nouveauChallenge, date_fin: e.target.value })
                     }
-                    className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-800"
+                    className="w-full bg-slate-50 border rounded-lg p-2 font-bold text-xs text-slate-900"
                   />
                 </div>
               </div>
 
-              <div className="space-y-2.5 pt-2 border-t border-slate-200">
-                <div className="flex justify-between items-center">
-                  <label className="block font-semibold text-[9.5px] text-slate-500 uppercase">
-                    Statuts / Rôles du module {moduleActuel}{' '}
-                    <span className="text-orange-600 font-normal lowercase">
-                      (cliquez sur un rôle pour afficher les personnes rattachées)
-                    </span>{' '}
-                    :
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => synchroniserPersonnelEtRolesTempsReel()}
-                    className="text-[9.5px] font-bold text-blue-700 hover:text-blue-900 underline cursor-pointer"
-                  >
-                    🔄 Actualiser personnel
-                  </button>
-                </div>
-
+              <div className="space-y-2 pt-2 border-t">
                 <div className="flex flex-wrap gap-2 bg-slate-50 p-2.5 border rounded-xl">
                   {rolesDisponiblesModule.map((statut) => {
                     const estActifAffichage = statutSelectionnePourAffichage === statut;
@@ -3900,43 +4524,27 @@ export default function GestionChallengesCommerciaux({
                       <div
                         key={statut}
                         className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
-                          estActifAffichage
-                            ? 'bg-orange-50 border-orange-400'
-                            : 'bg-white border-slate-200'
+                          estActifAffichage ? 'bg-orange-50 border-orange-400' : 'bg-white border-slate-200'
                         }`}
                       >
                         <input
                           type="checkbox"
-                          disabled={enTrainDeSauvegarder}
                           checked={nouveauChallenge.statuts_concernes.includes(statut)}
                           onChange={(e) => {
                             const checked = e.target.checked;
-                            if (checked) {
-                              setNouveauChallenge({
-                                ...nouveauChallenge,
-                                statuts_concernes: [...nouveauChallenge.statuts_concernes, statut],
-                              });
-                            } else {
-                              setNouveauChallenge({
-                                ...nouveauChallenge,
-                                statuts_concernes: nouveauChallenge.statuts_concernes.filter(
-                                  (s) => s !== statut
-                                ),
-                              });
-                            }
+                            setNouveauChallenge({
+                              ...nouveauChallenge,
+                              statuts_concernes: checked
+                                ? [...nouveauChallenge.statuts_concernes, statut]
+                                : nouveauChallenge.statuts_concernes.filter((s) => s !== statut),
+                            });
                           }}
-                          className="cursor-pointer"
                         />
                         <span
                           onClick={() =>
                             setStatutSelectionnePourAffichage(estActifAffichage ? null : statut)
                           }
-                          className={`font-bold cursor-pointer transition ${
-                            estActifAffichage
-                              ? 'text-orange-700 underline'
-                              : 'text-slate-700 hover:text-blue-600'
-                          }`}
-                          title="Cliquer pour afficher la liste des personnes rattachées à ce rôle"
+                          className="font-bold cursor-pointer text-slate-900"
                         >
                           {statut} ({nbPersonnesRole}) 👁️
                         </span>
@@ -3946,169 +4554,47 @@ export default function GestionChallengesCommerciaux({
                 </div>
 
                 {statutSelectionnePourAffichage && (
-                  <div className="bg-blue-50/90 border border-blue-200 rounded-xl p-3 space-y-2">
-                    <div className="flex justify-between items-center text-[10px] font-black text-blue-900 uppercase">
-                      <span>
-                        👥 Personnes rattachées au rôle « {statutSelectionnePourAffichage} » (
-                        {employesDuStatutClique.length})
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {employesDuStatutClique.length > 0 && (
-                          <button
-                            type="button"
-                            disabled={enTrainDeSauvegarder}
-                            onClick={() =>
-                              basculerSelectionTousEmployesDuRole(employesDuStatutClique)
-                            }
-                            className="text-blue-700 hover:text-blue-900 underline font-bold text-[9.5px] cursor-pointer"
-                          >
-                            Tout cocher / décocher
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={enTrainDeSauvegarder}
-                          onClick={() => setStatutSelectionnePourAffichage(null)}
-                          className="text-slate-500 hover:text-rose-600 font-bold cursor-pointer"
-                        >
-                          ✕ Fermer
-                        </button>
-                      </div>
+                  <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-2">
+                    <div className="flex justify-between items-center text-[10px] font-black text-blue-950 uppercase">
+                      <span>👥 {statutSelectionnePourAffichage} ({employesDuStatutClique.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => basculerSelectionTousEmployesDuRole(employesDuStatutClique)}
+                        className="underline cursor-pointer"
+                      >
+                        Tout cocher / décocher
+                      </button>
                     </div>
-                    {employesDuStatutClique.length === 0 ? (
-                      <p className="text-[10px] text-slate-500 italic">
-                        Aucune personne rattachée au rôle &quot;{statutSelectionnePourAffichage}
-                        &quot; dans la base.
-                      </p>
-                    ) : (
-                      <div className="bg-white border border-blue-200 rounded-lg overflow-hidden">
-                        <table className="w-full text-left text-[10.5px]">
-                          <thead className="bg-blue-100 text-blue-900 font-extrabold uppercase text-[9.5px]">
-                            <tr>
-                              <th className="p-2 w-10 text-center">Sel.</th>
-                              <th className="p-2 w-10 text-center">N°</th>
-                              <th className="p-2">Nom et Prénom</th>
-                              <th className="p-2">Rôle / Fonction</th>
-                              <th className="p-2">Contact / Téléphone</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-blue-50">
-                            {employesDuStatutClique.map((emp, idx) => {
-                              const empId = String(emp.id ?? `${obtenirNomEmploye(emp)}_${idx}`);
-                              const coche = nouveauChallenge.employes_concernes.includes(empId);
-                              return (
-                                <tr
-                                  key={empId}
-                                  onClick={() => {
-                                    if (enTrainDeSauvegarder) return;
-                                    setNouveauChallenge({
-                                      ...nouveauChallenge,
-                                      employes_concernes: coche
-                                        ? nouveauChallenge.employes_concernes.filter(
-                                            (id) => id !== empId
-                                          )
-                                        : [...nouveauChallenge.employes_concernes, empId],
-                                    });
-                                  }}
-                                  className="hover:bg-blue-50/70 cursor-pointer"
-                                >
-                                  <td
-                                    className="p-2 text-center"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      disabled={enTrainDeSauvegarder}
-                                      checked={coche}
-                                      onChange={(e) => {
-                                        setNouveauChallenge({
-                                          ...nouveauChallenge,
-                                          employes_concernes: e.target.checked
-                                            ? [...nouveauChallenge.employes_concernes, empId]
-                                            : nouveauChallenge.employes_concernes.filter(
-                                                (id) => id !== empId
-                                              ),
-                                        });
-                                      }}
-                                      className="cursor-pointer"
-                                    />
-                                  </td>
-                                  <td className="p-2 text-center font-bold text-slate-500">
-                                    {idx + 1}
-                                  </td>
-                                  <td className="p-2 font-extrabold text-slate-900 uppercase">
-                                    {obtenirNomEmploye(emp)} {emp.prenom ? emp.prenom : ''}
-                                  </td>
-                                  <td className="p-2 font-bold text-blue-800">
-                                    {obtenirRoleEmploye(emp) || statutSelectionnePourAffichage}
-                                  </td>
-                                  <td className="p-2 font-mono text-slate-600">
-                                    {emp.telephone || emp.contact || emp.phone || emp.email || 'N/A'}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
                   </div>
                 )}
 
-                <div>
-                  <label className="block font-semibold mb-1 text-[9.5px] text-slate-500 uppercase">
-                    Sélection spécifique des personnes concernées (
-                    {nouveauChallenge.employes_concernes.length} sélectionnée(s)) :
-                  </label>
-                  <div className="max-h-36 overflow-y-auto bg-slate-50 border rounded-xl p-2 space-y-1">
-                    {employesAffichablesSelection.length === 0 ? (
-                      <p className="text-slate-400 italic">
-                        Aucune personne rattachée trouvée dans la base pour ce filtre.
-                      </p>
-                    ) : (
-                      employesAffichablesSelection.map((emp, idx) => {
-                        const empId = String(emp.id ?? `${obtenirNomEmploye(emp)}_${idx}`);
-                        const isChecked = nouveauChallenge.employes_concernes.includes(empId);
-                        return (
-                          <label
-                            key={empId}
-                            className="flex items-center justify-between p-1.5 bg-white rounded-lg hover:bg-slate-100/70 cursor-pointer border border-slate-100"
-                          >
-                            <span className="font-bold text-slate-800 uppercase">
-                              {obtenirNomEmploye(emp)} {emp.prenom ? emp.prenom : ''}{' '}
-                              <span className="text-slate-500 font-semibold">
-                                ({obtenirRoleEmploye(emp) || 'N/A'})
-                              </span>
-                            </span>
-                            <input
-                              type="checkbox"
-                              disabled={enTrainDeSauvegarder}
-                              checked={isChecked}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setNouveauChallenge({
-                                    ...nouveauChallenge,
-                                    employes_concernes: [
-                                      ...nouveauChallenge.employes_concernes,
-                                      empId,
-                                    ],
-                                  });
-                                } else {
-                                  setNouveauChallenge({
-                                    ...nouveauChallenge,
-                                    employes_concernes: nouveauChallenge.employes_concernes.filter(
-                                      (id) => id !== empId
-                                    ),
-                                  });
-                                }
-                              }}
-                              className="cursor-pointer"
-                            />
-                          </label>
-                        );
-                      })
-                    )}
-                  </div>
+                <div className="max-h-36 overflow-y-auto bg-slate-50 border rounded-xl p-2 space-y-1">
+                  {employesAffichablesSelection.map((emp, idx) => {
+                    const empId = String(emp.id ?? `${obtenirNomEmploye(emp)}_${idx}`);
+                    const isChecked = nouveauChallenge.employes_concernes.includes(empId);
+                    return (
+                      <label
+                        key={empId}
+                        className="flex items-center justify-between p-1.5 bg-white rounded-lg cursor-pointer border border-slate-200"
+                      >
+                        <span className="font-bold text-slate-900 uppercase">
+                          {obtenirNomEmploye(emp)} ({obtenirRoleEmploye(emp) || 'N/A'})
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) =>
+                            setNouveauChallenge({
+                              ...nouveauChallenge,
+                              employes_concernes: e.target.checked
+                                ? [...nouveauChallenge.employes_concernes, empId]
+                                : nouveauChallenge.employes_concernes.filter((id) => id !== empId),
+                            })
+                          }
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -4120,26 +4606,25 @@ export default function GestionChallengesCommerciaux({
                     type="button"
                     disabled={enTrainDeSauvegarder}
                     onClick={supprimerChallenge}
-                    className="bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 text-white font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer"
+                    className="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer"
                   >
-                    {enTrainDeSauvegarder ? 'Patientez...' : 'Supprimer'}
+                    Supprimer
                   </button>
                 )}
               </div>
-
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={enTrainDeSauvegarder}
                   onClick={fermerModaleChallenge}
-                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer"
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  disabled={enTrainDeSauvegarder}
-                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer"
+                  disabled={enTrainDeSauvegarder || !aChangeChallenge}
+                  className="bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white font-bold px-4 py-1.5 rounded-lg text-xs cursor-pointer transition"
                 >
                   {enTrainDeSauvegarder
                     ? 'Enregistrement...'
@@ -4153,11 +4638,12 @@ export default function GestionChallengesCommerciaux({
         </div>
       )}
 
+      {/* BANDEAU RÉSEAU */}
       <div
         className={`flex justify-between items-center px-3 py-1 rounded-lg text-[10px] font-bold ${
           isOnline
-            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-            : 'bg-rose-950 text-rose-300 border border-rose-800'
+            ? 'bg-emerald-950 text-emerald-200 border border-emerald-800'
+            : 'bg-rose-950 text-rose-200 border border-rose-800'
         }`}
       >
         <div className="flex items-center gap-1.5">
@@ -4168,44 +4654,54 @@ export default function GestionChallengesCommerciaux({
           <button
             type="button"
             onClick={verifierEtSynchroniserFileAttente}
-            className="bg-amber-600 hover:bg-amber-500 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer flex items-center gap-1"
+            className="bg-amber-600 text-white px-2 py-0.5 rounded font-black uppercase text-[9px] cursor-pointer"
           >
-            <span>🔄</span> <span>({pendingActionsCount})</span>
+            🔄 ({pendingActionsCount})
           </button>
         )}
       </div>
 
-      <div className="flex flex-wrap justify-between items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
+      {/* EN-TÊTE & BOUTONS D'ACTION */}
+      <div className="flex flex-wrap justify-between items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
         <div className="flex items-center gap-2">
-          <h3 className="font-extrabold text-slate-800 uppercase text-xs">
+          <h3 className="font-extrabold text-slate-900 uppercase text-xs">
             🏆 CHALLENGES COMMERCIAUX [{moduleActuel}] ({challengesAffiches.length} /{' '}
             {challengesFiltres.length})
           </h3>
           {roleNom && (
-            <span className="text-[9px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold border border-slate-200">
+            <span className="text-[9px] bg-slate-100 text-slate-800 px-2 py-0.5 rounded-full font-bold border border-slate-200">
               Rôle : {roleNom}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          {(permissions.creation || permissions.modification) && (
+            <button
+              type="button"
+              disabled={enTrainDeSauvegarder}
+              onClick={() => ouvrirModaleAjustement(null, '')}
+              className="px-3 py-1.5 rounded-lg font-bold text-[11px] bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+            >
+              🎁 Gratification ({ajustementsLivreurs.length})
+            </button>
+          )}
           {permissions.lecture && (
             <button
               type="button"
               disabled={enTrainDeSauvegarder}
               onClick={() => setModalListeChallengesEnCours(true)}
-              className="px-3 py-1.5 rounded-lg font-bold text-[11px] transition shadow-2xs bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white cursor-pointer"
+              className="px-3 py-1.5 rounded-lg font-bold text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
             >
               📋 État actualisé ({challengesEnCours.length})
             </button>
           )}
-
           {permissions.creation && (
             <button
               type="button"
               disabled={enTrainDeSauvegarder}
               onClick={ouvrirModaleNouveauChallenge}
-              className="px-3 py-1.5 rounded-lg font-bold text-[11px] transition shadow-2xs bg-orange-600 hover:bg-orange-700 disabled:bg-orange-400 text-white cursor-pointer"
+              className="px-3 py-1.5 rounded-lg font-bold text-[11px] bg-orange-600 hover:bg-orange-700 text-white cursor-pointer"
             >
               ＋ Nouveau Challenge
             </button>
@@ -4214,13 +4710,12 @@ export default function GestionChallengesCommerciaux({
       </div>
 
       {!permissions.lecture ? (
-        <div className="p-6 text-center bg-rose-50/70 border border-rose-200 rounded-xl space-y-1.5">
-          <div className="font-black text-rose-700 uppercase text-xs">
+        <div className="p-6 text-center bg-rose-50 border border-rose-200 rounded-xl space-y-1.5">
+          <div className="font-black text-rose-800 uppercase text-xs">
             🔒 Accès refusé aux challenges commerciaux
           </div>
-          <p className="text-slate-600 text-[11px] font-medium">
-            Votre rôle ({roleNom || 'NON DÉFINI'}) ne dispose pas de l&apos;autorisation de lecture
-            pour ce module.
+          <p className="text-slate-700 text-[11px] font-medium">
+            Votre rôle ({roleNom || 'NON DÉFINI'}) ne dispose pas de l&apos;autorisation de lecture.
           </p>
         </div>
       ) : (
@@ -4233,25 +4728,25 @@ export default function GestionChallengesCommerciaux({
               onFocus={(e) => e.target.select()}
               onChange={(e) => setRecherche(e.target.value.toUpperCase())}
               placeholder="RECHERCHER UN CHALLENGE..."
-              className="w-full bg-white border rounded-lg px-2.5 py-1.5 text-xs outline-none text-slate-900 font-extrabold uppercase placeholder:text-slate-400"
+              className="w-full bg-white border rounded-lg px-2.5 py-1.5 text-xs outline-none text-slate-900 font-extrabold uppercase placeholder:text-slate-500"
             />
           </div>
 
           {chargement ? (
-            <div className="p-4 text-center text-slate-400">Chargement...</div>
+            <div className="p-4 text-center text-slate-700 font-semibold">Chargement...</div>
           ) : challengesAffiches.length === 0 ? (
-            <div className="p-4 text-center text-slate-400 bg-white border rounded-xl">
+            <div className="p-4 text-center text-slate-700 font-semibold bg-white border rounded-xl">
               Aucun challenge commercial enregistré.
             </div>
           ) : (
             <div className="space-y-2">
-              <div className="overflow-x-auto border rounded-xl bg-white shadow-2xs">
+              <div className="overflow-x-auto border rounded-xl bg-white">
                 <table className="w-full text-left text-xs table-fixed">
-                  <thead className="bg-slate-50 text-slate-700 border-b uppercase text-[9px] font-extrabold select-none">
+                  <thead className="bg-slate-100 text-slate-800 border-b uppercase text-[9px] font-extrabold select-none">
                     <tr>
                       <th
                         onClick={() => !enTrainDeSauvegarder && gererTri('nom_challenge')}
-                        className="p-2 w-[30%] cursor-pointer hover:bg-slate-100 transition"
+                        className="p-2 w-[30%] cursor-pointer hover:bg-slate-200 transition"
                       >
                         <div className="flex items-center gap-1 whitespace-nowrap">
                           <span>Challenge</span> {rendreFlecheTri('nom_challenge')}
@@ -4262,7 +4757,7 @@ export default function GestionChallengesCommerciaux({
                       <th className="p-2 w-[27%] text-right">État & Simulation</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y text-[10.5px]">
+                  <tbody className="divide-y text-[10.5px] text-slate-900">
                     {challengesAffiches.map((item) => {
                       const tranchesItem = normaliserIntervalles(item.intervalles_journaliers);
                       const primesItem = normaliserPrimesExceptionnelles(item.primes_exceptionnelles);
@@ -4271,31 +4766,25 @@ export default function GestionChallengesCommerciaux({
                           key={item.id}
                           onClick={() => {
                             if (enTrainDeSauvegarder) return;
-                            if (permissions.modification) {
-                              ouvrirEdition(item);
-                            } else {
-                              ouvrirEtatChallengeActualise(item);
-                            }
+                            if (permissions.modification) ouvrirEdition(item);
+                            else ouvrirEtatChallengeActualise(item);
                           }}
-                          className="hover:bg-orange-50/70 cursor-pointer transition select-none"
+                          className="hover:bg-orange-50 cursor-pointer transition select-none"
                         >
                           <td className="p-2 font-extrabold uppercase text-slate-900 truncate">
                             🏆 {item.nom_challenge}
                           </td>
-                          <td className="p-2 font-mono text-[9.5px] text-slate-600 font-bold">
-                            {formaterDateAffichage(item.date_debut)} au{' '}
-                            {formaterDateAffichage(item.date_fin)}
+                          <td className="p-2 font-mono text-[9.5px] text-slate-700 font-bold">
+                            {formaterDateAffichage(item.date_debut)} au {formaterDateAffichage(item.date_fin)}
                           </td>
-                          <td className="p-2 font-bold text-emerald-600">
+                          <td className="p-2 font-bold text-emerald-800">
                             <div>
                               {item.type_commission === 'INTERVALLES_JOUR'
                                 ? `${tranchesItem.length} paliers / j`
-                                : `${item.valeur_commission} ${
-                                    item.type_commission === 'POURCENTAGE' ? '%' : 'F CFA'
-                                  }`}
+                                : `${item.valeur_commission} ${item.type_commission === 'POURCENTAGE' ? '%' : 'F CFA'}`}
                             </div>
                             {primesItem.length > 0 && (
-                              <div className="text-[9px] text-purple-700 font-extrabold">
+                              <div className="text-[9px] text-purple-800 font-extrabold">
                                 +{primesItem.length} prime(s) cumul
                               </div>
                             )}
@@ -4307,14 +4796,14 @@ export default function GestionChallengesCommerciaux({
                             <button
                               type="button"
                               onClick={() => ouvrirEtatChallengeActualise(item)}
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-0.5 rounded font-black text-[9px] shadow-2xs cursor-pointer"
+                              className="bg-emerald-700 hover:bg-emerald-800 text-white px-2 py-0.5 rounded font-black text-[9px] cursor-pointer"
                             >
                               📋 État actualisé
                             </button>
                             <button
                               type="button"
                               onClick={() => ouvrirModaleSimulation(item)}
-                              className="bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-0.5 rounded font-black text-[9px] border border-sky-200 cursor-pointer"
+                              className="bg-sky-100 hover:bg-sky-200 text-sky-950 px-2 py-0.5 rounded font-black text-[9px] border border-sky-300 cursor-pointer"
                             >
                               Évaluer 📊
                             </button>
@@ -4332,10 +4821,9 @@ export default function GestionChallengesCommerciaux({
                     type="button"
                     disabled={enTrainDeSauvegarder}
                     onClick={() => setLimiteChallenges((prev) => prev + 20)}
-                    className="bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-800 font-extrabold px-4 py-2 rounded-xl text-xs transition shadow-xs border border-slate-300 w-full cursor-pointer"
+                    className="bg-slate-200 hover:bg-slate-300 text-slate-900 font-extrabold px-4 py-2 rounded-xl text-xs w-full cursor-pointer"
                   >
-                    📥 Charger 20 challenges de plus ({challengesFiltres.length - limiteChallenges}{' '}
-                    restants)
+                    📥 Charger 20 challenges de plus ({challengesFiltres.length - limiteChallenges} restants)
                   </button>
                 </div>
               )}

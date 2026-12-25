@@ -677,6 +677,8 @@ export default function GestionUtilisateurs({
   });
 
   const fileInputRef = useRef(null);
+  const chargementEnCoursRef = useRef(false);
+  const debounceTimerRef = useRef(null);
   const [triCol, setTriCol] = useState('nom_complet');
   const [triOrdre, setTriOrdre] = useState('asc');
 
@@ -952,9 +954,10 @@ export default function GestionUtilisateurs({
     return Array.from(mapUniques.values());
   };
 
-  const chargerDonnees = useCallback(async () => {
-    if (!entrepriseId) return;
-    setErreurChargement('');
+  const chargerDonnees = useCallback(async ({ silencieux = false } = {}) => {
+    if (!entrepriseId || chargementEnCoursRef.current) return;
+    chargementEnCoursRef.current = true;
+    if (!silencieux) setErreurChargement('');
 
     const cacheInitial = lireCacheSecurise(cleCacheUtilisateurs).filter((u) =>
       appartientStrictementEntrepriseEtModule(u, entrepriseId, moduleActuel)
@@ -1097,10 +1100,13 @@ export default function GestionUtilisateurs({
     } catch (err) {
       const msg = err?.message || 'réseau';
       console.warn('Erreur chargement utilisateurs (repli cache) :', msg);
-      setErreurChargement(
-        `Synchronisation API impossible (${msg}). Affichage du cache local.`
-      );
+      if (!silencieux) {
+        setErreurChargement(
+          `Synchronisation API impossible (${msg}). Affichage du cache local.`
+        );
+      }
     } finally {
+      chargementEnCoursRef.current = false;
       setChargement(false);
     }
   }, [
@@ -1115,9 +1121,25 @@ export default function GestionUtilisateurs({
     modulesApp,
   ]);
 
+  const chargerDonneesRef = useRef(chargerDonnees);
   useEffect(() => {
-    chargerDonnees();
+    chargerDonneesRef.current = chargerDonnees;
   }, [chargerDonnees]);
+
+  const planifierRechargementSilencieux = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      chargerDonneesRef.current?.({ silencieux: true });
+    }, 140);
+  }, []);
+
+  useEffect(() => {
+    chargerDonneesRef.current?.({ silencieux: false });
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, [entrepriseId, moduleActuel]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
@@ -1125,12 +1147,12 @@ export default function GestionUtilisateurs({
     const handlePersonnelUpdated = (event) => {
       const detail = event?.detail;
       if (detail?.entrepriseId && String(detail.entrepriseId) !== String(entrepriseId)) return;
-      chargerDonnees();
+      planifierRechargementSilencieux();
     };
 
     const handleStorageChange = (e) => {
       if (e.key === `4ts_personnel_sync_${entrepriseId}` && e.newValue) {
-        chargerDonnees();
+        planifierRechargementSilencieux();
       }
     };
 
@@ -1138,7 +1160,7 @@ export default function GestionUtilisateurs({
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         bc = new BroadcastChannel(`4ts_personnel_channel_${entrepriseId}`);
-        bc.onmessage = () => chargerDonnees();
+        bc.onmessage = () => planifierRechargementSilencieux();
       }
     } catch {}
 
@@ -1154,19 +1176,27 @@ export default function GestionUtilisateurs({
         } catch {}
       }
     };
-  }, [entrepriseId, chargerDonnees]);
+  }, [entrepriseId, planifierRechargementSilencieux]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
 
     let cancelled = false;
-    const channelId = `4ts_utilisateurs_rt_${entrepriseId}_${moduleActuel}_${Date.now()}_${Math.random()
-      .toString(36)
-      .slice(2, 7)}`;
+    const channelId = `4ts_utilisateurs_rt_${entrepriseId}_${moduleActuel}`;
+    let channel = null;
 
-    const channel = supabase
-      .channel(channelId)
-      .on(
+    try {
+      const existants =
+        typeof supabase.getChannels === 'function' ? supabase.getChannels() : [];
+      existants.forEach((ch) => {
+        if (ch?.topic === `realtime:${channelId}`) {
+          try {
+            supabase.removeChannel(ch);
+          } catch {}
+        }
+      });
+
+      channel = supabase.channel(channelId).on(
         'postgres_changes',
         {
           event: '*',
@@ -1175,21 +1205,29 @@ export default function GestionUtilisateurs({
           filter: `id_entreprise=eq.${entrepriseId}`,
         },
         () => {
-          if (!cancelled) chargerDonnees();
+          if (!cancelled) planifierRechargementSilencieux();
         }
-      )
-      .subscribe();
+      );
+
+      if (channel && typeof channel.subscribe === 'function') {
+        channel.subscribe();
+      }
+    } catch (err) {
+      console.warn('Realtime utilisateurs non initialisé :', err?.message || err);
+    }
 
     return () => {
       cancelled = true;
-      try {
-        channel.unsubscribe();
-      } catch {}
-      try {
-        supabase.removeChannel(channel);
-      } catch {}
+      if (channel) {
+        try {
+          channel.unsubscribe();
+        } catch {}
+        try {
+          supabase.removeChannel(channel);
+        } catch {}
+      }
     };
-  }, [entrepriseId, moduleActuel, chargerDonnees]);
+  }, [entrepriseId, moduleActuel, planifierRechargementSilencieux]);
 
   const gererSaisieTelephone = (e) => {
     const chiffres = e.target.value.replace(/[^0-9]/g, '');
@@ -1743,7 +1781,7 @@ export default function GestionUtilisateurs({
 
       notifierChangementPersonnel(entrepriseId, userEnEdition ? 'UPDATE' : 'INSERT', savedUser);
       annulerForm();
-      await chargerDonnees();
+      await chargerDonnees({ silencieux: true });
 
       setEtatModale({
         ouverte: true,
@@ -1807,10 +1845,10 @@ export default function GestionUtilisateurs({
       entrepriseId,
       moduleActuel
     );
-    const bureauxAutorisesDetectes = extraireBureauxAutorisesUtilisateur(user, entrepriseId);
+    const bureauxAutorisesDetectees = extraireBureauxAutorisesUtilisateur(user, entrepriseId);
     const bureauDefautDetecte = extraireBureauDefautUtilisateur(
       user,
-      bureauxAutorisesDetectes,
+      bureauxAutorisesDetectees,
       entrepriseId
     );
 
@@ -1839,7 +1877,7 @@ export default function GestionUtilisateurs({
       id_depot_defaut: depotDefautDetecte ? String(depotDefautDetecte) : '',
       depots_autorises: depotsAutorisesDetectees.map(String),
       id_bureau_vote_defaut: bureauDefautDetecte ? String(bureauDefautDetecte) : '',
-      bureaux_vote_autorises: bureauxAutorisesDetectes.map(String),
+      bureaux_vote_autorises: bureauxAutorisesDetectees.map(String),
       id_emplacement: user.id_emplacement || '',
       photo: user.photo || '',
       statut: user.statut || 'ACTIF',
@@ -1880,7 +1918,7 @@ export default function GestionUtilisateurs({
           });
           notifierChangementPersonnel(entrepriseId, 'DELETE', userSupprime);
           annulerForm();
-          await chargerDonnees();
+          await chargerDonnees({ silencieux: true });
         } catch (err) {
           setEtatModale({
             ouverte: true,
@@ -1994,6 +2032,10 @@ export default function GestionUtilisateurs({
   const tableHeaderStyle =
     'bg-slate-50 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200';
 
+  const titreBarreGestion = estElectorat
+    ? '👥 GESTION DES SCRUTATEURS & PERMISSIONS'
+    : '👥 GESTION DU PERSONNEL & PERMISSIONS';
+
   const roleSelectionneObj = roles.find((r) => String(r.id) === String(nouveauUser.id_role));
   const libelleRoleActuel = roleSelectionneObj
     ? roleSelectionneObj.nom_role
@@ -2067,7 +2109,7 @@ export default function GestionUtilisateurs({
           <span>⚠️ {erreurChargement}</span>
           <button
             type="button"
-            onClick={chargerDonnees}
+            onClick={() => chargerDonnees({ silencieux: false })}
             className="px-2.5 py-1 rounded bg-rose-700 text-white font-black uppercase text-[9px] shrink-0 cursor-pointer"
           >
             Réessayer
@@ -2084,7 +2126,7 @@ export default function GestionUtilisateurs({
       <div className={`flex justify-between items-center p-2 gap-2 flex-wrap ${cardStyle}`}>
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
           <span className="font-extrabold uppercase text-slate-900 text-[10.5px] truncate">
-            👥 GESTION DU PERSONNEL & PERMISSIONS ({entrepriseId} · {moduleActuel})
+            {titreBarreGestion}
           </span>
           <span className="text-[9px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold border border-slate-200 shrink-0">
             Licences :{' '}
@@ -2137,7 +2179,7 @@ export default function GestionUtilisateurs({
               : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
           }`}
         >
-          📋 Liste du personnel & tiers ({utilisateursStricts.length})
+          📋 {estElectorat ? 'Liste des scrutateurs' : 'Liste du personnel & tiers'} ({utilisateursStricts.length})
         </button>
       </div>
 
@@ -2716,7 +2758,7 @@ export default function GestionUtilisateurs({
                 </div>
               ) : bureauxFiltresModale.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 font-bold">
-                  Aucun bureau de vote trouvé pour {entrepriseId}.
+                  Aucun bureau de vote trouvé.
                 </div>
               ) : (
                 bureauxFiltresModale.map((b) => {
@@ -2843,7 +2885,7 @@ export default function GestionUtilisateurs({
                 <div className="p-4 text-center text-slate-400 font-bold">Chargement des caisses...</div>
               ) : caissesFiltreesModale.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 font-bold">
-                  Aucune caisse trouvée pour {entrepriseId} ({moduleActuel}).
+                  Aucune caisse trouvée ({moduleActuel}).
                 </div>
               ) : (
                 caissesFiltreesModale.map((c) => {
@@ -2972,7 +3014,7 @@ export default function GestionUtilisateurs({
                 <div className="p-4 text-center text-slate-400 font-bold">Chargement des dépôts...</div>
               ) : depotsFiltresModale.length === 0 ? (
                 <div className="p-4 text-center text-slate-400 font-bold">
-                  Aucun dépôt trouvé pour {entrepriseId} ({moduleActuel}).
+                  Aucun dépôt trouvé ({moduleActuel}).
                 </div>
               ) : (
                 depotsFiltresModale.map((d) => {
@@ -3344,8 +3386,7 @@ export default function GestionUtilisateurs({
 
           <div className="flex justify-between items-center text-[9.5px] px-1 font-bold text-slate-600">
             <span>
-              Total répertorié ({entrepriseId} · {moduleActuel}) :{' '}
-              <strong>{usersFiltres.length}</strong> personne(s)
+              Total répertorié ({moduleActuel}) : <strong>{usersFiltres.length}</strong> personne(s)
             </span>
           </div>
 
@@ -3353,7 +3394,7 @@ export default function GestionUtilisateurs({
             <div className="p-4 text-center text-slate-400 font-bold">Chargement...</div>
           ) : usersFiltres.length === 0 ? (
             <div className={`p-4 text-center font-bold text-slate-500 ${cardStyle}`}>
-              Aucun enregistrement trouvé pour {entrepriseId} ({moduleActuel}).
+              Aucun enregistrement trouvé ({moduleActuel}).
             </div>
           ) : (
             <div className={`overflow-x-auto ${cardStyle}`}>

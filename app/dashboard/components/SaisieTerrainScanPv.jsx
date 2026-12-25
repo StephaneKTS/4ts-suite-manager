@@ -20,6 +20,38 @@ const ROLES_PLEIN_ACCES = new Set([
   'DIRECTEUR',
 ]);
 
+const formaterNombre = (val) => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  return Math.trunc(n).toLocaleString('fr-FR');
+};
+
+const normaliserCodeScrutin = (val) =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+
+const obtenirCandidatsTypeScrutin = (code) => {
+  const norm = normaliserCodeScrutin(code);
+  const candidats = [norm];
+  if (norm === 'MUNICIAPLES') candidats.push('MUNICIPALES');
+  if (norm === 'MUNICIPALES') candidats.push('MUNICIAPLES');
+  if (norm === 'LEGISLATIVES') candidats.push('LEGISLATIVE');
+  return [...new Set(candidats.filter(Boolean))];
+};
+
+const codesScrutinEquivalents = (a, b) => {
+  const normA = normaliserCodeScrutin(a);
+  const normB = normaliserCodeScrutin(b);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  return new Set(obtenirCandidatsTypeScrutin(normA)).has(normB);
+};
+
 const parserJsonSafe = (valeur) => {
   if (!valeur) return null;
   if (typeof valeur === 'object') return valeur;
@@ -68,9 +100,7 @@ const lireDroitsSaisiePv = () => {
         ? permsSession
         : permsUser;
 
-    const email = String(
-      user?.email || localStorage.getItem('emailConnecte') || ''
-    )
+    const email = String(user?.email || localStorage.getItem('emailConnecte') || '')
       .trim()
       .toLowerCase();
     const role = String(user?.nom_role || user?.role || '')
@@ -109,7 +139,7 @@ const lireDroitsSaisiePv = () => {
       modification: Boolean(p.modification ?? p.modifier ?? false),
       suppression: Boolean(p.suppression ?? p.supprimer ?? false),
     };
-  } catch (e) {
+  } catch {
     return defaut;
   }
 };
@@ -119,6 +149,39 @@ const verifierLicenceExpiree = () => {
   const flag =
     localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
   return flag === 'true' || flag === '1';
+};
+
+const estErreurColonneObservationsManquante = (err) => {
+  const code = String(err?.code || '');
+  const msg = `${err?.message || ''} ${err?.details || ''} ${err?.hint || ''}`.toLowerCase();
+  return (
+    msg.includes('observations_scrutateur') &&
+    (code === 'PGRST204' || msg.includes('schema cache') || msg.includes('column'))
+  );
+};
+
+const sauvegarderObservationLocaleSecours = (entrepriseCible, pvId, observation) => {
+  if (typeof window === 'undefined' || !entrepriseCible || !pvId) return;
+  try {
+    const cle = `4ts_obs_pv_${String(entrepriseCible).trim()}`;
+    const raw = localStorage.getItem(cle);
+    const mapObs = raw ? JSON.parse(raw) : {};
+    if (observation) mapObs[String(pvId)] = observation;
+    else delete mapObs[String(pvId)];
+    localStorage.setItem(cle, JSON.stringify(mapObs));
+  } catch {}
+};
+
+const lireObservationLocaleSecours = (entrepriseCible, pvId) => {
+  if (typeof window === 'undefined' || !entrepriseCible || !pvId) return '';
+  try {
+    const cle = `4ts_obs_pv_${String(entrepriseCible).trim()}`;
+    const raw = localStorage.getItem(cle);
+    const mapObs = raw ? JSON.parse(raw) : {};
+    return String(mapObs?.[String(pvId)] || '');
+  } catch {
+    return '';
+  }
 };
 
 const normaliserTel = (val) => {
@@ -165,22 +228,16 @@ const lireSessionLocaleUtilisateur = () => {
           localStorage.getItem('telephoneConnecte') ||
           sessionStorage.getItem('telephoneConnecte') ||
           '';
-        return {
-          ...candidat,
-          email: emailSecours,
-          telephone: telSecours,
-        };
+        return { ...candidat, email: emailSecours, telephone: telSecours };
       }
-    } catch (e) {}
+    } catch {}
   }
 
   const emailDirect =
     localStorage.getItem('emailConnecte') || sessionStorage.getItem('emailConnecte') || '';
   const telDirect =
     localStorage.getItem('telephoneConnecte') || sessionStorage.getItem('telephoneConnecte') || '';
-  if (emailDirect || telDirect) {
-    return { email: emailDirect, telephone: telDirect };
-  }
+  if (emailDirect || telDirect) return { email: emailDirect, telephone: telDirect };
   return null;
 };
 
@@ -196,24 +253,26 @@ const extraireBureauxAffectesUtilisateur = (u, entrepriseId = '') => {
   }
   if (Array.isArray(raw)) {
     raw.forEach((v) => {
-      if (v !== null && v !== undefined && String(v).trim() !== '') {
-        ids.push(String(v).trim());
-      }
+      if (v !== null && v !== undefined && String(v).trim() !== '') ids.push(String(v).trim());
     });
   }
   const def = u?.id_bureau_vote_defaut || u?.id_bureau_defaut;
-  if (def !== null && def !== undefined && String(def).trim() !== '') {
-    ids.push(String(def).trim());
-  }
+  if (def !== null && def !== undefined && String(def).trim() !== '') ids.push(String(def).trim());
   if (ids.length > 0) return [...new Set(ids)];
 
   if (typeof window !== 'undefined' && entrepriseId) {
     try {
-      const rawReg = localStorage.getItem(`4ts_bureaux_users_${String(entrepriseId).trim()}_ELECTORAT`);
+      const rawReg = localStorage.getItem(
+        `4ts_bureaux_users_${String(entrepriseId).trim()}_ELECTORAT`
+      );
       const reg = rawReg ? JSON.parse(rawReg) : {};
       const cleId = u?.id ? `ID:${String(u.id).trim()}` : '';
       const cleEmail = u?.email ? `EMAIL:${String(u.email).trim().toLowerCase()}` : '';
-      const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(u?.prenom || '').trim().toUpperCase()}`;
+      const cleNom = `NOM:${String(u?.nom_complet || '').trim().toUpperCase()}_${String(
+        u?.prenom || ''
+      )
+        .trim()
+        .toUpperCase()}`;
       const entree = (cleId && reg[cleId]) || (cleEmail && reg[cleEmail]) || reg[cleNom];
       if (entree && Array.isArray(entree.bureaux_vote_autorises)) {
         return [...new Set(entree.bureaux_vote_autorises.map(String).filter(Boolean))];
@@ -235,17 +294,37 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
   const [bureaux, setBureaux] = useState([]);
   const [listesCandidates, setListesCandidates] = useState([]);
+  const [rattachementsParScrutinMap, setRattachementsParScrutinMap] = useState({});
+  const [scrutinsPartiMap, setScrutinsPartiMap] = useState({});
   const [mesPvTransmis, setMesPvTransmis] = useState([]);
   const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
 
   const [modaleConfirmationOuverte, setModaleConfirmationOuverte] = useState(false);
   const [raisonAbsenceScan, setRaisonAbsenceScan] = useState('');
+  const [observationsPv, setObservationsPv] = useState('');
   const [certifieAbsenceScan, setCertifieAbsenceScan] = useState(false);
+
+  // Mode édition d'un PV existant (EN_ATTENTE ou réouverture ACCEPTÉE)
+  const [pvEnModification, setPvEnModification] = useState(null);
+  const [pvExistantScanUrl, setPvExistantScanUrl] = useState(null);
+  const [pvExistantScanNom, setPvExistantScanNom] = useState(null);
+  const [conserverScanExistant, setConserverScanExistant] = useState(true);
+
+  // Cache mémoire des images scannées par clé PV (utile pour aperçu/modification locale)
+  const [scansParClePv, setScansParClePv] = useState({});
+
+  // Alerte / schéma complet de doublon & demande de réouverture
+  const [pvDoublonAlerte, setPvDoublonAlerte] = useState(null);
+  const [commentaireEditDraft, setCommentaireEditDraft] = useState('');
+  const [motifReouvertureDraft, setMotifReouvertureDraft] = useState('');
+  const [miseAJourCommentaireEnCours, setMiseAJourCommentaireEnCours] = useState(false);
+  const [envoiReouvertureEnCours, setEnvoiReouvertureEnCours] = useState(false);
 
   const [pvConsulte, setPvConsulte] = useState(null);
 
-  const [modaleConfirmationSuppressionOuverte, setModaleConfirmationSuppressionOuverte] = useState(false);
+  const [modaleConfirmationSuppressionOuverte, setModaleConfirmationSuppressionOuverte] =
+    useState(false);
   const [pvASupprimer, setPvASupprimer] = useState(null);
 
   const [bureauSelectionneId, setBureauSelectionneId] = useState('');
@@ -257,7 +336,9 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [bulletinsNuls, setBulletinsNuls] = useState('');
   const [voixParListe, setVoixParListe] = useState({});
 
-  const [utilisateurConnecte, setUtilisateurConnecte] = useState(() => lireSessionLocaleUtilisateur());
+  const [utilisateurConnecte, setUtilisateurConnecte] = useState(() =>
+    lireSessionLocaleUtilisateur()
+  );
   const [nomScrutateur, setNomScrutateur] = useState(() =>
     formaterNomCompletUtilisateur(lireSessionLocaleUtilisateur())
   );
@@ -267,15 +348,19 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const [chargementUtilisateur, setChargementUtilisateur] = useState(false);
 
   const [pagesScannees, setPagesScannees] = useState([]);
-  const [filtreContrasteActif, setFiltreContrasteActif] = useState(true);
+  const [filtreContrasteActif, setFiltreContrasteActif] = useState(false);
   const [traitementScanEnCours, setTraitementScanEnCours] = useState(false);
   const fileInputScanRef = useRef(null);
+
+  const entrepriseIdRef = useRef(entrepriseId);
+  useEffect(() => {
+    entrepriseIdRef.current = entrepriseId;
+  }, [entrepriseId]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const entParam = params.get('entreprise');
-
       const sessionUser = lireSessionLocaleUtilisateur();
       const sessionEntId = sessionUser?.id_entreprise || sessionUser?.entreprise_id || null;
 
@@ -328,18 +413,6 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     return bureaux.filter((b) => setIds.has(String(b.id)));
   }, [estAdminOuSuperAdmin, bureaux, idsBureauxAffectes]);
 
-  useEffect(() => {
-    if (estAdminOuSuperAdmin || bureauxAutorises.length === 0) return;
-    if (!bureauSelectionneId) {
-      const defId = utilisateurConnecte?.id_bureau_vote_defaut;
-      const defExiste = defId && bureauxAutorises.some((b) => String(b.id) === String(defId));
-      const candidat = defExiste ? bureauxAutorises.find((b) => String(b.id) === String(defId)) : bureauxAutorises[0];
-      if (candidat && !pvDejaTransmisPourCeBureau(candidat.id)) {
-        setBureauSelectionneId(candidat.id);
-      }
-    }
-  }, [estAdminOuSuperAdmin, bureauxAutorises, utilisateurConnecte, typeScrutinActif, mesPvTransmis]);
-
   const peutTransmettre = useMemo(
     () => !licenceExpiree && (droits.creation || droits.modification),
     [licenceExpiree, droits.creation, droits.modification]
@@ -373,7 +446,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       return (
         liste.find((u) => {
           if (idCible && u.id && String(u.id).trim() === idCible) return true;
-          if (emailCible && u.email && String(u.email).trim().toLowerCase() === emailCible) return true;
+          if (emailCible && u.email && String(u.email).trim().toLowerCase() === emailCible)
+            return true;
           if (telCible && u.telephone && normaliserTel(u.telephone) === telCible) return true;
           return false;
         }) || null
@@ -420,7 +494,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
 
     await chargerCoordonneesUtilisateurConnecte(currentEntId);
 
-    const scrutinsLocaux = localSync.recupererDonneesLocales(`electorat_scrutins_${currentEntId}`) || [];
+    const scrutinsLocaux =
+      localSync.recupererDonneesLocales(`electorat_scrutins_${currentEntId}`) || [];
     const actifsLocaux = scrutinsLocaux.filter((s) => s.est_actif !== false);
     if (actifsLocaux.length > 0) {
       setScrutins(actifsLocaux);
@@ -432,6 +507,22 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     const bvLocaux = localSync.recupererDonneesLocales(`electorat_bv_${currentEntId}`);
     const listesLocales = localSync.recupererDonneesLocales(`electorat_listes_${currentEntId}`);
     const pvLocaux = localSync.recupererDonneesLocales(`electorat_pv_${currentEntId}`) || [];
+
+    const rattScrutinLocaux = localSync.recupererObjetLocal?.(
+      `electorat_rattachements_bv_scrutin_${currentEntId}`,
+      { ignorerExpiration: true }
+    );
+    if (rattScrutinLocaux && typeof rattScrutinLocaux === 'object') {
+      setRattachementsParScrutinMap(rattScrutinLocaux);
+    }
+
+    const scrutinsPartiLocaux = localSync.recupererObjetLocal?.(
+      `electorat_rattachements_scrutins_${currentEntId}`,
+      { ignorerExpiration: true }
+    );
+    if (scrutinsPartiLocaux && typeof scrutinsPartiLocaux === 'object') {
+      setScrutinsPartiMap(scrutinsPartiLocaux);
+    }
 
     if (bvLocaux) setBureaux(bvLocaux);
     if (listesLocales) setListesCandidates(listesLocales);
@@ -480,13 +571,73 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         localSync.sauvegarderDonneesLocales(`electorat_listes_${currentEntId}`, resListes.data);
       }
 
+      const [resPivotBv, resPivotScrutins] = await Promise.all([
+        supabase
+          .from('electorat_bureau_partis')
+          .select('parti_id, bureau_id, scrutin_code')
+          .eq('id_entreprise', currentEntId),
+        supabase
+          .from('electorat_listes_scrutins')
+          .select('parti_id, scrutin_code')
+          .eq('id_entreprise', currentEntId),
+      ]);
+
+      if (!resPivotBv.error && Array.isArray(resPivotBv.data)) {
+        const mapCloud = {};
+        resPivotBv.data.forEach((row) => {
+          if (!row?.parti_id || !row?.bureau_id) return;
+          const codeKey = normaliserCodeScrutin(row.scrutin_code) || '__LEGACY__';
+          if (!mapCloud[row.parti_id]) mapCloud[row.parti_id] = {};
+          if (!mapCloud[row.parti_id][codeKey]) {
+            mapCloud[row.parti_id][codeKey] = { tous: false, bureauxIds: [] };
+          }
+          if (!mapCloud[row.parti_id][codeKey].bureauxIds.includes(String(row.bureau_id))) {
+            mapCloud[row.parti_id][codeKey].bureauxIds.push(String(row.bureau_id));
+          }
+        });
+        setRattachementsParScrutinMap((prev) => {
+          const fusion = { ...prev };
+          Object.entries(mapCloud).forEach(([partiId, scopes]) => {
+            fusion[partiId] = { ...(fusion[partiId] || {}), ...scopes };
+          });
+          localSync.sauvegarderObjetLocal?.(
+            `electorat_rattachements_bv_scrutin_${currentEntId}`,
+            fusion
+          );
+          return fusion;
+        });
+      }
+
+      if (!resPivotScrutins.error && Array.isArray(resPivotScrutins.data)) {
+        const mapScrutinsCloud = {};
+        resPivotScrutins.data.forEach((row) => {
+          if (!row?.parti_id || !row?.scrutin_code) return;
+          if (!mapScrutinsCloud[row.parti_id]) mapScrutinsCloud[row.parti_id] = [];
+          if (!mapScrutinsCloud[row.parti_id].includes(row.scrutin_code)) {
+            mapScrutinsCloud[row.parti_id].push(row.scrutin_code);
+          }
+        });
+        setScrutinsPartiMap(mapScrutinsCloud);
+        localSync.sauvegarderObjetLocal?.(
+          `electorat_rattachements_scrutins_${currentEntId}`,
+          mapScrutinsCloud
+        );
+      }
+
       if (resPv.data) {
         const pvNonPousses = pvLocaux.filter((p) => String(p.id).startsWith('local_'));
         const mapPv = new Map();
 
-        resPv.data.forEach((p) => mapPv.set(`${p.id_bureau}_${p.type_scrutin}`, p));
+        resPv.data.forEach((p) => {
+          const obsSecours = lireObservationLocaleSecours(currentEntId, p.id);
+          const enrichi =
+            !p.observations_scrutateur && obsSecours
+              ? { ...p, observations_scrutateur: obsSecours }
+              : p;
+          mapPv.set(`${p.id_bureau}_${normaliserCodeScrutin(p.type_scrutin)}`, enrichi);
+        });
         pvNonPousses.forEach((p) => {
-          const cle = `${p.id_bureau}_${p.type_scrutin}`;
+          const cle = `${p.id_bureau}_${normaliserCodeScrutin(p.type_scrutin)}`;
           if (!mapPv.has(cle)) mapPv.set(cle, p);
         });
 
@@ -534,40 +685,335 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   const scrutinCourant = scrutins.find((s) => s.code_scrutin === typeScrutinActif) || null;
   const labelScrutinActif = scrutinCourant ? scrutinCourant.nom_scrutin : 'AUCUN SCRUTIN';
 
-  const pvDejaTransmisPourCeBureau = (bureauId) => {
-    if (!typeScrutinActif) return false;
-    return mesPvTransmis.some(
-      (pv) =>
-        String(pv.id_bureau) === String(bureauId) && String(pv.type_scrutin) === String(typeScrutinActif)
+  const recupererPvExistantPourBureau = (bureauId, codeScrutin = typeScrutinActif) => {
+    if (!codeScrutin || !bureauId) return null;
+    return (
+      mesPvTransmis.find(
+        (pv) =>
+          String(pv.id_bureau) === String(bureauId) &&
+          codesScrutinEquivalents(pv.type_scrutin, codeScrutin)
+      ) || null
     );
   };
 
-  const bureauActif =
-    bureauxAutorises.find((b) => String(b.id) === String(bureauSelectionneId)) || null;
+  const pvDejaTransmisPourCeBureau = (bureauId) =>
+    Boolean(recupererPvExistantPourBureau(bureauId));
+
+  const peutModifierDirectementPv = (pv) => {
+    if (!pv) return false;
+    const statut = String(pv.statut_validation || 'EN_ATTENTE').toUpperCase();
+    const reouv = String(pv.demande_reouverture_statut || '').toUpperCase();
+    return statut === 'EN_ATTENTE' || reouv === 'ACCEPTEE';
+  };
+
+  const autresScrutinsDisponiblesPourBureau = (bureauId) => {
+    if (!bureauId) return [];
+    return scrutins.filter(
+      (s) =>
+        !codesScrutinEquivalents(s.code_scrutin, typeScrutinActif) &&
+        !recupererPvExistantPourBureau(bureauId, s.code_scrutin)
+    );
+  };
+
+  const bureauxNonTransmisDisponibles = useMemo(
+    () => bureauxAutorises.filter((b) => !pvDejaTransmisPourCeBureau(b.id)),
+    [bureauxAutorises, mesPvTransmis, typeScrutinActif]
+  );
+
+  const bureauActif = bureauSelectionneId
+    ? bureauxAutorises.find((b) => String(b.id) === String(bureauSelectionneId)) || null
+    : null;
 
   useEffect(() => {
-    if (bureauActif) {
-      setInscritsPv(String(bureauActif.nombre_inscrits || '0'));
+    if (!bureauActif) {
+      setInscritsPv('');
       setVotantsPv('');
       setBulletinsNuls('');
       setVoixParListe({});
-    } else {
-      setInscritsPv('');
+      setObservationsPv('');
+      setRaisonAbsenceScan('');
+      setPagesScannees([]);
+      setPvEnModification(null);
+      setPvExistantScanUrl(null);
+      setPvExistantScanNom(null);
+      setConserverScanExistant(true);
+      return;
     }
-  }, [bureauActif]);
 
-  const listesPourScrutinActif = !typeScrutinActif
-    ? []
-    : listesCandidates.filter((l) => {
-        if (l.type_scrutin !== typeScrutinActif) return false;
-        if (!bureauActif) return true;
-        const circNorm = (l.circonscription || '').trim().toUpperCase();
-        if (!circNorm || circNorm === 'NATIONALE' || circNorm === 'TOUTES') return true;
-        return (
-          circNorm === (bureauActif.departement || '').trim().toUpperCase() ||
-          circNorm === (bureauActif.commune || '').trim().toUpperCase()
-        );
+    setInscritsPv(String(bureauActif.nombre_inscrits || '0'));
+
+    if (pvEnModification && String(pvEnModification.id_bureau) === String(bureauActif.id)) {
+      setVotantsPv(String(pvEnModification.votants_pv ?? ''));
+      setBulletinsNuls(String(pvEnModification.bulletins_nuls ?? ''));
+      const mapVoix = {};
+      (Array.isArray(pvEnModification.detail_voix) ? pvEnModification.detail_voix : []).forEach(
+        (d) => {
+          if (d.id_liste) mapVoix[d.id_liste] = String(d.voix ?? 0);
+        }
+      );
+      setVoixParListe(mapVoix);
+      setObservationsPv(
+        pvEnModification.observations_scrutateur ||
+          lireObservationLocaleSecours(entrepriseIdRef.current, pvEnModification.id)
+      );
+      setRaisonAbsenceScan(pvEnModification.raison_absence_scan || '');
+      setPvExistantScanUrl(pvEnModification.url_pv_pdf || null);
+      setPvExistantScanNom(pvEnModification.nom_fichier_pdf || null);
+      setConserverScanExistant(Boolean(pvEnModification.url_pv_pdf || pvEnModification.nom_fichier_pdf));
+
+      const cleScan = `${bureauActif.id}_${normaliserCodeScrutin(
+        pvEnModification.type_scrutin || typeScrutinActif
+      )}`;
+      const scansCached = scansParClePv[cleScan] || scansParClePv[String(pvEnModification.id)] || [];
+      setPagesScannees(Array.isArray(scansCached) ? scansCached : []);
+    } else {
+      setVotantsPv('');
+      setBulletinsNuls('');
+      setVoixParListe({});
+      setObservationsPv('');
+      setRaisonAbsenceScan('');
+      setPagesScannees([]);
+      setPvExistantScanUrl(null);
+      setPvExistantScanNom(null);
+      setConserverScanExistant(true);
+    }
+  }, [bureauActif, pvEnModification, typeScrutinActif, scansParClePv]);
+
+  const gererSelectionBureau = (bureau) => {
+    const pvExistant = recupererPvExistantPourBureau(bureau.id);
+    if (pvExistant) {
+      setModalBureauOuverte(false);
+      setBureauSelectionneId('');
+      setPvEnModification(null);
+      setPvDoublonAlerte({ bureau, pv: pvExistant });
+      setCommentaireEditDraft(
+        pvExistant.observations_scrutateur ||
+          lireObservationLocaleSecours(entrepriseId, pvExistant.id)
+      );
+      setMotifReouvertureDraft(pvExistant.demande_reouverture_motif || '');
+      return;
+    }
+    setPvDoublonAlerte(null);
+    setPvEnModification(null);
+    setBureauSelectionneId(bureau.id);
+    setModalBureauOuverte(false);
+  };
+
+  const activerModificationPvExistant = (bureau, pv) => {
+    if (!peutModifierDirectementPv(pv)) return;
+    setPvDoublonAlerte(null);
+    setPvEnModification(pv);
+    setBureauSelectionneId(bureau.id);
+  };
+
+  const envoyerDemandeReouvertureQg = async () => {
+    if (!pvDoublonAlerte?.pv) return;
+    const motif = motifReouvertureDraft.trim();
+    if (!motif) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: 'Veuillez renseigner un motif détaillé pour demander la réouverture au QG.',
       });
+    }
+
+    setEnvoiReouvertureEnCours(true);
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const pvCible = pvDoublonAlerte.pv;
+    const majReouv = {
+      demande_reouverture_statut: 'EN_ATTENTE',
+      demande_reouverture_motif: motif,
+      demande_reouverture_par: nomScrutateur.trim().toUpperCase() || 'SCRUTATEUR',
+      demande_reouverture_date: new Date().toISOString(),
+    };
+
+    try {
+      const majListe = (liste) =>
+        liste.map((item) => (item.id === pvCible.id ? { ...item, ...majReouv } : item));
+
+      setMesPvTransmis((prev) => {
+        const maj = majListe(prev);
+        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        return maj;
+      });
+
+      if (navigator.onLine && !String(pvCible.id).startsWith('local_')) {
+        const { error } = await supabase
+          .from('electorat_pv_resultats')
+          .update(majReouv)
+          .eq('id', pvCible.id);
+        if (error) throw error;
+      } else if (!String(pvCible.id).startsWith('local_')) {
+        localSync.ajouterFileAttente('UPSERT', 'electorat_pv_resultats', {
+          id: pvCible.id,
+          id_entreprise: currentEntId,
+          ...majReouv,
+        });
+      }
+
+      setPvDoublonAlerte((prev) =>
+        prev ? { ...prev, pv: { ...prev.pv, ...majReouv } } : null
+      );
+      setNotificationMsg({
+        type: 'succes',
+        texte:
+          '📩 Requête motivée envoyée au QG. Vous pourrez modifier ce PV dès acceptation de la réouverture.',
+      });
+    } catch (err) {
+      setNotificationMsg({
+        type: 'erreur',
+        texte: 'Erreur envoi requête réouverture : ' + err.message,
+      });
+    } finally {
+      setEnvoiReouvertureEnCours(false);
+    }
+  };
+
+  const enregistrerCommentairePvExistant = async () => {
+    if (!pvDoublonAlerte?.pv) return;
+    if (licenceExpiree || !droits.modification) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : modification impossible.'
+          : "Vous n'avez pas le droit de modifier le commentaire de ce PV.",
+      });
+    }
+
+    setMiseAJourCommentaireEnCours(true);
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const nouveauCommentaire = commentaireEditDraft.trim();
+    const pvCible = pvDoublonAlerte.pv;
+    let observationIgnoreeDb = false;
+
+    try {
+      sauvegarderObservationLocaleSecours(currentEntId, pvCible.id, nouveauCommentaire || null);
+
+      const majListeLocale = (liste) =>
+        liste.map((item) =>
+          item.id === pvCible.id
+            ? { ...item, observations_scrutateur: nouveauCommentaire || null }
+            : item
+        );
+
+      setMesPvTransmis((prev) => {
+        const maj = majListeLocale(prev);
+        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        return maj;
+      });
+
+      if (navigator.onLine && !String(pvCible.id).startsWith('local_')) {
+        const { error } = await supabase
+          .from('electorat_pv_resultats')
+          .update({ observations_scrutateur: nouveauCommentaire || null })
+          .eq('id', pvCible.id);
+
+        if (error) {
+          if (estErreurColonneObservationsManquante(error)) {
+            observationIgnoreeDb = true;
+            console.warn(
+              'Colonne observations_scrutateur absente du cache Supabase : observation conservée en local.'
+            );
+          } else {
+            localSync.ajouterFileAttente('UPSERT', 'electorat_pv_resultats', {
+              id: pvCible.id,
+              id_entreprise: currentEntId,
+              observations_scrutateur: nouveauCommentaire || null,
+            });
+          }
+        }
+      } else if (!String(pvCible.id).startsWith('local_')) {
+        localSync.ajouterFileAttente('UPSERT', 'electorat_pv_resultats', {
+          id: pvCible.id,
+          id_entreprise: currentEntId,
+          observations_scrutateur: nouveauCommentaire || null,
+        });
+      }
+
+      setPvDoublonAlerte(null);
+      setNotificationMsg({
+        type: 'succes',
+        texte: observationIgnoreeDb
+          ? '📝 Commentaire enregistré en local (colonne absente du cache Supabase).'
+          : '📝 Commentaire mis à jour sur le PV déjà transmis.',
+      });
+    } catch (err) {
+      setNotificationMsg({ type: 'erreur', texte: 'Erreur mise à jour : ' + err.message });
+    } finally {
+      setMiseAJourCommentaireEnCours(false);
+    }
+  };
+
+  const obtenirScrutinsParti = (parti) => {
+    const depuisMap = scrutinsPartiMap[parti.id] || [];
+    const depuisChamp = Array.isArray(parti.scrutins_codes) ? parti.scrutins_codes : [];
+    return [...new Set([...depuisMap, ...depuisChamp, parti.type_scrutin].filter(Boolean))];
+  };
+
+  const partiParticipeAuScrutinActif = (parti) => {
+    if (!typeScrutinActif) return false;
+    const codes = obtenirScrutinsParti(parti).map(normaliserCodeScrutin);
+    const cibleNorm = normaliserCodeScrutin(typeScrutinActif);
+    const scrutinNorm = normaliserCodeScrutin(scrutinCourant?.type_scrutin);
+    return (
+      codes.includes(cibleNorm) ||
+      (scrutinNorm && codes.includes(scrutinNorm)) ||
+      normaliserCodeScrutin(parti.type_scrutin) === cibleNorm
+    );
+  };
+
+  const partiEstRattacheAuBureauPourScrutin = (partiId, bureauId, codeScrutin) => {
+    const parParti = rattachementsParScrutinMap[partiId];
+    if (!parParti || typeof parParti !== 'object') return false;
+
+    const codeNorm = normaliserCodeScrutin(codeScrutin);
+    const scope =
+      parParti[codeScrutin] ||
+      parParti[codeNorm] ||
+      Object.entries(parParti).find(([k]) => normaliserCodeScrutin(k) === codeNorm)?.[1];
+
+    if (scope) {
+      if (Boolean(scope.tous) && (!scope.bureauxIds || scope.bureauxIds.length === 0)) {
+        return true;
+      }
+      const ids = Array.isArray(scope.bureauxIds) ? scope.bureauxIds.map(String) : [];
+      return ids.includes(String(bureauId));
+    }
+
+    if (parParti.__LEGACY__) {
+      if (parParti.__LEGACY__.tous) return true;
+      const ids = Array.isArray(parParti.__LEGACY__.bureauxIds)
+        ? parParti.__LEGACY__.bureauxIds.map(String)
+        : [];
+      return ids.includes(String(bureauId));
+    }
+
+    return false;
+  };
+
+  const listesPourScrutinActif = useMemo(() => {
+    if (!typeScrutinActif || !bureauActif) return [];
+
+    return listesCandidates.filter((l) => {
+      if (!partiParticipeAuScrutinActif(l)) return false;
+      if (!partiEstRattacheAuBureauPourScrutin(l.id, bureauActif.id, typeScrutinActif)) {
+        return false;
+      }
+
+      const circNorm = String(l.circonscription || '').trim().toUpperCase();
+      if (!circNorm || circNorm === 'NATIONALE' || circNorm === 'TOUTES') return true;
+      return (
+        circNorm === String(bureauActif.departement || '').trim().toUpperCase() ||
+        circNorm === String(bureauActif.commune || '').trim().toUpperCase()
+      );
+    });
+  }, [
+    typeScrutinActif,
+    bureauActif,
+    listesCandidates,
+    rattachementsParScrutinMap,
+    scrutinsPartiMap,
+    scrutinCourant,
+  ]);
 
   const numInscrits = Math.max(0, parseInt(inscritsPv || '0', 10));
   const numVotants = Math.max(0, parseInt(votantsPv || '0', 10));
@@ -592,6 +1038,17 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     !depassementInscrits &&
     !depassementVotants &&
     suffragesExprimesCalcules === totalVoixSaisies;
+
+  const saisieVerrouilleePourBureau = useMemo(() => {
+    if (!bureauActif) return false;
+    const pvExistant = recupererPvExistantPourBureau(bureauActif.id);
+    if (!pvExistant) return false;
+    if (pvEnModification && pvEnModification.id === pvExistant.id) return false;
+    return true;
+  }, [bureauActif, mesPvTransmis, typeScrutinActif, pvEnModification]);
+
+  const aUnScanDisponible =
+    pagesScannees.length > 0 || (conserverScanExistant && Boolean(pvExistantScanUrl));
 
   const handleChangeVotants = (val) => {
     if (val === '') {
@@ -631,6 +1088,54 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     setVoixParListe((prev) => ({ ...prev, [listeId]: String(parsed) }));
   };
 
+  const handleClicScanPv = () => {
+    if (!bureauActif) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: 'Veuillez d’abord sélectionner un bureau de vote à l’étape 1.',
+      });
+    }
+    if (!peutTransmettre) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte: licenceExpiree
+          ? 'Licence expirée : scan désactivé (mode lecture seule).'
+          : "Vous n'avez pas le droit de scanner un PV.",
+      });
+    }
+    if (saisieVerrouilleePourBureau) {
+      const pvExistant = recupererPvExistantPourBureau(bureauActif.id);
+      if (pvExistant) {
+        setPvDoublonAlerte({ bureau: bureauActif, pv: pvExistant });
+        setCommentaireEditDraft(
+          pvExistant.observations_scrutateur ||
+            lireObservationLocaleSecours(entrepriseId, pvExistant.id)
+        );
+        setMotifReouvertureDraft(pvExistant.demande_reouverture_motif || '');
+      }
+      return;
+    }
+    if (numVotants <= 0) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte:
+          'Veuillez saisir le nombre de votants et répartir toutes les voix avant de scanner le PV.',
+      });
+    }
+    if (!coherenceArithmetique) {
+      return setNotificationMsg({
+        type: 'erreur',
+        texte:
+          voixRestantesARepartir > 0
+            ? `Les voix n'ont pas été entièrement réparties : il reste ${formaterNombre(
+                voixRestantesARepartir
+              )} voix à répartir avant de pouvoir scanner le PV.`
+            : 'Vérifiez la cohérence des inscrits, votants et bulletins nuls avant de scanner le PV.',
+      });
+    }
+    fileInputScanRef.current?.click();
+  };
+
   const traiterPhotoScan = (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -642,7 +1147,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const maxLargeur = 1600;
+          const maxLargeur = 1280;
           const ratio = img.width > maxLargeur ? maxLargeur / img.width : 1;
           canvas.width = Math.round(img.width * ratio);
           canvas.height = Math.round(img.height * ratio);
@@ -663,7 +1168,15 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             }
             ctx.putImageData(imageData, 0, 0);
           }
-          setPagesScannees((prev) => [...prev, canvas.toDataURL('image/jpeg', 0.82)]);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          setPagesScannees((prev) => {
+            const maj = [...prev, dataUrl];
+            if (bureauActif) {
+              const cle = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
+              setScansParClePv((m) => ({ ...m, [cle]: maj }));
+            }
+            return maj;
+          });
           setTraitementScanEnCours(false);
         };
         img.src = event.target.result;
@@ -671,6 +1184,30 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       reader.readAsDataURL(file);
     });
     e.target.value = '';
+  };
+
+  const supprimerPageScan = (index) => {
+    setPagesScannees((prev) => {
+      const maj = prev.filter((_, i) => i !== index);
+      if (bureauActif) {
+        const cle = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
+        setScansParClePv((m) => ({ ...m, [cle]: maj }));
+      }
+      return maj;
+    });
+  };
+
+  const effacerTousScans = () => {
+    setPagesScannees([]);
+    setConserverScanExistant(false);
+    if (bureauActif) {
+      const cle = `${bureauActif.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
+      setScansParClePv((m) => {
+        const copy = { ...m };
+        delete copy[cle];
+        return copy;
+      });
+    }
   };
 
   const genererPdfDepuisScans = () => {
@@ -705,77 +1242,53 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       });
     }
     if (!typeScrutinActif)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: 'Aucun scrutin actif disponible. Créez un scrutin dans Scrutins Électoraux.',
-      });
+      return setNotificationMsg({ type: 'erreur', texte: 'Aucun scrutin actif disponible.' });
     if (!bureauActif)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: estAdminOuSuperAdmin
-          ? 'Veuillez sélectionner votre bureau de vote.'
-          : 'Aucun bureau de vote affecté à votre compte. Contactez l’administrateur.',
-      });
-    if (pvDejaTransmisPourCeBureau(bureauActif.id)) {
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: `Ce bureau (${bureauActif.nom_bureau}) a déjà transmis son PV pour ce scrutin (${labelScrutinActif}). Un doublon est impossible.`,
-      });
+      return setNotificationMsg({ type: 'erreur', texte: 'Veuillez sélectionner un bureau.' });
+    if (saisieVerrouilleePourBureau) {
+      const pvExistant = recupererPvExistantPourBureau(bureauActif.id);
+      if (pvExistant) {
+        setPvDoublonAlerte({ bureau: bureauActif, pv: pvExistant });
+        setCommentaireEditDraft(
+          pvExistant.observations_scrutateur ||
+            lireObservationLocaleSecours(entrepriseId, pvExistant.id)
+        );
+        setMotifReouvertureDraft(pvExistant.demande_reouverture_motif || '');
+      }
+      return;
     }
     if (!nomScrutateur.trim())
       return setNotificationMsg({
         type: 'erreur',
-        texte:
-          "Impossible de récupérer le nom du représentant depuis la table des utilisateurs. Vérifiez que l'exploitant est bien connecté et enregistré en base.",
+        texte: 'Impossible de récupérer le nom du représentant connecté.',
       });
     if (numInscrits <= 0)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: 'Ce bureau de vote ne possède aucun inscrit enregistré.',
-      });
+      return setNotificationMsg({ type: 'erreur', texte: 'Aucun inscrit enregistré.' });
     if (numVotants <= 0)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: 'Veuillez saisir un nombre de votants supérieur à 0.',
-      });
-    if (depassementInscrits)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: `ALERTE FRAUDE : Votants (${numVotants}) > Inscrits (${numInscrits}).`,
-      });
-    if (depassementVotants)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: `ANOMALIE : Nuls (${numNuls}) > Votants (${numVotants}).`,
-      });
-    if (depassementExprimes)
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: `ALERTE FRAUDE : Cumul des voix (${totalVoixSaisies}) > Exprimés (${suffragesExprimesCalcules}).`,
-      });
+      return setNotificationMsg({ type: 'erreur', texte: 'Saisissez un nombre de votants > 0.' });
+    if (depassementInscrits || depassementVotants || depassementExprimes)
+      return setNotificationMsg({ type: 'erreur', texte: 'Incohérence arithmétique détectée.' });
     if (totalVoixSaisies !== suffragesExprimesCalcules) {
       return setNotificationMsg({
         type: 'erreur',
-        texte: `INCOHÉRENCE : Le total des voix (${totalVoixSaisies}) doit égaler les exprimés (${suffragesExprimesCalcules}).`,
+        texte: `Il reste ${formaterNombre(voixRestantesARepartir)} voix à répartir.`,
       });
     }
 
-    setRaisonAbsenceScan('');
+    setRaisonAbsenceScan(editionRaisonInitiale());
     setCertifieAbsenceScan(false);
     setModaleConfirmationOuverte(true);
   };
 
+  const editionRaisonInitiale = () =>
+    pvEnModification?.raison_absence_scan || raisonAbsenceScan || '';
+
   const envoyerPvAuQg = async () => {
-    if (!peutTransmettre) {
+    if (!peutTransmettre || !bureauActif) {
       setModaleConfirmationOuverte(false);
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: licenceExpiree
-          ? 'Licence expirée : transmission désactivée (mode lecture seule).'
-          : "Vous n'avez pas le droit de transmettre un PV.",
-      });
+      return;
     }
-    if (pagesScannees.length === 0) {
+    if (!aUnScanDisponible) {
       if (!certifieAbsenceScan) {
         return alert("Veuillez cocher la case certifiant l'impossibilité de scanner le PV.");
       }
@@ -787,144 +1300,225 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     setModaleConfirmationOuverte(false);
     if (sauvegardeEnCours) return;
     setSauvegardeEnCours(true);
-    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
 
-    try {
-      let urlPdfFinale = null;
-      const nomFichierPdf =
-        `PV_${typeScrutinActif}_${bureauActif.commune}_${bureauActif.code_bureau}_${Date.now()}.pdf`.replace(
+    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+    const bureauSnapshot = bureauActif;
+    const editionSnapshot = pvEnModification;
+    const observationTrim = observationsPv.trim();
+    const raisonTrim = raisonAbsenceScan.trim();
+    const pdfBlob = pagesScannees.length > 0 ? genererPdfDepuisScans() : null;
+    const nomFichierPdf = pdfBlob
+      ? `PV_${typeScrutinActif}_${bureauSnapshot.commune}_${bureauSnapshot.code_bureau}_${Date.now()}.pdf`.replace(
           /\s+/g,
           '_'
-        );
+        )
+      : conserverScanExistant
+        ? editionSnapshot?.nom_fichier_pdf || null
+        : null;
 
-      if (pagesScannees.length > 0) {
-        const pdfBlob = genererPdfDepuisScans();
-        if (pdfBlob && navigator.onLine) {
-          const cheminStockage = `${currentEntId}/${nomFichierPdf}`;
-          const { error: errUpload } = await supabase.storage
-            .from('electorat-pv-scans')
-            .upload(cheminStockage, pdfBlob, {
-              contentType: 'application/pdf',
-              upsert: true,
-            });
-          if (!errUpload) {
-            const { data: publicUrlData } = supabase.storage
-              .from('electorat-pv-scans')
-              .getPublicUrl(cheminStockage);
-            urlPdfFinale = publicUrlData?.publicUrl || null;
-          }
-        }
+    const detailVoixArray = listesPourScrutinActif.map((l) => ({
+      id_liste: l.id,
+      sigle: l.sigle_parti,
+      nom_parti: l.nom_parti,
+      couleur: l.couleur_hex,
+      est_parti_client: l.est_parti_client,
+      voix: parseInt(voixParListe[l.id] || '0', 10),
+    }));
+
+    const payloadPvBase = {
+      id_entreprise: currentEntId,
+      module: moduleActuel,
+      id_bureau: bureauSnapshot.id,
+      type_scrutin: typeScrutinActif,
+      inscrits_pv: numInscrits,
+      votants_pv: numVotants,
+      bulletins_nuls: numNuls,
+      suffrages_exprimes: suffragesExprimesCalcules,
+      detail_voix: detailVoixArray,
+      url_pv_pdf: conserverScanExistant ? editionSnapshot?.url_pv_pdf || null : null,
+      nom_fichier_pdf: nomFichierPdf,
+      nom_scrutateur: nomScrutateur.trim().toUpperCase(),
+      telephone_scrutateur: telScrutateur.trim(),
+      statut_validation: 'EN_ATTENTE',
+      demande_reouverture_statut: null,
+      raison_absence_scan: !aUnScanDisponible ? raisonTrim : null,
+    };
+
+    const pvOptimiste = {
+      id: editionSnapshot?.id || `local_${Date.now()}`,
+      created_at: editionSnapshot?.created_at || new Date().toISOString(),
+      ...payloadPvBase,
+      observations_scrutateur: observationTrim || null,
+    };
+
+    if (observationTrim) {
+      sauvegarderObservationLocaleSecours(currentEntId, pvOptimiste.id, observationTrim);
+    }
+
+    const cleScan = `${bureauSnapshot.id}_${normaliserCodeScrutin(typeScrutinActif)}`;
+    if (pagesScannees.length > 0) {
+      setScansParClePv((m) => ({
+        ...m,
+        [cleScan]: pagesScannees,
+        [String(pvOptimiste.id)]: pagesScannees,
+      }));
+    } else if (!conserverScanExistant) {
+      setScansParClePv((m) => {
+        const copy = { ...m };
+        delete copy[cleScan];
+        if (editionSnapshot?.id) delete copy[String(editionSnapshot.id)];
+        return copy;
+      });
+    }
+
+    setMesPvTransmis((prev) => {
+      const filtres = prev.filter(
+        (p) =>
+          !(
+            String(p.id_bureau) === String(bureauSnapshot.id) &&
+            codesScrutinEquivalents(p.type_scrutin, typeScrutinActif)
+          )
+      );
+      const maj = [pvOptimiste, ...filtres];
+      localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+      return maj;
+    });
+
+    setPagesScannees([]);
+    setVoixParListe({});
+    setVotantsPv('');
+    setBulletinsNuls('');
+    setRaisonAbsenceScan('');
+    setObservationsPv('');
+    setCertifieAbsenceScan(false);
+    setPvEnModification(null);
+    setPvExistantScanUrl(null);
+    setPvExistantScanNom(null);
+    setConserverScanExistant(true);
+    setBureauSelectionneId('');
+
+    try {
+      if (!navigator.onLine) {
+        localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPvBase);
+        setNotificationMsg({
+          type: 'succes',
+          texte: '✅ Hors-ligne : PV sauvegardé en local.',
+        });
+        return;
       }
 
-      const detailVoixArray = listesPourScrutinActif.map((l) => ({
-        id_liste: l.id,
-        sigle: l.sigle_parti,
-        nom_parti: l.nom_parti,
-        couleur: l.couleur_hex,
-        est_parti_client: l.est_parti_client,
-        voix: parseInt(voixParListe[l.id] || '0', 10),
-      }));
+      let urlPdfFinale = conserverScanExistant ? editionSnapshot?.url_pv_pdf || null : null;
+      const uploadPromise = pdfBlob
+        ? (async () => {
+            const cheminStockage = `${currentEntId}/${nomFichierPdf}`;
+            const { error: errUpload } = await supabase.storage
+              .from('electorat-pv-scans')
+              .upload(cheminStockage, pdfBlob, {
+                contentType: 'application/pdf',
+                upsert: true,
+                cacheControl: '3600',
+              });
+            if (!errUpload) {
+              const { data: publicUrlData } = supabase.storage
+                .from('electorat-pv-scans')
+                .getPublicUrl(cheminStockage);
+              urlPdfFinale = publicUrlData?.publicUrl || null;
+            }
+          })()
+        : Promise.resolve();
 
-      const payloadPv = {
-        id_entreprise: currentEntId,
-        module: moduleActuel,
-        id_bureau: bureauActif.id,
-        type_scrutin: typeScrutinActif,
-        inscrits_pv: numInscrits,
-        votants_pv: numVotants,
-        bulletins_nuls: numNuls,
-        suffrages_exprimes: suffragesExprimesCalcules,
-        detail_voix: detailVoixArray,
+      const candidatsScrutin = obtenirCandidatsTypeScrutin(typeScrutinActif);
+      let resDb = null;
+      let observationIgnoreeDb = false;
+
+      for (const codeCandidat of candidatsScrutin) {
+        const payloadCandidatBase = { ...payloadPvBase, type_scrutin: codeCandidat };
+        const payloadCandidatObs =
+          observationTrim && !observationIgnoreeDb
+            ? { ...payloadCandidatBase, observations_scrutateur: observationTrim }
+            : payloadCandidatBase;
+
+        resDb = await supabase
+          .from('electorat_pv_resultats')
+          .upsert(payloadCandidatObs, {
+            onConflict: 'id_entreprise,id_bureau,type_scrutin',
+            ignoreDuplicates: false,
+          })
+          .select('id, created_at, type_scrutin')
+          .maybeSingle();
+
+        if (
+          resDb.error &&
+          estErreurColonneObservationsManquante(resDb.error) &&
+          observationTrim
+        ) {
+          observationIgnoreeDb = true;
+          resDb = await supabase
+            .from('electorat_pv_resultats')
+            .upsert(payloadCandidatBase, {
+              onConflict: 'id_entreprise,id_bureau,type_scrutin',
+              ignoreDuplicates: false,
+            })
+            .select('id, created_at, type_scrutin')
+            .maybeSingle();
+        }
+
+        const estErreurCheckScrutin =
+          resDb.error &&
+          String(resDb.error.code || '') === '23514' &&
+          `${resDb.error.message || ''}`.includes('electorat_pv_resultats_type_scrutin_check');
+
+        if (!resDb.error || !estErreurCheckScrutin) break;
+      }
+
+      await uploadPromise;
+      if (resDb?.error) throw new Error(resDb.error.message);
+
+      const idReel = resDb?.data?.id || pvOptimiste.id;
+      const typeScrutinReel = resDb?.data?.type_scrutin || typeScrutinActif;
+
+      if (observationIgnoreeDb && observationTrim) {
+        sauvegarderObservationLocaleSecours(currentEntId, idReel, observationTrim);
+      }
+
+      if (urlPdfFinale && !String(idReel).startsWith('local_')) {
+        supabase
+          .from('electorat_pv_resultats')
+          .update({ url_pv_pdf: urlPdfFinale })
+          .eq('id', idReel)
+          .then(() => {});
+      }
+
+      const pvConfirme = {
+        ...pvOptimiste,
+        id: idReel,
+        type_scrutin: typeScrutinReel,
         url_pv_pdf: urlPdfFinale,
-        nom_fichier_pdf: pagesScannees.length > 0 ? nomFichierPdf : null,
-        nom_scrutateur: nomScrutateur.trim().toUpperCase(),
-        telephone_scrutateur: telScrutateur.trim(),
-        statut_validation: 'EN_ATTENTE',
-        raison_absence_scan: pagesScannees.length === 0 ? raisonAbsenceScan.trim() : null,
+        created_at: resDb?.data?.created_at || pvOptimiste.created_at,
       };
 
-      const { data: existant } = await supabase
-        .from('electorat_pv_resultats')
-        .select('id')
-        .eq('id_entreprise', currentEntId)
-        .eq('id_bureau', bureauActif.id)
-        .eq('type_scrutin', typeScrutinActif)
-        .maybeSingle();
+      setMesPvTransmis((prev) => {
+        const filtres = prev.filter(
+          (p) =>
+            p.id !== pvOptimiste.id &&
+            !(
+              String(p.id_bureau) === String(bureauSnapshot.id) &&
+              codesScrutinEquivalents(p.type_scrutin, typeScrutinActif)
+            )
+        );
+        const maj = [pvConfirme, ...filtres];
+        localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
+        return maj;
+      });
 
-      let savedPv = null;
-      let errDb = null;
-
-      if (existant && existant.id) {
-        const resUpdate = await supabase
-          .from('electorat_pv_resultats')
-          .update(payloadPv)
-          .eq('id', existant.id)
-          .select()
-          .single();
-        savedPv = resUpdate.data;
-        errDb = resUpdate.error;
-      } else {
-        const resInsert = await supabase
-          .from('electorat_pv_resultats')
-          .insert([payloadPv])
-          .select()
-          .single();
-        savedPv = resInsert.data;
-        errDb = resInsert.error;
-      }
-
-      if (errDb) {
-        if (navigator.onLine) {
-          throw new Error(`Erreur serveur Supabase : ${errDb.message} (Code: ${errDb.code})`);
-        }
-        const pvLocal = {
-          id: `local_${Date.now()}`,
-          created_at: new Date().toISOString(),
-          ...payloadPv,
-        };
-        localSync.ajouterFileAttente('INSERT', 'electorat_pv_resultats', payloadPv);
-        setMesPvTransmis((prev) => {
-          const filtres = prev.filter(
-            (p) =>
-              !(
-                String(p.id_bureau) === String(bureauActif.id) &&
-                String(p.type_scrutin) === String(typeScrutinActif)
-              )
-          );
-          const maj = [pvLocal, ...filtres];
-          localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
-          return maj;
-        });
-        setNotificationMsg({
-          type: 'succes',
-          texte: '✅ Hors-ligne : PV sauvegardé en local (synchronisation en attente).',
-        });
-      } else {
-        setMesPvTransmis((prev) => {
-          const filtres = prev.filter(
-            (p) =>
-              !(
-                String(p.id_bureau) === String(bureauActif.id) &&
-                String(p.type_scrutin) === String(typeScrutinActif)
-              )
-          );
-          const maj = [savedPv, ...filtres];
-          localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, maj);
-          return maj;
-        });
-        setNotificationMsg({
-          type: 'succes',
-          texte: `✅ PV transmis en temps réel au QG pour ${bureauActif.nom_bureau}.`,
-        });
-      }
-
-      setPagesScannees([]);
-      setVoixParListe({});
-      setVotantsPv('');
-      setBulletinsNuls('');
-      setRaisonAbsenceScan('');
-      setCertifieAbsenceScan(false);
-      setBureauSelectionneId('');
+      setNotificationMsg({
+        type: 'succes',
+        texte: editionSnapshot
+          ? `✅ PV modifié et renvoyé au QG pour ${bureauSnapshot.nom_bureau}.`
+          : observationIgnoreeDb
+            ? `✅ PV transmis au QG pour ${bureauSnapshot.nom_bureau} (observation gardée en local).`
+            : `✅ PV transmis au QG pour ${bureauSnapshot.nom_bureau}.`,
+      });
     } catch (err) {
       setNotificationMsg({ type: 'erreur', texte: err.message });
     } finally {
@@ -933,17 +1527,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
   };
 
   const demanderSuppressionPv = (pv) => {
-    if (!estAdminOuSuperAdmin) {
-      return alert('Action réservée aux Administrateurs et Super Administrateurs.');
-    }
-    if (licenceExpiree || !droits.suppression) {
-      return setNotificationMsg({
-        type: 'erreur',
-        texte: licenceExpiree
-          ? 'Licence expirée : suppression désactivée (mode lecture seule).'
-          : "Vous n'avez pas le droit de supprimer un PV.",
-      });
-    }
+    if (!estAdminOuSuperAdmin) return alert('Action réservée aux Administrateurs.');
+    if (!peutSupprimer) return;
     setPvASupprimer(pv);
     setModaleConfirmationSuppressionOuverte(true);
   };
@@ -959,6 +1544,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
         if (error) throw error;
       }
 
+      sauvegarderObservationLocaleSecours(currentEntId, pvId, null);
       const majPv = mesPvTransmis.filter((p) => p.id !== pvId);
       setMesPvTransmis(majPv);
       localSync.sauvegarderDonneesLocales(`electorat_pv_${currentEntId}`, majPv);
@@ -968,10 +1554,10 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       setPvConsulte(null);
       setNotificationMsg({
         type: 'succes',
-        texte: '🗑️ PV supprimé avec succès. Le bureau est de nouveau disponible pour saisie.',
+        texte: '🗑️ PV supprimé avec succès.',
       });
     } catch (err) {
-      setNotificationMsg({ type: 'erreur', texte: 'Erreur lors de la suppression : ' + err.message });
+      setNotificationMsg({ type: 'erreur', texte: 'Erreur suppression : ' + err.message });
     }
   };
 
@@ -980,7 +1566,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     return (
       (b.nom_bureau || '').toLowerCase().includes(q) ||
       (b.commune || '').toLowerCase().includes(q) ||
-      (b.centre_vote || '').toLowerCase().includes(q)
+      (b.centre_vote || '').toLowerCase().includes(q) ||
+      (b.code_bureau || '').toLowerCase().includes(q)
     );
   });
 
@@ -990,36 +1577,55 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
     return mesPvTransmis.filter((pv) => setIds.has(String(pv.id_bureau)));
   }, [estAdminOuSuperAdmin, mesPvTransmis, idsBureauxAffectes]);
 
-  const bureauPvConsulte = pvConsulte
-    ? bureaux.find((bx) => String(bx.id) === String(pvConsulte.id_bureau))
-    : null;
-
   const detailVoixConsulte =
     pvConsulte && Array.isArray(pvConsulte.detail_voix) ? pvConsulte.detail_voix : [];
+
+  const scansConsulteLocaux = pvConsulte
+    ? scansParClePv[String(pvConsulte.id)] ||
+      scansParClePv[
+        `${pvConsulte.id_bureau}_${normaliserCodeScrutin(pvConsulte.type_scrutin)}`
+      ] ||
+      []
+    : [];
 
   if (!droits.lecture) {
     return (
       <div className="bg-white rounded-xl border border-rose-200 p-6 text-center space-y-2 text-slate-900 shadow-sm">
         <div className="text-2xl">🔒</div>
-        <h4 className="font-black uppercase text-xs text-rose-700">
-          Accès refusé — Saisie Terrain &amp; Scan PV
-        </h4>
-        <p className="text-xs text-slate-600">
-          Votre profil ne dispose pas du droit de lecture sur le module{' '}
-          <strong>electorat_saisie_pv</strong>.
-        </p>
+        <h4 className="font-black uppercase text-xs text-rose-700">Accès refusé</h4>
       </div>
     );
   }
+
+  const autresScrutinsDoublon = pvDoublonAlerte?.bureau
+    ? autresScrutinsDisponiblesPourBureau(pvDoublonAlerte.bureau.id)
+    : [];
 
   return (
     <div className="space-y-4 text-xs font-sans text-slate-900">
       {licenceExpiree && (
         <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2">
           <span>🔒</span>
-          <span>
-            Licence expirée : consultation active, transmission et suppression désactivées.
-          </span>
+          <span>Licence expirée : mode lecture seule.</span>
+        </div>
+      )}
+
+      {pvEnModification && (
+        <div className="bg-blue-50 border-2 border-blue-400 text-blue-950 px-4 py-3 rounded-xl flex flex-wrap justify-between items-center gap-2 shadow-sm">
+          <div className="font-bold text-xs">
+            ✏️ <strong>MODE MODIFICATION</strong> — Vous corrigez le PV déjà transmis pour{' '}
+            <strong>{bureauActif?.nom_bureau}</strong> ({labelScrutinActif}).
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPvEnModification(null);
+              setBureauSelectionneId('');
+            }}
+            className="bg-blue-900 text-white px-3 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer"
+          >
+            Annuler la modification
+          </button>
         </div>
       )}
 
@@ -1044,7 +1650,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             🔄 Synchro
           </button>
 
-          {scrutins.length > 0 ? (
+          {scrutins.length > 0 && (
             <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300 gap-1 overflow-x-auto max-w-full">
               {scrutins.map((s) => (
                 <button
@@ -1053,6 +1659,8 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                   onClick={() => {
                     setTypeScrutinActif(s.code_scrutin);
                     setBureauSelectionneId('');
+                    setPvEnModification(null);
+                    setPvDoublonAlerte(null);
                   }}
                   className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer whitespace-nowrap ${
                     typeScrutinActif === s.code_scrutin
@@ -1064,13 +1672,150 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 </button>
               ))}
             </div>
-          ) : (
-            <span className="bg-amber-50 text-amber-800 border border-amber-300 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase">
-              Aucun scrutin actif
-            </span>
           )}
         </div>
       </div>
+
+      {/* Schéma complet d'alerte : doublon, autre scrutin, modification ou requête motivée */}
+      {pvDoublonAlerte && (
+        <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 shadow-lg space-y-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-1">
+              <h4 className="font-black uppercase text-xs text-amber-950">
+                ⚠️ PV déjà transmis — {pvDoublonAlerte.bureau?.nom_bureau} ({labelScrutinActif})
+              </h4>
+              <p className="text-[11px] text-amber-900 font-medium">
+                Transmis par <strong>{pvDoublonAlerte.pv.nom_scrutateur || 'Non renseigné'}</strong>{' '}
+                {pvDoublonAlerte.pv.created_at
+                  ? `le ${new Date(pvDoublonAlerte.pv.created_at).toLocaleString('fr-FR')} `
+                  : ''}
+                • Statut : <strong>{pvDoublonAlerte.pv.statut_validation || 'EN_ATTENTE'}</strong>
+                {pvDoublonAlerte.pv.demande_reouverture_statut
+                  ? ` • Réouverture : ${pvDoublonAlerte.pv.demande_reouverture_statut}`
+                  : ''}
+              </p>
+              <p className="text-[10.5px] text-slate-700">
+                Inscrits : <strong>{formaterNombre(pvDoublonAlerte.pv.inscrits_pv)}</strong> •
+                Votants : <strong>{formaterNombre(pvDoublonAlerte.pv.votants_pv)}</strong> •
+                Exprimés : <strong>{formaterNombre(pvDoublonAlerte.pv.suffrages_exprimes)}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPvDoublonAlerte(null)}
+              className="text-amber-900 hover:bg-amber-200/70 px-2 py-1 rounded-lg font-black text-xs cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
+          {autresScrutinsDoublon.length > 0 && (
+            <div className="bg-white/90 border border-amber-300 rounded-lg p-3 space-y-2">
+              <div className="text-[10px] font-black uppercase text-slate-900">
+                Souhaitez-vous remplir ce même bureau pour une autre élection disponible ?
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {autresScrutinsDoublon.map((scr) => (
+                  <button
+                    key={scr.id}
+                    type="button"
+                    onClick={() => {
+                      setTypeScrutinActif(scr.code_scrutin);
+                      setBureauSelectionneId(pvDoublonAlerte.bureau.id);
+                      setPvDoublonAlerte(null);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-500 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
+                  >
+                    🗳️ Remplir pour {scr.nom_scrutin}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {peutModifierDirectementPv(pvDoublonAlerte.pv) ? (
+            <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[10.5px] text-emerald-950 font-semibold">
+                Ce PV est encore <strong>en attente de validation</strong> (ou réouvert par le
+                QG) : vous pouvez le modifier directement.
+              </div>
+              <button
+                type="button"
+                disabled={licenceExpiree || !droits.modification}
+                onClick={() =>
+                  activerModificationPvExistant(pvDoublonAlerte.bureau, pvDoublonAlerte.pv)
+                }
+                className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black px-3.5 py-2 rounded-lg text-[10px] uppercase cursor-pointer"
+              >
+                ✏️ Modifier ce PV
+              </button>
+            </div>
+          ) : (
+            <div className="bg-red-50 border border-red-300 rounded-lg p-3 space-y-2">
+              <div className="text-[10.5px] text-red-950 font-bold">
+                🔒 Ce PV a déjà été réceptionné/validé par le QG. Pour le modifier, envoyez une
+                requête motivée au QG :
+              </div>
+              <textarea
+                rows="2"
+                disabled={envoiReouvertureEnCours}
+                value={motifReouvertureDraft}
+                onChange={(e) => setMotifReouvertureDraft(e.target.value)}
+                placeholder="Ex: Erreur de report sur le bulletin nul constatée sur le PV signé..."
+                className="w-full bg-white border border-red-300 rounded-lg p-2 text-xs text-slate-900"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={envoiReouvertureEnCours}
+                  onClick={envoyerDemandeReouvertureQg}
+                  className="bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-black px-4 py-2 rounded-lg text-[10px] uppercase cursor-pointer"
+                >
+                  {envoiReouvertureEnCours
+                    ? 'Envoi...'
+                    : '📩 Envoyer la requête de réouverture au QG'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="block font-black text-[10px] uppercase text-amber-950">
+              Ou modifier uniquement le commentaire / observation
+            </label>
+            <textarea
+              rows="2"
+              disabled={licenceExpiree || !droits.modification || miseAJourCommentaireEnCours}
+              value={commentaireEditDraft}
+              onChange={(e) => setCommentaireEditDraft(e.target.value)}
+              className="w-full bg-white border border-amber-300 rounded-lg p-2 text-xs text-slate-900"
+            />
+            <div className="flex flex-wrap gap-2 justify-end">
+              {bureauxNonTransmisDisponibles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPvDoublonAlerte(null);
+                    setRechercheBureauInput('');
+                    setModalBureauOuverte(true);
+                  }}
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-black px-3.5 py-2 rounded-lg text-[10px] uppercase cursor-pointer"
+                >
+                  🔍 Choisir un autre bureau ({formaterNombre(bureauxNonTransmisDisponibles.length)})
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={licenceExpiree || !droits.modification || miseAJourCommentaireEnCours}
+                onClick={enregistrerCommentairePvExistant}
+                className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-black px-4 py-2 rounded-lg text-[10px] uppercase cursor-pointer"
+              >
+                {miseAJourCommentaireEnCours ? 'Enregistrement...' : '💾 Enregistrer le commentaire'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={verifierAvantEnvoi} className="space-y-4">
         <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
@@ -1081,7 +1826,7 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 px-2.5 py-0.5 rounded-full text-[9px] font-black">
               {estAdminOuSuperAdmin
                 ? 'Tous bureaux (Admin)'
-                : `${bureauxAutorises.length} bureau(x) affecté(s)`}
+                : `${formaterNombre(bureauxAutorises.length)} bureau(x) affecté(s)`}
             </span>
           </div>
 
@@ -1099,43 +1844,20 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
               className="w-full bg-slate-50 border border-slate-300 disabled:opacity-50 rounded-lg p-2.5 font-black text-slate-900 text-xs text-left flex justify-between items-center hover:border-red-600 transition cursor-pointer"
             >
               <span className="truncate">
-                {!typeScrutinActif
-                  ? '-- Créez d’abord un scrutin dans Scrutins Électoraux --'
-                  : !estAdminOuSuperAdmin && bureauxAutorises.length === 0
-                    ? '-- Aucun bureau de vote affecté à ce scrutateur --'
-                    : bureauActif
-                      ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau}) ${
-                          pvDejaTransmisPourCeBureau(bureauActif.id) ? ' [✅ PV DÉJÀ TRANSMIS]' : ''
-                        }`
-                      : '-- Cliquez pour sélectionner votre bureau de vote --'}
+                {bureauActif
+                  ? `${bureauActif.commune} — ${bureauActif.centre_vote} (${bureauActif.nom_bureau}) ${
+                      pvEnModification ? ' [✏️ MODIFICATION]' : ''
+                    }`
+                  : '-- Cliquez pour sélectionner votre bureau de vote --'}
               </span>
               <span className="text-red-600 shrink-0">🔍</span>
             </button>
-            {!estAdminOuSuperAdmin && bureauxAutorises.length === 0 && (
-              <p className="text-[10px] text-rose-600 font-bold mt-1">
-                ⚠️ Aucun bureau de vote ne vous est affecté. Demandez à l’administrateur de vous
-                affecter un bureau dans Gestion du personnel.
-              </p>
-            )}
-            {bureauActif && pvDejaTransmisPourCeBureau(bureauActif.id) && (
-              <p className="text-[10px] text-red-600 font-bold mt-1">
-                ⚠️ Ce bureau a déjà transmis son PV pour le scrutin {labelScrutinActif}. La saisie est
-                verrouillée pour éviter les doublons.
-              </p>
-            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase flex items-center justify-between">
-                <span>Nom du Représentant *</span>
-                <span className="text-[8.5px] text-emerald-700 font-bold">
-                  {chargementUtilisateur
-                    ? '⏳ Lecture base...'
-                    : utilisateurConnecte
-                      ? '🔒 Compte connecté'
-                      : '⚠️ Non connecté'}
-                </span>
+              <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase">
+                Nom du Représentant *
               </label>
               <input
                 type="text"
@@ -1143,21 +1865,18 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
                 tabIndex={-1}
                 required
                 value={nomScrutateur}
-                placeholder="EXPLOITANT NON CONNECTÉ"
                 className="w-full bg-slate-200/80 border border-slate-300 rounded-lg p-2 font-bold text-slate-800 text-xs uppercase cursor-not-allowed select-none"
               />
             </div>
             <div>
-              <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase flex items-center justify-between">
-                <span>Téléphone Scrutateur</span>
-                <span className="text-[8.5px] text-slate-500 font-bold">🔒 Table utilisateurs</span>
+              <label className="block font-black mb-1 text-[10px] text-slate-700 uppercase">
+                Téléphone Scrutateur
               </label>
               <input
                 type="tel"
                 readOnly
                 tabIndex={-1}
                 value={telScrutateur}
-                placeholder="NON RENSEIGNÉ"
                 className="w-full bg-slate-200/80 border border-slate-300 rounded-lg p-2 font-mono font-bold text-slate-800 text-xs cursor-not-allowed select-none"
               />
             </div>
@@ -1169,112 +1888,73 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             <span className="font-black text-black uppercase text-xs flex items-center gap-1.5">
               <span>📊</span> 2. RÉSULTATS DU PROCÈS-VERBAL
             </span>
-            {numVotants > 0 && (
+            {bureauActif && numVotants > 0 && (
               <span
-                className={`px-2.5 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-black uppercase border-2 shadow-xs ${
                   coherenceArithmetique
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
-                    : 'bg-red-50 text-red-700 border border-red-300'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-400'
+                    : 'bg-red-50 text-red-700 border-red-400'
                 }`}
               >
                 {coherenceArithmetique
-                  ? `✓ PV Cohérent (${totalVoixSaisies} / ${suffragesExprimesCalcules} exprimés)`
-                  : depassementInscrits
-                    ? `🚨 FRAUDE : Votants (${numVotants}) > Inscrits (${numInscrits})`
-                    : depassementVotants
-                      ? `⚠️ Nuls (${numNuls}) > Votants (${numVotants})`
-                      : voixRestantesARepartir > 0
-                        ? `⚠️ Reste ${voixRestantesARepartir} voix à répartir`
-                        : `🚨 Surplus de ${Math.abs(voixRestantesARepartir)} voix`}
+                  ? `✓ PV Cohérent (${formaterNombre(totalVoixSaisies)} / ${formaterNombre(
+                      suffragesExprimesCalcules
+                    )} exprimés)`
+                  : `⚠️ RESTE ${formaterNombre(voixRestantesARepartir)} VOIX À RÉPARTIR`}
               </span>
             )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
-              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase flex items-center justify-between">
-                <span>Inscrits</span>
-                <span className="text-[8.5px] text-slate-500 font-bold">🔒 Fixe</span>
+              <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">
+                Inscrits
               </label>
               <input
-                type="number"
+                type="text"
                 readOnly
                 tabIndex={-1}
-                value={inscritsPv}
-                placeholder="0"
+                value={inscritsPv ? formaterNombre(inscritsPv) : '0'}
                 className="w-full bg-slate-200/80 border border-slate-300 rounded-lg p-2 font-mono font-black text-slate-700 text-center text-xs cursor-not-allowed select-none"
               />
             </div>
-
             <div>
               <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">
-                Votants *{' '}
-                {numInscrits > 0 && (
-                  <span className="text-slate-500 font-normal">(max {numInscrits})</span>
-                )}
+                Votants *
               </label>
               <input
                 type="number"
                 min="0"
                 max={numInscrits > 0 ? numInscrits : undefined}
-                disabled={
-                  !bureauActif ||
-                  !peutTransmettre ||
-                  pvDejaTransmisPourCeBureau(bureauActif?.id)
-                }
+                disabled={!bureauActif || !peutTransmettre || saisieVerrouilleePourBureau}
                 required
                 value={votantsPv}
                 onChange={(e) => handleChangeVotants(e.target.value)}
-                placeholder="0"
-                className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
-                  !bureauActif ||
-                  !peutTransmettre ||
-                  pvDejaTransmisPourCeBureau(bureauActif?.id)
-                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                    : depassementInscrits
-                      ? 'bg-red-50 border-red-600 text-red-700'
-                      : 'bg-slate-50 border-slate-300 text-red-600 focus:border-red-600'
-                }`}
+                className="w-full border border-slate-300 rounded-lg p-2 font-mono font-black text-center text-xs text-red-600 disabled:bg-slate-100"
               />
             </div>
-
             <div>
               <label className="block font-black mb-1 text-[9.5px] text-slate-700 uppercase">
-                Nuls{' '}
-                {numVotants > 0 && (
-                  <span className="text-slate-500 font-normal">(max {numVotants})</span>
-                )}
+                Nuls
               </label>
               <input
                 type="number"
                 min="0"
                 max={numVotants}
                 disabled={
-                  !bureauActif ||
-                  !peutTransmettre ||
-                  numVotants === 0 ||
-                  pvDejaTransmisPourCeBureau(bureauActif?.id)
+                  !bureauActif || !peutTransmettre || numVotants === 0 || saisieVerrouilleePourBureau
                 }
                 value={bulletinsNuls}
                 onChange={(e) => handleChangeNuls(e.target.value)}
-                placeholder="0"
-                className={`w-full border rounded-lg p-2 font-mono font-black text-center text-xs focus:outline-none ${
-                  !bureauActif ||
-                  !peutTransmettre ||
-                  numVotants === 0 ||
-                  pvDejaTransmisPourCeBureau(bureauActif?.id)
-                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                    : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-red-600'
-                }`}
+                className="w-full border border-slate-300 rounded-lg p-2 font-mono font-black text-center text-xs disabled:bg-slate-100"
               />
             </div>
-
             <div>
               <label className="block font-black mb-1 text-[9.5px] text-emerald-700 uppercase">
-                Exprimés <span className="text-[8.5px] font-normal">(Vot. - Nuls)</span>
+                Exprimés
               </label>
               <div className="w-full bg-emerald-50 border border-emerald-300 rounded-lg p-2 font-mono font-black text-emerald-800 text-center text-xs">
-                {suffragesExprimesCalcules}
+                {formaterNombre(suffragesExprimesCalcules)}
               </div>
             </div>
           </div>
@@ -1283,75 +1963,56 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             <span className="block font-black text-[10px] text-slate-800 uppercase">
               Voix par liste ({labelScrutinActif}) :
             </span>
-            {listesPourScrutinActif.length === 0 ? (
-              <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-amber-800 font-bold text-[10px]">
-                Aucune liste enregistrée pour ce scrutin.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {listesPourScrutinActif.map((liste) => {
-                  const voixActuelles = Math.max(0, parseInt(voixParListe[liste.id] || '0', 10));
-                  const maxPourCetteListe = voixActuelles + Math.max(0, voixRestantesARepartir);
-                  return (
-                    <div
-                      key={liste.id}
-                      className={`flex items-center justify-between p-2.5 rounded-lg border ${
-                        liste.est_parti_client
-                          ? 'bg-amber-50/60 border-amber-400'
-                          : 'bg-slate-50 border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                        <span
-                          className="w-4 h-4 rounded-full shrink-0 border border-slate-400 shadow-xs"
-                          style={{ backgroundColor: liste.couleur_hex || '#334155' }}
-                        />
-                        <div className="min-w-0">
-                          <span className="font-black text-slate-900 text-xs uppercase block truncate">
-                            {liste.sigle_parti}{' '}
-                            {liste.est_parti_client && (
-                              <span className="bg-amber-600 text-white px-1.5 py-0.5 rounded text-[8.5px] ml-1">
-                                NOTRE PARTI
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-[10px] text-slate-600 block truncate">
-                            {liste.nom_parti}
-                          </span>
-                        </div>
-                      </div>
-                      <input
-                        type="number"
-                        min="0"
-                        max={maxPourCetteListe}
-                        disabled={
-                          !peutTransmettre ||
-                          suffragesExprimesCalcules === 0 ||
-                          pvDejaTransmisPourCeBureau(bureauActif?.id)
-                        }
-                        placeholder="0"
-                        value={voixParListe[liste.id] || ''}
-                        onChange={(e) => handleChangeVoixListe(liste.id, e.target.value)}
-                        className={`w-24 border rounded-lg p-2 font-mono font-black text-right text-xs focus:outline-none shadow-xs ${
-                          !peutTransmettre ||
-                          suffragesExprimesCalcules === 0 ||
-                          pvDejaTransmisPourCeBureau(bureauActif?.id)
-                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                            : 'bg-white border-slate-300 text-red-600 focus:border-red-600'
-                        }`}
-                      />
+            {listesPourScrutinActif.map((liste) => {
+              const voixActuelles = Math.max(0, parseInt(voixParListe[liste.id] || '0', 10));
+              const maxPourCetteListe = voixActuelles + Math.max(0, voixRestantesARepartir);
+              return (
+                <div
+                  key={liste.id}
+                  className={`flex items-center justify-between p-2.5 rounded-lg border ${
+                    liste.est_parti_client
+                      ? 'bg-amber-50/60 border-amber-400'
+                      : 'bg-slate-50 border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 border border-slate-400"
+                      style={{ backgroundColor: liste.couleur_hex || '#334155' }}
+                    />
+                    <div className="min-w-0">
+                      <span className="font-black text-slate-900 text-xs uppercase block truncate">
+                        {liste.sigle_parti}
+                      </span>
+                      <span className="text-[10px] text-slate-600 block truncate">
+                        {liste.nom_parti}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max={maxPourCetteListe}
+                    disabled={
+                      !peutTransmettre ||
+                      suffragesExprimesCalcules === 0 ||
+                      saisieVerrouilleePourBureau
+                    }
+                    placeholder="0"
+                    value={voixParListe[liste.id] || ''}
+                    onChange={(e) => handleChangeVoixListe(liste.id, e.target.value)}
+                    className="w-24 border border-slate-300 rounded-lg p-2 font-mono font-black text-right text-xs text-red-600 disabled:bg-slate-100"
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-3">
           <div className="flex justify-between items-center border-b border-slate-200 pb-2.5">
-            <span className="font-black text-black uppercase text-xs flex items-center gap-1.5">
-              <span>📸</span> 3. SCANNER LE PROCÈS-VERBAL SIGNÉ (PDF)
+            <span className="font-black text-black uppercase text-xs">
+              📸 3. SCANNER LE PROCÈS-VERBAL SIGNÉ (PDF)
             </span>
             <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-700 cursor-pointer">
               <input
@@ -1377,66 +2038,104 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
           <div className="flex gap-2 flex-wrap">
             <button
               type="button"
-              disabled={
-                !peutTransmettre ||
-                traitementScanEnCours ||
-                pvDejaTransmisPourCeBureau(bureauActif?.id)
-              }
-              onClick={() => fileInputScanRef.current?.click()}
-              className={`flex-1 font-black py-3 px-3 rounded-xl text-xs uppercase shadow-md transition flex items-center justify-center gap-2 ${
-                !peutTransmettre
-                  ? 'bg-slate-400 text-slate-100 cursor-not-allowed'
-                  : pagesScannees.length > 0
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                    : 'bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white cursor-pointer'
-              }`}
+              onClick={handleClicScanPv}
+              className="flex-1 bg-gradient-to-r from-red-600 to-orange-600 text-white font-black py-3 px-3 rounded-xl text-xs uppercase cursor-pointer"
             >
-              <span>{pagesScannees.length > 0 ? '✅' : '📷'}</span>
-              <span>
-                {traitementScanEnCours
-                  ? 'Amélioration en cours...'
-                  : pagesScannees.length === 0
-                    ? 'Photographier / Scanner le PV (Requis)'
-                    : `PV Scanné (${pagesScannees.length} page(s)) - Ajouter`}
-              </span>
+              {traitementScanEnCours
+                ? 'Traitement du scan...'
+                : pagesScannees.length === 0
+                  ? aUnScanDisponible
+                    ? '➕ Ajouter / Rescanner des pages'
+                    : '📷 Photographier / Scanner le PV (Requis)'
+                  : `➕ Ajouter une page (${formaterNombre(pagesScannees.length)} scannée(s))`}
             </button>
             {pagesScannees.length > 0 && (
-              <button
-                type="button"
-                onClick={telechargerPdfLocal}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-black py-3 px-4 rounded-xl text-xs uppercase transition cursor-pointer"
-              >
-                📄 Voir PDF
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={telechargerPdfLocal}
+                  className="bg-slate-100 border border-slate-300 font-black py-3 px-4 rounded-xl text-xs uppercase cursor-pointer"
+                >
+                  📄 Voir PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={effacerTousScans}
+                  className="bg-rose-50 text-rose-700 border border-rose-300 font-black py-3 px-3 rounded-xl text-xs uppercase cursor-pointer"
+                >
+                  🗑️ Effacer tout
+                </button>
+              </>
             )}
           </div>
 
+          {/* Scan PDF déjà enregistré sur le PV en modification */}
+          {pvEnModification && pvExistantScanUrl && conserverScanExistant && (
+            <div className="bg-blue-50 border border-blue-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-blue-950 font-semibold">
+                📎 Scan déjà transmis conservé :{' '}
+                <strong>{pvExistantScanNom || 'PV_enregistre.pdf'}</strong>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={pvExistantScanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-blue-900 text-white px-3 py-1.5 rounded-lg text-[10px] font-black uppercase"
+                >
+                  👁️ Ouvrir PDF
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setConserverScanExistant(false)}
+                  className="bg-white text-rose-700 border border-rose-300 px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer"
+                >
+                  Retirer
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Aperçu visuel des pages scannées */}
           {pagesScannees.length > 0 && (
-            <div className="grid grid-cols-3 gap-2 pt-1">
-              {pagesScannees.map((src, idx) => (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+              {pagesScannees.map((imgData, idx) => (
                 <div
                   key={idx}
-                  className="relative bg-slate-100 rounded-xl p-1.5 border border-slate-300 shadow-xs"
+                  className="relative border border-slate-300 rounded-xl overflow-hidden bg-slate-100"
                 >
                   <img
-                    src={src}
-                    alt={`Page ${idx + 1}`}
-                    className="w-full h-24 object-cover rounded-lg"
+                    src={imgData}
+                    alt={`Page PV ${idx + 1}`}
+                    className="w-full h-36 object-cover"
                   />
-                  <span className="absolute bottom-2.5 left-2.5 bg-white text-slate-900 text-[9px] font-black px-1.5 py-0.5 rounded border border-slate-300">
-                    Page {idx + 1}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPagesScannees((prev) => prev.filter((_, i) => i !== idx))}
-                    className="absolute top-2.5 right-2.5 bg-red-600 text-white w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center cursor-pointer shadow-xs"
-                  >
-                    ✕
-                  </button>
+                  <div className="px-2 py-1 bg-slate-900/85 text-white flex items-center justify-between text-[10px] font-bold">
+                    <span>Page {idx + 1}</span>
+                    <button
+                      type="button"
+                      onClick={() => supprimerPageScan(idx)}
+                      className="text-rose-300 hover:text-white font-black cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+        </div>
+
+        <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-md space-y-2">
+          <label className="block font-black text-black uppercase text-xs">
+            📝 4. OBSERVATIONS / COMMENTAIRES (OPTIONNEL)
+          </label>
+          <textarea
+            rows="2"
+            disabled={!bureauActif || !peutTransmettre || saisieVerrouilleePourBureau}
+            value={observationsPv}
+            onChange={(e) => setObservationsPv(e.target.value)}
+            className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs"
+          />
         </div>
 
         <button
@@ -1446,303 +2145,149 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
             sauvegardeEnCours ||
             !typeScrutinActif ||
             !bureauActif ||
-            pvDejaTransmisPourCeBureau(bureauActif?.id)
+            !coherenceArithmetique ||
+            saisieVerrouilleePourBureau
           }
-          className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer"
+          className="w-full bg-gradient-to-r from-red-600 to-orange-600 disabled:opacity-50 text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer"
         >
-          {licenceExpiree
-            ? '🔒 LICENCE EXPIRÉE (LECTURE SEULE)'
-            : !peutTransmettre
-              ? '🔒 TRANSMISSION NON AUTORISÉE'
-              : sauvegardeEnCours
-                ? 'Transmission au QG...'
-                : pvDejaTransmisPourCeBureau(bureauActif?.id)
-                  ? '🔒 PV DÉJÀ TRANSMIS POUR CE BUREAU'
-                  : '🚀 Transmettre le PV et les Résultats au QG'}
+          {sauvegardeEnCours
+            ? 'Transmission au QG...'
+            : pvEnModification
+              ? '💾 Enregistrer la modification et renvoyer au QG'
+              : '🚀 Transmettre le PV et les Résultats au QG'}
         </button>
       </form>
 
       <div className="bg-white rounded-xl border border-slate-300 overflow-hidden shadow-xl text-slate-900 mt-6">
         <div className="p-3.5 bg-slate-100 border-b border-slate-200 flex justify-between items-center">
-          <span className="font-black uppercase text-xs text-slate-900 flex items-center gap-1.5">
-            <span>📋</span> PV TRANSMIS ({pvVisibles.length})
-          </span>
-          <span className="text-[10px] text-red-600 font-extrabold uppercase bg-red-50 px-2 py-0.5 rounded border border-red-200">
-            Cliquer pour consulter
+          <span className="font-black uppercase text-xs">
+            📋 PV TRANSMIS ({formaterNombre(pvVisibles.length)})
           </span>
         </div>
-
         <div className="divide-y divide-slate-200 max-h-64 overflow-y-auto">
-          {pvVisibles.length === 0 ? (
-            <div className="p-6 text-center text-slate-500 font-bold text-xs">
-              Aucun PV transmis pour le moment.
-            </div>
-          ) : (
-            pvVisibles.map((pv) => {
-              const b = bureaux.find((bx) => String(bx.id) === String(pv.id_bureau));
-              const scr = scrutins.find((s) => s.code_scrutin === pv.type_scrutin);
-              const estLocalUniquement = String(pv.id).startsWith('local_');
-              return (
-                <div
-                  key={pv.id}
-                  onClick={() => setPvConsulte(pv)}
-                  title="Cliquez pour ouvrir et consulter le détail complet de ce PV"
-                  className="p-3.5 flex justify-between items-center hover:bg-red-50/60 active:bg-red-50 cursor-pointer transition group"
-                >
-                  <div className="min-w-0 pr-2">
-                    <span className="font-black text-slate-900 group-hover:text-red-700 uppercase text-xs block truncate transition">
-                      {b
-                        ? `${b.commune ? b.commune + ' — ' : ''}${b.nom_bureau}`
-                        : `Bureau #${pv.id_bureau}`}{' '}
-                      ({scr ? scr.nom_scrutin : pv.type_scrutin})
-                    </span>
-                    <span className="text-[10px] text-slate-600 mt-0.5 block font-medium">
-                      Inscrits : {pv.inscrits_pv} • Votants : {pv.votants_pv} • Exprimés :{' '}
-                      {pv.suffrages_exprimes}
-                      {pv.raison_absence_scan ? ` • ⚠️ Sans scan (${pv.raison_absence_scan})` : ''}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="bg-slate-100 group-hover:bg-red-600 text-slate-700 group-hover:text-white border border-slate-300 group-hover:border-red-600 font-black px-2.5 py-1 rounded-lg text-[9.5px] uppercase transition">
-                      👁️ Consulter
-                    </span>
-                    {estLocalUniquement ? (
-                      <span className="bg-amber-100 text-amber-800 border border-amber-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
-                        ⏳ Local uniquement
-                      </span>
-                    ) : (
-                      <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
-                        Cloud ✓
-                      </span>
-                    )}
-                  </div>
+          {pvVisibles.map((pv) => {
+            const b = bureaux.find((bx) => String(bx.id) === String(pv.id_bureau));
+            const scr = scrutins.find((s) => codesScrutinEquivalents(s.code_scrutin, pv.type_scrutin));
+            return (
+              <div
+                key={pv.id}
+                onClick={() => setPvConsulte(pv)}
+                className="p-3.5 flex justify-between items-center hover:bg-red-50/60 cursor-pointer"
+              >
+                <div>
+                  <span className="font-black text-slate-900 uppercase text-xs block">
+                    {b ? `${b.commune ? b.commune + ' — ' : ''}${b.nom_bureau}` : `Bureau #${pv.id_bureau}`}{' '}
+                    ({scr ? scr.nom_scrutin : pv.type_scrutin})
+                  </span>
+                  <span className="text-[10px] text-slate-600">
+                    Scrutateur : {pv.nom_scrutateur || '—'} • Statut :{' '}
+                    {pv.statut_validation || 'EN_ATTENTE'}
+                    {pv.demande_reouverture_statut === 'EN_ATTENTE'
+                      ? ' • 📩 Réouverture demandée'
+                      : pv.demande_reouverture_statut === 'ACCEPTEE'
+                        ? ' • 🔓 Réouverture acceptée'
+                        : ''}
+                  </span>
                 </div>
-              );
-            })
-          )}
+                <span className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold px-2.5 py-1 rounded-lg text-[9px] uppercase">
+                  {String(pv.id).startsWith('local_') ? 'Local' : 'Cloud ✓'}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
       {pvConsulte && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="bg-slate-900 text-white px-4 py-3.5 flex justify-between items-center">
-              <div className="flex items-center gap-2">
-                <span className="text-lg">📄</span>
-                <div>
-                  <h4 className="font-black uppercase text-xs tracking-wider">
-                    PROCÈS-VERBAL —{' '}
-                    {scrutins.find((s) => s.code_scrutin === pvConsulte.type_scrutin)?.nom_scrutin ||
-                      pvConsulte.type_scrutin}
-                  </h4>
-                  <p className="text-[10px] text-slate-300">
-                    {bureauPvConsulte
-                      ? `${bureauPvConsulte.commune ? bureauPvConsulte.commune + ' • ' : ''}${
-                          bureauPvConsulte.centre_vote || ''
-                        } (${bureauPvConsulte.nom_bureau})`
-                      : `Bureau #${pvConsulte.id_bureau}`}
-                  </p>
-                </div>
-              </div>
+        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl border border-slate-300 w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-900 text-white px-4 py-3 flex justify-between items-center">
+              <h4 className="font-black uppercase text-xs">PROCÈS-VERBAL</h4>
               <button
                 type="button"
                 onClick={() => setPvConsulte(null)}
-                className="text-slate-300 hover:text-white bg-slate-800 hover:bg-red-600 w-7 h-7 rounded-lg flex items-center justify-center font-bold transition cursor-pointer"
+                className="text-slate-300 hover:text-white font-bold cursor-pointer"
               >
                 ✕
               </button>
             </div>
-
-            <div className="p-4 overflow-y-auto space-y-4">
-              <div className="flex flex-wrap justify-between items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <div className="text-[10px] text-slate-700 space-y-0.5">
-                  <div>
-                    Scrutateur :{' '}
-                    <strong className="text-slate-900 uppercase">
-                      {pvConsulte.nom_scrutateur || 'Non renseigné'}
-                    </strong>
-                  </div>
-                  {pvConsulte.telephone_scrutateur && (
-                    <div>
-                      Téléphone :{' '}
-                      <strong className="font-mono text-slate-900">
-                        {pvConsulte.telephone_scrutateur}
-                      </strong>
-                    </div>
-                  )}
-                  {pvConsulte.created_at && (
-                    <div>
-                      Transmis le :{' '}
-                      <strong>{new Date(pvConsulte.created_at).toLocaleString('fr-FR')}</strong>
-                    </div>
-                  )}
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase border ${
-                    pvConsulte.statut_validation === 'VALIDE'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                      : pvConsulte.statut_validation === 'REJETE'
-                        ? 'bg-red-50 text-red-700 border-red-300'
-                        : 'bg-amber-50 text-amber-700 border-amber-300'
-                  }`}
-                >
-                  {pvConsulte.statut_validation || 'EN_ATTENTE'}
-                </span>
+            <div className="p-4 space-y-3 text-xs overflow-y-auto flex-1">
+              <div>
+                Scrutateur : <strong>{pvConsulte.nom_scrutateur || '—'}</strong> • Statut :{' '}
+                <strong>{pvConsulte.statut_validation || 'EN_ATTENTE'}</strong>
               </div>
-
-              <div className="grid grid-cols-4 gap-2 text-center">
-                <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
-                  <span className="block text-[9px] font-black text-slate-600 uppercase">
-                    Inscrits
-                  </span>
-                  <span className="font-mono font-black text-sm text-slate-900">
-                    {pvConsulte.inscrits_pv ?? 0}
-                  </span>
-                </div>
-                <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
-                  <span className="block text-[9px] font-black text-slate-600 uppercase">
-                    Votants
-                  </span>
-                  <span className="font-mono font-black text-sm text-red-600">
-                    {pvConsulte.votants_pv ?? 0}
-                  </span>
-                </div>
-                <div className="bg-slate-100 border border-slate-300 rounded-xl p-2.5">
-                  <span className="block text-[9px] font-black text-slate-600 uppercase">
-                    Nuls
-                  </span>
-                  <span className="font-mono font-black text-sm text-slate-900">
-                    {pvConsulte.bulletins_nuls ?? 0}
-                  </span>
-                </div>
-                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-2.5">
-                  <span className="block text-[9px] font-black text-emerald-700 uppercase">
-                    Exprimés
-                  </span>
-                  <span className="font-mono font-black text-sm text-emerald-800">
-                    {pvConsulte.suffrages_exprimes ?? 0}
-                  </span>
-                </div>
+              <div>
+                Inscrits : <strong>{formaterNombre(pvConsulte.inscrits_pv)}</strong> • Votants :{' '}
+                <strong>{formaterNombre(pvConsulte.votants_pv)}</strong> • Exprimés :{' '}
+                <strong>{formaterNombre(pvConsulte.suffrages_exprimes)}</strong>
               </div>
-
-              {pvConsulte.inscrits_pv > 0 && (
-                <div className="text-[10px] text-slate-600 font-bold text-right">
-                  Taux de participation :{' '}
-                  <span className="text-slate-900 font-black">
-                    {((pvConsulte.votants_pv / pvConsulte.inscrits_pv) * 100).toFixed(1)}%
-                  </span>
+              {(pvConsulte.observations_scrutateur ||
+                lireObservationLocaleSecours(entrepriseId, pvConsulte.id)) && (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px]">
+                  Observation :{' '}
+                  <strong>
+                    {pvConsulte.observations_scrutateur ||
+                      lireObservationLocaleSecours(entrepriseId, pvConsulte.id)}
+                  </strong>
                 </div>
               )}
 
-              <div className="space-y-2">
-                <h5 className="font-black uppercase text-[10px] text-slate-800 border-b border-slate-200 pb-1.5">
-                  Répartition des suffrages exprimés par liste
-                </h5>
-                {detailVoixConsulte.length === 0 ? (
-                  <p className="text-center text-slate-500 italic py-3 text-[11px]">
-                    Aucun détail de voix enregistré.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {detailVoixConsulte.map((item, index) => {
-                      const pct =
-                        pvConsulte.suffrages_exprimes > 0
-                          ? ((item.voix / pvConsulte.suffrages_exprimes) * 100).toFixed(1)
-                          : '0.0';
-                      return (
-                        <div
-                          key={item.id_liste || index}
-                          className={`flex items-center justify-between p-2.5 rounded-xl border ${
-                            item.est_parti_client
-                              ? 'bg-amber-50/70 border-amber-400'
-                              : 'bg-slate-50 border-slate-200'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                            <span
-                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-slate-400"
-                              style={{ backgroundColor: item.couleur || '#334155' }}
-                            />
-                            <div className="min-w-0">
-                              <span className="font-black text-slate-900 text-xs uppercase block truncate">
-                                {item.sigle}{' '}
-                                {item.est_parti_client && (
-                                  <span className="bg-amber-600 text-white px-1.5 py-0.5 rounded text-[8px] ml-1">
-                                    NOTRE PARTI
-                                  </span>
-                                )}
-                              </span>
-                              <span className="text-[10px] text-slate-600 block truncate">
-                                {item.nom_parti}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span className="font-mono font-black text-xs text-slate-900 block">
-                              {item.voix} voix
-                            </span>
-                            <span className="font-mono text-[10px] font-bold text-slate-500">
-                              {pct}%
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {pvConsulte.url_pv_pdf ? (
-                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center justify-between gap-3">
-                  <div className="text-[10px] text-emerald-900 font-bold">
-                    ✅ Copie numérique du PV signée disponible
-                  </div>
+              {pvConsulte.url_pv_pdf && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-blue-950 truncate">
+                    📄 {pvConsulte.nom_fichier_pdf || 'PV_scanne.pdf'}
+                  </span>
                   <a
                     href={pvConsulte.url_pv_pdf}
                     target="_blank"
-                    rel="noopener noreferrer"
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3.5 py-2 rounded-lg text-[10px] uppercase shadow-xs transition shrink-0"
+                    rel="noreferrer"
+                    className="bg-blue-900 text-white px-3 py-1 rounded-lg text-[10px] font-black uppercase shrink-0"
                   >
-                    📄 Ouvrir le PDF scanné
+                    Ouvrir PDF
                   </a>
                 </div>
-              ) : (
-                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-1">
-                  <span className="font-black text-[10px] text-amber-900 uppercase block">
-                    ⚠️ PV transmis sans scan numérique
-                  </span>
-                  <p className="text-[10px] text-slate-700 font-medium">
-                    Motif indiqué :{' '}
-                    <strong>
-                      {pvConsulte.raison_absence_scan || 'Aucune justification enregistrée'}
-                    </strong>
-                  </p>
+              )}
+
+              {scansConsulteLocaux.length > 0 && (
+                <div className="grid grid-cols-2 gap-2">
+                  {scansConsulteLocaux.map((imgData, idx) => (
+                    <div
+                      key={idx}
+                      className="border border-slate-200 rounded-lg overflow-hidden bg-slate-100"
+                    >
+                      <img
+                        src={imgData}
+                        alt={`Scan ${idx + 1}`}
+                        className="w-full h-32 object-cover"
+                      />
+                    </div>
+                  ))}
                 </div>
               )}
-            </div>
 
-            <div className="bg-slate-100 px-4 py-3 border-t border-slate-200 flex justify-between items-center">
-              <div>
-                {estAdminOuSuperAdmin && droits.suppression && (
-                  <button
-                    type="button"
-                    disabled={licenceExpiree}
-                    onClick={() => demanderSuppressionPv(pvConsulte)}
-                    className={`font-black px-3 py-2 rounded-xl text-[10px] uppercase shadow-xs transition flex items-center gap-1.5 ${
-                      licenceExpiree
-                        ? 'bg-slate-400 text-slate-100 cursor-not-allowed'
-                        : 'bg-red-600 hover:bg-red-500 text-white cursor-pointer'
-                    }`}
-                  >
-                    <span>🗑️</span>
-                    <span>Supprimer (Test)</span>
-                  </button>
-                )}
-              </div>
+              {detailVoixConsulte.map((d, i) => (
+                <div key={i} className="flex justify-between border-b border-slate-100 py-1">
+                  <span>
+                    {d.sigle} — {d.nom_parti}
+                  </span>
+                  <strong>{formaterNombre(d.voix)} voix</strong>
+                </div>
+              ))}
+            </div>
+            <div className="bg-slate-100 px-4 py-3 flex justify-between">
+              {estAdminOuSuperAdmin && droits.suppression && (
+                <button
+                  type="button"
+                  onClick={() => demanderSuppressionPv(pvConsulte)}
+                  className="bg-red-600 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
+                >
+                  🗑️ Supprimer
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPvConsulte(null)}
-                className="bg-slate-900 hover:bg-slate-800 text-white font-black px-5 py-2 rounded-xl text-xs uppercase transition cursor-pointer"
+                className="bg-slate-900 text-white font-black px-4 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer"
               >
                 Fermer
               </button>
@@ -1752,40 +2297,23 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       )}
 
       {modaleConfirmationSuppressionOuverte && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md p-5 text-center space-y-4">
-            <div className="w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border bg-red-100 border-red-300 text-red-600">
-              ⚠️
-            </div>
-            <div>
-              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">
-                CONFIRMATION DE SUPPRESSION
-              </h4>
-              <p className="text-xs text-slate-700 mt-2 font-bold">
-                Voulez-vous vraiment supprimer ce PV transmis pour recommencer la saisie ?
-              </p>
-              <p className="text-[10px] text-slate-500 mt-1">
-                Cette action libérera le bureau de vote et effacera les données de test.
-              </p>
-            </div>
-            <div className="flex items-center gap-2.5 pt-2">
+        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl p-5 max-w-md w-full text-center space-y-4">
+            <h4 className="font-black uppercase text-xs">Confirmation de suppression</h4>
+            <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setModaleConfirmationSuppressionOuverte(false);
-                  setPvASupprimer(null);
-                }}
-                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2.5 rounded-xl text-xs uppercase border border-slate-300 transition cursor-pointer"
+                onClick={() => setModaleConfirmationSuppressionOuverte(false)}
+                className="flex-1 bg-slate-200 py-2 rounded-xl font-bold text-xs uppercase cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="button"
-                disabled={!peutSupprimer}
                 onClick={confirmerSuppressionPv}
-                className="flex-1 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                className="flex-1 bg-red-600 text-white py-2 rounded-xl font-black text-xs uppercase cursor-pointer"
               >
-                Oui, Supprimer ✓
+                Oui, Supprimer
               </button>
             </div>
           </div>
@@ -1793,118 +2321,46 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       )}
 
       {modaleConfirmationOuverte && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-md p-5 text-center space-y-4">
-            <div
-              className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
-                pagesScannees.length > 0
-                  ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
-                  : 'bg-amber-100 border-amber-300 text-amber-700'
-              }`}
-            >
-              {pagesScannees.length > 0 ? '📄' : '⚠️'}
-            </div>
-
-            <div>
-              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">
-                {pagesScannees.length > 0
-                  ? 'CONFIRMATION DE TRANSMISSION'
-                  : 'PROCÈS-VERBAL NON SCANNÉ'}
-              </h4>
-
-              {pagesScannees.length > 0 ? (
-                <p className="text-xs text-slate-700 mt-1.5 font-bold">
-                  Voulez-vous réellement envoyer ce Procès-Verbal et les résultats au QG pour le
-                  bureau <span className="text-red-600">{bureauActif?.nom_bureau}</span> ?
-                </p>
-              ) : (
-                <div className="mt-2 text-left bg-amber-50 border border-amber-300 p-3 rounded-xl space-y-2">
-                  <p className="text-[11px] font-black text-amber-900 uppercase">
-                    Alerte : Vous n&apos;avez pas photographié ou scanné le PV pour ce bureau.
-                  </p>
-                  <p className="text-[10px] text-slate-700">
-                    Il est fortement recommandé de le faire. Si vous êtes dans l&apos;impossibilité
-                    technique de le faire, veuillez cocher la case ci-dessous et indiquer la raison
-                    exacte pour autoriser l&apos;envoi :
-                  </p>
-
-                  <label className="flex items-center gap-2 pt-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={certifieAbsenceScan}
-                      onChange={(e) => setCertifieAbsenceScan(e.target.checked)}
-                      className="accent-red-600 w-4 h-4 shrink-0"
-                    />
-                    <span className="text-[10px] font-bold text-slate-900 uppercase">
-                      Je certifie être dans l&apos;impossibilité absolue de scanner le PV
-                    </span>
-                  </label>
-
-                  {certifieAbsenceScan && (
-                    <div className="pt-1">
-                      <label className="block text-[9.5px] font-bold text-slate-700 uppercase mb-1">
-                        Indiquez les raisons (Obligatoire) *
-                      </label>
-                      <textarea
-                        rows="2"
-                        value={raisonAbsenceScan}
-                        onChange={(e) => setRaisonAbsenceScan(e.target.value)}
-                        placeholder="Ex: Téléphone déchargé, appareil photo cassé, absence de connexion caméra..."
-                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-red-600"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="mt-3 bg-slate-100 p-2.5 rounded-xl border border-slate-200 text-[10px] text-slate-700 font-mono space-y-0.5 text-left">
-                <div>
-                  Représentant : <strong>{nomScrutateur}</strong>
-                </div>
-                {telScrutateur && (
-                  <div>
-                    Téléphone : <strong>{telScrutateur}</strong>
-                  </div>
+        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl p-5 max-w-md w-full space-y-3">
+            <h4 className="font-black uppercase text-xs text-center">
+              {aUnScanDisponible ? 'Confirmation de transmission' : 'PV non scanné'}
+            </h4>
+            {!aUnScanDisponible && (
+              <div className="bg-amber-50 border border-amber-300 p-3 rounded-xl space-y-2">
+                <label className="flex items-center gap-2 text-[10px] font-bold">
+                  <input
+                    type="checkbox"
+                    checked={certifieAbsenceScan}
+                    onChange={(e) => setCertifieAbsenceScan(e.target.checked)}
+                  />
+                  <span>Je certifie l&apos;impossibilité de scanner le PV</span>
+                </label>
+                {certifieAbsenceScan && (
+                  <textarea
+                    rows="2"
+                    value={raisonAbsenceScan}
+                    onChange={(e) => setRaisonAbsenceScan(e.target.value)}
+                    placeholder="Motif obligatoire..."
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs"
+                  />
                 )}
-                <div>
-                  Bureau : <strong>{bureauActif?.nom_bureau}</strong>
-                </div>
-                <div>
-                  Inscrits : <strong>{numInscrits}</strong> | Votants : <strong>{numVotants}</strong>
-                </div>
-                <div>
-                  Nuls : <strong>{numNuls}</strong> | Exprimés :{' '}
-                  <strong>{suffragesExprimesCalcules}</strong>
-                </div>
-                <div>
-                  Pièce jointe :{' '}
-                  <strong className={pagesScannees.length > 0 ? 'text-emerald-700' : 'text-red-600'}>
-                    {pagesScannees.length > 0
-                      ? `${pagesScannees.length} page(s) scannée(s)`
-                      : 'Aucune (Sans scan)'}
-                  </strong>
-                </div>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2.5 pt-2">
+            )}
+            <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setModaleConfirmationOuverte(false)}
-                className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2.5 rounded-xl text-xs uppercase border border-slate-300 transition cursor-pointer"
+                className="flex-1 bg-slate-200 py-2 rounded-xl font-bold text-xs uppercase cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="button"
                 onClick={envoyerPvAuQg}
-                disabled={
-                  !peutTransmettre ||
-                  (pagesScannees.length === 0 && (!certifieAbsenceScan || !raisonAbsenceScan.trim()))
-                }
-                className="flex-1 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+                className="flex-1 bg-red-600 text-white py-2 rounded-xl font-black text-xs uppercase cursor-pointer"
               >
-                Oui, Envoyer ✓
+                Oui, Envoyer
               </button>
             </div>
           </div>
@@ -1912,107 +2368,74 @@ export default function SaisieTerrainScanPv({ entrepriseId: propEntrepriseId = '
       )}
 
       {modalBureauOuverte && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
-              <h4 className="font-black text-slate-900 uppercase text-xs tracking-wider">
-                🔍 SÉLECTIONNER UN BUREAU DE VOTE ({labelScrutinActif})
+        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl border border-slate-300 w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-100 px-4 py-3 border-b flex justify-between items-center">
+              <h4 className="font-black uppercase text-xs">
+                🔍 Sélectionner un bureau ({labelScrutinActif})
               </h4>
               <button
                 type="button"
                 onClick={() => setModalBureauOuverte(false)}
-                className="text-slate-500 hover:text-slate-900 bg-slate-200 hover:bg-slate-300 w-6 h-6 rounded-md flex items-center justify-center font-bold transition cursor-pointer"
+                className="font-bold cursor-pointer"
               >
                 ✕
               </button>
             </div>
-
-            <div className="p-3 border-b border-slate-200 bg-slate-50">
+            <div className="p-3 border-b">
               <input
                 type="text"
                 autoFocus
                 value={rechercheBureauInput}
                 onChange={(e) => setRechercheBureauInput(e.target.value)}
-                placeholder="Rechercher par commune, centre ou code..."
-                className="w-full bg-white border border-slate-300 rounded-lg p-2.5 font-bold text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-red-600 shadow-xs"
+                placeholder="Rechercher..."
+                className="w-full border border-slate-300 rounded-lg p-2 text-xs"
               />
             </div>
-
-            <div className="overflow-y-auto divide-y divide-slate-100 p-2 flex-1 space-y-1">
-              {bureauxFiltresModal.length === 0 ? (
-                <p className="text-center text-slate-500 italic py-8 text-xs font-bold">
-                  {estAdminOuSuperAdmin
-                    ? 'Aucun bureau trouvé.'
-                    : 'Aucun bureau de vote affecté à votre compte.'}
-                </p>
-              ) : (
-                bureauxFiltresModal.map((b) => {
-                  const dejaTransmis = pvDejaTransmisPourCeBureau(b.id);
-                  return (
-                    <div
-                      key={b.id}
-                      onClick={() => {
-                        if (dejaTransmis) {
-                          alert(
-                            `Ce bureau (${b.nom_bureau}) a déjà transmis son PV pour le scrutin ${labelScrutinActif}. Clôturé.`
-                          );
-                          return;
-                        }
-                        setBureauSelectionneId(b.id);
-                        setModalBureauOuverte(false);
-                      }}
-                      className={`p-3 rounded-xl border transition flex justify-between items-center ${
-                        dejaTransmis
-                          ? 'bg-slate-100 border-slate-300 opacity-75 cursor-not-allowed'
-                          : 'border-slate-200 hover:border-red-600 hover:bg-red-50/50 cursor-pointer'
-                      }`}
-                    >
-                      <div>
-                        <span className="font-black text-slate-900 uppercase block text-xs">
-                          {b.commune} — {b.nom_bureau}
-                        </span>
-                        <span className="text-[10px] text-slate-600 font-medium">
-                          {b.centre_vote} ({b.nombre_inscrits} inscrits)
-                        </span>
-                      </div>
-                      {dejaTransmis ? (
-                        <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 font-black px-2 py-1 rounded text-[9px] uppercase">
-                          ✓ PV Transmis (Clôturé)
-                        </span>
-                      ) : (
-                        <span className="text-red-600 text-[10px] font-bold">Sélectionner →</span>
-                      )}
+            <div className="overflow-y-auto p-2 space-y-1 flex-1">
+              {bureauxFiltresModal.map((b) => {
+                const pvEx = recupererPvExistantPourBureau(b.id);
+                return (
+                  <div
+                    key={b.id}
+                    onClick={() => gererSelectionBureau(b)}
+                    className={`p-3 rounded-xl border flex justify-between items-center cursor-pointer ${
+                      pvEx
+                        ? 'bg-amber-50 border-amber-300 hover:bg-amber-100'
+                        : 'border-slate-200 hover:border-red-600 hover:bg-red-50/50'
+                    }`}
+                  >
+                    <div>
+                      <span className="font-black uppercase text-xs block">
+                        {b.commune} — {b.nom_bureau}
+                      </span>
+                      <span className="text-[10px] text-slate-600">
+                        {b.centre_vote} ({formaterNombre(b.nombre_inscrits)} inscrits)
+                      </span>
                     </div>
-                  );
-                })
-              )}
+                    {pvEx ? (
+                      <span className="bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-1 rounded text-[9px] uppercase">
+                        ✓ Déjà transmis ({pvEx.statut_validation || 'EN_ATTENTE'})
+                      </span>
+                    ) : (
+                      <span className="text-red-600 text-[10px] font-bold">Sélectionner →</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
       {notificationMsg && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-300 w-full max-w-sm p-5 text-center space-y-4">
-            <div
-              className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl mx-auto border ${
-                notificationMsg.type === 'erreur'
-                  ? 'bg-red-100 border-red-300 text-red-600'
-                  : 'bg-emerald-100 border-emerald-300 text-emerald-600'
-              }`}
-            >
-              {notificationMsg.type === 'erreur' ? '❌' : '✅'}
-            </div>
-            <div>
-              <h4 className="font-black text-slate-900 uppercase text-xs">
-                {notificationMsg.type === 'erreur' ? 'ERREUR' : 'INFORMATION'}
-              </h4>
-              <p className="text-xs font-bold text-slate-700 mt-1.5">{notificationMsg.texte}</p>
-            </div>
+        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl p-5 max-w-sm w-full text-center space-y-4">
+            <p className="text-xs font-bold text-slate-800">{notificationMsg.texte}</p>
             <button
               type="button"
               onClick={() => setNotificationMsg(null)}
-              className="w-full bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white font-black py-2.5 rounded-xl text-xs uppercase shadow-md transition cursor-pointer"
+              className="w-full bg-red-600 text-white font-black py-2 rounded-xl text-xs uppercase cursor-pointer"
             >
               OK
             </button>
