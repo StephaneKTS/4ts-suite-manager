@@ -197,9 +197,9 @@ export default function BoutonMiseAJour() {
         </span>
       </button>
 
-      {/* 2. NOTIFICATION FLOTTANTE NON-BLOQUANTE SUR L'ÉCRAN */}
+      {/* 2. NOTIFICATION FLOTTANTE CENTRÉE SUR L'ÉCRAN */}
       {notificationVisible && !modalOuverte && (
-        <div className="fixed top-14 right-3 left-3 sm:left-auto sm:w-88 bg-slate-900 text-white border border-amber-500/60 rounded-2xl shadow-2xl z-50 p-3.5 transition-all">
+        <div className="fixed inset-x-0 top-1/2 -translate-y-1/2 mx-auto w-[calc(100%-1.5rem)] max-w-sm bg-slate-900 text-white border border-amber-500/60 rounded-2xl shadow-2xl z-[60] p-3.5 transition-all">
           <div className="flex items-start gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-lg shrink-0">
               🚀
@@ -221,7 +221,7 @@ export default function BoutonMiseAJour() {
               </div>
 
               <p className="text-[11px] text-slate-200 leading-snug mt-1">
-                Une nouvelle version de <span className="font-bold text-white">4TS Suite Manager</span> vient d'être déployée. Actualisez maintenant ou terminez votre saisie en cours.
+                Une nouvelle version de <span className="font-bold text-white">4TS Suite Manager</span> vient d&apos;être déployée. Actualisez maintenant ou terminez votre saisie en cours.
               </p>
 
               <div className="flex items-center gap-2 mt-3">
@@ -256,7 +256,7 @@ export default function BoutonMiseAJour() {
 
       {/* 3. MODALE COMPLÈTE QUAND ON CLIQUE SUR LE COMPTEUR EN HAUT */}
       {modalOuverte && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-[60] p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
             <div className="bg-slate-900 text-white px-4 py-3 flex justify-between items-center border-b border-slate-800">
               <div className="flex items-center gap-2">
