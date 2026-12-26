@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense, useRef } from 'react';
+import { useState, useEffect, Suspense, useRef, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { supabaseAncien } from '@/lib/supabaseAncien';
@@ -123,6 +123,8 @@ function lireNavigationPersistee(entrepriseIdCible, estExplorerInvite) {
         typeof parsed.ongletNavigation === 'string' ? parsed.ongletNavigation : 'accueil',
       vueDirigeantActive: Boolean(parsed.vueDirigeantActive),
       moduleCourant: typeof parsed.moduleCourant === 'string' ? parsed.moduleCourant : null,
+      sousVues:
+        parsed.sousVues && typeof parsed.sousVues === 'object' ? parsed.sousVues : {},
     };
   } catch (e) {
     return null;
@@ -138,6 +140,7 @@ function sauvegarderNavigationPersistee(entrepriseIdCible, etat, estExplorerInvi
       ongletNavigation: etat.ongletNavigation || 'accueil',
       vueDirigeantActive: Boolean(etat.vueDirigeantActive),
       moduleCourant: etat.moduleCourant || null,
+      sousVues: etat.sousVues && typeof etat.sousVues === 'object' ? etat.sousVues : {},
     });
     sessionStorage.setItem(cle, payload);
     localStorage.setItem(cle, payload);
@@ -399,6 +402,7 @@ function DashboardContent() {
 
   const [moduleActif, setModuleActif] = useState(null);
   const [ongletNavigation, setOngletNavigation] = useState('accueil');
+  const [sousVuesModules, setSousVuesModules] = useState({});
   const [nombreCommandesEnAttente, setNombreCommandesEnAttente] = useState(0);
 
   const [moduleCourant, setModuleCourant] = useState('BOUTIQUE');
@@ -437,6 +441,15 @@ function DashboardContent() {
       setNbEnAttenteSync(localSync.compterFileAttente());
     }
   };
+
+  const changerSousVueModule = useCallback((cleModule, valeurSousVue) => {
+    if (!cleModule) return;
+    maintenirContinuitéSessionLocale();
+    setSousVuesModules((prev) => ({
+      ...prev,
+      [cleModule]: valeurSousVue,
+    }));
+  }, []);
 
   const allerAccueilModule = () => {
     maintenirContinuitéSessionLocale();
@@ -533,6 +546,7 @@ function DashboardContent() {
       setModuleActif(null);
       setOngletNavigation('accueil');
       setVueDirigeantActive(false);
+      setSousVuesModules({});
     } else {
       const navSauvegardee = lireNavigationPersistee(entrepriseFinale, false);
       if (navSauvegardee) {
@@ -544,10 +558,10 @@ function DashboardContent() {
         setModuleActif(modRestaure);
         setOngletNavigation(navSauvegardee.ongletNavigation || 'accueil');
         setVueDirigeantActive(Boolean(navSauvegardee.vueDirigeantActive));
+        setSousVuesModules(navSauvegardee.sousVues || {});
         if (navSauvegardee.moduleCourant) {
           setModuleCourant(navSauvegardee.moduleCourant.toUpperCase());
         }
-        // Évite que l'ouverture automatique du Dashboard Directeur écrase la fenêtre restaurée
         initDirigeantRef.current = true;
       }
     }
@@ -641,6 +655,28 @@ function DashboardContent() {
     };
   }, [mounted, authentifie, estMoisDeDecembre, themeNoelActif]);
 
+  const rafraichirCompteurEnAttente = useCallback(
+    async (idEnt) => {
+      if (modeExplorerPublic || !idEnt || !isOnline) return;
+      try {
+        const { data, error } = await localSync.avecTimeout(
+          clientActif
+            .from('commandes_clients_qr')
+            .select('id, statut')
+            .eq('id_entreprise', idEnt)
+            .eq('statut', 'EN_ATTENTE'),
+          TIMEOUT_DASHBOARD_MS
+        );
+
+        if (!error && data) {
+          setNombreCommandesEnAttente(data.length);
+          localSync.sauvegarderDonneesLocales(`qr_attente_${idEnt}`, data);
+        }
+      } catch (e) {}
+    },
+    [modeExplorerPublic, isOnline, clientActif]
+  );
+
   useEffect(() => {
     if (!mounted) return;
 
@@ -652,6 +688,10 @@ function DashboardContent() {
         await localSync.synchroniserVersCloud(clientActif);
       } catch (e) {}
       mettreAJourCompteurSync();
+      if (entrepriseId) {
+        rafraichirCompteurEnAttente(entrepriseId);
+      }
+      window.dispatchEvent(new CustomEvent('4ts:sync-done', { detail: { entrepriseId } }));
     };
 
     const handleOffline = () => {
@@ -659,8 +699,16 @@ function DashboardContent() {
       mettreAJourCompteurSync();
     };
 
+    const handleSyncDone = () => {
+      mettreAJourCompteurSync();
+      if (entrepriseId && navigator.onLine && !modeExplorerPublic) {
+        rafraichirCompteurEnAttente(entrepriseId);
+      }
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('4ts:sync-done', handleSyncDone);
 
     const intervalSyncBadge = setInterval(() => {
       maintenirContinuitéSessionLocale();
@@ -670,16 +718,20 @@ function DashboardContent() {
     if (!modeExplorerPublic && navigator.onLine) {
       localSync
         .synchroniserVersCloud(clientActif)
-        .then(mettreAJourCompteurSync)
+        .then(() => {
+          mettreAJourCompteurSync();
+          window.dispatchEvent(new CustomEvent('4ts:sync-done', { detail: { entrepriseId } }));
+        })
         .catch(() => {});
     }
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('4ts:sync-done', handleSyncDone);
       clearInterval(intervalSyncBadge);
     };
-  }, [mounted, clientActif, modeExplorerPublic]);
+  }, [mounted, clientActif, modeExplorerPublic, entrepriseId, rafraichirCompteurEnAttente]);
 
   const formaterNumeroElegant = (numeroBrut) => {
     if (!numeroBrut) return 'CMD-000';
@@ -781,25 +833,6 @@ function DashboardContent() {
         navigator.vibrate([400, 100, 400]);
       } catch (e) {}
     }
-  };
-
-  const rafraichirCompteurEnAttente = async (idEnt) => {
-    if (modeExplorerPublic || !idEnt || !isOnline) return;
-    try {
-      const { data, error } = await localSync.avecTimeout(
-        clientActif
-          .from('commandes_clients_qr')
-          .select('id, statut')
-          .eq('id_entreprise', idEnt)
-          .eq('statut', 'EN_ATTENTE'),
-        TIMEOUT_DASHBOARD_MS
-      );
-
-      if (!error && data) {
-        setNombreCommandesEnAttente(data.length);
-        localSync.sauvegarderDonneesLocales(`qr_attente_${idEnt}`, data);
-      }
-    } catch (e) {}
   };
 
   const notifierNouvelleCommandeGlobal = (cmd) => {
@@ -904,7 +937,16 @@ function DashboardContent() {
       supabase.removeChannel(canalGlobal);
       clearInterval(intervalSecoursGlobal);
     };
-  }, [mounted, authentifie, modeExplorerPublic, entrepriseId, audioActiveGlobal, baseActive, isOnline]);
+  }, [
+    mounted,
+    authentifie,
+    modeExplorerPublic,
+    entrepriseId,
+    audioActiveGlobal,
+    baseActive,
+    isOnline,
+    rafraichirCompteurEnAttente,
+  ]);
 
   useEffect(() => {
     if (!mounted || modeExplorerPublic) return;
@@ -1176,7 +1218,7 @@ function DashboardContent() {
     !modeExplorerPublic &&
     (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
-  // ✅ Sauvegarde automatique de la fenêtre ouverte pour survivre à l'actualisation (F5 / reload)
+  // ✅ Sauvegarde automatique de la fenêtre ouverte & sous-vues pour survivre à la synchro / F5
   useEffect(() => {
     if (!mounted || !authentifie || modeExplorerPublic || !entrepriseId) return;
     if (moduleActif && MODULES_SUPER_ADMIN_UNIQUEMENT.has(moduleActif) && !estSuperAdmin) {
@@ -1184,7 +1226,13 @@ function DashboardContent() {
     }
     sauvegarderNavigationPersistee(
       entrepriseId,
-      { moduleActif, ongletNavigation, vueDirigeantActive, moduleCourant },
+      {
+        moduleActif,
+        ongletNavigation,
+        vueDirigeantActive,
+        moduleCourant,
+        sousVues: sousVuesModules,
+      },
       modeExplorerPublic
     );
   }, [
@@ -1196,6 +1244,7 @@ function DashboardContent() {
     ongletNavigation,
     vueDirigeantActive,
     moduleCourant,
+    sousVuesModules,
     estSuperAdmin,
   ]);
 
@@ -1598,6 +1647,9 @@ function DashboardContent() {
           <GestionMouvements
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
+            isOnline={isOnline}
+            sousVueInitiale={sousVuesModules.mouvements || null}
+            onChangerSousVue={(val) => changerSousVueModule('mouvements', val)}
             autoriserCreation={droitCreer('mouvements_stock')}
             autoriserModification={droitModifier('mouvements_stock')}
             autoriserSuppression={droitSupprimer('mouvements_stock')}

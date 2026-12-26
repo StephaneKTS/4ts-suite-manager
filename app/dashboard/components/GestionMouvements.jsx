@@ -68,8 +68,13 @@ const verifierLicenceExpireeLocale = () => {
   return false;
 };
 
-export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
-  const obtenirModuleActuel = () => {
+export default function GestionMouvements({
+  entrepriseId = '4TS-290136',
+  isDarkMode = false,
+  isOnline = true,
+  sousVueInitiale = null,
+  onChangerSousVue = null,
+}) {  const obtenirModuleActuel = () => {
     if (typeof window !== 'undefined') {
       return (localStorage.getItem('module_actif') || 'BOUTIQUE').toUpperCase();
     }
@@ -93,6 +98,20 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const cleFileAttenteArticles = `file_attente_articles_stock_${entrepriseId}_${moduleActuel}`;
 
   const nomCanalSyncLocale = `sync-stock-articles-${entrepriseId}-${moduleActuel}`;
+const cleEtatMouvements = `4ts_mouvements_etat_${entrepriseId}_${moduleActuel}`;
+
+  const lireEtatMouvementsSauvegarde = useCallback(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const brut =
+        sessionStorage.getItem(cleEtatMouvements) || localStorage.getItem(cleEtatMouvements);
+      if (!brut) return null;
+      const parsed = JSON.parse(brut);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (e) {
+      return null;
+    }
+  }, [cleEtatMouvements]);
 
   const [licenceExpiree, setLicenceExpiree] = useState(() => verifierLicenceExpireeLocale());
 
@@ -511,6 +530,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   });
 
   const articlesRef = useRef(articles);
+const derniereSousVueNotifieeRef = useRef(undefined);
   useEffect(() => {
     articlesRef.current = articles;
   }, [articles]);
@@ -702,23 +722,64 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
 
   const [limiteDocuments, setLimiteDocuments] = useState(20);
 
-  const [ongletPrincipal, setOngletPrincipal] = useState(null);
-  const [modeAffichage, setModeAffichage] = useState('LISTE_DOCS');
-  const [typeOperation, setTypeOperation] = useState('TRANSFERT');
+const etatSauvegardeInit = useMemo(
+    () => lireEtatMouvementsSauvegarde(),
+    [lireEtatMouvementsSauvegarde]
+  );
 
-  const [statutReglement, setStatutReglement] = useState('SOLDE');
-  const [montantPayeAchat, setMontantPayeAchat] = useState(0);
+  const [ongletPrincipal, setOngletPrincipal] = useState(() => {
+    if (sousVueInitiale === 'ACHATS' || sousVueInitiale === 'MOUVEMENTS') return sousVueInitiale;
+    if (
+      etatSauvegardeInit?.ongletPrincipal === 'ACHATS' ||
+      etatSauvegardeInit?.ongletPrincipal === 'MOUVEMENTS'
+    ) {
+      return etatSauvegardeInit.ongletPrincipal;
+    }
+    return null;
+  });
+
+  const [modeAffichage, setModeAffichage] = useState(() => {
+    if (
+      etatSauvegardeInit?.modeAffichage === 'SAISIE' ||
+      etatSauvegardeInit?.modeAffichage === 'LISTE_DOCS'
+    ) {
+      return etatSauvegardeInit.modeAffichage;
+    }
+    return 'LISTE_DOCS';
+  });
+
+  const [typeOperation, setTypeOperation] = useState(() => {
+    if (typeof etatSauvegardeInit?.typeOperation === 'string' && etatSauvegardeInit.typeOperation) {
+      return etatSauvegardeInit.typeOperation;
+    }
+    return sousVueInitiale === 'ACHATS' ? 'ENTREE' : 'TRANSFERT';
+  });
+
+  const [statutReglement, setStatutReglement] = useState(
+    () => etatSauvegardeInit?.statutReglement || 'SOLDE'
+  );
+  const [montantPayeAchat, setMontantPayeAchat] = useState(() =>
+    Number(etatSauvegardeInit?.montantPayeAchat || 0)
+  );
   const [modalReglementOuvert, setModalReglementOuvert] = useState(false);
 
-  const [filtreDateDebut, setFiltreDateDebut] = useState('');
-  const [filtreDateFin, setFiltreDateFin] = useState('');
-  const [filtrePartenaire, setFiltrePartenaire] = useState('');
-  const [filtreLivreur, setFiltreLivreur] = useState('');
+  const [filtreDateDebut, setFiltreDateDebut] = useState(
+    () => etatSauvegardeInit?.filtreDateDebut || ''
+  );
+  const [filtreDateFin, setFiltreDateFin] = useState(
+    () => etatSauvegardeInit?.filtreDateFin || ''
+  );
+  const [filtrePartenaire, setFiltrePartenaire] = useState(
+    () => etatSauvegardeInit?.filtrePartenaire || ''
+  );
+  const [filtreLivreur, setFiltreLivreur] = useState(
+    () => etatSauvegardeInit?.filtreLivreur || ''
+  );
 
   const [modalFiltrePartenaireOuvert, setModalFiltrePartenaireOuvert] = useState(false);
   const [rechercheFiltreModal, setRechercheFiltreModal] = useState('');
 
-  const [enTeteDoc, setEnTeteDoc] = useState({
+  const [enTeteDoc, setEnTeteDoc] = useState(() => ({
     numeroDoc: '',
     numeroAffichage: '',
     dateDoc: obtenirDateLocaleDuJour(),
@@ -731,8 +792,10 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     motif: '',
     famille_filtre: 'TOUTES',
     operateur: obtenirNomOperateurConnecte(),
-  });
-
+    ...(etatSauvegardeInit?.enTeteDoc && typeof etatSauvegardeInit.enTeteDoc === 'object'
+      ? etatSauvegardeInit.enTeteDoc
+      : {}),
+  }));
   const [modalArticleOuvert, setModalArticleOuvert] = useState(false);
   const [recherchePopup, setRecherchePopup] = useState('');
   const [articleSelectionneTemp, setArticleSelectionneTemp] = useState(null);
@@ -747,9 +810,15 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
   const [modalTypeMouvementOuvert, setModalTypeMouvementOuvert] = useState(false);
   const [rechercheModalPopup, setRechercheModalPopup] = useState('');
 
-  const [lignesPanier, setLignesPanier] = useState([]);
-  const [mouvementEnEditionId, setMouvementEnEditionId] = useState(null);
-  const [numeroDocOriginal, setNumeroDocOriginal] = useState(null);
+const [lignesPanier, setLignesPanier] = useState(() =>
+    Array.isArray(etatSauvegardeInit?.lignesPanier) ? etatSauvegardeInit.lignesPanier : []
+  );
+  const [mouvementEnEditionId, setMouvementEnEditionId] = useState(
+    () => etatSauvegardeInit?.mouvementEnEditionId ?? null
+  );
+  const [numeroDocOriginal, setNumeroDocOriginal] = useState(
+    () => etatSauvegardeInit?.numeroDocOriginal ?? null
+  );
 
   const [etatInitialEdition, setEtatInitialEdition] = useState(null);
 
@@ -1463,7 +1532,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
         setLicenceExpiree(verifierLicenceExpireeLocale());
       }
     };
-
+const gererSyncDoneGlobal = () => {
+      setLicenceExpiree(verifierLicenceExpireeLocale());
+      setEstEnLigne(typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
+      setOperationsArticlesEnAttente(lireFileAttenteArticlesLocale());
+      chargerDonnees(true);
+    };
     const gererStorageExterne = (e) => {
       if (!e || !e.key) return;
       if (
@@ -1609,6 +1683,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
     window.addEventListener('offline', mettreAJourEtatReseau);
     window.addEventListener('storage', gererStorageExterne);
     window.addEventListener('licence-statut-updated', gererLicenceStatutEvent);
+    window.addEventListener('4ts:sync-done', gererSyncDoneGlobal);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', gererVisibiliteOnglet);
     }
@@ -1619,6 +1694,7 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       window.removeEventListener('offline', mettreAJourEtatReseau);
       window.removeEventListener('storage', gererStorageExterne);
       window.removeEventListener('licence-statut-updated', gererLicenceStatutEvent);
+      window.removeEventListener('4ts:sync-done', gererSyncDoneGlobal);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', gererVisibiliteOnglet);
       }
@@ -1742,6 +1818,62 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       operateur: obtenirNomOperateurConnecte(),
     }));
   };
+useEffect(() => {
+    if (
+      (sousVueInitiale === 'ACHATS' || sousVueInitiale === 'MOUVEMENTS') &&
+      ongletPrincipal === null
+    ) {
+      setOngletPrincipal(sousVueInitiale);
+      setTypeOperation(sousVueInitiale === 'ACHATS' ? 'ENTREE' : 'TRANSFERT');
+    }
+  }, [sousVueInitiale, ongletPrincipal]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload = JSON.stringify({
+        ongletPrincipal,
+        modeAffichage,
+        typeOperation,
+        statutReglement,
+        montantPayeAchat,
+        filtreDateDebut,
+        filtreDateFin,
+        filtrePartenaire,
+        filtreLivreur,
+        enTeteDoc,
+        lignesPanier,
+        mouvementEnEditionId,
+        numeroDocOriginal,
+      });
+      sessionStorage.setItem(cleEtatMouvements, payload);
+      localStorage.setItem(cleEtatMouvements, payload);
+    } catch (e) {}
+
+if (
+      typeof onChangerSousVue === 'function' &&
+      derniereSousVueNotifieeRef.current !== ongletPrincipal
+    ) {
+      derniereSousVueNotifieeRef.current = ongletPrincipal;
+      onChangerSousVue(ongletPrincipal);
+    }
+  }, [
+    cleEtatMouvements,
+    onChangerSousVue,
+    ongletPrincipal,
+    modeAffichage,
+    typeOperation,
+    statutReglement,
+    montantPayeAchat,
+    filtreDateDebut,
+    filtreDateFin,
+    filtrePartenaire,
+    filtreLivreur,
+    enTeteDoc,
+    lignesPanier,
+    mouvementEnEditionId,
+    numeroDocOriginal,
+  ]);
 
   useEffect(() => {
     if (estLectureSeule && !mouvementEnEditionId && modeAffichage === 'SAISIE') {
@@ -2577,6 +2709,13 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
               numeroAffichage: '',
               operateur: obtenirNomOperateurConnecte(),
             }));
+if (typeof window !== 'undefined') {
+              try {
+                sessionStorage.removeItem(cleEtatMouvements);
+                localStorage.removeItem(cleEtatMouvements);
+              } catch (e) {}
+            }
+
             setModeAffichage('LISTE_DOCS');
             if (typeof navigator === 'undefined' || navigator.onLine !== false) {
               chargerDonnees(true);
@@ -3103,7 +3242,12 @@ export default function GestionMouvements({ entrepriseId = '4TS-290136' }) {
       numeroAffichage: '',
       operateur: obtenirNomOperateurConnecte(),
     }));
-
+if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem(cleEtatMouvements);
+        localStorage.removeItem(cleEtatMouvements);
+      } catch (e) {}
+    }
     setModeAffichage('LISTE_DOCS');
     setEnTrainDeSauvegarder(false);
 
