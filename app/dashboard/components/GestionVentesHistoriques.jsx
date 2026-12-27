@@ -304,6 +304,61 @@ const lireSnapshotInitial = (entrepriseId) => {
     numeroTicketInit,
   };
 };
+// =========================================================
+// REMISE PAR ARTICLE & PLAFOND SUPERVISEUR
+// =========================================================
+const PLAFOND_REMISE_CAISSIER_POURCENT = 10; // Maximum 10% sans superviseur
+const CODE_PIN_SUPERVISEUR_DEFAUT = '1234';  // À personnaliser ou lier aux paramètres boutique
+
+const estSuperviseurOuAdmin = (utilisateur) => {
+  const role = String(utilisateur?.role || utilisateur?.profil || '').toUpperCase();
+  return (
+    role.includes('ADMIN') ||
+    role.includes('SUPER') ||
+    role.includes('DIRECTEUR') ||
+    role.includes('MANAGER') ||
+    role.includes('GERANT') ||
+    role.includes('GÉRANT')
+  );
+};
+
+const normaliserLignePanierAvecRemise = (item, typeRemiseLigne, valeurRemiseLigne) => {
+  const qte = Math.max(1, Number(item.quantite || 1));
+  const prixRef = Math.max(0, Number(item.prix_initial ?? item.prix_unitaire ?? 0));
+  const mode = typeRemiseLigne === 'MONTANT' ? 'MONTANT' : 'POURCENTAGE';
+  const valBrute = Math.max(0, Number(valeurRemiseLigne || 0));
+
+  let remiseUnitaire = 0;
+  let valeurBornee = valBrute;
+
+  if (mode === 'POURCENTAGE') {
+    valeurBornee = Math.min(100, valBrute);
+    remiseUnitaire = (prixRef * valeurBornee) / 100;
+  } else {
+    valeurBornee = Math.min(prixRef, valBrute);
+    remiseUnitaire = valeurBornee;
+  }
+
+  const prixNetUnitaire = Math.max(0, Math.round((prixRef - remiseUnitaire) * 100) / 100);
+  const remiseUnitaireArrondie = Math.max(0, prixRef - prixNetUnitaire);
+  const remiseLigneTotale = Math.round(remiseUnitaireArrondie * qte);
+  const totalLigneNet = Math.round(prixNetUnitaire * qte);
+  const pourcentageEquivalent = prixRef > 0 ? (remiseUnitaireArrondie / prixRef) * 100 : 0;
+
+  return {
+      ...item,
+      prix_initial: prixRef,
+      prix_unitaire: prixNetUnitaire,
+      remise_ligne_type: mode,
+      remise_ligne_valeur: valeurBornee,
+      remise_appliquee: remiseUnitaireArrondie,
+      remise_ligne: remiseLigneTotale,
+      montant_remise_ligne: remiseLigneTotale,
+      remise_ligne_montant: remiseLigneTotale,
+      remise_ligne_pourcentage_equiv: Math.round(pourcentageEquivalent * 100) / 100,
+      total_ligne_net: totalLigneNet,
+    };
+  };
 
 export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }) {
   const snapshotInitial = lireSnapshotInitial(entrepriseId);
@@ -448,7 +503,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       localStorage.setItem('4ts_format_impression', nouveauFormat);
     }
   };
-
+const fermerModalesApresPrintRef = useRef(false);
   const [afficherModalAuthSuppression, setAfficherModalAuthSuppression] = useState(false);
   const [adminEmailAuth, setAdminEmailAuth] = useState('');
   const [adminPasswordAuth, setAdminPasswordAuth] = useState('');
@@ -489,6 +544,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [ticketSelectionne, setTicketSelectionne] = useState(null);
 
   const [ongletActif, setOngletActif] = useState('vente');
+const [modeDocumentVente, setModeDocumentVente] = useState('FACTURE'); // 'FACTURE' | 'PROFORMA'
+  const [proformas, setProformas] = useState([]);
+  const [rechercheProforma, setRechercheProforma] = useState('');
+const [proformaSelectionnee, setProformaSelectionnee] = useState(null);
+const [documentImpressionMode, setDocumentImpressionMode] = useState('TICKET'); // 'TICKET' | 'PROFORMAT'
 
   const [pageTickets, setPageTickets] = useState(1);
   const taillePageTickets = 20;
@@ -570,7 +630,12 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
   const [typeRemise, setTypeRemise] = useState('POURCENTAGE');
   const [valeurRemise, setValeurRemise] = useState(0);
   const [appliquerTva, setAppliquerTva] = useState('NON');
-
+// Remise par article & autorisation superviseur
+  const [ligneRemiseEnEdition, setLigneRemiseEnEdition] = useState(null);
+  const [typeRemiseLigneDraft, setTypeRemiseLigneDraft] = useState('POURCENTAGE');
+  const [valeurRemiseLigneDraft, setValeurRemiseLigneDraft] = useState(0);
+  const [erreurRemiseLigne, setErreurRemiseLigne] = useState('');
+  const [codeSuperviseurDraft, setCodeSuperviseurDraft] = useState('');
   const moduleActuel = obtenirModuleActuelClient();
   const cacheKey = `4ts_cache_ventes_historiques_${entrepriseId}_${moduleActuel}`;
   const cleCacheTarifsPartagee = `tarifs_articles_caisses_${entrepriseId}_${moduleActuel}`;
@@ -581,6 +646,28 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     roleNom === 'SUPER_ADMIN';
 
   const peutChangerDeCaissier = !enTrainDeSauvegarder && estSuperOuAdmin;
+const entrepriseActive = (() => {
+  if (typeof window === 'undefined') return null;
+  const cles = [
+    `4ts_entreprise_${entrepriseId}`,
+    '4ts_entreprise_active',
+    'entrepriseActive',
+    'entreprise_active',
+  ];
+  for (const k of cles) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+  }
+  return (
+    
+    { id: entrepriseId, raison_sociale: '4TS Suite Manager' }
+  );
+})();
 
   const caissesAutoriseesUtilisateur = (() => {
     if (!Array.isArray(caissesList) || caissesList.length === 0) return [];
@@ -1935,7 +2022,37 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
       setAfficherModalArticle(true);
     }, 100);
   };
+const cleCacheProformas = `4ts_cache_proformas_${entrepriseId}_${moduleActuel}`;
 
+  const chargerProformas = async () => {
+    try {
+      const cached = localSync.recupererDonneesLocales(cleCacheProformas, { ignorerExpiration: true });
+      if (Array.isArray(cached) && cached.length > 0) {
+        setProformas(cached);
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+      const { data, error } = await executerRequeteSecurisee(
+        supabase
+          .from('factures_proforma')
+          .select('*')
+          .eq('id_entreprise', entrepriseId)
+          .order('created_at', { ascending: false }),
+        cached || []
+      );
+      if (!error && Array.isArray(data)) {
+        const fusion = fusionnerParId(data, cached || []);
+        setProformas(fusion);
+        localSync.sauvegarderDonneesLocales(cleCacheProformas, fusion);
+      }
+    } catch (err) {
+      console.warn('Chargement proformas différé :', err?.message);
+    }
+  };
+
+  useEffect(() => {
+    chargerProformas();
+  }, [entrepriseId, moduleActuel]);
   const ajouterAuPanier = (article) => {
     if (enTrainDeSauvegarder) return;
 
@@ -1981,7 +2098,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const existant = panier.find((item) => item.id === articleId);
     const quantiteActuelleDansPanier = existant ? existant.quantite : 0;
 
-    if (estSuivi && quantiteActuelleDansPanier + 1 > stockDispo) {
+    if (modeDocumentVente === 'FACTURE' && estSuivi && quantiteActuelleDansPanier + 1 > stockDispo) {
       setModalAlerteMessage(`Stock insuffisant dans ce dépôt pour "${designation}" ! Stock réel : ${stockDispo}`);
       return;
     }
@@ -2027,7 +2144,7 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     const estSuivi = articleAssocie ? articleEstSuiviEnStock(articleAssocie) : true;
     const stockDispo = estSuivi ? (articleAssocie ? getStockReelArticle(articleAssocie) : 999999) : 999999;
 
-    if (estSuivi && qte > stockDispo) {
+    if (modeDocumentVente === 'FACTURE' && estSuivi && qte > stockDispo) {
       setModalAlerteMessage(`Quantité demandée supérieure au stock réel de ce dépôt (${stockDispo}) !`);
       return;
     }
@@ -2042,13 +2159,36 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 
-  const sousTotalPanier = panier.reduce((acc, item) => acc + item.quantite * Number(item.prix_unitaire || 0), 0);
+  const sousTotalBrutPanier = panier.reduce(
+  (acc, item) =>
+    acc + Number(item.quantite || 1) * Number(item.prix_initial ?? item.prix_unitaire ?? 0),
+  0
+);
 
-  const montantRemise = typeRemise === 'POURCENTAGE'
+const totalRemisesArticles = panier.reduce(
+  (acc, item) =>
+    acc +
+    Math.max(
+      0,
+      Number(item.quantite || 1) * Number(item.prix_initial ?? item.prix_unitaire ?? 0) -
+        Number(item.quantite || 1) * Number(item.prix_unitaire || 0)
+    ),
+  0
+);
+
+const sousTotalPanier = panier.reduce(
+  (acc, item) => acc + Number(item.quantite || 1) * Number(item.prix_unitaire || 0),
+  0
+);
+
+const montantRemiseGlobale =
+  typeRemise === 'POURCENTAGE'
     ? (sousTotalPanier * Number(valeurRemise || 0)) / 100
-    : Number(valeurRemise || 0);
+    : Math.min(sousTotalPanier, Number(valeurRemise || 0));
 
-  const baseImposable = Math.max(0, sousTotalPanier - montantRemise);
+const montantRemise = totalRemisesArticles + montantRemiseGlobale;
+
+  const baseImposable = Math.max(0, sousTotalPanier - montantRemiseGlobale);
 
   const categorieClientAssociee = clientSelectionneObj
     ? categoriesList.find(c => String(c.id) === String(clientSelectionneObj.id_categorie) || String(c.nom_categorie).toLowerCase() === String(clientSelectionneObj.categorie_client || '').toLowerCase())
@@ -2106,6 +2246,249 @@ const ouvrirModaleReglement = () => {
     setMontantAvance(avanceDraftBornee);
     fermerModaleReglement();
   };
+const enregistrerProforma = async () => {
+    if (enTrainDeSauvegarder) return;
+    if (!Array.isArray(panier) || panier.length === 0) {
+      setModalAlerteMessage('Veuillez ajouter au moins un article au panier avant d’enregistrer une proforma.');
+      return;
+    }
+
+    setEnTrainDeSauvegarder(true);
+    try {
+      const numeroProforma = `PRO-${String(codeCaisseActif || 'C01').toUpperCase()}-${String(proformas.length + 1).padStart(2, '0')}`;
+      const nomClientFinal = (nomClientLibre || clientNomSelectionne || 'CLIENTS DIVERS').toUpperCase();
+      const totalHt = Number(
+  typeof baseImposable !== 'undefined'
+    ? baseImposable
+    : typeof sousTotalPanier !== 'undefined'
+      ? sousTotalPanier
+      : (panier || []).reduce(
+          (acc, item) => acc + Number(item.prix_unitaire || 0) * Number(item.quantite || 1),
+          0
+        )
+);
+const montantRemiseCalc = Number(
+  typeof montantRemise !== 'undefined' ? montantRemise : 0
+);
+const totalApresRemise = Math.max(0, totalHt - montantRemiseCalc);
+const totalTtc =
+  appliquerTva === 'OUI' ? Math.round(totalApresRemise * 1.1925) : totalApresRemise;
+
+      const payload = {
+        id_entreprise: entrepriseId,
+        id_caisse: caisseId || null,
+        id_depot: depotId || null,
+        id_client: clientId || null,
+        nom_client: nomClientFinal,
+        numero_proforma: numeroProforma,
+        statut: 'EN_ATTENTE',
+        mode_paiement: modePaiementTicket,
+        type_reglement: typeReglementVente,
+        montant_avance: Number(montantAvance || 0),
+        type_remise: typeRemise,
+        valeur_remise: Number(valeurRemise || 0),
+        montant_remise: Number(montantRemise || 0),
+        appliquer_tva: appliquerTva,
+        sous_total_ht: totalHt,
+        total_ttc: totalTtc,
+        lignes: panier,
+        module: moduleActuel,
+        created_at: new Date().toISOString(),
+      };
+
+      const tempId = `tmp_pro_${Date.now()}`;
+      const proformaLocale = { id: tempId, ...payload };
+
+      const nextCache = [proformaLocale, ...(proformas || [])];
+      setProformas(nextCache);
+      localSync.sauvegarderDonneesLocales(cleCacheProformas, nextCache);
+
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        const { data, error } = await executerRequeteSecurisee(
+          supabase.from('factures_proforma').insert([payload]).select('*').single(),
+          proformaLocale
+        );
+        if (!error && data) {
+          const MAJ = [data, ...nextCache.filter((p) => p.id !== tempId)];
+          setProformas(MAJ);
+          localSync.sauvegarderDonneesLocales(cleCacheProformas, MAJ);
+        }
+      }
+      
+      setPanier([]);
+      setNomClientLibre('');
+      setValeurRemise(0);
+      setMontantAvance(0);
+      setModeDocumentVente('FACTURE');
+      setModalAlerteMessage(`Proforma ${numeroProforma} enregistrée (sans impact stock ni compta).`);
+    } catch (err) {
+      console.error('Erreur enregistrerProforma :', err);
+      setModalAlerteMessage(`Erreur lors de l’enregistrement de la proforma : ${err?.message || err}`);
+    } finally {
+      setEnTrainDeSauvegarder(false);
+    }
+  };
+const imprimerProforma = (proforma) => {
+  if (!proforma) return;
+  setProformaSelectionnee(proforma);
+  setDocumentImpressionMode('PROFORMAT');
+
+  let dejaRestaure = false;
+  const restaurerFacturation = () => {
+    if (dejaRestaure) return;
+    dejaRestaure = true;
+
+    window.removeEventListener('afterprint', restaurerFacturation);
+    if (mediaQueryList?.removeEventListener) {
+      mediaQueryList.removeEventListener('change', handlePrintChange);
+    }
+
+    // Ferme l'aperçu/mode impression et revient à la fenêtre de facturation
+    setDocumentImpressionMode(null);
+    setAfficherApercuImpression?.(false);
+    setModeImpression?.(false);
+    setOngletActif?.('FACTURATION');
+  };
+
+  const mediaQueryList = window.matchMedia ? window.matchMedia('print') : null;
+  const handlePrintChange = (e) => {
+    if (!e.matches) restaurerFacturation();
+  };
+
+  window.addEventListener('afterprint', restaurerFacturation);
+  if (mediaQueryList?.addEventListener) {
+    mediaQueryList.addEventListener('change', handlePrintChange);
+  }
+
+  setTimeout(() => {
+    requestAnimationFrame(() => {
+      window.print();
+    });
+  }, 80);
+};
+  const convertirProformaEnFacture = async (proforma) => {
+  if (!proforma || enTrainDeSauvegarder) return;
+
+  const depotCible = String(proforma.id_depot || depotId || '').trim();
+  const lignesProforma = Array.isArray(proforma.lignes) ? proforma.lignes : [];
+
+  if (lignesProforma.length === 0) {
+    setModalAlerteMessage('Conversion impossible : cette proforma ne contient aucun article.');
+    return;
+  }
+
+  const ruptures = [];
+  for (const item of lignesProforma) {
+    const idLigne = String(item.id ?? item.id_article ?? '').trim();
+    const qteDemandee = Number(item.quantite || 1);
+    const artRef = articlesStock.find(
+      (a) => String(a.id_article ?? a.id ?? '').trim() === idLigne
+    );
+    const estSuivi = artRef ? articleEstSuiviEnStock(artRef) : item.est_suivi_stock !== false;
+
+    if (!estSuivi) continue;
+
+    if (!artRef) {
+      ruptures.push(`${item.designation || idLigne} (introuvable dans le stock)`);
+      continue;
+    }
+
+    let stockDispo = 0;
+    if (!depotCible) {
+      stockDispo = Number(artRef.Quantite_Stock ?? artRef.stock_actuel ?? 0);
+    } else {
+      const fluxArticle = obtenirTousLesFluxArticle(
+        String(artRef.id_article ?? artRef.id),
+        mouvements,
+        approvisionnements
+      );
+      fluxArticle.forEach((m) => {
+        const matchSrc = correspondAuDepot(m.depot_source, depotCible);
+        const matchDst = correspondAuDepot(m.depot_destination, depotCible);
+        const qte = Number(m.quantite || 0);
+        const typeMvt = String(m.type || '').toUpperCase();
+        if (typeMvt === 'INVENTAIRE' && matchSrc) stockDispo = qte;
+        else if (typeMvt === 'TRANSFERT') {
+          if (matchDst) stockDispo += qte;
+          if (matchSrc) stockDispo -= qte;
+        } else if (
+          typeMvt.includes('ENTREE') ||
+          typeMvt.includes('ACHAT') ||
+          typeMvt.includes('APPROVISIONNEMENT') ||
+          typeMvt.includes('FACTURE')
+        ) {
+          if (matchSrc || matchDst) stockDispo += qte;
+        } else if (typeMvt.includes('SORTIE') || typeMvt.includes('VENTE') || typeMvt.includes('AVARIES')) {
+          if (matchSrc) stockDispo -= qte;
+        } else if (matchSrc || matchDst) {
+          stockDispo += qte;
+        }
+      });
+      stockDispo = Math.max(0, stockDispo);
+    }
+
+    if (qteDemandee > stockDispo) {
+      ruptures.push(
+        `${(item.designation || artRef.Designation || 'ARTICLE').toUpperCase()} : demandé ${qteDemandee}, disponible ${stockDispo}`
+      );
+    }
+  }
+
+  if (ruptures.length > 0) {
+    setModalAlerteMessage(
+      `Facturation bloquée ! Stock insuffisant pour convertir ${proforma.numero_proforma || 'la proforma'} :\n- ${ruptures.join('\n- ')}`
+    );
+    return;
+  }
+
+  try {
+    setDocumentImpressionMode('TICKET');
+    setModeDocumentVente('FACTURE');
+    if (proforma.id_client) setClientId(proforma.id_client);
+    if (proforma.nom_client) setClientNomSelectionne(String(proforma.nom_client).toUpperCase());
+    if (proforma.id_caisse) setCaisseId(proforma.id_caisse);
+    if (proforma.id_depot) {
+      setDepotId(String(proforma.id_depot));
+      const depotObj = depotsList.find((d) => getDepotIdVal(d) === String(proforma.id_depot));
+      if (depotObj) setDepotNomSelectionne(getDepotNomVal(depotObj));
+    }
+    if (proforma.mode_paiement) setModePaiementTicket(proforma.mode_paiement);
+    if (proforma.type_reglement) setTypeReglementVente(proforma.type_reglement);
+    if (proforma.type_remise) setTypeRemise(proforma.type_remise);
+    if (proforma.valeur_remise != null) setValeurRemise(Number(proforma.valeur_remise));
+    if (proforma.appliquer_tva) setAppliquerTva(proforma.appliquer_tva);
+    setPanier(lignesProforma);
+
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.onLine &&
+      !String(proforma.id).startsWith('tmp_pro_')
+    ) {
+      await executerRequeteSecurisee(
+        supabase
+          .from('factures_proforma')
+          .update({ statut: 'CONVERTIE', updated_at: new Date().toISOString() })
+          .eq('id', proforma.id)
+          .eq('id_entreprise', entrepriseId),
+        proforma
+      );
+    }
+
+    const maj = (proformas || []).map((p) =>
+      p.id === proforma.id ? { ...p, statut: 'CONVERTIE' } : p
+    );
+    setProformas(maj);
+    localSync.sauvegarderDonneesLocales(cleCacheProformas, maj);
+
+    setOngletActif('vente');
+    setModalAlerteMessage(
+      `Proforma ${proforma.numero_proforma || ''} chargée en mode FACTURE (stock vérifié). Validez pour déclencher stock et compta.`
+    );
+  } catch (err) {
+    console.error('Erreur convertirProformaEnFacture :', err);
+    setModalAlerteMessage(`Conversion impossible : ${err?.message || err}`);
+  }
+};
   const validerEtEnregistrerVente = async () => {
     if (enTrainDeSauvegarder) return;
     if (!permissions.creation) {
@@ -3787,13 +4170,51 @@ const validerClotureCaisseEtVerser = async (e) => {
 
   const ticketImpressionActif = ticketSelectionne || ticketDernierValide || null;
 
-  const declencherImpressionSecurisee = () => {
-    if (!ticketImpressionActif) {
-      setModalAlerteMessage("Aucun ticket récent ou sélectionné à imprimer.");
-      return;
+  const declencherImpressionSecurisee = (ticketCible, { retourVente = false } = {}) => {
+  const ticketAImprimer = ticketCible || ticketImpressionActif || null;
+  if (!ticketAImprimer) {
+    setModalAlerteMessage("Aucun ticket récent ou sélectionné à imprimer.");
+    return;
+  }
+
+  setTicketSelectionne(ticketAImprimer);
+  fermerModalesApresPrintRef.current = retourVente;
+
+  let nettoye = false;
+  const nettoyerApresImpression = () => {
+    if (nettoye) return;
+    nettoye = true;
+
+    window.removeEventListener('afterprint', nettoyerApresImpression);
+    if (mql?.removeEventListener) {
+      mql.removeEventListener('change', onMqlChange);
     }
-    window.print();
+
+    setTicketSelectionne(null);
+    if (fermerModalesApresPrintRef.current) {
+      setAfficherModalSuccesTicket(false);
+      setOngletActif('vente');
+      fermerModalesApresPrintRef.current = false;
+    }
   };
+
+  const mql = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('print') : null;
+  const onMqlChange = (e) => {
+    if (!e.matches) nettoyerApresImpression();
+  };
+
+  window.addEventListener('afterprint', nettoyerApresImpression);
+  if (mql?.addEventListener) {
+    mql.addEventListener('change', onMqlChange);
+  }
+
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      window.print();
+      setTimeout(nettoyerApresImpression, 800);
+    }, 60);
+  });
+};
 
   const totalEditionCalcule = articlesEditionTicket.reduce(
     (acc, item) => acc + Number(item.quantite || 0) * Number(item.prix_unitaire || 0),
@@ -3860,296 +4281,523 @@ const validerClotureCaisseEtVerser = async (e) => {
         </div>
       )}
 
-      <style dangerouslySetInnerHTML={{ __html: formatImpression === 'TICKET_80' ? `
-        @media print {
-          html, body {
-            height: auto !important;
-            overflow: visible !important;
-            background: #ffffff !important;
-            margin: 0 !important;
-            padding: 0 !important;
-          }
-          body * {
-            visibility: hidden !important;
-          }
-          .ticket-impression-container, .ticket-impression-container * {
-            visibility: visible !important;
-          }
-          .ticket-impression-container {
-            display: block !important;
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 74mm !important;
-            height: auto !important;
-            max-height: none !important;
-            margin: 0 !important;
-            padding: 4mm 1.5mm 6mm 1.5mm !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            font-family: 'Courier New', Courier, monospace !important;
-            font-size: 9px !important;
-            line-height: 1.2 !important;
-            overflow: visible !important;
-            page-break-before: avoid !important;
-            page-break-after: avoid !important;
-            page-break-inside: avoid !important;
-            z-index: 999999 !important;
-          }
-          @page {
-            size: 80mm auto;
-            margin: 0mm;
-          }
-        }
-      ` : `
-        @media print {
-          html, body {
-            height: auto !important;
-            overflow: visible !important;
-            background: #ffffff !important;
-            margin: 0 !important;
-            padding: 0 !important;
-          }
-          body * {
-            visibility: hidden !important;
-          }
-          .ticket-impression-container, .ticket-impression-container * {
-            visibility: visible !important;
-          }
-          .ticket-impression-container {
-            display: block !important;
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 190mm !important;
-            min-height: 270mm !important;
-            margin: 0 auto !important;
-            padding: 10mm !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            font-family: Arial, Helvetica, sans-serif !important;
-            font-size: 11px !important;
-            line-height: 1.35 !important;
-            overflow: visible !important;
-            z-index: 999999 !important;
-          }
-          @page {
-            size: A4 portrait;
-            margin: 10mm;
-          }
-        }
-      ` }} />
+      <style dangerouslySetInnerHTML={{ __html: `
+  @media print {
+    html, body {
+      width: 100% !important;
+      min-width: 100% !important;
+      height: auto !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      overflow: visible !important;
+      background: #ffffff !important;
+    }
+
+    body * {
+      visibility: hidden !important;
+    }
+
+    .ticket-impression-container,
+    .ticket-impression-container * {
+      visibility: visible !important;
+      box-sizing: border-box !important;
+    }
+
+    .ticket-impression-container {
+      display: block !important;
+      position: static !important;
+      float: none !important;
+      inset: auto !important;
+      margin: 0 !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      overflow: visible !important;
+      transform: none !important;
+    }
+
+    ${formatImpression === 'TICKET_80' ? `
+      @page {
+        size: auto;
+        margin: 0mm;
+      }
+      .ticket-impression-container {
+        width: 100% !important;
+        max-width: 100% !important;
+        padding: 1.5mm 2mm 4mm 2mm !important;
+        font-family: 'Courier New', Courier, monospace !important;
+        font-size: 8.5px !important;
+        line-height: 1.25 !important;
+      }
+      .ticket-impression-container table {
+        width: 100% !important;
+        max-width: 100% !important;
+        table-layout: fixed !important;
+        border-collapse: collapse !important;
+      }
+      .ticket-impression-container th,
+      .ticket-impression-container td {
+        padding: 2px 1px !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+      }
+    ` : `
+      @page {
+        size: A4 portrait;
+        margin: 8mm;
+      }
+      .ticket-impression-container {
+        width: 100% !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        font-family: Arial, Helvetica, sans-serif !important;
+        font-size: 11px !important;
+        line-height: 1.35 !important;
+      }
+      .ticket-impression-container > div,
+      .ticket-impression-container .table-a4,
+      .ticket-impression-container table {
+        width: 100% !important;
+        max-width: 100% !important;
+      }
+      .ticket-impression-container table {
+        table-layout: auto !important;
+        border-collapse: collapse !important;
+      }
+      .ticket-impression-container th,
+      .ticket-impression-container td {
+        padding: 5px 6px !important;
+        white-space: nowrap !important;
+      }
+      .ticket-impression-container td:nth-child(2),
+      .ticket-impression-container th:nth-child(2) {
+        width: 42% !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere !important;
+      }
+      .ticket-impression-container .bloc-total-a4 {
+        width: 100% !important;
+        display: flex !important;
+        justify-content: flex-end !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+      }
+    `}
+  }
+` }} />
 
       <div className="ticket-impression-container hidden">
-        {ticketImpressionActif ? (
-          formatImpression === 'TICKET_80' ? (
-            <div style={{ width: '100%' }}>
-              <div style={{ textAlign: 'center', marginBottom: '5px', borderBottom: '1px dashed #000', paddingBottom: '4px' }}>
-                <h2 style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 2px 0' }}>4TS : KEITA SHOP</h2>
-                <p style={{ fontSize: '8.5px', margin: '0' }}>Tél : +237 600 000 000</p>
-              </div>
-
-              <div style={{ marginBottom: '5px', fontSize: '9px', borderBottom: '1px dashed #000', paddingBottom: '4px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                  <span><strong>Ticket :</strong> {formaterNumeroTicket(ticketImpressionActif.numero_ticket)}</span>
-                  <span><strong>Date :</strong> {ticketImpressionActif.created_at ? new Date(ticketImpressionActif.created_at).toLocaleDateString('fr-FR') : '-'}</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                  <span><strong>Client :</strong> {ticketImpressionActif.nom_client || 'CLIENTS DIVERS'}</span>
-                  <span><strong>Caissier :</strong> {ticketImpressionActif.caissier || caissierNomActuel}</span>
-                </div>
-                <div><strong>Règlement :</strong> {ticketImpressionActif.type_reglement || 'COMPTANT'} ({ticketImpressionActif.mode_paiement || 'ESPECES'})</div>
-              </div>
-
-              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '5px', fontSize: '8.5px' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid #000' }}>
-                    <th style={{ textAlign: 'left', paddingBottom: '2px' }}>ART</th>
-                    <th style={{ textAlign: 'center', paddingBottom: '2px' }}>QTE</th>
-                    <th style={{ textAlign: 'right', paddingBottom: '2px' }}>P.U</th>
-                    <th style={{ textAlign: 'right', paddingBottom: '2px' }}>TOTAL</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.isArray(ticketImpressionActif.details_articles) && ticketImpressionActif.details_articles.map((item, idx) => {
-                    const qte = Number(item.quantite || 1);
-                    const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
-                    const pt = qte * pv;
-                    return (
-                      <tr key={idx} style={{ borderBottom: '1px dotted #888' }}>
-                        <td style={{ padding: '2px 0', textTransform: 'uppercase', maxWidth: '25mm', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.designation}</td>
-                        <td style={{ padding: '2px 0', textAlign: 'center' }}>{qte}</td>
-                        <td style={{ padding: '2px 0', textAlign: 'right' }}>{pv.toLocaleString('fr-FR')}</td>
-                        <td style={{ padding: '2px 0', textAlign: 'right', fontWeight: 'bold' }}>{pt.toLocaleString('fr-FR')}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              <div style={{ borderTop: '1px dashed #000', paddingTop: '4px', marginBottom: '5px', fontSize: '9.5px' }}>
-                {Number(ticketImpressionActif.montant_remise || 0) > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '8.5px', marginBottom: '2px' }}>
-                    <span>Remise accordée :</span>
-                    <span>-{Number(ticketImpressionActif.montant_remise).toLocaleString('fr-FR')} CFA</span>
-                  </div>
-                )}
-
-                {ticketImpressionActif.appliquer_tva === 'OUI' && (
-                  <div style={{ borderBottom: '1px dotted #888', paddingBottom: '3px', marginBottom: '3px', fontSize: '8.5px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Montant HT :</span>
-                      <span>{Math.round(Number(ticketImpressionActif.montant_ht || 0)).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>TVA ({ticketImpressionActif.taux_tva || 19.25}%) :</span>
-                      <span>{Math.round(Number(ticketImpressionActif.montant_tva || 0)).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: '10px' }}>
-                  <span>{ticketImpressionActif.appliquer_tva === 'OUI' ? 'NET À PAYER (TTC) :' : 'TOTAL À PAYER :'}</span>
-                  <span>{Number(ticketImpressionActif.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
-                </div>
-
-                {Number(ticketImpressionActif.montant_regle) < Number(ticketImpressionActif.total_montant) && (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
-                      <span>Montant versé :</span>
-                      <span>{Number(ticketImpressionActif.montant_regle || 0).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                      <span>Reste dû :</span>
-                      <span>{Math.max(0, Number(ticketImpressionActif.total_montant || 0) - Number(ticketImpressionActif.montant_regle || 0)).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div style={{ textAlign: 'center', fontSize: '8.5px', borderTop: '1px dashed #000', paddingTop: '4px' }}>
-                <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE ACHAT !</p>
-                <p style={{ margin: '0' }}>À bientôt chez KEITA SHOP</p>
+        {documentImpressionMode === 'PROFORMAT' && proformaSelectionnee ? (
+          <div style={{ width: '100%', boxSizing: 'border-box' }}>
+            <div style={{ textAlign: 'center', borderBottom: '2px solid #000', paddingBottom: '6px', marginBottom: '8px' }}>
+              <h1 style={{ fontSize: formatImpression === 'A4' ? '18px' : '13px', fontWeight: 'bold', margin: 0 }}>
+                PROFORMAT
+              </h1>
+              <p style={{ fontSize: '9px', margin: '2px 0 0 0' }}>
+                N° {proformaSelectionnee.numero_proforma} — Sans impact stock ni comptabilité
+              </p>
+            </div>
+            <div style={{ fontSize: '10px', marginBottom: '6px' }}>
+              <div><strong>Client :</strong> {(proformaSelectionnee.nom_client || 'CLIENTS DIVERS').toUpperCase()}</div>
+              <div>
+                <strong>Date :</strong>{' '}
+                {proformaSelectionnee.created_at
+                  ? new Date(proformaSelectionnee.created_at).toLocaleDateString('fr-FR')
+                  : new Date().toLocaleDateString('fr-FR')}
               </div>
             </div>
-          ) : (
-            <div style={{ width: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #000', paddingBottom: '10px', marginBottom: '15px' }}>
-                <div>
-                  <h1 style={{ fontSize: '18px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 4px 0' }}>4TS : KEITA SHOP</h1>
-                  <p style={{ fontSize: '11px', margin: '0 0 2px 0' }}>Yaoundé, Cameroun</p>
-                  <p style={{ fontSize: '11px', margin: '0' }}>Tél : +237 600 000 000</p>
-                </div>
-                <div style={{ textAlign: 'right', border: '1px solid #000', padding: '8px 12px' }}>
-                  <h2 style={{ fontSize: '14px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 4px 0' }}>
-                    {ticketImpressionActif.appliquer_tva === 'OUI' ? 'FACTURE / REÇU' : 'REÇU DE CAISSE'}
-                  </h2>
-                  <p style={{ fontSize: '12px', fontWeight: 'bold', margin: '0 0 2px 0' }}>N° : {formaterNumeroTicket(ticketImpressionActif.numero_ticket)}</p>
-                  <p style={{ fontSize: '10px', margin: '0' }}>Date : {ticketImpressionActif.created_at ? new Date(ticketImpressionActif.created_at).toLocaleDateString('fr-FR') : '-'}</p>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px', border: '1px solid #000', padding: '10px' }}>
-                <div>
-                  <p style={{ margin: '0 0 4px 0', fontSize: '11px' }}><strong>CLIENT :</strong> {ticketImpressionActif.nom_client || 'CLIENTS DIVERS'}</p>
-                  <p style={{ margin: '0', fontSize: '11px' }}><strong>CAISSIER :</strong> {ticketImpressionActif.caissier || caissierNomActuel}</p>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <p style={{ margin: '0 0 4px 0', fontSize: '11px' }}><strong>TYPE RÈGLEMENT :</strong> {ticketImpressionActif.type_reglement || 'COMPTANT'}</p>
-                  <p style={{ margin: '0', fontSize: '11px' }}><strong>MODE PAIEMENT :</strong> {ticketImpressionActif.mode_paiement || 'ESPECES'}</p>
-                </div>
-              </div>
-
-              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '15px', fontSize: '11px' }}>
-                <thead>
-                  <tr style={{ borderTop: '2px solid #000', borderBottom: '2px solid #000', backgroundColor: '#f3f4f6' }}>
-                    <th style={{ textAlign: 'left', padding: '6px', borderRight: '1px solid #ccc' }}>N°</th>
-                    <th style={{ textAlign: 'left', padding: '6px', borderRight: '1px solid #ccc' }}>DÉSIGNATION DE L'ARTICLE</th>
-                    <th style={{ textAlign: 'center', padding: '6px', borderRight: '1px solid #ccc' }}>QTÉ</th>
-                    <th style={{ textAlign: 'right', padding: '6px', borderRight: '1px solid #ccc' }}>PRIX UNITAIRE</th>
-                    <th style={{ textAlign: 'right', padding: '6px' }}>MONTANT TOTAL</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.isArray(ticketImpressionActif.details_articles) && ticketImpressionActif.details_articles.map((item, idx) => {
-                    const qte = Number(item.quantite || 1);
-                    const pv = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
-                    const pt = qte * pv;
-                    return (
-                      <tr key={idx} style={{ borderBottom: '1px solid #ccc' }}>
-                        <td style={{ padding: '6px', borderRight: '1px solid #ccc' }}>{idx + 1}</td>
-                        <td style={{ padding: '6px', textTransform: 'uppercase', fontWeight: 'bold', borderRight: '1px solid #ccc' }}>{item.designation}</td>
-                        <td style={{ padding: '6px', textAlign: 'center', borderRight: '1px solid #ccc' }}>{qte}</td>
-                        <td style={{ padding: '6px', textAlign: 'right', borderRight: '1px solid #ccc' }}>{pv.toLocaleString('fr-FR')} CFA</td>
-                        <td style={{ padding: '6px', textAlign: 'right', fontWeight: 'bold' }}>{pt.toLocaleString('fr-FR')} CFA</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '25px' }}>
-                <div style={{ width: '50%', border: '1px solid #000', padding: '10px' }}>
-                  {Number(ticketImpressionActif.montant_remise || 0) > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px', fontSize: '11px' }}>
-                      <span>Remise accordée :</span>
-                      <span>-{Number(ticketImpressionActif.montant_remise).toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                  )}
-
-                  {ticketImpressionActif.appliquer_tva === 'OUI' && (
-                    <div style={{ borderBottom: '1px solid #000', paddingBottom: '6px', marginBottom: '6px', fontSize: '11px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                        <span>Montant Hors Taxes (HT) :</span>
-                        <span>{Math.round(Number(ticketImpressionActif.montant_ht || 0)).toLocaleString('fr-FR')} CFA</span>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>TVA ({ticketImpressionActif.taux_tva || 19.25}%) :</span>
-                        <span>{Math.round(Number(ticketImpressionActif.montant_tva || 0)).toLocaleString('fr-FR')} CFA</span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: '13px', padding: '4px 0' }}>
-                    <span>{ticketImpressionActif.appliquer_tva === 'OUI' ? 'NET À PAYER (TTC) :' : 'TOTAL NET À PAYER :'}</span>
-                    <span>{Number(ticketImpressionActif.total_montant || 0).toLocaleString('fr-FR')} CFA</span>
-                  </div>
-
-                  {Number(ticketImpressionActif.montant_regle) < Number(ticketImpressionActif.total_montant) && (
-                    <div style={{ borderTop: '1px dashed #000', paddingTop: '5px', marginTop: '5px', fontSize: '11px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                        <span>Montant versé :</span>
-                        <span>{Number(ticketImpressionActif.montant_regle || 0).toLocaleString('fr-FR')} CFA</span>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                        <span>Reste à payer :</span>
-                        <span>{Math.max(0, Number(ticketImpressionActif.total_montant || 0) - Number(ticketImpressionActif.montant_regle || 0)).toLocaleString('fr-FR')} CFA</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '30px', padding: '0 20px', fontSize: '11px' }}>
-                <div style={{ textAlign: 'center' }}>
-                  <p style={{ fontWeight: 'bold', textDecoration: 'underline', marginBottom: '35px' }}>Signature du Client</p>
-                </div>
-                <div style={{ textAlign: 'center' }}>
-                  <p style={{ fontWeight: 'bold', textDecoration: 'underline', marginBottom: '35px' }}>Cachet & Signature Caissier</p>
-                </div>
-              </div>
-
-              <div style={{ textAlign: 'center', fontSize: '10px', borderTop: '1px solid #000', paddingTop: '8px', marginTop: '20px' }}>
-                <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE CONFIANCE !</p>
-                <p style={{ margin: '0' }}>4TS : KEITA SHOP - À bientôt</p>
+            <table style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '10px', marginBottom: '8px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid #000' }}>
+                  <th style={{ width: '46%', textAlign: 'left', padding: '3px 0' }}>Article</th>
+                  <th style={{ width: '12%', textAlign: 'center', padding: '3px 0' }}>Qté</th>
+                  <th style={{ width: '18%', textAlign: 'right', padding: '3px 0' }}>Remise</th>
+                  <th style={{ width: '24%', textAlign: 'right', padding: '3px 0' }}>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(Array.isArray(proformaSelectionnee.lignes) ? proformaSelectionnee.lignes : []).map((item, idx) => {
+                  const qte = Number(item.quantite || 1);
+                  const pv = Number(item.prix_unitaire || 0);
+                  const prixInit = Number(item.prix_initial ?? pv);
+                  const remiseLigne = Math.max(0, qte * prixInit - qte * pv);
+                  return (
+                    <tr key={idx} style={{ borderBottom: '1px dashed #ccc' }}>
+                      <td style={{ padding: '3px 0', overflowWrap: 'anywhere' }}>{item.designation}</td>
+                      <td style={{ textAlign: 'center', padding: '3px 0' }}>{qte}</td>
+                      <td style={{ textAlign: 'right', padding: '3px 0' }}>
+                        {remiseLigne > 0 ? `-${remiseLigne.toLocaleString('fr-FR')} F` : '0 F'}
+                      </td>
+                      <td style={{ textAlign: 'right', padding: '3px 0' }}>
+                        {Number(qte * pv).toLocaleString('fr-FR')} F
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="bloc-total-a4" style={{ width: '100%', display: 'flex', justifyContent: 'flex-end' }}>
+              <div style={{ fontWeight: 'bold', fontSize: '12px', borderTop: '1px solid #000', paddingTop: '4px' }}>
+                TOTAL TTC : {Number(proformaSelectionnee.total_ttc || 0).toLocaleString('fr-FR')} F
               </div>
             </div>
-          )
+          </div>
+        ) : ticketImpressionActif ? (
+          (() => {
+            const lignes = Array.isArray(ticketImpressionActif.details_articles)
+              ? ticketImpressionActif.details_articles
+              : [];
+            const lignesCalculees = lignes.map((item) => {
+  const qte = Number(item.quantite || 1);
+  const prixEnregistre = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
+  const remiseLigne = Math.max(
+    0,
+    Number(item.remise_ligne ?? item.montant_remise_ligne ?? item.remise ?? 0)
+  );
+  const remiseTicket = Math.max(0, Number(ticketImpressionActif.montant_remise || 0));
+  const prixNormal = Number(
+    item.prix_initial ??
+      item.prix_catalogue ??
+      (remiseLigne > 0
+        ? prixEnregistre + remiseLigne
+        : lignes.length === 1 && remiseTicket > 0 && Number(ticketImpressionActif.total_montant || 0) === prixEnregistre
+          ? prixEnregistre + remiseTicket
+          : prixEnregistre)
+  );
+  const remiseEffective =
+    remiseLigne > 0
+      ? remiseLigne
+      : lignes.length === 1 && remiseTicket > 0 && prixNormal > prixEnregistre
+        ? remiseTicket
+        : 0;
+
+  const brutLigne = qte * prixNormal;
+  const totalLigne = Math.max(0, brutLigne - remiseEffective);
+
+  return {
+    ...item,
+    qte,
+    prixNormal,
+    remiseEffective,
+    brutLigne,
+    totalLigne,
+  };
+});
+
+const sousTotalArticles = lignesCalculees.reduce((acc, l) => acc + l.brutLigne, 0);
+const remiseLignes = lignesCalculees.reduce((acc, l) => acc + l.remiseEffective, 0);
+const remiseGlobale = Math.max(
+  0,
+  Number(ticketImpressionActif.montant_remise || 0) - remiseLignes
+);
+const remiseAccordee = remiseLignes + remiseGlobale;
+const totalNetAPayer = Math.max(0, sousTotalArticles - remiseAccordee);
+
+const entrepriseSource = entrepriseActive || ticketImpressionActif?.entreprise || {};
+const adminSource =
+  (typeof utilisateurConnecte !== 'undefined' ? utilisateurConnecte : null) ||
+  (typeof adminCompte !== 'undefined' ? adminCompte : null) ||
+  ticketImpressionActif?.admin ||
+  ticketImpressionActif?.createur ||
+  {};
+
+const nomEntreprise = (() => {
+  const candidats = [
+    entrepriseSource?.nom_commercial,
+    entrepriseSource?.raison_sociale,
+    entrepriseSource?.nom_entreprise,
+    entrepriseSource?.nom,
+    ticketImpressionActif?.nom_entreprise,
+  ];
+  for (const val of candidats) {
+    const s = String(val || '').trim();
+    if (s && !/^4TS-[A-Z0-9-]+$/i.test(s) && s.toUpperCase() !== '4TS SUITE MANAGER') {
+      return s;
+    }
+  }
+  if (typeof window === 'undefined') return '';
+  const idEnt = String(
+    entrepriseId ||
+      localStorage.getItem('entrepriseId') ||
+      localStorage.getItem('entreprise_id') ||
+      ''
+  ).trim();
+  const sourcesCache = [
+    idEnt ? `4ts_cache_souscription_${idEnt}` : null,
+    idEnt ? `4ts_dashboard_cache_${idEnt}` : null,
+  ].filter(Boolean);
+  for (const cle of sourcesCache) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(cle) || '{}');
+      const s = String(parsed?.entreprise?.nom_entreprise || parsed?.nom_entreprise || '').trim();
+      if (s && !/^4TS-[A-Z0-9-]+$/i.test(s) && s.toUpperCase() !== '4TS SUITE MANAGER') {
+        return s;
+      }
+    } catch (_) {}
+  }
+  try {
+    const vault = JSON.parse(localStorage.getItem('4ts_auth_offline_vault_v1') || '[]');
+    if (Array.isArray(vault)) {
+      const match = vault.find((x) => String(x?.entrepriseId || '').trim() === idEnt);
+      const s = String(match?.nomEntreprise || '').trim();
+      if (s && !/^4TS-[A-Z0-9-]+$/i.test(s) && s.toUpperCase() !== '4TS SUITE MANAGER') {
+        return s;
+      }
+    }
+  } catch (_) {}
+  return '';
+})();
+
+const adresseEntreprise = String(
+  entrepriseSource.adresse ||
+  [entrepriseSource.quartier, entrepriseSource.ville, entrepriseSource.pays]
+    .filter(Boolean)
+    .join(', ') ||
+  ''
+).trim();
+
+const telephoneEntreprise = String(
+  entrepriseSource.telephone ||
+  entrepriseSource.tel ||
+  entrepriseSource.contact ||
+  entrepriseSource.telephone_entreprise ||
+  adminSource.telephone ||
+  adminSource.tel ||
+  adminSource.phone ||
+  adminSource.telephone_admin ||
+  ticketImpressionActif?.telephone_admin ||
+  ''
+).trim();
+
+const rccmEntreprise = (entrepriseSource.rccm || entrepriseSource.registre_commerce || '').trim();
+const niuEntreprise = (entrepriseSource.niu || entrepriseSource.numero_contribuable || '').trim();
+
+            if (formatImpression === 'TICKET_80') {
+              return (
+                <div style={{ width: '100%', boxSizing: 'border-box', fontFamily: "'Segoe UI', Inter, Arial, sans-serif", color: '#111' }}>
+  <div style={{ textAlign: 'center', marginBottom: '6px', borderBottom: '1px dashed #000', paddingBottom: '5px' }}>
+    {nomEntreprise && (
+      <h2 style={{ fontSize: '13px', fontWeight: '700', textTransform: 'uppercase', margin: '0 0 2px 0', letterSpacing: '0.3px' }}>
+        {nomEntreprise}
+      </h2>
+    )}
+    {adresseEntreprise && (
+      <p style={{ fontSize: '9px', margin: '0' }}>{adresseEntreprise}</p>
+    )}
+    {telephoneEntreprise && (
+      <p style={{ fontSize: '9px', margin: '1px 0 0 0' }}>Tél : {telephoneEntreprise}</p>
+    )}
+    {(rccmEntreprise || niuEntreprise) && (
+      <p style={{ fontSize: '8px', margin: '1px 0 0 0' }}>
+        {[rccmEntreprise && `RCCM : ${rccmEntreprise}`, niuEntreprise && `NIU : ${niuEntreprise}`]
+          .filter(Boolean)
+          .join(' | ')}
+      </p>
+    )}
+  </div>
+
+                  <div style={{ marginBottom: '5px', fontSize: '9px', borderBottom: '1px dashed #000', paddingBottom: '4px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                      <span><strong>Ticket :</strong> {formaterNumeroTicket(ticketImpressionActif.numero_ticket)}</span>
+                      <span><strong>Date :</strong> {ticketImpressionActif.created_at ? new Date(ticketImpressionActif.created_at).toLocaleDateString('fr-FR') : '-'}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                      <span><strong>Client :</strong> {ticketImpressionActif.nom_client || 'CLIENTS DIVERS'}</span>
+                      <span><strong>Caissier :</strong> {ticketImpressionActif.caissier || caissierNomActuel}</span>
+                    </div>
+                    <div><strong>Règlement :</strong> {ticketImpressionActif.type_reglement || 'COMPTANT'} ({ticketImpressionActif.mode_paiement || 'ESPECES'})</div>
+                  </div>
+
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', marginBottom: '6px' }}>
+  <thead>
+    <tr style={{ borderBottom: '1px solid #000' }}>
+      <th style={{ textAlign: 'left', paddingBottom: '3px' }}>ART</th>
+      <th style={{ textAlign: 'center', paddingBottom: '3px', width: '12%' }}>QTÉ</th>
+      <th style={{ textAlign: 'right', paddingBottom: '3px', width: '22%' }}>P.U</th>
+      <th style={{ textAlign: 'right', paddingBottom: '3px', width: '24%' }}>TOTAL</th>
+    </tr>
+  </thead>
+  <tbody>
+    {lignesCalculees.map((l, idx) => {
+      const remiseLigneAffichee =
+        l.remiseEffective > 0
+          ? l.remiseEffective
+          : lignesCalculees.length === 1 && remiseAccordee > 0
+            ? remiseAccordee
+            : 0;
+      const totalLigneAffiche = Math.max(0, l.brutLigne - remiseLigneAffichee);
+
+      return (
+        <tr key={idx} style={{ borderBottom: '1px dotted #999' }}>
+          <td style={{ padding: '3px 0', textTransform: 'uppercase', overflowWrap: 'anywhere' }}>
+            <div style={{ fontWeight: '600' }}>{l.designation}</div>
+            {remiseLigneAffichee > 0 && (
+              <div style={{ fontSize: '8px', color: '#333' }}>
+                Remise : -{remiseLigneAffichee.toLocaleString('fr-FR')} F
+              </div>
+            )}
+          </td>
+          <td style={{ padding: '3px 0', textAlign: 'center', verticalAlign: 'top' }}>{l.qte}</td>
+          <td style={{ padding: '3px 0', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+            {l.prixNormal.toLocaleString('fr-FR')}
+          </td>
+          <td style={{ padding: '3px 0', textAlign: 'right', verticalAlign: 'top', fontWeight: '700', whiteSpace: 'nowrap' }}>
+            {totalLigneAffiche.toLocaleString('fr-FR')}
+          </td>
+        </tr>
+      );
+    })}
+  </tbody>
+</table>
+
+                  <div style={{ borderTop: '1px dashed #000', paddingTop: '5px', marginBottom: '6px', fontSize: '9.5px' }}>
+  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+    <span>Sous-total articles :</span>
+    <span>{sousTotalArticles.toLocaleString('fr-FR')} CFA</span>
+  </div>
+  {remiseAccordee > 0 && (
+    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+      <span>Remise accordée :</span>
+      <span>-{remiseAccordee.toLocaleString('fr-FR')} CFA</span>
+    </div>
+  )}
+  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: '700', fontSize: '11px', borderTop: '1px solid #000', paddingTop: '3px' }}>
+    <span>{ticketImpressionActif.appliquer_tva === 'OUI' ? 'NET À PAYER (TTC) :' : 'TOTAL À PAYER :'}</span>
+    <span>{totalNetAPayer.toLocaleString('fr-FR')} CFA</span>
+  </div>
+</div>
+
+                  <div style={{ textAlign: 'center', fontSize: '8.5px', borderTop: '1px dashed #000', paddingTop: '4px' }}>
+                    <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE ACHAT !</p>
+                    {nomEntreprise && <p style={{ margin: '0' }}>À bientôt chez {nomEntreprise}</p>}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+    <div style={{ width: '100%', boxSizing: 'border-box' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', borderBottom: '2px solid #000', paddingBottom: '8px', marginBottom: '12px' }}>
+        <p style={{ fontSize: '8.5px', letterSpacing: '0.06em', textTransform: 'uppercase', color: '#555', margin: '0 0 2px 0' }}>
+        4TS Suite Manager
+      </p>
+      <h1 style={{ fontSize: '17px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 3px 0' }}>
+        {nomEntreprise || entrepriseId}
+      </h1>
+      {adresseEntreprise && (
+        <p style={{ fontSize: '10.5px', margin: '0 0 2px 0' }}>{adresseEntreprise}</p>
+      )}
+      {telephoneEntreprise && (
+        <p style={{ fontSize: '10.5px', margin: 0 }}>Tél : {telephoneEntreprise}</p>
+      )}
+      {(rccmEntreprise || niuEntreprise) && (
+        <p style={{ fontSize: '9.5px', margin: '2px 0 0 0' }}>
+          {[rccmEntreprise && `RCCM : ${rccmEntreprise}`, niuEntreprise && `NIU : ${niuEntreprise}`]
+            .filter(Boolean)
+            .join(' | ')}
+        </p>
+      )}
+                  <div style={{ textAlign: 'right', border: '1px solid #000', padding: '6px 10px', flexShrink: 0, maxWidth: '42%' }}>
+                    <h2 style={{ fontSize: '12.5px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 3px 0', whiteSpace: 'nowrap' }}>
+                      {ticketImpressionActif.appliquer_tva === 'OUI' ? 'FACTURE / REÇU' : 'REÇU DE CAISSE'}
+                    </h2>
+                    <p style={{ fontSize: '11px', fontWeight: 'bold', margin: '0 0 2px 0' }}>N° : {formaterNumeroTicket(ticketImpressionActif.numero_ticket)}</p>
+                    <p style={{ fontSize: '10px', margin: 0 }}>Date : {ticketImpressionActif.created_at ? new Date(ticketImpressionActif.created_at).toLocaleDateString('fr-FR') : '-'}</p>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', marginBottom: '12px', border: '1px solid #000', padding: '8px 10px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <p style={{ margin: '0 0 3px 0', fontSize: '10.5px' }}><strong>CLIENT :</strong> {ticketImpressionActif.nom_client || 'CLIENTS DIVERS'}</p>
+                    <p style={{ margin: 0, fontSize: '10.5px' }}><strong>CAISSIER :</strong> {ticketImpressionActif.caissier || caissierNomActuel}</p>
+                  </div>
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <p style={{ margin: '0 0 3px 0', fontSize: '10.5px' }}><strong>TYPE RÈGLEMENT :</strong> {ticketImpressionActif.type_reglement || 'COMPTANT'}</p>
+                    <p style={{ margin: 0, fontSize: '10.5px' }}><strong>MODE PAIEMENT :</strong> {ticketImpressionActif.mode_paiement || 'ESPECES'}</p>
+                  </div>
+                </div>
+
+                <table className="table-a4" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', marginBottom: '14px', fontSize: '10px' }}>
+                  <thead>
+                    <tr style={{ borderTop: '2px solid #000', borderBottom: '2px solid #000', backgroundColor: '#f3f4f6' }}>
+                      <th style={{ width: '6%', textAlign: 'left', padding: '5px 4px', borderRight: '1px solid #ccc' }}>N°</th>
+                      <th style={{ width: '36%', textAlign: 'left', padding: '5px 4px', borderRight: '1px solid #ccc' }}>DÉSIGNATION</th>
+                      <th style={{ width: '9%', textAlign: 'center', padding: '5px 4px', borderRight: '1px solid #ccc' }}>QTÉ</th>
+                      <th style={{ width: '16%', textAlign: 'right', padding: '5px 4px', borderRight: '1px solid #ccc' }}>P.U</th>
+                      <th style={{ width: '13%', textAlign: 'right', padding: '5px 4px', borderRight: '1px solid #ccc' }}>REMISE</th>
+                      <th style={{ width: '20%', textAlign: 'right', padding: '5px 4px' }}>MONTANT TOTAL</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+          {lignesCalculees.map((l, idx) => {
+            const remiseLigneAffichee =
+              l.remiseEffective > 0
+                ? l.remiseEffective
+                : lignesCalculees.length === 1 && remiseAccordee > 0
+                  ? remiseAccordee
+                  : 0;
+            const totalLigneAffiche = Math.max(0, l.brutLigne - remiseLigneAffichee);
+
+            return (
+              <tr key={idx} style={{ borderBottom: '1px solid #ccc' }}>
+                <td style={{ padding: '5px 4px', borderRight: '1px solid #ccc' }}>{idx + 1}</td>
+                <td style={{ padding: '5px 4px', textTransform: 'uppercase', fontWeight: 'bold', borderRight: '1px solid #ccc', overflowWrap: 'anywhere' }}>
+                  {l.designation}
+                </td>
+                <td style={{ padding: '5px 4px', textAlign: 'center', borderRight: '1px solid #ccc' }}>{l.qte}</td>
+                <td style={{ padding: '5px 4px', borderRight: '1px solid #ccc', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  {l.prixNormal.toLocaleString('fr-FR')} F
+                </td>
+                <td style={{ padding: '5px 4px', borderRight: '1px solid #ccc', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  {remiseLigneAffichee > 0 ? `-${remiseLigneAffichee.toLocaleString('fr-FR')} F` : '0 F'}
+                </td>
+                <td style={{ padding: '5px 4px', textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
+                  {totalLigneAffiche.toLocaleString('fr-FR')} CFA
+                </td>
+              </tr>
+            );
+          })}
+                  </tbody>
+                </table>
+
+                <div className="bloc-total-a4" style={{ width: '100%', display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
+                  <div style={{ width: '55%', maxWidth: '320px', border: '1px solid #000', padding: '9px 12px', boxSizing: 'border-box' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '10.5px' }}>
+                      <span>Sous-total articles :</span>
+                      <span>{sousTotalArticles.toLocaleString('fr-FR')} CFA</span>
+                    </div>
+                    {remiseAccordee > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '10.5px' }}>
+                        <span>Remise accordée :</span>
+                        <span>-{remiseAccordee.toLocaleString('fr-FR')} CFA</span>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: '12.5px', borderTop: '1px solid #000', paddingTop: '5px' }}>
+                      <span>{ticketImpressionActif.appliquer_tva === 'OUI' ? 'NET À PAYER (TTC) :' : 'TOTAL NET À PAYER :'}</span>
+                      <span>{totalNetAPayer.toLocaleString('fr-FR')} CFA</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '24px', padding: '0 16px', fontSize: '10.5px' }}>
+                  <div style={{ textAlign: 'center' }}>
+                    <p style={{ fontWeight: 'bold', textDecoration: 'underline', marginBottom: '30px' }}>Signature du Client</p>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <p style={{ fontWeight: 'bold', textDecoration: 'underline', marginBottom: '30px' }}>Cachet &amp; Signature Caissier</p>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'center', fontSize: '10px', borderTop: '1px solid #000', paddingTop: '7px', marginTop: '16px' }}>
+                  <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE CONFIANCE !</p>
+                  {nomEntreprise && <p style={{ margin: '0' }}>{nomEntreprise} - À bientôt</p>}
+                </div>
+              </div>
+            );
+          })()
         ) : (
           <div style={{ textAlign: 'center', padding: '10px' }}>Aucun ticket à imprimer</div>
         )}
       </div>
-
       <div className="flex justify-between items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
         <div className="flex flex-1 gap-1">
           <button
@@ -4195,6 +4843,17 @@ const validerClotureCaisseEtVerser = async (e) => {
           >
             Clôture
           </button>
+<button
+  disabled={enTrainDeSauvegarder}
+  onClick={() => setOngletActif('proformas')}
+  className={`flex-1 py-1 text-center font-bold rounded-xl transition text-[10px] ${
+    ongletActif === 'proformas'
+      ? 'bg-amber-500 text-white shadow-2xs'
+      : 'text-slate-600 hover:bg-slate-200'
+  }`}
+>
+  Proformas ({proformas.length})
+</button>
         </div>
 
         <button
@@ -4300,7 +4959,11 @@ const validerClotureCaisseEtVerser = async (e) => {
 
               <div className="col-span-3 text-right bg-amber-50/60 border border-amber-200/80 rounded-lg px-1.5 py-0.5 h-[28px] flex flex-col justify-center">
                 <span className="text-[7px] font-extrabold text-slate-500 uppercase block tracking-tighter leading-none">N° TICKET</span>
-                <span className="font-mono font-black text-orange-600 text-[12px] leading-tight truncate">{numeroTicket}</span>
+                <span className="font-mono font-black text-orange-600 text-[12px] leading-tight truncate">
+  {modeDocumentVente === 'PROFORMA'
+    ? `PRO-${String(codeCaisseActif || 'C01').toUpperCase()}-${String(proformas.length + 1).padStart(2, '0')}`
+    : numeroTicket}
+</span>
               </div>
             </div>
 
@@ -4418,7 +5081,7 @@ const validerClotureCaisseEtVerser = async (e) => {
 
                     const estSuivi = articleEstSuiviEnStock(art);
                     const artStock = estSuivi ? getStockReelArticle(art) : 999999;
-                    const estEpuise = estSuivi && artStock <= 0;
+                    const estEpuise = modeDocumentVente === 'FACTURE' && estSuivi && artStock <= 0;
 
                     return (
                       <div
@@ -4448,16 +5111,30 @@ const validerClotureCaisseEtVerser = async (e) => {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-col h-full overflow-hidden">
-              <div className="flex justify-between items-center border-b border-slate-100 pb-1 mb-1 shrink-0">
-                <span className="font-extrabold text-slate-800 uppercase text-[11px]">PANIER</span>
-                <div
-                  onClick={() => !enTrainDeSauvegarder && setAfficherModalPaiement(true)}
-                  className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-slate-900 cursor-pointer flex items-center gap-1 shadow-2xs"
-                >
-                  <span>{modePaiementTicket}</span>
-                  <span className="text-[9px] text-slate-400">▼</span>
-                </div>
-              </div>
+              <div className="flex justify-between items-center border-b border-slate-100 pb-1 mb-1 shrink-0 gap-1">
+  <span className="font-extrabold text-slate-800 uppercase text-[11px]">PANIER</span>
+  <button
+    type="button"
+    disabled={enTrainDeSauvegarder}
+    onClick={() =>
+      setModeDocumentVente((prev) => (prev === 'FACTURE' ? 'PROFORMA' : 'FACTURE'))
+    }
+    className={`px-2 py-0.5 rounded-md text-[9.5px] font-black border transition shadow-2xs cursor-pointer ${
+      modeDocumentVente === 'PROFORMA'
+        ? 'bg-amber-500 text-white border-amber-600'
+        : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-amber-50'
+    }`}
+  >
+    {modeDocumentVente === 'PROFORMA' ? '📄 Proforma (ACTIF)' : '📄 Facture / Proforma'}
+  </button>
+  <div
+    onClick={() => !enTrainDeSauvegarder && setAfficherModalPaiement(true)}
+    className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-slate-900 cursor-pointer flex items-center gap-1 shadow-2xs"
+  >
+    <span>{modePaiementTicket}</span>
+    <span className="text-[9px] text-slate-400">▼</span>
+  </div>
+</div>
 
               <div className="flex-1 overflow-y-auto space-y-1.5 divide-y divide-slate-100 pr-0.5">
                 {panier.length === 0 ? (
@@ -4473,9 +5150,34 @@ const validerClotureCaisseEtVerser = async (e) => {
                             <span className="line-through text-slate-400 mr-1">{Number(item.prix_initial).toLocaleString('fr-FR')}F</span>
                           ) : null}
                           <span className="text-emerald-700 font-black">{Number(item.prix_unitaire).toLocaleString('fr-FR')}F</span>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
+                        </div> {Number(item.remise_ligne_valeur || 0) > 0 && (
+  <div className="text-[9px] text-amber-800 font-semibold leading-tight">
+    Cat. {Number(item.prix_initial ?? item.prix_unitaire).toLocaleString('fr-FR')}F → 
+    {Number(item.prix_unitaire).toLocaleString('fr-FR')}F
+  </div>
+)}
+<div className="flex items-center gap-1 shrink-0">                        
+<button
+  type="button"
+  disabled={enTrainDeSauvegarder}
+  onClick={() => {
+    setLigneRemiseEnEdition(item);
+    setTypeRemiseLigneDraft(item.remise_ligne_type || 'POURCENTAGE');
+    setValeurRemiseLigneDraft(Number(item.remise_ligne_valeur || 0));
+    setErreurRemiseLigne('');
+    setCodeSuperviseurDraft('');
+  }}
+  className={`px-1.5 h-5 rounded text-[9px] font-black border transition shrink-0 ${
+    Number(item.remise_ligne_valeur || 0) > 0
+      ? 'bg-amber-100 text-amber-900 border-amber-300'
+      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-orange-50'
+  }`}
+  title="Accorder une remise sur cet article"
+>
+  {Number(item.remise_ligne_valeur || 0) > 0
+    ? `-${item.remise_ligne_valeur}${item.remise_ligne_type === 'MONTANT' ? 'F' : '%'}`
+    : '% Rem.'}
+</button>
                           <button disabled={enTrainDeSauvegarder} onClick={() => modifierQuantite(item.id, item.quantite - 1)} className="w-5 h-5 bg-slate-100 hover:bg-slate-200 rounded font-bold text-slate-900 flex items-center justify-center text-xs">-</button>
                           <input
                             type="number"
@@ -4517,7 +5219,17 @@ const validerClotureCaisseEtVerser = async (e) => {
                   </div>
                 )}
               </div>
-
+{montantRemise > 0 && (
+  <div className="col-span-full flex flex-wrap items-center justify-between gap-1 text-[9.5px] font-mono bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2 py-1">
+    <span>Brut : {Number(sousTotalBrutPanier || 0).toLocaleString('fr-FR')} F</span>
+    {totalRemisesArticles > 0 && (
+      <span>Rem. articles : -{Number(totalRemisesArticles).toLocaleString('fr-FR')} F</span>
+    )}
+    {montantRemiseGlobale > 0 && (
+      <span>Rem. globale : -{Number(montantRemiseGlobale).toLocaleString('fr-FR')} F</span>
+    )}
+  </div>
+)}
               <div>
                 <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-tighter block">RÈGLEMENT</span>
                 <div
@@ -4599,14 +5311,26 @@ const validerClotureCaisseEtVerser = async (e) => {
 
               {permissions.creation ? (
                 <button
-                  onClick={validerEtEnregistrerVente}
-                  disabled={panier.length === 0 || enTrainDeSauvegarder}
-                  className={`font-black px-1 py-1.5 rounded-xl text-[10.5px] transition shadow-2xs flex items-center justify-center truncate ${
-                    panier.length > 0 && !enTrainDeSauvegarder ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-                  {enTrainDeSauvegarder ? '...' : '✅ Valider'}
-                </button>
+  onClick={() =>
+    modeDocumentVente === 'PROFORMA'
+      ? enregistrerProforma()
+      : validerEtEnregistrerVente()
+  }
+  disabled={panier.length === 0 || enTrainDeSauvegarder}
+  className={`font-black px-1 py-1.5 rounded-xl text-[10.5px] transition shadow-2xs flex items-center justify-center truncate ${
+    panier.length > 0 && !enTrainDeSauvegarder
+      ? modeDocumentVente === 'PROFORMA'
+        ? 'bg-amber-500 hover:bg-amber-600 text-white'
+        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+  }`}
+>
+  {enTrainDeSauvegarder
+    ? '...'
+    : modeDocumentVente === 'PROFORMA'
+      ? '💾 Enregistrer Proforma'
+      : '✅ Valider'}
+</button>
               ) : (
                 <div />
               )}
@@ -4615,6 +5339,179 @@ const validerClotureCaisseEtVerser = async (e) => {
         </div>
       )}
 
+{ligneRemiseEnEdition && (() => {
+  const prixRef = Math.max(
+    0,
+    Number(ligneRemiseEnEdition.prix_initial ?? ligneRemiseEnEdition.prix_unitaire ?? 0)
+  );
+  const qteLigne = Math.max(1, Number(ligneRemiseEnEdition.quantite || 1));
+  const draftVal = Math.max(0, Number(valeurRemiseLigneDraft || 0));
+  const pctEstime =
+    typeRemiseLigneDraft === 'POURCENTAGE'
+      ? Math.min(100, draftVal)
+      : prixRef > 0
+        ? (Math.min(prixRef, draftVal) / prixRef) * 100
+        : 0;
+  const estSuperviseurActif =
+    Boolean(estSuperOuAdmin) ||
+    estSuperviseurOuAdmin({ role: roleNom }) ||
+    String(codeSuperviseurDraft || '').trim() === CODE_PIN_SUPERVISEUR_DEFAUT;
+  const depassePlafond = pctEstime > PLAFOND_REMISE_CAISSIER_POURCENT;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-md p-4 space-y-3">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+          <div>
+            <h3 className="text-sm font-black text-slate-900 uppercase">
+              Remise sur article
+            </h3>
+            <p className="text-[11px] text-slate-500 truncate">
+              {ligneRemiseEnEdition.designation} — Qté : {qteLigne}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLigneRemiseEnEdition(null)}
+            className="text-slate-400 hover:text-slate-700 font-black text-sm px-2"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setTypeRemiseLigneDraft('POURCENTAGE');
+              setErreurRemiseLigne('');
+            }}
+            className={`flex-1 py-1.5 rounded-lg text-xs font-black border ${
+              typeRemiseLigneDraft === 'POURCENTAGE'
+                ? 'bg-orange-600 text-white border-orange-600'
+                : 'bg-slate-50 text-slate-700 border-slate-200'
+            }`}
+          >
+            Pourcentage (%)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTypeRemiseLigneDraft('MONTANT');
+              setErreurRemiseLigne('');
+            }}
+            className={`flex-1 py-1.5 rounded-lg text-xs font-black border ${
+              typeRemiseLigneDraft === 'MONTANT'
+                ? 'bg-orange-600 text-white border-orange-600'
+                : 'bg-slate-50 text-slate-700 border-slate-200'
+            }`}
+          >
+            Montant (FCFA)
+          </button>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+            Valeur ({typeRemiseLigneDraft === 'MONTANT' ? 'FCFA / unité' : '%'}) — Catalogue :{' '}
+            {prixRef.toLocaleString('fr-FR')} F
+          </label>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={valeurRemiseLigneDraft}
+            onFocus={selectionnerToutLeContenu}
+            onClick={selectionnerToutLeContenu}
+            onChange={(e) => {
+              setValeurRemiseLigneDraft(e.target.value);
+              setErreurRemiseLigne('');
+            }}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-900"
+          />
+          <p className="text-[10px] text-slate-500 mt-1">
+            Plafond caissier : {PLAFOND_REMISE_CAISSIER_POURCENT}% (équivalent actuel :{' '}
+            {pctEstime.toFixed(1)}%).
+          </p>
+        </div>
+
+        {depassePlafond && !estSuperviseurActif && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-1.5">
+            <p className="text-[11px] font-bold text-amber-900">
+              Autorisation superviseur / admin requise (&gt; {PLAFOND_REMISE_CAISSIER_POURCENT}%)
+            </p>
+            <input
+              type="password"
+              placeholder="Code PIN superviseur"
+              value={codeSuperviseurDraft}
+              onChange={(e) => {
+                setCodeSuperviseurDraft(e.target.value);
+                setErreurRemiseLigne('');
+              }}
+              className="w-full border border-amber-300 rounded-md px-2.5 py-1.5 text-xs font-mono bg-white"
+            />
+          </div>
+        )}
+
+        {erreurRemiseLigne && (
+          <p className="text-xs font-bold text-rose-600">{erreurRemiseLigne}</p>
+        )}
+
+        <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const ligneReset = normaliserLignePanierAvecRemise(
+                ligneRemiseEnEdition,
+                'POURCENTAGE',
+                0
+              );
+              setPanier((prev) =>
+                prev.map((p) => (p.id === ligneReset.id ? ligneReset : p))
+              );
+              setLigneRemiseEnEdition(null);
+            }}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200"
+          >
+            Retirer remise
+          </button>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setLigneRemiseEnEdition(null)}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-700 border border-slate-200"
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (depassePlafond && !estSuperviseurActif) {
+                  setErreurRemiseLigne(
+                    `Remise > ${PLAFOND_REMISE_CAISSIER_POURCENT}% : saisissez un code PIN superviseur valide.`
+                  );
+                  return;
+                }
+                const ligneMaj = normaliserLignePanierAvecRemise(
+                  ligneRemiseEnEdition,
+                  typeRemiseLigneDraft,
+                  draftVal
+                );
+                setPanier((prev) =>
+                  prev.map((p) => (p.id === ligneMaj.id ? ligneMaj : p))
+                );
+                setLigneRemiseEnEdition(null);
+              }}
+              className="px-4 py-1.5 rounded-lg text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700"
+            >
+              Appliquer
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+})()}
       {afficherModalRemise && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
           <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 animate-in fade-in zoom-in duration-200">
@@ -5303,7 +6200,162 @@ const validerClotureCaisseEtVerser = async (e) => {
           </div>
         </div>
       )}
+{ongletActif === 'proformas' && (
+  <div className="space-y-2 overflow-y-auto flex-1 pr-0.5">
+    <div className="bg-white p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2 shadow-2xs">
+      <input
+        type="text"
+        value={rechercheProforma}
+        onChange={(e) => setRechercheProforma(e.target.value.toUpperCase())}
+        placeholder="RECHERCHER N° PROFORMA OU CLIENT..."
+        className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-extrabold uppercase text-slate-900"
+      />
+      <button
+        type="button"
+        onClick={chargerProformas}
+        className="bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg text-[10px] shrink-0"
+      >
+        ↻ Actualiser
+      </button>
+    </div>
 
+    <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-2xs">
+      <table className="w-full text-left text-[9.5px] whitespace-nowrap">
+        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[8px] font-black">
+          <tr>
+            <th className="p-2">Date</th>
+            <th className="p-2">N° Proforma</th>
+            <th className="p-2">Client</th>
+            <th className="p-2 text-right">Total TTC</th>
+            <th className="p-2 text-center">Statut</th>
+            <th className="p-2 text-center">Action</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {(proformas || [])
+            .filter((p) => {
+              const q = rechercheProforma.trim().toUpperCase();
+              if (!q) return true;
+              return (
+                String(p.numero_proforma || '').toUpperCase().includes(q) ||
+                String(p.nom_client || '').toUpperCase().includes(q)
+              );
+            })
+            .map((p) => (
+              <tr
+  key={p.id}
+  onClick={() => setProformaSelectionnee(p)}
+  className="hover:bg-amber-50/50 transition cursor-pointer"
+>
+                <td className="p-2 font-mono text-[9px] text-slate-600">
+                  {p.created_at ? new Date(p.created_at).toLocaleDateString('fr-FR') : '-'}
+                </td>
+                <td className="p-2 font-mono font-bold text-amber-700">{p.numero_proforma}</td>
+                <td className="p-2 font-extrabold uppercase text-slate-900">{p.nom_client || 'CLIENTS DIVERS'}</td>
+                <td className="p-2 text-right font-mono font-black text-emerald-700">
+                  {Number(p.total_ttc || 0).toLocaleString('fr-FR')} F
+                </td>
+                <td className="p-2 text-center font-bold">{p.statut || 'EN_ATTENTE'}</td>
+                <td className="p-2 text-center space-x-1" onClick={(e) => e.stopPropagation()}>
+  <button
+    type="button"
+    onClick={() => setProformaSelectionnee(p)}
+    className="bg-slate-900 hover:bg-slate-800 text-white font-black px-2 py-1 rounded-lg text-[9px]"
+  >
+    Ouvrir
+  </button>
+  <button
+    type="button"
+    disabled={enTrainDeSauvegarder || p.statut === 'CONVERTIE'}
+    onClick={() => convertirProformaEnFacture(p)}
+    className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black px-2 py-1 rounded-lg text-[9px]"
+  >
+    Convertir en facture
+  </button>
+</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+)}
+{proformaSelectionnee && (
+  <div
+    onClick={() => setProformaSelectionnee(null)}
+    className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3"
+  >
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-slate-200"
+    >
+      <div className="p-3 bg-slate-900 text-white flex justify-between items-center text-[11px] font-black">
+        <span>PROFORMAT — {proformaSelectionnee.numero_proforma}</span>
+        <button type="button" onClick={() => setProformaSelectionnee(null)} className="text-slate-300 hover:text-white">
+          ✕
+        </button>
+      </div>
+
+      <div className="p-4 space-y-3 overflow-y-auto">
+        <div className="flex justify-between text-[10px] font-bold text-slate-600 border-b border-slate-100 pb-2">
+          <span>
+            Client :{' '}
+            <strong className="uppercase text-slate-900">
+              {proformaSelectionnee.nom_client || 'CLIENTS DIVERS'}
+            </strong>
+          </span>
+          <span>
+            Statut :{' '}
+            <strong className="text-amber-700">{proformaSelectionnee.statut || 'EN_ATTENTE'}</strong>
+          </span>
+        </div>
+
+        <div className="space-y-1.5 border-b border-slate-100 pb-3">
+          {(Array.isArray(proformaSelectionnee.lignes) ? proformaSelectionnee.lignes : []).map((item, i) => (
+            <div key={i} className="flex justify-between text-xs py-1 border-b border-slate-50 last:border-b-0">
+              <div>
+                <span className="font-bold uppercase text-slate-900">{item.designation}</span>
+                <span className="text-[10px] text-slate-500 ml-1">x{item.quantite}</span>
+              </div>
+              <span className="font-mono font-bold text-emerald-700">
+                {Number((item.quantite || 1) * (item.prix_unitaire || 0)).toLocaleString('fr-FR')} F
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex justify-between font-black text-sm text-slate-900">
+          <span>Total TTC :</span>
+          <span className="font-mono text-emerald-700">
+            {Number(proformaSelectionnee.total_ttc || 0).toLocaleString('fr-FR')} F
+          </span>
+        </div>
+
+        <div className="flex gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => imprimerProforma(proformaSelectionnee)}
+            className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[10px]"
+          >
+            Imprimer PROFORMAT
+          </button>
+          <button
+            type="button"
+            disabled={enTrainDeSauvegarder || proformaSelectionnee.statut === 'CONVERTIE'}
+            onClick={() => {
+              const courante = proformaSelectionnee;
+              setProformaSelectionnee(null);
+              convertirProformaEnFacture(courante);
+            }}
+            className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black py-2 rounded-xl text-[10px]"
+          >
+            Convertir en facture
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
       {afficherModalClotureCaisse && (
         <div
           onClick={() => setAfficherModalClotureCaisse(false)}
@@ -5930,17 +6982,18 @@ const validerClotureCaisseEtVerser = async (e) => {
               <div className="flex gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => {
-                    setTicketSelectionne(ticketDernierValide);
-                    declencherImpressionSecurisee();
-                  }}
+                  onClick={() => declencherImpressionSecurisee(ticketDernierValide, { retourVente: true })}
                   className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-black py-2 rounded-xl text-[10px] transition"
                 >
                   🖨️ Imprimer le ticket
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAfficherModalSuccesTicket(false)}
+                  onClick={() => {
+  setAfficherModalSuccesTicket(false);
+  setTicketSelectionne(null);
+  setOngletActif('vente');
+}}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 rounded-xl text-[10px] transition"
                 >
                   Fermer
@@ -6005,7 +7058,7 @@ const validerClotureCaisseEtVerser = async (e) => {
 
               <div className="flex flex-wrap gap-2 pt-2">
                 <button
-                  onClick={() => declencherImpressionSecurisee()}
+                  onClick={() => declencherImpressionSecurisee(ticketSelectionne, { retourVente: false })}
                   className="flex-1 bg-slate-900 text-white font-black py-2 rounded-xl text-[10px] hover:bg-slate-800 transition"
                 >
                   🖨️ Imprimer ({formatImpression === 'A4' ? 'A4' : '80mm'})
