@@ -68,6 +68,7 @@ const CLE_BATCŒUR_SESSION = '4ts_session_alive_ts';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 const CLE_NOEL_ACTIF = '4ts_noel_actif';
 const CLE_NOEL_DERNIER_JOUR = '4ts_noel_artifice_dernier_jour';
+const CLE_NOUVELLE_CONNEXION = '4ts_nouvelle_connexion';
 
 const MODULES_SUPER_ADMIN_UNIQUEMENT = new Set(['super_admin_panel']);
 
@@ -107,13 +108,30 @@ function lireConfigAlerteLocale() {
   }
 }
 
+function effacerCleNavigation(entrepriseIdCible) {
+  if (typeof window === 'undefined' || !entrepriseIdCible) return;
+  try {
+    const cle = `4ts_nav_state_${entrepriseIdCible}`;
+    sessionStorage.removeItem(cle);
+    localStorage.removeItem(cle);
+  } catch (e) {}
+}
+
 function lireNavigationPersistee(entrepriseIdCible, estExplorerInvite) {
   if (typeof window === 'undefined' || estExplorerInvite || !entrepriseIdCible) {
     return null;
   }
   try {
     const cle = `4ts_nav_state_${entrepriseIdCible}`;
-    const brut = sessionStorage.getItem(cle) || localStorage.getItem(cle);
+    const nouvelleConnexion =
+      localStorage.getItem(CLE_NOUVELLE_CONNEXION) ||
+      sessionStorage.getItem(CLE_NOUVELLE_CONNEXION);
+    if (nouvelleConnexion) {
+      effacerCleNavigation(entrepriseIdCible);
+      return null;
+    }
+
+    const brut = sessionStorage.getItem(cle);
     if (!brut) return null;
     const parsed = JSON.parse(brut);
     if (!parsed || typeof parsed !== 'object') return null;
@@ -143,7 +161,6 @@ function sauvegarderNavigationPersistee(entrepriseIdCible, etat, estExplorerInvi
       sousVues: etat.sousVues && typeof etat.sousVues === 'object' ? etat.sousVues : {},
     });
     sessionStorage.setItem(cle, payload);
-    localStorage.setItem(cle, payload);
   } catch (e) {}
 }
 
@@ -529,6 +546,19 @@ function DashboardContent() {
       localStorage.setItem('entrepriseId', entrepriseFinale);
     }
 
+    const marqueurNouvelleConnexion =
+      localStorage.getItem(CLE_NOUVELLE_CONNEXION) ||
+      sessionStorage.getItem(CLE_NOUVELLE_CONNEXION);
+
+    if (marqueurNouvelleConnexion) {
+      localStorage.removeItem(CLE_NOUVELLE_CONNEXION);
+      sessionStorage.removeItem(CLE_NOUVELLE_CONNEXION);
+      initDirigeantRef.current = false;
+      effacerCleNavigation(session.entLocal);
+      effacerCleNavigation(entrepriseIdParam);
+      effacerCleNavigation(entrepriseFinale);
+    }
+
     setUtilisateurConnecte(session.userLocal || session.emailLocal.toUpperCase() || 'UTILISATEUR');
     setEmailConnecte(session.emailLocal || '');
     if (session.roleLocal) {
@@ -543,6 +573,7 @@ function DashboardContent() {
     );
 
     if (changementEntrepriseUrl) {
+      initDirigeantRef.current = false;
       setModuleActif(null);
       setOngletNavigation('accueil');
       setVueDirigeantActive(false);
@@ -563,6 +594,11 @@ function DashboardContent() {
           setModuleCourant(navSauvegardee.moduleCourant.toUpperCase());
         }
         initDirigeantRef.current = true;
+      } else {
+        setModuleActif(null);
+        setOngletNavigation('accueil');
+        setVueDirigeantActive(false);
+        setSousVuesModules({});
       }
     }
 
@@ -1218,7 +1254,7 @@ function DashboardContent() {
     !modeExplorerPublic &&
     (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
-  // ✅ Sauvegarde automatique de la fenêtre ouverte & sous-vues pour survivre à la synchro / F5
+  // ✅ Sauvegarde automatique de la fenêtre ouverte & sous-vues pour survivre au rechargement (F5)
   useEffect(() => {
     if (!mounted || !authentifie || modeExplorerPublic || !entrepriseId) return;
     if (moduleActif && MODULES_SUPER_ADMIN_UNIQUEMENT.has(moduleActif) && !estSuperAdmin) {
@@ -1285,7 +1321,7 @@ function DashboardContent() {
     return ['BOUTIQUE', 'LIVRAISON'];
   })();
 
-  // ✅ À la première connexion du Directeur (une seule fois par session), ouverture directe du Dashboard Directeur
+  // ✅ À chaque nouvelle connexion du Directeur, ouverture directe du Dashboard Directeur sur l'accueil
   useEffect(() => {
     if (!mounted || !authentifie || modeExplorerPublic) return;
     if (!estAdministrateurGlobal) {
@@ -1293,18 +1329,9 @@ function DashboardContent() {
       return;
     }
     if (initDirigeantRef.current) return;
-    initDirigeantRef.current = true;
 
-    const cleSessionDirigeant = `4ts_dirigeant_init_${entrepriseIdEffectifDirigeant}_${emailActuel || utilisateurConnecte || 'admin'}`;
-    let dejaOuvertCetteSession = false;
-    try {
-      dejaOuvertCetteSession = sessionStorage.getItem(cleSessionDirigeant) === '1';
-      if (!dejaOuvertCetteSession) {
-        sessionStorage.setItem(cleSessionDirigeant, '1');
-      }
-    } catch (e) {}
-
-    if (!dejaOuvertCetteSession && ongletNavigation === 'accueil' && !moduleActif) {
+    if (ongletNavigation === 'accueil' && !moduleActif) {
+      initDirigeantRef.current = true;
       setVueDirigeantActive(true);
     }
   }, [
@@ -1312,9 +1339,6 @@ function DashboardContent() {
     authentifie,
     modeExplorerPublic,
     estAdministrateurGlobal,
-    entrepriseIdEffectifDirigeant,
-    emailActuel,
-    utilisateurConnecte,
     ongletNavigation,
     moduleActif,
   ]);
@@ -1415,16 +1439,15 @@ function DashboardContent() {
 
   const quitterVersConnexion = () => {
     if (typeof window !== 'undefined') {
+      localStorage.removeItem(CLE_NOUVELLE_CONNEXION);
       localStorage.removeItem('4ts_mode_explorer_public');
       localStorage.removeItem('4ts_acces_gratuit_explorer');
       localStorage.removeItem('4ts_onglet_dashboard');
       localStorage.removeItem('vue_active');
+      sessionStorage.removeItem(CLE_NOUVELLE_CONNEXION);
       sessionStorage.removeItem('4ts_mode_explorer_public');
       sessionStorage.removeItem('4ts_onglet_dashboard');
-      if (entrepriseId) {
-        localStorage.removeItem(`4ts_nav_state_${entrepriseId}`);
-        sessionStorage.removeItem(`4ts_nav_state_${entrepriseId}`);
-      }
+      effacerCleNavigation(entrepriseId);
     }
     router.replace('/connexion');
   };

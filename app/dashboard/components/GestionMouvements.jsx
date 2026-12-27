@@ -531,6 +531,8 @@ const cleEtatMouvements = `4ts_mouvements_etat_${entrepriseId}_${moduleActuel}`;
 
   const articlesRef = useRef(articles);
 const derniereSousVueNotifieeRef = useRef(undefined);
+const retourAccueilManuelRef = useRef(false);
+  const sousVuePrecedenteRef = useRef(sousVueInitiale);
   useEffect(() => {
     articlesRef.current = articles;
   }, [articles]);
@@ -580,21 +582,40 @@ const derniereSousVueNotifieeRef = useRef(undefined);
         return false;
       }
 
+      const idStr = String(artId).trim();
+      const estNumerique = /^\d+$/.test(idStr);
+
       try {
-        const { error } = await supabase
+        let query = supabase
           .from('articles_stock')
           .update(champsMaj)
           .eq('id_entreprise', entrepriseId)
-          .eq('module', moduleActuel)
-          .or(`id.eq.${artId},id_article.eq.${artId}`);
+          .eq('module', moduleActuel);
+
+        query = estNumerique ? query.eq('id', Number(idStr)) : query.eq('id_article', idStr);
+
+        let { data, error } = await query.select('id');
+
+        if (!error && (!Array.isArray(data) || data.length === 0) && estNumerique) {
+          const fallback = await supabase
+            .from('articles_stock')
+            .update(champsMaj)
+            .eq('id_entreprise', entrepriseId)
+            .eq('module', moduleActuel)
+            .eq('id_article', idStr)
+            .select('id');
+          data = fallback.data;
+          error = fallback.error;
+        }
 
         if (error) {
+          console.warn('PATCH articles_stock refusé:', idStr, error.message);
           enregistrerOperationArticleLocale(artId, champsMaj, 'UPDATE');
           return false;
         }
 
         const fileRestante = lireFileAttenteArticlesLocale().filter(
-          (op) => String(op.id_article) !== String(artId)
+          (op) => String(op.id_article) !== idStr
         );
         ecrireFileAttenteArticlesLocale(fileRestante);
         return true;
@@ -1460,18 +1481,39 @@ const [lignesPanier, setLignesPanier] = useState(() =>
       }
 
       const fileArticles = lireFileAttenteArticlesLocale();
-      if (fileArticles.length > 0) {
+     if (fileArticles.length > 0) {
         const restantes = [];
         for (const op of fileArticles) {
           try {
-            const { error } = await supabase
+            const idOp = String(op.id_article ?? '').trim();
+            const estNumOp = /^\d+$/.test(idOp);
+            const entOp = op.id_entreprise || entrepriseId;
+            const modOp = op.module || moduleActuel;
+
+            let req = supabase
               .from('articles_stock')
               .update(op.champs)
-              .eq('id_entreprise', op.id_entreprise || entrepriseId)
-              .eq('module', op.module || moduleActuel)
-              .or(`id.eq.${op.id_article},id_article.eq.${op.id_article}`);
+              .eq('id_entreprise', entOp)
+              .eq('module', modOp);
+
+            req = estNumOp ? req.eq('id', Number(idOp)) : req.eq('id_article', idOp);
+
+            let { data: majRows, error } = await req.select('id');
+
+            if (!error && (!Array.isArray(majRows) || majRows.length === 0) && estNumOp) {
+              const fb = await supabase
+                .from('articles_stock')
+                .update(op.champs)
+                .eq('id_entreprise', entOp)
+                .eq('module', modOp)
+                .eq('id_article', idOp)
+                .select('id');
+              majRows = fb.data;
+              error = fb.error;
+            }
 
             if (error) {
+              console.warn('Sync article en attente échouée:', idOp, error.message);
               restantes.push(op);
             }
           } catch (e) {
@@ -1719,6 +1761,7 @@ const gererSyncDoneGlobal = () => {
 
   const basculerVersAchats = () => {
     if (enTrainDeSauvegarder) return;
+retourAccueilManuelRef.current = false;
     const autoriseAchats =
       estAdmin ||
       verifierPermission('approvisionnements', false) ||
@@ -1819,7 +1862,12 @@ const gererSyncDoneGlobal = () => {
     }));
   };
 useEffect(() => {
+    if (sousVuePrecedenteRef.current !== sousVueInitiale) {
+      sousVuePrecedenteRef.current = sousVueInitiale;
+      retourAccueilManuelRef.current = false;
+    }
     if (
+      !retourAccueilManuelRef.current &&
       (sousVueInitiale === 'ACHATS' || sousVueInitiale === 'MOUVEMENTS') &&
       ongletPrincipal === null
     ) {
@@ -1827,7 +1875,6 @@ useEffect(() => {
       setTypeOperation(sousVueInitiale === 'ACHATS' ? 'ENTREE' : 'TRANSFERT');
     }
   }, [sousVueInitiale, ongletPrincipal]);
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -3781,11 +3828,23 @@ if (typeof window !== 'undefined') {
     <div className="w-full h-full min-h-[calc(80vh-140px)] flex flex-col space-y-2.5 font-sans text-xs p-2 sm:p-3 overflow-x-hidden">
       <div className="bg-slate-900 text-white px-3 py-2 rounded-xl shadow-md flex flex-nowrap justify-between items-center gap-1 text-xs overflow-hidden shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
+<button
             type="button"
             onClick={() => {
+              if (enTrainDeSauvegarder) return;
               if (numeroDocOriginal && peutModifierTable && !licenceExpiree) {
                 libererVerrouDoc(numeroDocOriginal);
+              }
+              retourAccueilManuelRef.current = true;
+              derniereSousVueNotifieeRef.current = null;
+              setMouvementEnEditionId(null);
+              setNumeroDocOriginal(null);
+              setEtatInitialEdition(null);
+              if (typeof window !== 'undefined') {
+                try {
+                  sessionStorage.removeItem(cleEtatMouvements);
+                  localStorage.removeItem(cleEtatMouvements);
+                } catch (e) {}
               }
               setOngletPrincipal(null);
             }}
@@ -3793,7 +3852,6 @@ if (typeof window !== 'undefined') {
           >
             <span>←</span> Accueil
           </button>
-
           <span
             className={`px-2.5 py-1.5 rounded-lg font-black text-[11px] uppercase shrink-0 ${ongletPrincipal === 'ACHATS' ? 'bg-emerald-600 text-white' : 'bg-orange-600 text-white'}`}
           >

@@ -11,6 +11,7 @@ const MOT_DE_PASSE_MAITRE = '4Ts@kts1312';
 const CLE_CACHE_SESSIONS_AUTH = 'sessions_connexion_auth';
 const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
 const CLE_NOEL_ACTIF = '4ts_noel_actif';
+const CLE_NOUVELLE_CONNEXION = '4ts_nouvelle_connexion';
 const TIMEOUT_AUTH_RAPIDE_MS = 6500;
 
 function ChapeauNoelSvg() {
@@ -254,6 +255,7 @@ export default function ConnexionEntreprise() {
     try {
       if (typeof window !== 'undefined') {
         marquerSessionActive();
+        localStorage.removeItem(CLE_NOUVELLE_CONNEXION);
         localStorage.removeItem('4ts_connexion_hors_ligne');
         localStorage.setItem('4ts_mode_explorer_public', '1');
         localStorage.setItem('4ts_acces_gratuit_explorer', '1');
@@ -272,6 +274,7 @@ export default function ConnexionEntreprise() {
         );
         localStorage.setItem('utilisateurConnecte', 'VISITEUR EXPLORATEUR');
         localStorage.setItem('roleUtilisateur', 'EXPLORATEUR_GRATUIT');
+        sessionStorage.removeItem(CLE_NOUVELLE_CONNEXION);
         sessionStorage.setItem('4ts_mode_explorer_public', '1');
         sessionStorage.setItem('4ts_onglet_dashboard', 'explorer');
       }
@@ -516,10 +519,21 @@ export default function ConnexionEntreprise() {
 
     setErrorMsg('');
     marquerSessionActive();
-    localStorage.removeItem('4ts_mode_explorer_public');
-    localStorage.removeItem('4ts_acces_gratuit_explorer');
-    localStorage.removeItem('4ts_onglet_dashboard');
-    localStorage.removeItem('vue_active');
+
+    try {
+      const entTrim = String(entrepriseIdCible || '').trim();
+      localStorage.setItem(CLE_NOUVELLE_CONNEXION, String(Date.now()));
+      sessionStorage.setItem(CLE_NOUVELLE_CONNEXION, '1');
+      localStorage.removeItem('4ts_mode_explorer_public');
+      localStorage.removeItem('4ts_acces_gratuit_explorer');
+      localStorage.removeItem('4ts_onglet_dashboard');
+      localStorage.removeItem('vue_active');
+      sessionStorage.removeItem('4ts_onglet_dashboard');
+      if (entTrim) {
+        localStorage.removeItem(`4ts_nav_state_${entTrim}`);
+        sessionStorage.removeItem(`4ts_nav_state_${entTrim}`);
+      }
+    } catch (e) {}
 
     if (enregistrerCache) {
       enregistrerSessionLocaleAuth({
@@ -782,7 +796,6 @@ export default function ConnexionEntreprise() {
       setHorsLigneOuLent(true);
     }
 
-    // Secours hors ligne / si la route API n'est pas encore déployée
     let resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
     if (!resultatCache.session && typeof localSync?.chargerCoffreAuth === 'function') {
       const itemsIdb = await localSync.chargerCoffreAuth();
