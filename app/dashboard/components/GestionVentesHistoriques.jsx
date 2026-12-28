@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { localSync } from '../../lib/localSync';
-
+import { localSync } from '@/lib/localSync';
+import CentreImpression4TS, {
+  lancerImpression4TS,
+} from '../../components/impression/CentreImpression4TS';
 const TIMEOUT_VENTES_MS = 12000;
 
 const extraireObjetSnapshotCache = (brut) => {
@@ -381,32 +383,37 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     return [];
   });
   const [tarifsCaissesList, setTarifsCaissesList] = useState(() => {
-    if (snapshotInitial.cacheTarifsPartage && typeof snapshotInitial.cacheTarifsPartage === 'object') {
-      return convertirTarifsMapEnListe(snapshotInitial.cacheTarifsPartage);
+  const snap = typeof snapshotInitial !== 'undefined' ? snapshotInitial : null;
+  if (snap?.cacheTarifsPartage && typeof snap.cacheTarifsPartage === 'object') {
+    const convertis = convertirTarifsMapEnListe(snap.cacheTarifsPartage);
+    if (Array.isArray(convertis) && convertis.length > 0) {
+      return convertis;
     }
-    return Array.isArray(initialCache?.tarifsCaissesList) ? initialCache.tarifsCaissesList : [];
-  });
-  const [famillesArticles, setFamillesArticles] = useState(() =>
-    Array.isArray(initialCache?.famillesArticles) ? initialCache.famillesArticles : []
-  );
-  const [clientsList, setClientsList] = useState(() =>
-    Array.isArray(initialCache?.clientsList) ? initialCache.clientsList : []
-  );
-  const [categoriesList, setCategoriesList] = useState(() =>
-    Array.isArray(initialCache?.categoriesList) ? initialCache.categoriesList : []
-  );
-  const [caissesList, setCaissesList] = useState(() => {
-    if (Array.isArray(initialCache?.caissesList) && initialCache.caissesList.length > 0) {
-      return initialCache.caissesList;
-    }
-    if (typeof window !== 'undefined') {
-      const mod = obtenirModuleActuelClient();
-      return localSync.recupererDonneesLocales(`4ts_cache_caisses_${entrepriseId}_${mod}`, {
-        ignorerExpiration: true,
-      });
-    }
-    return [];
-  });
+  }
+  return Array.isArray(initialCache?.tarifsCaissesList) ? initialCache.tarifsCaissesList : [];
+});
+const [famillesArticles, setFamillesArticles] = useState(() =>
+  Array.isArray(initialCache?.famillesArticles) ? initialCache.famillesArticles : []
+);
+const [clientsList, setClientsList] = useState(() =>
+  Array.isArray(initialCache?.clientsList) ? initialCache.clientsList : []
+);
+const [categoriesList, setCategoriesList] = useState(() =>
+  Array.isArray(initialCache?.categoriesList) ? initialCache.categoriesList : []
+);
+const [caissesList, setCaissesList] = useState(() => {
+  if (Array.isArray(initialCache?.caissesList) && initialCache.caissesList.length > 0) {
+    return initialCache.caissesList;
+  }
+  if (typeof window !== 'undefined' && typeof localSync?.recupererDonneesLocales === 'function') {
+    const mod = typeof obtenirModuleActuelClient === 'function' ? obtenirModuleActuelClient() : '';
+    const locaux = localSync.recupererDonneesLocales(`4ts_cache_caisses_${entrepriseId}_${mod}`, {
+      ignorerExpiration: true,
+    });
+    if (Array.isArray(locaux)) return locaux;
+  }
+  return [];
+});
   const [depotsList, setDepotsList] = useState(() => {
     if (Array.isArray(initialCache?.depotsList) && initialCache.depotsList.length > 0) {
       return initialCache.depotsList;
@@ -504,6 +511,11 @@ export default function GestionVentesHistoriques({ entrepriseId = '4TS-234321' }
     }
   };
 const fermerModalesApresPrintRef = useRef(false);
+const [impressionEnCours, setImpressionEnCours] = useState(false);
+const [apercuImpressionOuvert, setApercuImpressionOuvert] = useState(false);
+const [imprimantesDetectees, setImprimantesDetectees] = useState(['NAVIGATEUR']);
+const [imprimanteSelectionnee, setImprimanteSelectionnee] = useState('NAVIGATEUR');
+const printTimerRef = useRef(null);
   const [afficherModalAuthSuppression, setAfficherModalAuthSuppression] = useState(false);
   const [adminEmailAuth, setAdminEmailAuth] = useState('');
   const [adminPasswordAuth, setAdminPasswordAuth] = useState('');
@@ -659,14 +671,34 @@ const entrepriseActive = (() => {
       const raw = localStorage.getItem(k);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
+        if (parsed && typeof parsed === 'object') {
+          const nom =
+            parsed.nom ||
+            parsed.raison_sociale ||
+            parsed.nom_entreprise ||
+            parsed.nom_boutique ||
+            '';
+          if (String(nom).trim() && !/^4ts\s+suite\s+manager$/i.test(String(nom).trim())) {
+            return parsed;
+          }
+        }
       }
     } catch (_) {}
   }
-  return (
-    
-    { id: entrepriseId, raison_sociale: '4TS Suite Manager' }
-  );
+
+  try {
+    const userRaw = localStorage.getItem('utilisateur_connecte');
+    if (userRaw) {
+      const u = JSON.parse(userRaw);
+      const nomUserEnt =
+        u?.nom_entreprise || u?.raison_sociale || u?.entreprise_nom || u?.nom_boutique || '';
+      if (String(nomUserEnt).trim() && !/^4ts\s+suite\s+manager$/i.test(String(nomUserEnt).trim())) {
+        return { id: entrepriseId, nom: String(nomUserEnt).trim() };
+      }
+    }
+  } catch (_) {}
+
+  return { id: entrepriseId, nom: 'ENTREPRISE' };
 })();
 
   const caissesAutoriseesUtilisateur = (() => {
@@ -2386,42 +2418,7 @@ const totalTtc =
       setEnTrainDeSauvegarder(false);
     }
   };
-const imprimerProforma = (proforma) => {
-  if (!proforma) return;
-  setProformaSelectionnee(proforma);
-  setDocumentImpressionMode('PROFORMAT');
 
-  let dejaRestaure = false;
-  const restaurerFacturation = () => {
-    if (dejaRestaure) return;
-    dejaRestaure = true;
-
-    window.removeEventListener('afterprint', restaurerFacturation);
-    if (mediaQueryList?.removeEventListener) {
-      mediaQueryList.removeEventListener('change', handlePrintChange);
-    }
-
-    // Ferme l'aperçu/mode impression et revient à la fenêtre de facturation
-    setDocumentImpressionMode(null);
-    
-  };
-
-  const mediaQueryList = window.matchMedia ? window.matchMedia('print') : null;
-  const handlePrintChange = (e) => {
-    if (!e.matches) restaurerFacturation();
-  };
-
-  window.addEventListener('afterprint', restaurerFacturation);
-  if (mediaQueryList?.addEventListener) {
-    mediaQueryList.addEventListener('change', handlePrintChange);
-  }
-
-  setTimeout(() => {
-    requestAnimationFrame(() => {
-      window.print();
-    });
-  }, 80);
-};
   const convertirProformaEnFacture = async (proforma) => {
   if (!proforma || enTrainDeSauvegarder) return;
 
@@ -4224,63 +4221,156 @@ const validerClotureCaisseEtVerser = async (e) => {
 
   const articlesFiltresModalAffiches = articlesFiltres.slice(0, limiteArticlesModal);
 
-  const ticketImpressionActif = ticketSelectionne || ticketDernierValide || null;
+  const ticketImpressionSnapshotRef = useRef(null);
+const [ticketImpressionSnapshot, setTicketImpressionSnapshot] = useState(null);
 
-  const declencherImpressionSecurisee = (ticketCible, { retourVente = false } = {}) => {
+const ticketImpressionActif =
+  ticketImpressionSnapshot || ticketSelectionne || ticketDernierValide || null;
+const documentImpressionModeRef = useRef(documentImpressionMode);
+useEffect(() => {
+  documentImpressionModeRef.current = documentImpressionMode;
+}, [documentImpressionMode]);
+const entrepriseNormalisee = entrepriseActive
+  ? {
+      ...entrepriseActive,
+      nom: entrepriseActive.nom || entrepriseActive.raison_sociale || '4TS Suite Manager',
+    }
+  : null;
+
+const ticketActif =
+  ticketImpressionActif || ticketSelectionne || ticketDernierValide || null;
+const ticketNormalise = ticketActif
+  ? {
+      ...ticketActif,
+      montant_total: ticketActif.montant_total ?? ticketActif.total_montant ?? 0,
+    }
+  : null;
+
+const figerSnapshotImpression = (ticketCible) => {
+  const source = ticketCible || ticketActif || null;
+  if (!source) return null;
+  const snapshot = {
+    ...source,
+    montant_total: source.montant_total ?? source.total_montant ?? 0,
+  };
+  ticketImpressionSnapshotRef.current = snapshot;
+  setTicketImpressionSnapshot(snapshot);
+  return snapshot;
+};
+
+const libererSnapshotImpression = () => {
+  ticketImpressionSnapshotRef.current = null;
+  setTicketImpressionSnapshot(null);
+};
+
+const revenirImmediatementSurFacturation = () => {
+  setApercuImpressionOuvert(false);
+  setAfficherModalSuccesTicket(false);
+  setTicketSelectionne(null);
+  setProformaSelectionnee(null);
+  setOngletActif('vente');
+  fermerModalesApresPrintRef.current = false;
+  libererSnapshotImpression();
+};
+
+  const imprimerProforma = (proformaCible) => {
+  const proformaAImprimer = proformaCible || proformaSelectionnee || null;
+  if (!proformaAImprimer) {
+    setModalAlerteMessage('Aucune proforma sélectionnée à imprimer.');
+    return;
+  }
+  setProformaSelectionnee(proformaAImprimer);
+  setDocumentImpressionMode('PROFORMAT');
+  documentImpressionModeRef.current = 'PROFORMAT';
+  fermerModalesApresPrintRef.current = true;
+  setApercuImpressionOuvert(true);
+};
+const gererImpressionDirecteLocale = async ({ imprimante, format, mode, ticket, proforma }) => {
+  if (!imprimante || imprimante === 'NAVIGATEUR') return;
+
+  const endpointImpression =
+    typeof window !== 'undefined' ? window.__4TS_PRINT_BRIDGE_URL__ : '';
+
+  if (endpointImpression) {
+    const res = await fetch(endpointImpression, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imprimante,
+        format,
+        mode,
+        ticket,
+        proforma,
+        entrepriseId,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Échec impression directe (${res.status})`);
+    }
+    return;
+  }
+
+  lancerImpression4TS(() => {
+    if (fermerModalesApresPrintRef.current) {
+      revenirImmediatementSurFacturation();
+    }
+  });
+};
+const declencherImpressionSecurisee = (
+  ticketCible,
+  { retourVente = true, modeDocument = 'TICKET', ouvrirApercu = true } = {}
+) => {
+  const estProforma =
+    modeDocument === 'PROFORMAT' || documentImpressionModeRef.current === 'PROFORMAT';
   const ticketAImprimer =
     ticketCible ||
+    ticketImpressionSnapshotRef.current ||
     ticketSelectionne ||
     ticketDernierValide ||
     (Array.isArray(ventes) && ventes.length > 0 ? ventes[0] : null) ||
     null;
 
-  if (!ticketAImprimer && documentImpressionMode !== 'PROFORMAT') {
-    setModalAlerteMessage("Aucun ticket récent ou sélectionné à imprimer.");
+  if (!estProforma && !ticketAImprimer) {
+    setModalAlerteMessage('Aucun ticket récent ou sélectionné à imprimer.');
     return;
   }
 
-  if (ticketAImprimer) {
+  const snapshot = ticketAImprimer ? figerSnapshotImpression(ticketAImprimer) : null;
+
+  if (estProforma) {
+    setDocumentImpressionMode('PROFORMAT');
+    documentImpressionModeRef.current = 'PROFORMAT';
+  } else {
     setDocumentImpressionMode('TICKET');
-    setTicketSelectionne(ticketAImprimer);
+    documentImpressionModeRef.current = 'TICKET';
+    if (snapshot) {
+      setTicketDernierValide(snapshot);
+      if (!retourVente) {
+        setTicketSelectionne(snapshot);
+      }
+    }
   }
+
   fermerModalesApresPrintRef.current = retourVente;
+  setImpressionEnCours(false);
 
-  let nettoye = false;
-  const nettoyerApresImpression = () => {
-    if (nettoye) return;
-    nettoye = true;
-
-    window.removeEventListener('afterprint', nettoyerApresImpression);
-    if (mql?.removeEventListener) {
-      mql.removeEventListener('change', onMqlChange);
-    }
-
-    setTicketSelectionne(null);
-    if (fermerModalesApresPrintRef.current) {
-      setAfficherModalSuccesTicket(false);
-      setOngletActif('vente');
-      fermerModalesApresPrintRef.current = false;
-    }
-  };
-
-  const mql = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('print') : null;
-  const onMqlChange = (e) => {
-    if (!e.matches) nettoyerApresImpression();
-  };
-
-  window.addEventListener('afterprint', nettoyerApresImpression);
-  if (mql?.addEventListener) {
-    mql.addEventListener('change', onMqlChange);
+  if (ouvrirApercu) {
+    setApercuImpressionOuvert(true);
+    return;
   }
 
-  requestAnimationFrame(() => {
-    setTimeout(() => {
-      window.print();
-      setTimeout(nettoyerApresImpression, 1200);
-    }, 80);
+  setAfficherModalSuccesTicket(false);
+  lancerImpression4TS(() => {
+    if (retourVente) {
+      revenirImmediatementSurFacturation();
+    } else {
+      libererSnapshotImpression();
+    }
+    if (documentImpressionModeRef.current === 'PROFORMAT') {
+      setDocumentImpressionMode('TICKET');
+    }
   });
 };
-
   const totalEditionCalcule = articlesEditionTicket.reduce(
     (acc, item) => acc + Number(item.quantite || 0) * Number(item.prix_unitaire || 0),
     0
@@ -4346,470 +4436,7 @@ const validerClotureCaisseEtVerser = async (e) => {
         </div>
       )}
 
-      <style dangerouslySetInnerHTML={{ __html: `
-  @media print {
-  @page {
-    size: auto;
-    margin: 2mm;
-  }
-
-  html,
-  body,
-  #__next,
-  main,
-  [data-testid="dashboard-root"],
-  .ticket-impression-root,
-  .ticket-impression-container {
-    overflow: visible !important;
-    height: auto !important;
-    max-height: none !important;
-    position: static !important;
-  }
-
-  body * {
-    visibility: hidden !important;
-  }
-
-  .no-print,
-  .no-print * {
-    display: none !important;
-    visibility: hidden !important;
-  }
-
-  .ticket-impression-container,
-  .ticket-impression-container * {
-    visibility: visible !important;
-  }
-
-  .ticket-impression-container {
-    display: block !important;
-    position: fixed !important;
-    inset: 0 !important;
-    width: 100% !important;
-    background: #ffffff !important;
-    color: #000000 !important;
-    z-index: 2147483647 !important;
-  }
-}
-` }} />
-
-      <div
-  className="ticket-impression-root ticket-impression-container hidden print:block bg-white text-black"
-  data-print-mode={documentImpressionMode || 'TICKET'}
->
-        {documentImpressionMode === 'PROFORMAT' && proformaSelectionnee ? (
-          <div style={{ width: '100%', boxSizing: 'border-box' }}>
-            <div style={{ textAlign: 'center', borderBottom: '2px solid #000', paddingBottom: '6px', marginBottom: '8px' }}>
-              <h1 style={{ fontSize: formatImpression === 'A4' ? '18px' : '13px', fontWeight: 'bold', margin: 0 }}>
-                PROFORMAT
-              </h1>
-              <p style={{ fontSize: '9px', margin: '2px 0 0 0' }}>
-                N° {proformaSelectionnee.numero_proforma} — Sans impact stock ni comptabilité
-              </p>
-            </div>
-            <div style={{ fontSize: '10px', marginBottom: '6px' }}>
-              <div><strong>Client :</strong> {(proformaSelectionnee.nom_client || 'CLIENTS DIVERS').toUpperCase()}</div>
-              <div>
-                <strong>Date :</strong>{' '}
-                {proformaSelectionnee.created_at
-                  ? new Date(proformaSelectionnee.created_at).toLocaleDateString('fr-FR')
-                  : new Date().toLocaleDateString('fr-FR')}
-              </div>
-            </div>
-            <table style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '10px', marginBottom: '8px' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #000' }}>
-                  <th style={{ width: '46%', textAlign: 'left', padding: '3px 0' }}>Article</th>
-                  <th style={{ width: '12%', textAlign: 'center', padding: '3px 0' }}>Qté</th>
-                  <th style={{ width: '18%', textAlign: 'right', padding: '3px 0' }}>Remise</th>
-                  <th style={{ width: '24%', textAlign: 'right', padding: '3px 0' }}>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(Array.isArray(proformaSelectionnee.lignes) ? proformaSelectionnee.lignes : []).map((item, idx) => {
-                  const qte = Number(item.quantite || 1);
-                  const pv = Number(item.prix_unitaire || 0);
-                  const prixInit = Number(item.prix_initial ?? pv);
-                  const remiseLigne = Math.max(0, qte * prixInit - qte * pv);
-                  return (
-                    <tr key={idx} style={{ borderBottom: '1px dashed #ccc' }}>
-                      <td style={{ padding: '3px 0', overflowWrap: 'anywhere' }}>{item.designation}</td>
-                      <td style={{ textAlign: 'center', padding: '3px 0' }}>{qte}</td>
-                      <td style={{ textAlign: 'right', padding: '3px 0' }}>
-                        {remiseLigne > 0 ? `-${remiseLigne.toLocaleString('fr-FR')} F` : '0 F'}
-                      </td>
-                      <td style={{ textAlign: 'right', padding: '3px 0' }}>
-                        {Number(qte * pv).toLocaleString('fr-FR')} F
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <div className="bloc-total-a4" style={{ width: '100%', display: 'flex', justifyContent: 'flex-end' }}>
-              <div style={{ fontWeight: 'bold', fontSize: '12px', borderTop: '1px solid #000', paddingTop: '4px' }}>
-                TOTAL TTC : {Number(proformaSelectionnee.total_ttc || 0).toLocaleString('fr-FR')} F
-              </div>
-            </div>
-          </div>
-        ) : ticketImpressionActif ? (
-          (() => {
-            const lignes = Array.isArray(ticketImpressionActif.details_articles)
-              ? ticketImpressionActif.details_articles
-              : [];
-            const lignesCalculees = lignes.map((item) => {
-  const qte = Number(item.quantite || 1);
-  const prixEnregistre = Number(item.prix_unitaire || item.prix_vente || item.prix || 0);
-  const remiseLigne = Math.max(
-    0,
-    Number(item.remise_ligne ?? item.montant_remise_ligne ?? item.remise ?? 0)
-  );
-  const remiseTicket = Math.max(0, Number(ticketImpressionActif.montant_remise || 0));
-  const prixNormal = Number(
-    item.prix_initial ??
-      item.prix_catalogue ??
-      (remiseLigne > 0
-        ? prixEnregistre + remiseLigne
-        : lignes.length === 1 && remiseTicket > 0 && Number(ticketImpressionActif.total_montant || 0) === prixEnregistre
-          ? prixEnregistre + remiseTicket
-          : prixEnregistre)
-  );
-  const remiseEffective =
-    remiseLigne > 0
-      ? remiseLigne
-      : lignes.length === 1 && remiseTicket > 0 && prixNormal > prixEnregistre
-        ? remiseTicket
-        : 0;
-
-  const brutLigne = qte * prixNormal;
-  const totalLigne = Math.max(0, brutLigne - remiseEffective);
-
-  return {
-    ...item,
-    qte,
-    prixNormal,
-    remiseEffective,
-    brutLigne,
-    totalLigne,
-  };
-});
-
-const sousTotalArticles = lignesCalculees.reduce((acc, l) => acc + l.brutLigne, 0);
-const remiseLignes = lignesCalculees.reduce((acc, l) => acc + l.remiseEffective, 0);
-const remiseGlobale = Math.max(
-  0,
-  Number(ticketImpressionActif.montant_remise || 0) - remiseLignes
-);
-const remiseAccordee = remiseLignes + remiseGlobale;
-const totalNetAPayer = Math.max(0, sousTotalArticles - remiseAccordee);
-
-const entrepriseSource = entrepriseActive || ticketImpressionActif?.entreprise || {};
-const adminSource =
-  (typeof utilisateurConnecte !== 'undefined' ? utilisateurConnecte : null) ||
-  (typeof adminCompte !== 'undefined' ? adminCompte : null) ||
-  ticketImpressionActif?.admin ||
-  ticketImpressionActif?.createur ||
-  {};
-
-const nomEntreprise = (() => {
-  const candidats = [
-    entrepriseSource?.nom_commercial,
-    entrepriseSource?.raison_sociale,
-    entrepriseSource?.nom_entreprise,
-    entrepriseSource?.nom,
-    ticketImpressionActif?.nom_entreprise,
-  ];
-  for (const val of candidats) {
-    const s = String(val || '').trim();
-    if (s && !/^4TS-[A-Z0-9-]+$/i.test(s) && s.toUpperCase() !== '4TS SUITE MANAGER') {
-      return s;
-    }
-  }
-  if (typeof window === 'undefined') return '';
-  const idEnt = String(
-    entrepriseId ||
-      localStorage.getItem('entrepriseId') ||
-      localStorage.getItem('entreprise_id') ||
-      ''
-  ).trim();
-  const sourcesCache = [
-    idEnt ? `4ts_cache_souscription_${idEnt}` : null,
-    idEnt ? `4ts_dashboard_cache_${idEnt}` : null,
-  ].filter(Boolean);
-  for (const cle of sourcesCache) {
-    try {
-      const parsed = JSON.parse(localStorage.getItem(cle) || '{}');
-      const s = String(parsed?.entreprise?.nom_entreprise || parsed?.nom_entreprise || '').trim();
-      if (s && !/^4TS-[A-Z0-9-]+$/i.test(s) && s.toUpperCase() !== '4TS SUITE MANAGER') {
-        return s;
-      }
-    } catch (_) {}
-  }
-  try {
-    const vault = JSON.parse(localStorage.getItem('4ts_auth_offline_vault_v1') || '[]');
-    if (Array.isArray(vault)) {
-      const match = vault.find((x) => String(x?.entrepriseId || '').trim() === idEnt);
-      const s = String(match?.nomEntreprise || '').trim();
-      if (s && !/^4TS-[A-Z0-9-]+$/i.test(s) && s.toUpperCase() !== '4TS SUITE MANAGER') {
-        return s;
-      }
-    }
-  } catch (_) {}
-  return '';
-})();
-
-const adresseEntreprise = String(
-  entrepriseSource.adresse ||
-  [entrepriseSource.quartier, entrepriseSource.ville, entrepriseSource.pays]
-    .filter(Boolean)
-    .join(', ') ||
-  ''
-).trim();
-
-const telephoneEntreprise = String(
-  entrepriseSource.telephone ||
-  entrepriseSource.tel ||
-  entrepriseSource.contact ||
-  entrepriseSource.telephone_entreprise ||
-  adminSource.telephone ||
-  adminSource.tel ||
-  adminSource.phone ||
-  adminSource.telephone_admin ||
-  ticketImpressionActif?.telephone_admin ||
-  ''
-).trim();
-
-const rccmEntreprise = (entrepriseSource.rccm || entrepriseSource.registre_commerce || '').trim();
-const niuEntreprise = (entrepriseSource.niu || entrepriseSource.numero_contribuable || '').trim();
-
-            if (formatImpression === 'TICKET_80') {
-              return (
-                <div style={{ width: '100%', boxSizing: 'border-box', fontFamily: "'Segoe UI', Inter, Arial, sans-serif", color: '#111' }}>
-  <div style={{ textAlign: 'center', marginBottom: '6px', borderBottom: '1px dashed #000', paddingBottom: '5px' }}>
-    {nomEntreprise && (
-      <h2 style={{ fontSize: '13px', fontWeight: '700', textTransform: 'uppercase', margin: '0 0 2px 0', letterSpacing: '0.3px' }}>
-        {nomEntreprise}
-      </h2>
-    )}
-    {adresseEntreprise && (
-      <p style={{ fontSize: '9px', margin: '0' }}>{adresseEntreprise}</p>
-    )}
-    {telephoneEntreprise && (
-      <p style={{ fontSize: '9px', margin: '1px 0 0 0' }}>Tél : {telephoneEntreprise}</p>
-    )}
-    {(rccmEntreprise || niuEntreprise) && (
-      <p style={{ fontSize: '8px', margin: '1px 0 0 0' }}>
-        {[rccmEntreprise && `RCCM : ${rccmEntreprise}`, niuEntreprise && `NIU : ${niuEntreprise}`]
-          .filter(Boolean)
-          .join(' | ')}
-      </p>
-    )}
-  </div>
-
-                  <div style={{ marginBottom: '5px', fontSize: '9px', borderBottom: '1px dashed #000', paddingBottom: '4px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                      <span><strong>Ticket :</strong> {formaterNumeroTicket(ticketImpressionActif.numero_ticket)}</span>
-                      <span><strong>Date :</strong> {ticketImpressionActif.created_at ? new Date(ticketImpressionActif.created_at).toLocaleDateString('fr-FR') : '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-                      <span><strong>Client :</strong> {ticketImpressionActif.nom_client || 'CLIENTS DIVERS'}</span>
-                      <span><strong>Caissier :</strong> {ticketImpressionActif.caissier || caissierNomActuel}</span>
-                    </div>
-                    <div><strong>Règlement :</strong> {ticketImpressionActif.type_reglement || 'COMPTANT'} ({ticketImpressionActif.mode_paiement || 'ESPECES'})</div>
-                  </div>
-
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', marginBottom: '6px' }}>
-  <thead>
-    <tr style={{ borderBottom: '1px solid #000' }}>
-      <th style={{ textAlign: 'left', paddingBottom: '3px' }}>ART</th>
-      <th style={{ textAlign: 'center', paddingBottom: '3px', width: '12%' }}>QTÉ</th>
-      <th style={{ textAlign: 'right', paddingBottom: '3px', width: '22%' }}>P.U</th>
-      <th style={{ textAlign: 'right', paddingBottom: '3px', width: '24%' }}>TOTAL</th>
-    </tr>
-  </thead>
-  <tbody>
-    {lignesCalculees.map((l, idx) => {
-      const remiseLigneAffichee =
-        l.remiseEffective > 0
-          ? l.remiseEffective
-          : lignesCalculees.length === 1 && remiseAccordee > 0
-            ? remiseAccordee
-            : 0;
-      const totalLigneAffiche = Math.max(0, l.brutLigne - remiseLigneAffichee);
-
-      return (
-        <tr key={idx} style={{ borderBottom: '1px dotted #999' }}>
-          <td style={{ padding: '3px 0', textTransform: 'uppercase', overflowWrap: 'anywhere' }}>
-            <div style={{ fontWeight: '600' }}>{l.designation}</div>
-            {remiseLigneAffichee > 0 && (
-              <div style={{ fontSize: '8px', color: '#333' }}>
-                Remise : -{remiseLigneAffichee.toLocaleString('fr-FR')} F
-              </div>
-            )}
-          </td>
-          <td style={{ padding: '3px 0', textAlign: 'center', verticalAlign: 'top' }}>{l.qte}</td>
-          <td style={{ padding: '3px 0', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
-            {l.prixNormal.toLocaleString('fr-FR')}
-          </td>
-          <td style={{ padding: '3px 0', textAlign: 'right', verticalAlign: 'top', fontWeight: '700', whiteSpace: 'nowrap' }}>
-            {totalLigneAffiche.toLocaleString('fr-FR')}
-          </td>
-        </tr>
-      );
-    })}
-  </tbody>
-</table>
-
-                  <div style={{ borderTop: '1px dashed #000', paddingTop: '5px', marginBottom: '6px', fontSize: '9.5px' }}>
-  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-    <span>Sous-total articles :</span>
-    <span>{sousTotalArticles.toLocaleString('fr-FR')} CFA</span>
-  </div>
-  {remiseAccordee > 0 && (
-    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
-      <span>Remise accordée :</span>
-      <span>-{remiseAccordee.toLocaleString('fr-FR')} CFA</span>
-    </div>
-  )}
-  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: '700', fontSize: '11px', borderTop: '1px solid #000', paddingTop: '3px' }}>
-    <span>{ticketImpressionActif.appliquer_tva === 'OUI' ? 'NET À PAYER (TTC) :' : 'TOTAL À PAYER :'}</span>
-    <span>{totalNetAPayer.toLocaleString('fr-FR')} CFA</span>
-  </div>
-</div>
-
-                  <div style={{ textAlign: 'center', fontSize: '8.5px', borderTop: '1px dashed #000', paddingTop: '4px' }}>
-                    <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE ACHAT !</p>
-                    {nomEntreprise && <p style={{ margin: '0' }}>À bientôt chez {nomEntreprise}</p>}
-                  </div>
-                </div>
-              );
-            }
-
-            return (
-    <div style={{ width: '100%', boxSizing: 'border-box' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', borderBottom: '2px solid #000', paddingBottom: '8px', marginBottom: '12px' }}>
-        <p style={{ fontSize: '8.5px', letterSpacing: '0.06em', textTransform: 'uppercase', color: '#555', margin: '0 0 2px 0' }}>
-        4TS Suite Manager
-      </p>
-      <h1 style={{ fontSize: '17px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 3px 0' }}>
-        {nomEntreprise || entrepriseId}
-      </h1>
-      {adresseEntreprise && (
-        <p style={{ fontSize: '10.5px', margin: '0 0 2px 0' }}>{adresseEntreprise}</p>
-      )}
-      {telephoneEntreprise && (
-        <p style={{ fontSize: '10.5px', margin: 0 }}>Tél : {telephoneEntreprise}</p>
-      )}
-      {(rccmEntreprise || niuEntreprise) && (
-        <p style={{ fontSize: '9.5px', margin: '2px 0 0 0' }}>
-          {[rccmEntreprise && `RCCM : ${rccmEntreprise}`, niuEntreprise && `NIU : ${niuEntreprise}`]
-            .filter(Boolean)
-            .join(' | ')}
-        </p>
-      )}
-                  <div style={{ textAlign: 'right', border: '1px solid #000', padding: '6px 10px', flexShrink: 0, maxWidth: '42%' }}>
-                    <h2 style={{ fontSize: '12.5px', fontWeight: 'bold', textTransform: 'uppercase', margin: '0 0 3px 0', whiteSpace: 'nowrap' }}>
-                      {ticketImpressionActif.appliquer_tva === 'OUI' ? 'FACTURE / REÇU' : 'REÇU DE CAISSE'}
-                    </h2>
-                    <p style={{ fontSize: '11px', fontWeight: 'bold', margin: '0 0 2px 0' }}>N° : {formaterNumeroTicket(ticketImpressionActif.numero_ticket)}</p>
-                    <p style={{ fontSize: '10px', margin: 0 }}>Date : {ticketImpressionActif.created_at ? new Date(ticketImpressionActif.created_at).toLocaleDateString('fr-FR') : '-'}</p>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', marginBottom: '12px', border: '1px solid #000', padding: '8px 10px' }}>
-                  <div style={{ minWidth: 0 }}>
-                    <p style={{ margin: '0 0 3px 0', fontSize: '10.5px' }}><strong>CLIENT :</strong> {ticketImpressionActif.nom_client || 'CLIENTS DIVERS'}</p>
-                    <p style={{ margin: 0, fontSize: '10.5px' }}><strong>CAISSIER :</strong> {ticketImpressionActif.caissier || caissierNomActuel}</p>
-                  </div>
-                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <p style={{ margin: '0 0 3px 0', fontSize: '10.5px' }}><strong>TYPE RÈGLEMENT :</strong> {ticketImpressionActif.type_reglement || 'COMPTANT'}</p>
-                    <p style={{ margin: 0, fontSize: '10.5px' }}><strong>MODE PAIEMENT :</strong> {ticketImpressionActif.mode_paiement || 'ESPECES'}</p>
-                  </div>
-                </div>
-
-                <table className="table-a4" style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', marginBottom: '14px', fontSize: '10px' }}>
-                  <thead>
-                    <tr style={{ borderTop: '2px solid #000', borderBottom: '2px solid #000', backgroundColor: '#f3f4f6' }}>
-                      <th style={{ width: '6%', textAlign: 'left', padding: '5px 4px', borderRight: '1px solid #ccc' }}>N°</th>
-                      <th style={{ width: '36%', textAlign: 'left', padding: '5px 4px', borderRight: '1px solid #ccc' }}>DÉSIGNATION</th>
-                      <th style={{ width: '9%', textAlign: 'center', padding: '5px 4px', borderRight: '1px solid #ccc' }}>QTÉ</th>
-                      <th style={{ width: '16%', textAlign: 'right', padding: '5px 4px', borderRight: '1px solid #ccc' }}>P.U</th>
-                      <th style={{ width: '13%', textAlign: 'right', padding: '5px 4px', borderRight: '1px solid #ccc' }}>REMISE</th>
-                      <th style={{ width: '20%', textAlign: 'right', padding: '5px 4px' }}>MONTANT TOTAL</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-          {lignesCalculees.map((l, idx) => {
-            const remiseLigneAffichee =
-              l.remiseEffective > 0
-                ? l.remiseEffective
-                : lignesCalculees.length === 1 && remiseAccordee > 0
-                  ? remiseAccordee
-                  : 0;
-            const totalLigneAffiche = Math.max(0, l.brutLigne - remiseLigneAffichee);
-
-            return (
-              <tr key={idx} style={{ borderBottom: '1px solid #ccc' }}>
-                <td style={{ padding: '5px 4px', borderRight: '1px solid #ccc' }}>{idx + 1}</td>
-                <td style={{ padding: '5px 4px', textTransform: 'uppercase', fontWeight: 'bold', borderRight: '1px solid #ccc', overflowWrap: 'anywhere' }}>
-                  {l.designation}
-                </td>
-                <td style={{ padding: '5px 4px', textAlign: 'center', borderRight: '1px solid #ccc' }}>{l.qte}</td>
-                <td style={{ padding: '5px 4px', borderRight: '1px solid #ccc', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  {l.prixNormal.toLocaleString('fr-FR')} F
-                </td>
-                <td style={{ padding: '5px 4px', borderRight: '1px solid #ccc', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  {remiseLigneAffichee > 0 ? `-${remiseLigneAffichee.toLocaleString('fr-FR')} F` : '0 F'}
-                </td>
-                <td style={{ padding: '5px 4px', textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
-                  {totalLigneAffiche.toLocaleString('fr-FR')} CFA
-                </td>
-              </tr>
-            );
-          })}
-                  </tbody>
-                </table>
-
-                <div className="bloc-total-a4" style={{ width: '100%', display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
-                  <div style={{ width: '55%', maxWidth: '320px', border: '1px solid #000', padding: '9px 12px', boxSizing: 'border-box' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '10.5px' }}>
-                      <span>Sous-total articles :</span>
-                      <span>{sousTotalArticles.toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                    {remiseAccordee > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '10.5px' }}>
-                        <span>Remise accordée :</span>
-                        <span>-{remiseAccordee.toLocaleString('fr-FR')} CFA</span>
-                      </div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: '12.5px', borderTop: '1px solid #000', paddingTop: '5px' }}>
-                      <span>{ticketImpressionActif.appliquer_tva === 'OUI' ? 'NET À PAYER (TTC) :' : 'TOTAL NET À PAYER :'}</span>
-                      <span>{totalNetAPayer.toLocaleString('fr-FR')} CFA</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '24px', padding: '0 16px', fontSize: '10.5px' }}>
-                  <div style={{ textAlign: 'center' }}>
-                    <p style={{ fontWeight: 'bold', textDecoration: 'underline', marginBottom: '30px' }}>Signature du Client</p>
-                  </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <p style={{ fontWeight: 'bold', textDecoration: 'underline', marginBottom: '30px' }}>Cachet &amp; Signature Caissier</p>
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'center', fontSize: '10px', borderTop: '1px solid #000', paddingTop: '7px', marginTop: '16px' }}>
-                  <p style={{ margin: '0 0 2px 0', fontWeight: 'bold' }}>MERCI POUR VOTRE CONFIANCE !</p>
-                  {nomEntreprise && <p style={{ margin: '0' }}>{nomEntreprise} - À bientôt</p>}
-                </div>
-              </div>
-            );
-          })()
-        ) : (
-          <div style={{ textAlign: 'center', padding: '10px' }}>Aucun ticket à imprimer</div>
-        )}
-      </div>
-      <div className="flex justify-between items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+            <div className="flex justify-between items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
         <div className="flex flex-1 gap-1">
           <button
             disabled={enTrainDeSauvegarder}
@@ -7486,6 +7113,63 @@ const niuEntreprise = (entrepriseSource.niu || entrepriseSource.numero_contribua
           </div>
         </div>
       )}
+
+      {(apercuImpressionOuvert || impressionEnCours || documentImpressionMode === 'PROFORMAT') && (() => {
+  const estProforma = documentImpressionMode === 'PROFORMAT' && proformaSelectionnee;
+  const docTicket = ticketSelectionne || ticketDernierValide || null;
+  if (!estProforma && !docTicket) return null;
+
+  const detailsArticlesNormalises = Array.isArray(docTicket?.details_articles)
+  ? docTicket.details_articles
+  : typeof docTicket?.details_articles === 'string'
+    ? (() => {
+        try {
+          return JSON.parse(docTicket.details_articles);
+        } catch (_) {
+          return [];
+        }
+      })()
+    : Array.isArray(docTicket?.articles)
+      ? docTicket.articles
+      : Array.isArray(docTicket?.lignes)
+        ? docTicket.lignes
+        : [];
+
+const ticketPourImpression = docTicket
+  ? {
+      ...docTicket,
+      details_articles: detailsArticlesNormalises,
+      montant_total: docTicket.montant_total ?? docTicket.total_montant ?? docTicket.total ?? 0,
+    }
+  : null;
+
+  return (
+    <CentreImpression4TS
+  mode={documentImpressionMode}
+  formatImpression={formatImpression}
+  ticket={ticketPourImpression}
+  proforma={proformaSelectionnee}
+  entreprise={entrepriseNormalisee || entrepriseActive}
+  caissierNom={docTicket?.caissier || caissierNomActuel || ''}
+  formaterNumeroTicket={formaterNumeroTicket}
+  apercuOuvert={apercuImpressionOuvert}
+  onChangerFormat={changerFormatImpression}
+  imprimantesDisponibles={imprimantesDetectees}
+  imprimanteSelectionnee={imprimanteSelectionnee}
+  onChangerImprimante={setImprimanteSelectionnee}
+  onImpressionDirecte={gererImpressionDirecteLocale}
+  onFermerApercu={() => setApercuImpressionOuvert(false)}
+  onRetourFacturation={revenirImmediatementSurFacturation}
+  onApresImpression={() => {
+  libererSnapshotImpression();
+  if (documentImpressionModeRef.current === 'PROFORMAT') {
+    setDocumentImpressionMode('TICKET');
+  }
+  setImpressionEnCours(false);
+}}
+/>
+  );
+})()}
     </div>
   );
 }

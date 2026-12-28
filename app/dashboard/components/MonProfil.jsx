@@ -11,6 +11,10 @@ import {
   purgerSessionActive,
 } from '@/lib/sessionGuard';
 import EspaceSouscription from './EspaceSouscription';
+import EspaceInformationsEntreprise, {
+  chargerConfigInfosEntreprise,
+  construireEnteteImpressionDepuisConfig,
+} from './EspaceInformationsEntreprise';
 
 const construireCleProfilLocal = (entrepriseId, identifiantRaw = '') => {
   const idClean = String(identifiantRaw || '').trim().toLowerCase();
@@ -132,6 +136,16 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
               entObjCache = JSON.parse(cachedEntreprise);
               nomEnt = entObjCache.nom_entreprise || 'ISMA LOGISTIQUE';
             } catch (e) {}
+          }
+
+          const configInfos = chargerConfigInfosEntreprise(idEffectif, nomEnt);
+          const resumeInfos = construireEnteteImpressionDepuisConfig(configInfos, nomEnt);
+          if (resumeInfos.nom && resumeInfos.nom !== 'ENTREPRISE') {
+            nomEnt = resumeInfos.nom;
+            entObjCache = {
+              ...(entObjCache || {}),
+              nom_entreprise: resumeInfos.nom,
+            };
           }
 
           return {
@@ -446,6 +460,8 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
       })
     : 'Non définie';
 
+  const nomEntrepriseAffiche = entreprise?.nom_entreprise || profilCache.entrepriseNom;
+
   const afficherModaleNotification = (titre, message, type = 'succes') => {
     setModalesMessage({ ouverte: true, titre, message, type });
   };
@@ -589,7 +605,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
               DATE D&apos;EXPIRATION DE LA LICENCE
             </span>
             <span className={`text-[8.5px] block truncate ${subTitleColor}`}>
-              Entreprise : {entreprise.nom_entreprise || profilCache.entrepriseNom} ({idEffectif})
+              Entreprise : {nomEntrepriseAffiche} ({idEffectif})
             </span>
           </div>
           <div className="text-right shrink-0">
@@ -624,50 +640,63 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
         </div>
 
         <form onSubmit={MettreAJourProfil} className="space-y-3">
+          {/* Bande Entreprise rattachée + photo de profil + bouton Infos Entreprise (Admin uniquement) */}
           <div
-            className={`${innerCardBg} p-3 rounded-xl border flex items-center gap-4 transition-colors`}
+            className={`${innerCardBg} p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors`}
           >
-            <input
-              type="file"
-              ref={fileInputLogoRef}
-              onChange={gererSelectionLogo}
-              accept="image/*"
-              className="hidden"
-            />
+            <div className="flex items-center gap-4 min-w-0">
+              <input
+                type="file"
+                ref={fileInputLogoRef}
+                onChange={gererSelectionLogo}
+                accept="image/*"
+                className="hidden"
+              />
 
-            <div
-              onClick={() => fileInputLogoRef.current && fileInputLogoRef.current.click()}
-              title="Cliquer pour modifier votre photo de profil"
-              className={`w-14 h-14 rounded-xl border-2 border-[#0d2347] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer relative group shadow-md ${isDarkMode ? 'bg-slate-950 border-slate-600' : 'bg-slate-200'}`}
-            >
-              {logoEntreprise || avatarUtilisateur ? (
-                <img
-                  src={logoEntreprise || avatarUtilisateur}
-                  alt="Avatar"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className={`font-black text-base ${titleColor}`}>👤</span>
-              )}
-              <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white font-bold text-center p-1">
-                {uploadingLogo ? 'Envoi...' : 'Modifier Photo'}
+              <div
+                onClick={() => fileInputLogoRef.current && fileInputLogoRef.current.click()}
+                title="Cliquer pour modifier votre photo de profil"
+                className={`w-14 h-14 rounded-xl border-2 border-[#0d2347] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer relative group shadow-md ${isDarkMode ? 'bg-slate-950 border-slate-600' : 'bg-slate-200'}`}
+              >
+                {logoEntreprise || avatarUtilisateur ? (
+                  <img
+                    src={logoEntreprise || avatarUtilisateur}
+                    alt="Avatar"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className={`font-black text-base ${titleColor}`}>👤</span>
+                )}
+                <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white font-bold text-center p-1">
+                  {uploadingLogo ? 'Envoi...' : 'Modifier Photo'}
+                </div>
+              </div>
+
+              <div className="space-y-1 overflow-hidden">
+                <span className={`block text-[9px] uppercase font-bold ${labelText}`}>
+                  ENTREPRISE RATTACHÉE :{' '}
+                  <strong className={titleColor}>{nomEntrepriseAffiche}</strong>
+                </span>
+                <span className={`text-[9px] font-mono block ${subTitleColor}`}>
+                  ID : {idEffectif}
+                </span>
+                <h4 className={`font-extrabold uppercase text-sm truncate ${titleColor}`}>
+                  {nomUtilisateurConnecte}
+                </h4>
               </div>
             </div>
 
-            <div className="space-y-1 overflow-hidden">
-              <span className={`block text-[9px] uppercase font-bold ${labelText}`}>
-                ENTREPRISE RATTACHÉE :{' '}
-                <strong className={titleColor}>
-                  {entreprise.nom_entreprise || profilCache.entrepriseNom}
-                </strong>
-              </span>
-              <span className={`text-[9px] font-mono block ${subTitleColor}`}>
-                ID : {idEffectif}
-              </span>
-              <h4 className={`font-extrabold uppercase text-sm truncate ${titleColor}`}>
-                {nomUtilisateurConnecte}
-              </h4>
-            </div>
+            {estAdminEntreprise && (
+              <button
+                type="button"
+                onClick={() => setModeAction('infos_entreprise')}
+                className={`shrink-0 px-3 py-2 rounded-xl font-black uppercase text-[9px] transition shadow-sm cursor-pointer flex items-center gap-1.5 ${accentBtnBg}`}
+                title="Configurer les informations et en-têtes d'impression de l'entreprise"
+              >
+                <span>🏢</span>
+                <span>Infos Entreprise</span>
+              </button>
+            )}
           </div>
 
           {estAdminEntreprise ? (
@@ -859,6 +888,26 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
         </form>
       </div>
 
+      {modeAction === 'infos_entreprise' && estAdminEntreprise && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl">
+            <EspaceInformationsEntreprise
+              entrepriseId={idEffectif}
+              nomEntrepriseInitial={nomEntrepriseAffiche}
+              onEnregistrer={(payload) => {
+                const nomMaj = payload?.nomEntreprise || nomEntrepriseAffiche;
+                setEntreprise((prev) => ({
+                  ...(prev || {}),
+                  id_entreprise: prev?.id_entreprise || idEffectif,
+                  nom_entreprise: nomMaj,
+                }));
+              }}
+              onFermer={() => setModeAction(null)}
+            />
+          </div>
+        </div>
+      )}
+
       {modeAction === 'reabonnement' && estAdminEntreprise && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div
@@ -973,7 +1022,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
                 className="w-48 h-48 object-contain mx-auto"
               />
               <p className="mt-2 font-black text-slate-900 text-xs uppercase">
-                {entreprise.nom_entreprise || 'BOUTIQUE'}
+                {nomEntrepriseAffiche || 'BOUTIQUE'}
               </p>
             </div>
 

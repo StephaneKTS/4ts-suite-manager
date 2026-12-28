@@ -1,0 +1,632 @@
+'use client';
+
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
+
+const TYPES_CHAMPS_DEFAUT = [
+  { value: 'nom_commercial', label: 'Nom commercial / Raison sociale', placeholder: 'Ex. KEITA SHOP' },
+  { value: 'telephone', label: 'Téléphone', placeholder: 'Ex. +237 6XX XX XX XX' },
+  { value: 'whatsapp', label: 'Numéro WhatsApp', placeholder: 'Ex. +237 6XX XX XX XX' },
+  { value: 'email', label: 'Adresse e-mail', placeholder: 'Ex. contact@entreprise.cm' },
+  { value: 'adresse', label: 'Adresse physique', placeholder: 'Ex. Akwa, Douala' },
+  { value: 'boite_postale', label: 'Boîte postale (BP)', placeholder: 'Ex. BP 1234 Yaoundé' },
+  { value: 'niu', label: 'Numéro Identifiant Unique (NIU)', placeholder: 'Ex. M012345678901A' },
+  { value: 'rccm', label: 'Registre de commerce (RCCM)', placeholder: 'Ex. RC/YAO/2025/B/...' },
+  { value: 'site_web', label: 'Site web / Réseau social', placeholder: 'Ex. https://...' },
+  { value: 'autre', label: 'Ligne personnalisée', placeholder: 'Valeur de votre ligne' },
+];
+
+function obtenirLibelleDefaut(type, catalogue = TYPES_CHAMPS_DEFAUT) {
+  const meta = catalogue.find((t) => t.value === type);
+  return meta?.label || type;
+}
+
+function creerLigne(type = 'telephone', valeur = '', afficherEntete = true, libellePerso = '') {
+  return {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    type,
+    libellePerso,
+    valeur,
+    afficherEntete: Boolean(afficherEntete),
+  };
+}
+
+function normaliserLibelleMention(ligne, catalogue = TYPES_CHAMPS_DEFAUT) {
+  const perso = String(ligne?.libellePerso ?? ligne?.labelPerso ?? '').trim();
+  if (perso) return perso;
+  return obtenirLibelleDefaut(ligne?.type, catalogue);
+}
+
+export function getCleStockageInfosEntreprise(entrepriseId) {
+  return `4ts_infos_entreprise_${entrepriseId || 'default'}`;
+}
+
+export function getCleCatalogueLibellesEntreprise(entrepriseId) {
+  return `4ts_libelles_entreprise_${entrepriseId || 'default'}`;
+}
+
+export function chargerCatalogueLibellesEntreprise(entrepriseId) {
+  if (typeof window === 'undefined') return TYPES_CHAMPS_DEFAUT;
+  const cle = getCleCatalogueLibellesEntreprise(entrepriseId);
+  try {
+    const raw = localStorage.getItem(cle);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const map = new Map();
+        [...TYPES_CHAMPS_DEFAUT, ...parsed].forEach((item) => {
+          if (item?.value && item?.label) {
+            map.set(item.value, {
+              value: item.value,
+              label: String(item.label).trim(),
+              placeholder: item.placeholder || 'Valeur de votre ligne',
+            });
+          }
+        });
+        return Array.from(map.values());
+      }
+    }
+  } catch (_) {}
+  return TYPES_CHAMPS_DEFAUT;
+}
+
+export function chargerConfigInfosEntreprise(entrepriseId, nomParDefaut = '') {
+  if (typeof window === 'undefined') {
+    return { nomEntreprise: nomParDefaut || '', lignes: [] };
+  }
+
+  const cle = getCleStockageInfosEntreprise(entrepriseId);
+  try {
+    const raw = localStorage.getItem(cle);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.lignes)) {
+        const lignesNettoyees = parsed.lignes.map((ligne) => {
+          const libellePerso = String(ligne?.libellePerso ?? ligne?.labelPerso ?? '').trim();
+          return {
+            ...ligne,
+            libellePerso,
+            afficherEntete: ligne?.afficherEntete !== false,
+          };
+        });
+        return {
+          nomEntreprise: String(parsed.nomEntreprise || nomParDefaut || '').trim(),
+          lignes: lignesNettoyees,
+        };
+      }
+    }
+  } catch (_) {}
+
+  const initial = [];
+  if (nomParDefaut && !/^4ts\s+suite\s+manager$/i.test(nomParDefaut.trim())) {
+    initial.push(creerLigne('nom_commercial', nomParDefaut.trim(), true, ''));
+  }
+  return { nomEntreprise: nomParDefaut || '', lignes: initial };
+}
+
+export function construireEnteteImpressionDepuisConfig(config, nomFallback = '', entrepriseId = '') {
+  const catalogue = chargerCatalogueLibellesEntreprise(entrepriseId);
+  const lignes = Array.isArray(config?.lignes) ? config.lignes : [];
+  const actives = lignes.filter((l) => l.afficherEntete && String(l.valeur || '').trim());
+
+  const ligneNom = actives.find((l) => l.type === 'nom_commercial');
+  const nom =
+    String(ligneNom?.valeur || config?.nomEntreprise || nomFallback || '').trim() ||
+    'ENTREPRISE';
+
+  const mentionsEntete = actives
+    .filter((l) => l.type !== 'nom_commercial')
+    .map((l) => ({
+      id: l.id,
+      type: l.type,
+      libelle: normaliserLibelleMention(l, catalogue),
+      valeur: String(l.valeur).trim(),
+    }));
+
+  const premierTel = actives.find((l) => l.type === 'telephone')?.valeur || '';
+  const premierMail = actives.find((l) => l.type === 'email')?.valeur || '';
+  const premiereAdresse = actives.find((l) => l.type === 'adresse')?.valeur || '';
+  const premierBp = actives.find((l) => l.type === 'boite_postale')?.valeur || '';
+  const premierNiu = actives.find((l) => l.type === 'niu')?.valeur || '';
+  const premierRccm = actives.find((l) => l.type === 'rccm')?.valeur || '';
+
+  return {
+    nom,
+    raison_sociale: nom,
+    telephone: premierTel,
+    email: premierMail,
+    adresse: [premiereAdresse, premierBp ? `BP ${premierBp}` : ''].filter(Boolean).join(' • '),
+    niu: premierNiu,
+    rccm: premierRccm,
+    mentions_entete: mentionsEntete,
+  };
+}
+
+function serialiserEtat(nomEntreprise, lignes) {
+  return JSON.stringify({
+    nomEntreprise: String(nomEntreprise || '').trim(),
+    lignes: (Array.isArray(lignes) ? lignes : []).map((l) => ({
+      type: l.type || '',
+      valeur: String(l.valeur || ''),
+      libellePerso: String(l.libellePerso ?? l.labelPerso ?? '').trim(),
+      afficherEntete: Boolean(l.afficherEntete),
+    })),
+  });
+}
+
+export default function EspaceInformationsEntreprise({
+  entrepriseId,
+  nomEntrepriseInitial = '',
+  onEnregistrer,
+  onFermer,
+}) {
+  const [catalogue, setCatalogue] = useState(TYPES_CHAMPS_DEFAUT);
+  const [typeSelectionne, setTypeSelectionne] = useState('telephone');
+  const [nomEntreprise, setNomEntreprise] = useState(nomEntrepriseInitial || '');
+  const [lignes, setLignes] = useState([]);
+  const [snapshotInitial, setSnapshotInitial] = useState('');
+  const [messageEtat, setMessageEtat] = useState('');
+
+  // Modale de sélection + création d'un nouveau nom de ligne
+  const [modaleChoixOuverte, setModaleChoixOuverte] = useState(false);
+  const [modeCreationNom, setModeCreationNom] = useState(false);
+  const [nouveauNomLigne, setNouveauNomLigne] = useState('');
+  const [nouveauPlaceholderLigne, setNouveauPlaceholderLigne] = useState('');
+  const [cibleModaleLigneId, setCibleModaleLigneId] = useState(null); // null = ajout ligne, sinon id ligne à renommer
+
+  useEffect(() => {
+    const cat = chargerCatalogueLibellesEntreprise(entrepriseId);
+    setCatalogue(cat);
+
+    const charge = chargerConfigInfosEntreprise(entrepriseId, nomEntrepriseInitial);
+    const nomInit = charge.nomEntreprise || nomEntrepriseInitial || '';
+    setNomEntreprise(nomInit);
+    setLignes(charge.lignes);
+    setSnapshotInitial(serialiserEtat(nomInit, charge.lignes));
+  }, [entrepriseId, nomEntrepriseInitial]);
+
+  const aDesModifications = useMemo(
+    () => serialiserEtat(nomEntreprise, lignes) !== snapshotInitial,
+    [nomEntreprise, lignes, snapshotInitial]
+  );
+
+  const ouvrirModaleAjout = useCallback(() => {
+    setCibleModaleLigneId(null);
+    setModeCreationNom(false);
+    setNouveauNomLigne('');
+    setNouveauPlaceholderLigne('');
+    setModaleChoixOuverte(true);
+  }, []);
+
+  const ouvrirModaleRenommerLigne = useCallback((ligne) => {
+    setCibleModaleLigneId(ligne.id);
+    setModeCreationNom(false);
+    setNouveauNomLigne(String(ligne.libellePerso ?? ligne.labelPerso ?? ''));
+    setNouveauPlaceholderLigne('');
+    setModaleChoixOuverte(true);
+  }, []);
+
+  const ajouterNouveauNomDansListe = useCallback(() => {
+    const nomPropre = String(nouveauNomLigne || '').trim();
+    if (!nomPropre) return;
+
+    const slug = nomPropre
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+
+    const cleUnique = `perso_${slug || 'champ'}_${Date.now().toString(36).slice(-4)}`;
+    const nouvelleEntree = {
+      value: cleUnique,
+      label: nomPropre,
+      placeholder: String(nouveauPlaceholderLigne || '').trim() || nomPropre,
+    };
+
+    const catalogueMaj = [...catalogue, nouvelleEntree];
+    setCatalogue(catalogueMaj);
+    setTypeSelectionne(cleUnique);
+
+    if (typeof window !== 'undefined') {
+      try {
+        const persoSeulement = catalogueMaj.filter(
+          (item) => !TYPES_CHAMPS_DEFAUT.some((d) => d.value === item.value)
+        );
+        localStorage.setItem(
+          getCleCatalogueLibellesEntreprise(entrepriseId),
+          JSON.stringify(persoSeulement)
+        );
+      } catch (_) {}
+    }
+
+    if (cibleModaleLigneId) {
+      setLignes((prev) =>
+        prev.map((l) =>
+          l.id === cibleModaleLigneId
+            ? { ...l, type: cleUnique, libellePerso: nomPropre, labelPerso: nomPropre }
+            : l
+        )
+      );
+      setModaleChoixOuverte(false);
+    } else {
+      const valeurInit = cleUnique === 'nom_commercial' ? nomEntreprise : '';
+      setLignes((prev) => [...prev, creerLigne(cleUnique, valeurInit, true, nomPropre)]);
+      setModaleChoixOuverte(false);
+    }
+
+    setModeCreationNom(false);
+    setNouveauNomLigne('');
+    setNouveauPlaceholderLigne('');
+    setMessageEtat('');
+  }, [
+    nouveauNomLigne,
+    nouveauPlaceholderLigne,
+    catalogue,
+    entrepriseId,
+    cibleModaleLigneId,
+    nomEntreprise,
+  ]);
+
+  const choisirTypeDansModale = useCallback(
+    (typeValue) => {
+      setTypeSelectionne(typeValue);
+      if (cibleModaleLigneId) {
+        setLignes((prev) =>
+          prev.map((l) =>
+            l.id === cibleModaleLigneId
+              ? { ...l, type: typeValue, libellePerso: '', labelPerso: '' }
+              : l
+          )
+        );
+      } else {
+        const valeurInit = typeValue === 'nom_commercial' ? nomEntreprise : '';
+        setLignes((prev) => [...prev, creerLigne(typeValue, valeurInit, true, '')]);
+      }
+      setModaleChoixOuverte(false);
+      setMessageEtat('');
+    },
+    [cibleModaleLigneId, nomEntreprise]
+  );
+
+  const modifierLigne = useCallback((id, patch) => {
+    setLignes((prev) => prev.map((ligne) => (ligne.id === id ? { ...ligne, ...patch } : ligne)));
+    setMessageEtat('');
+  }, []);
+
+  const supprimerLigne = useCallback((id) => {
+    setLignes((prev) => prev.filter((ligne) => ligne.id !== id));
+    setMessageEtat('');
+  }, []);
+
+  const apercuEntete = useMemo(
+    () =>
+      construireEnteteImpressionDepuisConfig(
+        { nomEntreprise, lignes },
+        nomEntrepriseInitial,
+        entrepriseId
+      ),
+    [nomEntreprise, lignes, nomEntrepriseInitial, entrepriseId]
+  );
+
+  const sauvegarder = useCallback(() => {
+    if (!aDesModifications) return;
+
+    const nomLigne = lignes.find((l) => l.type === 'nom_commercial' && String(l.valeur || '').trim());
+    const nomFinal = String(nomLigne?.valeur || nomEntreprise || nomEntrepriseInitial || '').trim();
+
+    const lignesNormalisees = lignes.map((l) => ({
+      ...l,
+      libellePerso: String(l.libellePerso ?? l.labelPerso ?? '').trim(),
+    }));
+
+    const payload = {
+      entrepriseId,
+      nomEntreprise: nomFinal,
+      lignes: lignesNormalisees,
+      misAJourLe: new Date().toISOString(),
+    };
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(getCleStockageInfosEntreprise(entrepriseId), JSON.stringify(payload));
+
+      const clesEnt = [
+        `4ts_entreprise_${entrepriseId}`,
+        '4ts_entreprise_active',
+        'entrepriseActive',
+        'entreprise_active',
+      ];
+      const resume = construireEnteteImpressionDepuisConfig(payload, nomFinal, entrepriseId);
+      for (const cle of clesEnt) {
+        try {
+          const existantRaw = localStorage.getItem(cle);
+          const existant = existantRaw ? JSON.parse(existantRaw) : {};
+          if (existant && typeof existant === 'object') {
+            localStorage.setItem(
+              cle,
+              JSON.stringify({
+                ...existant,
+                id: existant.id || entrepriseId,
+                nom: nomFinal,
+                raison_sociale: nomFinal,
+                telephone: resume.telephone || existant.telephone || '',
+                email: resume.email || existant.email || '',
+                adresse: resume.adresse || existant.adresse || '',
+                niu: resume.niu || existant.niu || '',
+                rccm: resume.rccm || existant.rccm || '',
+                mentions_entete: resume.mentions_entete,
+              })
+            );
+          }
+        } catch (_) {}
+      }
+    }
+
+    setNomEntreprise(nomFinal);
+    setLignes(lignesNormalisees);
+    setSnapshotInitial(serialiserEtat(nomFinal, lignesNormalisees));
+    setMessageEtat('Informations enregistrées pour votre entreprise.');
+    if (typeof onEnregistrer === 'function') {
+      onEnregistrer(payload);
+    }
+  }, [aDesModifications, entrepriseId, lignes, nomEntreprise, nomEntrepriseInitial, onEnregistrer]);
+
+  return (
+    <div className="w-full min-w-0 space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-4 text-slate-100 sm:p-5">
+      {/* En-tête épuré */}
+      <div className="flex flex-col gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-base font-bold tracking-wide text-white sm:text-lg">
+            INFORMATIONS ENTREPRISE
+          </h2>
+          <p className="text-xs text-slate-400">
+            Configurez les lignes affichées sur vos tickets, factures et proformas.
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={ouvrirModaleAjout}
+            className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+          >
+            + Ajouter une ligne
+          </button>
+          {typeof onFermer === 'function' && (
+            <button
+              type="button"
+              onClick={onFermer}
+              className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              Fermer
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Liste des lignes */}
+      <div className="space-y-2.5">
+        {lignes.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
+            Aucune ligne ajoutée. Cliquez sur <strong>+ Ajouter une ligne</strong>.
+          </div>
+        ) : (
+          lignes.map((ligne) => {
+            const meta = catalogue.find((t) => t.value === ligne.type) || TYPES_CHAMPS_DEFAUT[9];
+            const libelleAffiche = normaliserLibelleMention(ligne, catalogue);
+            const estRenomme = String(ligne.libellePerso ?? ligne.labelPerso ?? '').trim().length > 0;
+
+            return (
+              <div
+                key={ligne.id}
+                className="min-w-0 space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3"
+              >
+                <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 lg:items-center">
+                  <div className="flex min-w-0 items-center gap-2 lg:col-span-4">
+                    <button
+                      type="button"
+                      onClick={() => ouvrirModaleRenommerLigne(ligne)}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left text-xs font-medium text-white hover:border-emerald-500"
+                      title="Choisir ou renommer ce libellé pour votre entreprise"
+                    >
+                      <span className="truncate">{libelleAffiche}</span>
+                      <span className="shrink-0 text-[10px] text-slate-400">Modifier</span>
+                    </button>
+                    {estRenomme && (
+                      <button
+                        type="button"
+                        onClick={() => modifierLigne(ligne.id, { libellePerso: '', labelPerso: '' })}
+                        className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2 py-2 text-[11px] text-slate-300 hover:bg-slate-700"
+                        title="Revenir au nom par défaut"
+                      >
+                        Défaut
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 lg:col-span-5">
+                    <input
+                      type="text"
+                      value={ligne.valeur || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        modifierLigne(ligne.id, { valeur: val });
+                        if (ligne.type === 'nom_commercial') {
+                          setNomEntreprise(val);
+                        }
+                      }}
+                      placeholder={meta.placeholder}
+                      className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-3 lg:justify-end">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ligne.afficherEntete)}
+                        onChange={(e) =>
+                          modifierLigne(ligne.id, { afficherEntete: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-emerald-500"
+                      />
+                      <span>En-tête</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => supprimerLigne(ligne.id)}
+                      className="rounded-lg border border-rose-800/70 bg-rose-950/40 px-2.5 py-2 text-xs font-medium text-rose-300 hover:bg-rose-900/50"
+                    >
+                      Retirer
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Aperçu direct */}
+      <div className="min-w-0 rounded-xl border border-slate-700 bg-white p-4 text-slate-900">
+        <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+          Aperçu en-tête documents
+        </div>
+        <div className="text-center">
+          <div className="break-words text-base font-extrabold uppercase tracking-wide sm:text-lg">
+            {apercuEntete.nom}
+          </div>
+          {apercuEntete.mentions_entete.length > 0 && (
+            <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-slate-700">
+              {apercuEntete.mentions_entete.map((m) => (
+                <span key={m.id} className="break-words">
+                  <strong>{m.libelle} :</strong> {m.valeur}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {messageEtat && (
+        <div className="rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-300">
+          {messageEtat}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-slate-400">
+          {aDesModifications ? 'Modifications non enregistrées' : 'Aucune modification'}
+        </span>
+        <button
+          type="button"
+          onClick={sauvegarder}
+          disabled={!aDesModifications}
+          className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition ${
+            aDesModifications
+              ? 'cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500'
+              : 'cursor-not-allowed bg-slate-700/60 text-slate-400'
+          }`}
+        >
+          Enregistrer les informations
+        </button>
+      </div>
+
+      {/* Modale : choisir dans la liste existante OU créer un nouveau nom */}
+      {modaleChoixOuverte && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 sm:p-4">
+          <div className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+              <h3 className="text-sm font-bold text-white">
+                {cibleModaleLigneId ? 'Choisir ou renommer la ligne' : 'Choisir un type de ligne'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModaleChoixOuverte(false)}
+                className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Fermer
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-400">Liste existante</span>
+                <button
+                  type="button"
+                  onClick={() => setModeCreationNom((v) => !v)}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                >
+                  {modeCreationNom ? 'Retour à la liste' : '+ Créer nouveau'}
+                </button>
+              </div>
+
+              {modeCreationNom ? (
+                <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-200">
+                      Nouveau nom de ligne
+                    </label>
+                    <input
+                      type="text"
+                      value={nouveauNomLigne}
+                      onChange={(e) => setNouveauNomLigne(e.target.value)}
+                      placeholder="Ex. Quartier, Agence, N° Contribuable..."
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                      autoFocus
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-400">
+                      Exemple / indication (optionnel)
+                    </label>
+                    <input
+                      type="text"
+                      value={nouveauPlaceholderLigne}
+                      onChange={(e) => setNouveauPlaceholderLigne(e.target.value)}
+                      placeholder="Ex. Akwa Douala"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={ajouterNouveauNomDansListe}
+                    disabled={!nouveauNomLigne.trim()}
+                    className={`w-full rounded-lg px-4 py-2 text-sm font-semibold ${
+                      nouveauNomLigne.trim()
+                        ? 'cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500'
+                        : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    Ajouter à la liste
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {catalogue.map((item) => {
+                    const actif = typeSelectionne === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        onClick={() => choisirTypeDansModale(item.value)}
+                        className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left text-xs font-medium transition ${
+                          actif
+                            ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200'
+                            : 'border-slate-800 bg-slate-950/60 text-slate-200 hover:border-slate-600'
+                        }`}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <span className="ml-2 shrink-0 text-[11px] text-slate-400">Choisir</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
