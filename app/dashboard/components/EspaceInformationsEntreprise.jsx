@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { supabase } from '@/lib/supabase';
 
 const TYPES_CHAMPS_DEFAUT = [
   { value: 'nom_commercial', label: 'Nom commercial / Raison sociale', placeholder: 'Ex. KEITA SHOP' },
@@ -103,6 +104,46 @@ export function chargerConfigInfosEntreprise(entrepriseId, nomParDefaut = '') {
   return { nomEntreprise: nomParDefaut || '', lignes: initial };
 }
 
+export function construireConfigDepuisEntrepriseDb(entrepriseDb, entrepriseId = '') {
+  if (!entrepriseDb || typeof entrepriseDb !== 'object') return null;
+
+  const configJson =
+    entrepriseDb.config_impression_entreprise ||
+    entrepriseDb.config_entreprise_impression ||
+    null;
+
+  if (configJson && Array.isArray(configJson.lignes) && configJson.lignes.length > 0) {
+    return {
+      nomEntreprise: String(
+        configJson.nomEntreprise || entrepriseDb.nom_entreprise || entrepriseDb.nom || ''
+      ).trim(),
+      lignes: configJson.lignes.map((ligne, idx) => ({
+        id: ligne?.id || `db_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        type: ligne?.type || 'autre',
+        libellePerso: String(ligne?.libellePerso ?? ligne?.labelPerso ?? '').trim(),
+        valeur: String(ligne?.valeur ?? ''),
+        afficherEntete: ligne?.afficherEntete !== false,
+      })),
+      cataloguePerso: Array.isArray(configJson.cataloguePerso) ? configJson.cataloguePerso : [],
+    };
+  }
+
+  const nom = String(entrepriseDb.nom_entreprise || entrepriseDb.nom || '').trim();
+  const lignes = [];
+  if (nom && !/^4ts\s+suite\s+manager$/i.test(nom)) {
+    lignes.push(creerLigne('nom_commercial', nom, true, ''));
+  }
+  if (entrepriseDb.telephone) {
+    lignes.push(creerLigne('telephone', String(entrepriseDb.telephone), true, ''));
+  }
+  if (entrepriseDb.email) {
+    lignes.push(creerLigne('email', String(entrepriseDb.email), true, ''));
+  }
+
+  if (lignes.length === 0) return null;
+  return { nomEntreprise: nom, lignes, cataloguePerso: [] };
+}
+
 export function construireEnteteImpressionDepuisConfig(config, nomFallback = '', entrepriseId = '') {
   const catalogue = chargerCatalogueLibellesEntreprise(entrepriseId);
   const lignes = Array.isArray(config?.lignes) ? config.lignes : [];
@@ -153,6 +194,63 @@ function serialiserEtat(nomEntreprise, lignes) {
   });
 }
 
+async function fetchEntrepriseSupabase(entrepriseId) {
+  if (!entrepriseId) return null;
+  const { data, error } = await supabase
+    .from('entreprises')
+    .select('*')
+    .eq('id_entreprise', entrepriseId)
+    .maybeSingle();
+
+  if (!error && data) return data;
+
+  const { data: fallback } = await supabase
+    .from('entreprises')
+    .select('*')
+    .eq('id', entrepriseId)
+    .maybeSingle();
+
+  return fallback || null;
+}
+
+async function sauvegarderEntrepriseSupabase(entrepriseId, payloadComplet, resume) {
+  if (!entrepriseId) {
+    return { ok: false, erreur: 'Identifiant entreprise manquant.', ligne: null };
+  }
+
+  const champsValides = {
+    nom_entreprise: payloadComplet.nomEntreprise,
+    telephone: resume.telephone || null,
+    email: resume.email || null,
+    config_impression_entreprise: payloadComplet,
+  };
+
+  const appliquerUpdate = async (colonne, valeur) => {
+    const { data, error } = await supabase
+      .from('entreprises')
+      .update(champsValides)
+      .eq(colonne, valeur)
+      .select('id, id_entreprise, nom_entreprise, telephone, email, config_impression_entreprise')
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, erreur: error.message || 'Erreur Supabase', ligne: null };
+    }
+    if (!data) {
+      return { ok: false, erreur: 'Aucune ligne mise à jour (ID introuvable).', ligne: null };
+    }
+    return { ok: true, erreur: null, ligne: data };
+  };
+
+  const resIdEntreprise = await appliquerUpdate('id_entreprise', entrepriseId);
+  if (resIdEntreprise.ok) return resIdEntreprise;
+
+  const resId = await appliquerUpdate('id', entrepriseId);
+  if (resId.ok) return resId;
+
+  return resIdEntreprise.erreur ? resIdEntreprise : resId;
+}
+
 export default function EspaceInformationsEntreprise({
   entrepriseId,
   nomEntrepriseInitial = '',
@@ -165,23 +263,75 @@ export default function EspaceInformationsEntreprise({
   const [lignes, setLignes] = useState([]);
   const [snapshotInitial, setSnapshotInitial] = useState('');
   const [messageEtat, setMessageEtat] = useState('');
+  const [enCoursEnregistrement, setEnCoursEnregistrement] = useState(false);
 
-  // Modale de sélection + création d'un nouveau nom de ligne
   const [modaleChoixOuverte, setModaleChoixOuverte] = useState(false);
   const [modeCreationNom, setModeCreationNom] = useState(false);
   const [nouveauNomLigne, setNouveauNomLigne] = useState('');
   const [nouveauPlaceholderLigne, setNouveauPlaceholderLigne] = useState('');
-  const [cibleModaleLigneId, setCibleModaleLigneId] = useState(null); // null = ajout ligne, sinon id ligne à renommer
+  const [cibleModaleLigneId, setCibleModaleLigneId] = useState(null);
 
   useEffect(() => {
-    const cat = chargerCatalogueLibellesEntreprise(entrepriseId);
-    setCatalogue(cat);
+    let actif = true;
+    const catLocal = chargerCatalogueLibellesEntreprise(entrepriseId);
+    setCatalogue(catLocal);
 
-    const charge = chargerConfigInfosEntreprise(entrepriseId, nomEntrepriseInitial);
-    const nomInit = charge.nomEntreprise || nomEntrepriseInitial || '';
-    setNomEntreprise(nomInit);
-    setLignes(charge.lignes);
-    setSnapshotInitial(serialiserEtat(nomInit, charge.lignes));
+    const chargeLocal = chargerConfigInfosEntreprise(entrepriseId, nomEntrepriseInitial);
+    const nomInitLocal = chargeLocal.nomEntreprise || nomEntrepriseInitial || '';
+    setNomEntreprise(nomInitLocal);
+    setLignes(chargeLocal.lignes);
+    setSnapshotInitial(serialiserEtat(nomInitLocal, chargeLocal.lignes));
+
+    fetchEntrepriseSupabase(entrepriseId).then((entDb) => {
+      if (!actif || !entDb) return;
+      const cfgDb = construireConfigDepuisEntrepriseDb(entDb, entrepriseId);
+      if (!cfgDb) return;
+
+      if (Array.isArray(cfgDb.cataloguePerso) && cfgDb.cataloguePerso.length > 0) {
+        const map = new Map();
+        [...catLocal, ...cfgDb.cataloguePerso].forEach((item) => {
+          if (item?.value && item?.label) map.set(item.value, item);
+        });
+        const liste = Array.from(map.values());
+        setCatalogue(liste);
+        if (typeof window !== 'undefined') {
+          try {
+            const persoSeulement = liste.filter(
+              (item) => !TYPES_CHAMPS_DEFAUT.some((d) => d.value === item.value)
+            );
+            localStorage.setItem(
+              getCleCatalogueLibellesEntreprise(entrepriseId),
+              JSON.stringify(persoSeulement)
+            );
+          } catch (_) {}
+        }
+      }
+
+      const nomDb = cfgDb.nomEntreprise || nomInitLocal;
+      setNomEntreprise(nomDb);
+      setLignes(cfgDb.lignes);
+      setSnapshotInitial(serialiserEtat(nomDb, cfgDb.lignes));
+
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(
+            getCleStockageInfosEntreprise(entrepriseId),
+            JSON.stringify({
+              entrepriseId,
+              nomEntreprise: nomDb,
+              lignes: cfgDb.lignes,
+              cataloguePerso: cfgDb.cataloguePerso || [],
+              misAJourLe: new Date().toISOString(),
+            })
+          );
+          localStorage.setItem(`cache_entreprise_${entrepriseId}`, JSON.stringify(entDb));
+        } catch (_) {}
+      }
+    });
+
+    return () => {
+      actif = false;
+    };
   }, [entrepriseId, nomEntrepriseInitial]);
 
   const aDesModifications = useMemo(
@@ -308,8 +458,9 @@ export default function EspaceInformationsEntreprise({
     [nomEntreprise, lignes, nomEntrepriseInitial, entrepriseId]
   );
 
-  const sauvegarder = useCallback(() => {
-    if (!aDesModifications) return;
+  const sauvegarder = useCallback(async () => {
+    if (!aDesModifications || enCoursEnregistrement) return;
+    setEnCoursEnregistrement(true);
 
     const nomLigne = lignes.find((l) => l.type === 'nom_commercial' && String(l.valeur || '').trim());
     const nomFinal = String(nomLigne?.valeur || nomEntreprise || nomEntrepriseInitial || '').trim();
@@ -319,23 +470,36 @@ export default function EspaceInformationsEntreprise({
       libellePerso: String(l.libellePerso ?? l.labelPerso ?? '').trim(),
     }));
 
+    const cataloguePerso = catalogue.filter(
+      (item) => !TYPES_CHAMPS_DEFAUT.some((d) => d.value === item.value)
+    );
+
     const payload = {
       entrepriseId,
       nomEntreprise: nomFinal,
       lignes: lignesNormalisees,
+      cataloguePerso,
       misAJourLe: new Date().toISOString(),
     };
 
+    const resume = construireEnteteImpressionDepuisConfig(payload, nomFinal, entrepriseId);
+
     if (typeof window !== 'undefined') {
       localStorage.setItem(getCleStockageInfosEntreprise(entrepriseId), JSON.stringify(payload));
+      if (cataloguePerso.length > 0) {
+        localStorage.setItem(
+          getCleCatalogueLibellesEntreprise(entrepriseId),
+          JSON.stringify(cataloguePerso)
+        );
+      }
 
       const clesEnt = [
         `4ts_entreprise_${entrepriseId}`,
+        `cache_entreprise_${entrepriseId}`,
         '4ts_entreprise_active',
         'entrepriseActive',
         'entreprise_active',
       ];
-      const resume = construireEnteteImpressionDepuisConfig(payload, nomFinal, entrepriseId);
       for (const cle of clesEnt) {
         try {
           const existantRaw = localStorage.getItem(cle);
@@ -346,7 +510,9 @@ export default function EspaceInformationsEntreprise({
               JSON.stringify({
                 ...existant,
                 id: existant.id || entrepriseId,
+                id_entreprise: existant.id_entreprise || entrepriseId,
                 nom: nomFinal,
+                nom_entreprise: nomFinal,
                 raison_sociale: nomFinal,
                 telephone: resume.telephone || existant.telephone || '',
                 email: resume.email || existant.email || '',
@@ -354,6 +520,7 @@ export default function EspaceInformationsEntreprise({
                 niu: resume.niu || existant.niu || '',
                 rccm: resume.rccm || existant.rccm || '',
                 mentions_entete: resume.mentions_entete,
+                config_impression_entreprise: payload,
               })
             );
           }
@@ -361,18 +528,45 @@ export default function EspaceInformationsEntreprise({
       }
     }
 
+    const syncDb = await sauvegarderEntrepriseSupabase(entrepriseId, payload, resume);
+
+    if (syncDb.ok && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`cache_entreprise_${entrepriseId}`, JSON.stringify(syncDb.ligne));
+        window.dispatchEvent(
+          new CustomEvent('4ts:entreprise-updated', {
+            detail: { entrepriseId, payload, ligne: syncDb.ligne },
+          })
+        );
+      } catch (_) {}
+    }
+
     setNomEntreprise(nomFinal);
     setLignes(lignesNormalisees);
     setSnapshotInitial(serialiserEtat(nomFinal, lignesNormalisees));
-    setMessageEtat('Informations enregistrées pour votre entreprise.');
+    setMessageEtat(
+      syncDb.ok
+        ? 'Informations enregistrées et synchronisées sur tous vos appareils.'
+        : `Enregistré localement uniquement : ${syncDb.erreur}`
+    );
+    setEnCoursEnregistrement(false);
+
     if (typeof onEnregistrer === 'function') {
-      onEnregistrer(payload);
+      onEnregistrer({ ...payload, synchroniseCloud: syncDb.ok, ligne: syncDb.ligne || null });
     }
-  }, [aDesModifications, entrepriseId, lignes, nomEntreprise, nomEntrepriseInitial, onEnregistrer]);
+  }, [
+    aDesModifications,
+    enCoursEnregistrement,
+    lignes,
+    nomEntreprise,
+    nomEntrepriseInitial,
+    catalogue,
+    entrepriseId,
+    onEnregistrer,
+  ]);
 
   return (
     <div className="w-full min-w-0 space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-4 text-slate-100 sm:p-5">
-      {/* En-tête épuré */}
       <div className="flex flex-col gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-base font-bold tracking-wide text-white sm:text-lg">
@@ -403,7 +597,6 @@ export default function EspaceInformationsEntreprise({
         </div>
       </div>
 
-      {/* Liste des lignes */}
       <div className="space-y-2.5">
         {lignes.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
@@ -487,7 +680,6 @@ export default function EspaceInformationsEntreprise({
         )}
       </div>
 
-      {/* Aperçu direct */}
       <div className="min-w-0 rounded-xl border border-slate-700 bg-white p-4 text-slate-900">
         <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
           Aperçu en-tête documents
@@ -509,30 +701,39 @@ export default function EspaceInformationsEntreprise({
       </div>
 
       {messageEtat && (
-        <div className="rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-300">
+        <div
+          className={`rounded-lg border px-3 py-2 text-xs ${
+            messageEtat.startsWith('Enregistré localement')
+              ? 'border-amber-700/60 bg-amber-950/50 text-amber-300'
+              : 'border-emerald-700/60 bg-emerald-950/50 text-emerald-300'
+          }`}
+        >
           {messageEtat}
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] text-slate-400">
-          {aDesModifications ? 'Modifications non enregistrées' : 'Aucune modification'}
+          {enCoursEnregistrement
+            ? 'Synchronisation en cours...'
+            : aDesModifications
+              ? 'Modifications non enregistrées'
+              : 'Aucune modification'}
         </span>
         <button
           type="button"
           onClick={sauvegarder}
-          disabled={!aDesModifications}
+          disabled={!aDesModifications || enCoursEnregistrement}
           className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition ${
-            aDesModifications
+            aDesModifications && !enCoursEnregistrement
               ? 'cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500'
               : 'cursor-not-allowed bg-slate-700/60 text-slate-400'
           }`}
         >
-          Enregistrer les informations
+          {enCoursEnregistrement ? 'Enregistrement...' : 'Enregistrer les informations'}
         </button>
       </div>
 
-      {/* Modale : choisir dans la liste existante OU créer un nouveau nom */}
       {modaleChoixOuverte && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 sm:p-4">
           <div className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">

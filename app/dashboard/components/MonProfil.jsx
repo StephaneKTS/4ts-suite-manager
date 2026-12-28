@@ -13,6 +13,7 @@ import {
 import EspaceSouscription from './EspaceSouscription';
 import EspaceInformationsEntreprise, {
   chargerConfigInfosEntreprise,
+  construireConfigDepuisEntrepriseDb,
   construireEnteteImpressionDepuisConfig,
 } from './EspaceInformationsEntreprise';
 
@@ -139,7 +140,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
           }
 
           const configInfos = chargerConfigInfosEntreprise(idEffectif, nomEnt);
-          const resumeInfos = construireEnteteImpressionDepuisConfig(configInfos, nomEnt);
+          const resumeInfos = construireEnteteImpressionDepuisConfig(configInfos, nomEnt, idEffectif);
           if (resumeInfos.nom && resumeInfos.nom !== 'ENTREPRISE') {
             nomEnt = resumeInfos.nom;
             entObjCache = {
@@ -251,7 +252,30 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
         if (dataFallback) entrepriseTrouvee = dataFallback;
       }
 
-      if (entrepriseTrouvee) setEntreprise(entrepriseTrouvee);
+      if (entrepriseTrouvee) {
+        setEntreprise(entrepriseTrouvee);
+        const cfgDb = construireConfigDepuisEntrepriseDb(entrepriseTrouvee, idEffectif);
+        if (cfgDb && typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(
+              `4ts_infos_entreprise_${idEffectif}`,
+              JSON.stringify({
+                entrepriseId: idEffectif,
+                nomEntreprise: cfgDb.nomEntreprise,
+                lignes: cfgDb.lignes,
+                cataloguePerso: cfgDb.cataloguePerso || [],
+                misAJourLe: new Date().toISOString(),
+              })
+            );
+            if (Array.isArray(cfgDb.cataloguePerso) && cfgDb.cataloguePerso.length > 0) {
+              localStorage.setItem(
+                `4ts_libelles_entreprise_${idEffectif}`,
+                JSON.stringify(cfgDb.cataloguePerso)
+              );
+            }
+          } catch (_) {}
+        }
+      }
 
       const { data: usersList } = await supabase
         .from('utilisateurs')
@@ -640,7 +664,6 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
         </div>
 
         <form onSubmit={MettreAJourProfil} className="space-y-3">
-          {/* Bande Entreprise rattachée + photo de profil + bouton Infos Entreprise (Admin uniquement) */}
           <div
             className={`${innerCardBg} p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors`}
           >

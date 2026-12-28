@@ -294,9 +294,6 @@ export default function CentreImpression4TS({
       return;
     }
 
-    // Impression immédiate : on active le mode impression tout de suite
-    // afin que l'aperçu disparaisse au profit du document dans window.print()
-    // sans jamais revenir sur la modale détail du ticket.
     activerModeImpression4TS();
     setPrintingActive(true);
 
@@ -409,19 +406,20 @@ export default function CentreImpression4TS({
                   </select>
                 )}
 
-                <select
-                  value={imprimanteLocale || 'NAVIGATEUR'}
-                  onChange={(e) => handleChangerImprimante(e.target.value)}
-                  aria-label="Choisir une imprimante"
-                  className="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-800"
-                >
-                  <option value="NAVIGATEUR">Navigateur (liste Windows)</option>
-                  {imprimantesCombinees.map((imp) => (
-                    <option key={imp} value={imp}>
-                      {imp}
-                    </option>
-                  ))}
-                </select>
+                {imprimantesCombinees.length > 0 && (
+                  <select
+                    value={imprimanteLocale || imprimantesCombinees[0]}
+                    onChange={(e) => handleChangerImprimante(e.target.value)}
+                    aria-label="Choisir une imprimante"
+                    className="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-800"
+                  >
+                    {imprimantesCombinees.map((imp) => (
+                      <option key={imp} value={imp}>
+                        {imp}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <button
                   type="button"
