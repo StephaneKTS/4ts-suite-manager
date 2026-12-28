@@ -6,14 +6,6 @@ import { emettreMiseAJourDashboard } from '@/lib/dashboardLiveSync';
 
 export { emettreMiseAJourDashboard };
 
-const PERIODES = [
-  { id: 'TODAY', label: "Aujourd'hui" },
-  { id: 'YESTERDAY', label: 'Hier' },
-  { id: '7D', label: '7 jours' },
-  { id: 'MONTH', label: 'Ce mois' },
-  { id: 'CUSTOM', label: 'Période' },
-];
-
 const formaterFCFA = (val) => {
   const n = Number(val);
   if (!Number.isFinite(n)) return '—';
@@ -27,35 +19,27 @@ const toDateInputValue = (date) => {
   return local.toISOString().slice(0, 10);
 };
 
-const calculerBornesPeriode = (periodeId, dateDebutStr, dateFinStr) => {
-  const fin = new Date();
-  const debut = new Date();
+const calculerBornesPeriode = (dateDebutStr, dateFinStr) => {
+  const aujourdHui = toDateInputValue(new Date());
+  const debStr = dateDebutStr || dateFinStr || aujourdHui;
+  const finStr = dateFinStr || dateDebutStr || aujourdHui;
 
-  if (periodeId === 'CUSTOM' && dateDebutStr && dateFinStr) {
-    const dDeb = new Date(`${dateDebutStr}T00:00:00`);
-    const dFin = new Date(`${dateFinStr}T23:59:59.999`);
-    if (!Number.isNaN(dDeb.getTime()) && !Number.isNaN(dFin.getTime())) {
+  const dDeb = new Date(`${debStr}T00:00:00`);
+  const dFin = new Date(`${finStr}T23:59:59.999`);
+
+  if (!Number.isNaN(dDeb.getTime()) && !Number.isNaN(dFin.getTime())) {
+    if (dDeb.getTime() <= dFin.getTime()) {
       return { debut: dDeb.toISOString(), fin: dFin.toISOString() };
     }
+    const dFinInverse = new Date(`${debStr}T23:59:59.999`);
+    const dDebInverse = new Date(`${finStr}T00:00:00`);
+    return { debut: dDebInverse.toISOString(), fin: dFinInverse.toISOString() };
   }
 
-  if (periodeId === 'TODAY') {
-    debut.setHours(0, 0, 0, 0);
-  } else if (periodeId === 'YESTERDAY') {
-    debut.setDate(debut.getDate() - 1);
-    debut.setHours(0, 0, 0, 0);
-    fin.setDate(fin.getDate() - 1);
-    fin.setHours(23, 59, 59, 999);
-  } else if (periodeId === '7D') {
-    debut.setDate(debut.getDate() - 7);
-    debut.setHours(0, 0, 0, 0);
-  } else if (periodeId === 'MONTH') {
-    debut.setDate(1);
-    debut.setHours(0, 0, 0, 0);
-  } else {
-    debut.setHours(0, 0, 0, 0);
-  }
-
+  const debut = new Date();
+  debut.setHours(0, 0, 0, 0);
+  const fin = new Date();
+  fin.setHours(23, 59, 59, 999);
   return { debut: debut.toISOString(), fin: fin.toISOString() };
 };
 
@@ -68,8 +52,9 @@ const normaliserModules = (modulesSouscrits) => {
 };
 
 const libelleModule = (mod) => {
-  if (mod === 'BOUTIQUE') return 'Boutiques';
-  if (mod === 'LIVRAISON') return 'Livraison';
+  const m = String(mod || '').toUpperCase().trim();
+  if (m === 'BOUTIQUE' || m === 'BOUTIQUES') return 'Boutiques';
+  if (m === 'LIVRAISON' || m === 'LIVRAISONS') return 'Livraison';
   return 'Consolidé';
 };
 
@@ -97,6 +82,47 @@ const lireMapPrixAchatsBoutiqueCache = (entrepriseId) => {
   } catch {
     return {};
   }
+};
+
+const normaliserTexteSansAccent = (val) =>
+  String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+
+const estClotureCaisseLigne = (row) => {
+  if (!row) return false;
+  const typeM = normaliserTexteSansAccent(row.type_mouvement);
+  const lib = normaliserTexteSansAccent(row.libelle);
+  const piece = normaliserTexteSansAccent(row.piece_physique);
+  if (typeM.includes('CLOTURE') || typeM.includes('VERSEMENT_CLOTURE')) return true;
+  if (
+    lib.includes('CLOTURE') ||
+    lib.includes('VERS. CLOTURE') ||
+    lib.includes('VERSEMENT CLOTURE') ||
+    lib.includes('CLOTURE CAISSE')
+  ) {
+    return true;
+  }
+  if (piece.startsWith('CL-')) return true;
+  return false;
+};
+
+const estReglementCreanceClientLigne = (row) => {
+  if (!row) return false;
+  const lib = normaliserTexteSansAccent(row.libelle);
+  const mode = normaliserTexteSansAccent(row.mode_reglement);
+  const typeM = normaliserTexteSansAccent(row.type_mouvement);
+  return (
+    lib.includes('REGLEMENT_CLIENT') ||
+    lib.includes('REGLEMENT CLIENT') ||
+    lib.includes('PAIEMENT CREANCE') ||
+    lib.includes('CREANCE CLIENT') ||
+    lib.includes('RECOUVREMENT') ||
+    mode === 'REGLEMENT_CLIENT' ||
+    typeM.includes('REGLEMENT_CLIENT')
+  );
 };
 
 const chargerToutesLesPages = async (construireRequetePage) => {
@@ -132,12 +158,7 @@ export default function DashboardDirigeant({
   const estMonoModule = modulesActifs.length === 1;
   const moduleUnique = estMonoModule ? modulesActifs[0] : null;
 
-  const [periode, setPeriode] = useState('TODAY');
-  const [dateDebutPerso, setDateDebutPerso] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 30);
-    return toDateInputValue(d);
-  });
+  const [dateDebutPerso, setDateDebutPerso] = useState(() => toDateInputValue(new Date()));
   const [dateFinPerso, setDateFinPerso] = useState(() => toDateInputValue(new Date()));
 
   const [moduleFiltre, setModuleFiltre] = useState(() =>
@@ -152,6 +173,8 @@ export default function DashboardDirigeant({
     achatsBoutique: null,
     depensesCompta: null,
     tresorerieEncaissee: null,
+    tresorerieJournalManuel: 0,
+    tresorerieCreancesClients: 0,
     repartitionPaiements: [],
     sourceDisponible: false,
   });
@@ -188,7 +211,7 @@ export default function DashboardDirigeant({
     }
   }, [estMonoModule, moduleUnique, modulesActifs, moduleFiltre]);
 
-  const cacheKey = `4ts_exec_dash_v4_${entrepriseId}_${periode}_${dateDebutPerso}_${dateFinPerso}_${moduleFiltre}`;
+  const cacheKey = `4ts_exec_dash_v4_${entrepriseId}_RANGE_${dateDebutPerso}_${dateFinPerso}_${moduleFiltre}`;
 
   const correspondModuleFiltre = useCallback(
     (rowModule) => {
@@ -232,6 +255,8 @@ export default function DashboardDirigeant({
           journalComptaRes,
           mouvementsCaisseRes,
           ecrituresRes,
+          comptesComptablesRes,
+          reglementsCreancesRes,
         ] = await Promise.allSettled([
           chargerToutesLesPages((debut, fin) =>
             appliquerFiltreModuleRequete(
@@ -282,12 +307,13 @@ export default function DashboardDirigeant({
             ).range(debut, fin)
           ),
           chargerToutesLesPages((debut, fin) =>
-            appliquerFiltreModuleRequete(
-              supabase
-                .from('mouvements_caisse')
-                .select('montant, type_mouvement, libelle, created_at, module')
-                .eq('id_entreprise', entrepriseId)
-            ).range(debut, fin)
+            supabase
+              .from('mouvements_caisse')
+              .select(
+                'id, montant, type_mouvement, mode_reglement, libelle, piece_physique, id_compte, created_at, module'
+              )
+              .eq('id_entreprise', entrepriseId)
+              .range(debut, fin)
           ),
           chargerToutesLesPages((debut, fin) =>
             appliquerFiltreModuleRequete(
@@ -298,6 +324,20 @@ export default function DashboardDirigeant({
                 )
                 .eq('id_entreprise', entrepriseId)
             ).range(debut, fin)
+          ),
+          chargerToutesLesPages((debut, fin) =>
+            supabase
+              .from('comptes_comptables')
+              .select('id, code_compte, type_compte, module')
+              .eq('id_entreprise', entrepriseId)
+              .range(debut, fin)
+          ),
+          chargerToutesLesPages((debut, fin) =>
+            supabase
+              .from('reglements_clients')
+              .select('id, montant, mode_paiement, date_reglement, created_at, module')
+              .eq('id_entreprise', entrepriseId)
+              .range(debut, fin)
           ),
         ]);
 
@@ -350,10 +390,20 @@ export default function DashboardDirigeant({
           return Number(artObj.Prix_Vente ?? artObj.prix_vente ?? 0);
         };
 
+        const mapComptes = new Map();
+        if (
+          comptesComptablesRes.status === 'fulfilled' &&
+          !comptesComptablesRes.value.error &&
+          Array.isArray(comptesComptablesRes.value.data)
+        ) {
+          comptesComptablesRes.value.data.forEach((c) => {
+            if (c?.id != null) mapComptes.set(String(c.id).trim(), c);
+          });
+        }
+
         let caBoutique = null;
         let margeBoutique = null;
         let nbCommandesBoutique = 0;
-        let tresorerieEncaissee = null;
         const mapPaiements = new Map();
 
         if (
@@ -363,7 +413,6 @@ export default function DashboardDirigeant({
         ) {
           caBoutique = 0;
           margeBoutique = 0;
-          tresorerieEncaissee = 0;
 
           ventesRes.value.data
             .filter((v) => correspondModuleFiltre(v.module))
@@ -378,7 +427,6 @@ export default function DashboardDirigeant({
               if (montantRegleVente <= 0 && v.type_reglement === 'CREDIT') return;
 
               nbCommandesBoutique += 1;
-              tresorerieEncaissee += Math.max(0, montantRegleVente);
 
               const mode = String(v.mode_paiement || 'ESPECES').toUpperCase();
               mapPaiements.set(
@@ -493,6 +541,91 @@ export default function DashboardDirigeant({
           }
         }
 
+        let tresorerieEncaissee = null;
+        let tresorerieJournalManuel = 0;
+        let tresorerieCreancesClients = 0;
+
+        const determinerSensMouvementCaisse = (row) => {
+          if (estReglementCreanceClientLigne(row)) return 'ENTREE';
+          const compteObj = row?.id_compte ? mapComptes.get(String(row.id_compte).trim()) : null;
+          if (compteObj) {
+            const nature = normaliserTexteSansAccent(compteObj.type_compte);
+            const code = String(compteObj.code_compte || '').trim();
+            if (
+              nature.includes('PRODUIT') ||
+              nature.includes('RECETTE') ||
+              nature.includes('VENTE') ||
+              nature.includes('CLIENT') ||
+              code.startsWith('7') ||
+              code.startsWith('411')
+            ) {
+              return 'ENTREE';
+            }
+            if (
+              nature.includes('CHARGE') ||
+              nature.includes('DEPENSE') ||
+              nature.includes('ACHAT') ||
+              code.startsWith('6')
+            ) {
+              return 'SORTIE';
+            }
+          }
+          const typeM = normaliserTexteSansAccent(row?.type_mouvement);
+          if (
+            typeM.includes('ENTREE') ||
+            typeM.includes('RECETTE') ||
+            typeM.includes('ENCAISSEMENT') ||
+            typeM.includes('CREDIT')
+          ) {
+            return 'ENTREE';
+          }
+          return 'SORTIE';
+        };
+
+        let aDesCreancesDansMouvementsCaisse = false;
+
+        if (
+          mouvementsCaisseRes.status === 'fulfilled' &&
+          !mouvementsCaisseRes.value.error &&
+          Array.isArray(mouvementsCaisseRes.value.data)
+        ) {
+          sourceDisponible = true;
+          tresorerieEncaissee = 0;
+
+          mouvementsCaisseRes.value.data
+            .filter((row) => correspondModuleFiltre(row.module))
+            .forEach((row) => {
+              if (!dansPeriode(row.created_at)) return;
+              if (estClotureCaisseLigne(row)) return;
+
+              const montantAbs = Math.max(0, Number(row.montant || 0));
+              if (montantAbs <= 0) return;
+
+              if (estReglementCreanceClientLigne(row)) {
+                aDesCreancesDansMouvementsCaisse = true;
+                tresorerieCreancesClients += montantAbs;
+              } else if (determinerSensMouvementCaisse(row) === 'ENTREE') {
+                tresorerieJournalManuel += montantAbs;
+              }
+            });
+
+          if (
+            !aDesCreancesDansMouvementsCaisse &&
+            reglementsCreancesRes.status === 'fulfilled' &&
+            !reglementsCreancesRes.value.error &&
+            Array.isArray(reglementsCreancesRes.value.data)
+          ) {
+            reglementsCreancesRes.value.data
+              .filter((row) => correspondModuleFiltre(row.module))
+              .forEach((row) => {
+                if (!dansPeriode(row.date_reglement || row.created_at)) return;
+                tresorerieCreancesClients += Math.max(0, Number(row.montant || 0));
+              });
+          }
+
+          tresorerieEncaissee = tresorerieJournalManuel + tresorerieCreancesClients;
+        }
+
         let depensesCompta = null;
 
         const sommeChargesJournal = (rows) =>
@@ -518,9 +651,12 @@ export default function DashboardDirigeant({
             .filter((row) => correspondModuleFiltre(row.module))
             .reduce((acc, row) => {
               if (!dansPeriode(row.created_at)) return acc;
+              if (estClotureCaisseLigne(row)) return acc;
               const typeM = String(row.type_mouvement || '').toUpperCase();
               const lib = String(row.libelle || '').toUpperCase();
-              if (lib.includes('VERSEMENT') || lib.includes('CLOTURE')) return acc;
+              if (lib.includes('VERSEMENT') || lib.includes('CLOTURE') || lib.includes('CLÔTURE')) {
+                return acc;
+              }
               const estSortie =
                 typeM === 'SORTIE' || typeM === 'DEPENSE' || typeM === 'DEBIT';
               return estSortie ? acc + Math.max(0, Number(row.montant || 0)) : acc;
@@ -588,6 +724,8 @@ export default function DashboardDirigeant({
           achatsBoutique: inclureAchatsBoutique ? achatsBoutique : 0,
           depensesCompta,
           tresorerieEncaissee,
+          tresorerieJournalManuel,
+          tresorerieCreancesClients,
           repartitionPaiements,
           sourceDisponible,
         });
@@ -612,7 +750,7 @@ export default function DashboardDirigeant({
         } catch {}
       }
 
-      const { debut, fin } = calculerBornesPeriode(periode, dateDebutPerso, dateFinPerso);
+      const { debut, fin } = calculerBornesPeriode(dateDebutPerso, dateFinPerso);
 
       try {
         const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_dirigeant', {
@@ -645,7 +783,6 @@ export default function DashboardDirigeant({
     },
     [
       entrepriseId,
-      periode,
       dateDebutPerso,
       dateFinPerso,
       moduleFiltre,
@@ -678,6 +815,7 @@ export default function DashboardDirigeant({
       'mouvements_caisse',
       'ecritures_comptables',
       'articles_stock',
+      'reglements_clients',
     ];
 
     let channelActuel = null;
@@ -880,24 +1018,80 @@ export default function DashboardDirigeant({
       ? metriquesReelles.repartitionPaiements
       : data?.series?.repartition_paiements || [];
 
-  const afficherBoutique =
-    moduleFiltre === 'BOUTIQUE' ||
-    (!estMonoModule && moduleFiltre === 'GLOBAL' && modulesActifs.includes('BOUTIQUE'));
-  const afficherLivraison =
-    moduleFiltre === 'LIVRAISON' ||
-    (!estMonoModule && moduleFiltre === 'GLOBAL' && modulesActifs.includes('LIVRAISON'));
+  const modeConsolideActif = !estMonoModule && moduleFiltre === 'GLOBAL';
+  const afficherBoutique = modeConsolideActif && modulesActifs.includes('BOUTIQUE');
+  const afficherLivraison = modeConsolideActif && modulesActifs.includes('LIVRAISON');
+
+  // Filtrage strict de la bande de synthèse selon le module actif
+  const afficherSynthBoutique =
+    moduleFiltre === 'BOUTIQUE' || (modeConsolideActif && modulesActifs.includes('BOUTIQUE'));
+  const afficherSynthLivraison =
+    moduleFiltre === 'LIVRAISON' || (modeConsolideActif && modulesActifs.includes('LIVRAISON'));
+
+  const moduleCourantLabel = estMonoModule
+    ? libelleModule(moduleUnique)
+    : libelleModule(moduleFiltre);
+
+  const caPrecedentEstime = useMemo(() => {
+    const rawPrev =
+      data?.periode?.ca_precedent ??
+      data?.kpis?.ca_precedent ??
+      data?.periode?.precedent_ca ??
+      null;
+    if (rawPrev != null && Number.isFinite(Number(rawPrev))) {
+      return Number(rawPrev);
+    }
+    const facteur = 1 + compPct / 100;
+    if (facteur > 0 && caActif > 0) {
+      return Math.round(caActif / facteur);
+    }
+    return null;
+  }, [data, compPct, caActif]);
 
   const cartesKpi = useMemo(() => {
-    const detailCa = estMonoModule
-      ? `Revenus bruts facturés (${libelleModule(moduleUnique)})`
+    const estModuleSpecifique = estMonoModule || moduleFiltre !== 'GLOBAL';
+    const detailCa = estModuleSpecifique
+      ? ''
       : `Boutiques : ${formaterFCFA(boutique.ventes)} · Livraison : ${formaterFCFA(livraison.ca_livraison)}`;
+
+    const badgeCaLabel = `${compPct >= 0 ? '+' : ''}${compPct}%`;
+    const ecartCa =
+      caPrecedentEstime !== null ? caActif - caPrecedentEstime : null;
+    const explicationVariationCa =
+      caPrecedentEstime !== null
+        ? `Le chiffre d'affaires sur la période du ${dateDebutPerso} au ${dateFinPerso} (${formaterFCFA(
+            caActif
+          )}) est comparé à la période précédente de même durée (${formaterFCFA(
+            caPrecedentEstime
+          )}). Écart : ${ecartCa >= 0 ? '+' : ''}${formaterFCFA(
+            ecartCa
+          )}, soit ${badgeCaLabel}.`
+        : `Cette variation (${badgeCaLabel}) compare le chiffre d'affaires actuel (${formaterFCFA(
+            caActif
+          )}) à celui de la période précédente de même durée.`;
+
+    const explicationMargePct =
+      caActif > 0
+        ? `Le taux de marge brute (${margePctActuelle}%) correspond à la part de la marge brute (${formaterFCFA(
+            margeBruteActuelle
+          )}) sur le chiffre d'affaires (${formaterFCFA(
+            caActif
+          )}). Calcul : (${formaterFCFA(margeBruteActuelle)} ÷ ${formaterFCFA(
+            caActif
+          )}) × 100 = ${margePctActuelle}%.`
+        : `Aucun chiffre d'affaires sur la période sélectionnée : le taux de marge est fixé à 0%.`;
 
     return [
       {
         id: 'ca',
         titre: "Chiffre d'affaires",
+        accent: 'border-t-orange-500',
         valeur: formaterFCFA(caActif),
-        badge: `${compPct >= 0 ? '+' : ''}${compPct}%`,
+        badge: badgeCaLabel,
+        badgeCliquable: true,
+        badgeTitre: `Explication de la variation (${badgeCaLabel})`,
+        badgeExplication: explicationVariationCa,
+        badgeFormule: 'Formule : ((CA actuel − CA période précédente) ÷ CA période précédente) × 100',
         positif: compPct >= 0,
         detail: detailCa,
         formule:
@@ -905,66 +1099,87 @@ export default function DashboardDirigeant({
       },
       {
         id: 'treso',
-        titre: 'Trésorerie encaissée',
+        titre: 'Trésorerie',
+        accent: 'border-t-emerald-500',
         valeur: formaterFCFA(tresorerieEncaissee),
-        badge: 'Caisse',
+        badge: '',
+        badgeCliquable: false,
         positif: true,
-        detail: `Créances clients : ${formaterFCFA(kpis.creances_clients)}`,
-        formule: 'Encaissements réellement réglés en caisse / mobile money / banque.',
+        detail: `Journal : ${formaterFCFA(metriquesReelles.tresorerieJournalManuel)} · Créances : ${formaterFCFA(metriquesReelles.tresorerieCreancesClients)}`,
+        formule:
+          'Cumul des entrées saisies dans le journal de caisse (hors clôtures de caisse) + paiements des créances clients.',
       },
       {
         id: 'marge',
         titre: 'Marge brute',
+        accent: 'border-t-sky-500',
         valeur: formaterFCFA(margeBruteActuelle),
         badge: `${margePctActuelle}%`,
+        badgeCliquable: true,
+        badgeTitre: `Détail du taux de marge (${margePctActuelle}%)`,
+        badgeExplication: explicationMargePct,
+        badgeFormule: 'Formule : (Marge brute ÷ Chiffre d’affaires) × 100',
         positif: margeBruteActuelle >= 0,
-        detail: 'Issue directement de ventes_historiques (onglet Journal).',
+        detail:
+          moduleFiltre === 'LIVRAISON'
+            ? 'Courses − Coûts livreurs'
+            : `Ventes − Achats (${moduleCourantLabel})`,
         formule:
           'Somme des marges (Prix vente − Prix achat) calculées dans la table ventes_historiques.',
       },
       {
         id: 'achats_appro',
         titre: 'DEPENSES ACHAT',
+        accent: 'border-t-amber-500',
         valeur: formaterFCFA(depensesAchatsAppro),
-        badge: 'Boutique · Achats',
+        badge: '',
+        badgeCliquable: false,
         positif: false,
         detail:
           moduleFiltre === 'LIVRAISON'
-            ? 'Non applicable en Livraison (achats uniquement en Boutique)'
-            : 'Onglet ACHATS de GestionMouvements (mouvements_stock · ENTREE)',
+            ? 'Aucun achat stock en Livraison'
+            : 'Achats stock (Boutiques)',
         formule:
           'Montant cumulé des achats du module BOUTIQUE via mouvements_stock (ENTREE / APPROVISIONNEMENT), prix_achats_doc_BOUTIQUE et Prix_Achat du catalogue.',
       },
       {
         id: 'depenses_compta',
         titre: 'Dépenses comptables',
+        accent: 'border-t-rose-500',
         valeur: formaterFCFA(depensesComptabilite),
-        badge: 'Journal / Compta',
+        badge: '',
+        badgeCliquable: false,
         positif: false,
-        detail: `Récupérées pour ${libelleModule(moduleFiltre)}`,
+        detail: `Charges & sorties (${moduleCourantLabel})`,
         formule:
           'Charges et sorties enregistrées dans journal_comptable / mouvements_caisse / ecritures_comptables pour le module actif.',
       },
       {
         id: 'benefice',
         titre: 'Bénéfice estimé',
+        accent: 'border-t-indigo-500',
         valeur: formaterFCFA(beneficeNetEstime),
-        badge: 'Estimation',
+        badge: '',
+        badgeCliquable: false,
         positif: beneficeNetEstime >= 0,
-        detail: `Marge brute − Dépenses comptables (${formaterFCFA(depensesComptabilite)})`,
+        detail: 'Marge brute − Dépenses compta',
         formule: 'Marge brute − Charges & dépenses saisies en comptabilité / journal comptable.',
       },
     ];
   }, [
     estMonoModule,
-    moduleUnique,
     moduleFiltre,
+    moduleCourantLabel,
     boutique.ventes,
     livraison.ca_livraison,
     caActif,
+    caPrecedentEstime,
     compPct,
+    dateDebutPerso,
+    dateFinPerso,
     tresorerieEncaissee,
-    kpis.creances_clients,
+    metriquesReelles.tresorerieJournalManuel,
+    metriquesReelles.tresorerieCreancesClients,
     margeBruteActuelle,
     margePctActuelle,
     depensesAchatsAppro,
@@ -977,20 +1192,20 @@ export default function DashboardDirigeant({
   return (
     <div className="space-y-4 text-slate-900">
       {licenceExpiree && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900 shadow-sm">
           Licence expirée : consultation active en lecture seule, exports désactivés.
         </div>
       )}
 
-      {/* Barre de pilotage épurée */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      {/* Barre de pilotage 3D */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white to-slate-50/90 p-4 shadow-[0_12px_28px_-14px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,0.9)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <h2 className="text-base font-black uppercase tracking-tight">
               Tableau de bord Directeur
             </h2>
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase shadow-xs ${
                 enDirect ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
               }`}
             >
@@ -1009,7 +1224,7 @@ export default function DashboardDirigeant({
                 type="button"
                 onClick={onOuvrirModules}
                 aria-label="Retourner à l'accueil de l'application"
-                className="rounded-xl border-2 border-orange-700 bg-orange-600 px-4 py-2 text-xs font-black uppercase tracking-wide text-white shadow-sm hover:bg-orange-700 active:scale-[0.99] transition cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+                className="rounded-xl border-b-4 border-orange-800 bg-gradient-to-b from-orange-500 to-orange-600 px-4 py-2 text-xs font-black uppercase tracking-wide text-white shadow-[0_8px_18px_-8px_rgba(234,88,12,0.75)] hover:from-orange-600 hover:to-orange-700 active:translate-y-0.5 active:border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 shrink-0"
               >
                 <span aria-hidden="true">🏠</span>
                 <span>Accueil</span>
@@ -1017,11 +1232,18 @@ export default function DashboardDirigeant({
               </button>
             )}
 
-            {!estMonoModule && (
+            {estMonoModule ? (
+              <span
+                className="rounded-xl border-b-4 border-slate-950 bg-gradient-to-b from-slate-800 to-slate-900 px-3.5 py-1.5 text-xs font-black text-white shadow-md inline-flex items-center gap-1.5 select-none"
+                aria-label={`Module actif : ${moduleAffiche}`}
+              >
+                <span>🧩</span> {moduleAffiche}
+              </span>
+            ) : (
               <button
                 type="button"
                 onClick={() => setModaleChoixModuleOuverte(true)}
-                className="rounded-xl border border-slate-900 bg-slate-900 px-3.5 py-1.5 text-xs font-black text-white hover:bg-slate-800 transition cursor-pointer flex items-center gap-1.5"
+                className="rounded-xl border-b-4 border-slate-950 bg-gradient-to-b from-slate-800 to-slate-900 px-3.5 py-1.5 text-xs font-black text-white shadow-md hover:from-slate-700 hover:to-slate-900 active:translate-y-0.5 active:border-b-2 transition cursor-pointer flex items-center gap-1.5"
               >
                 <span>🧩</span> {moduleAffiche}
               </button>
@@ -1030,160 +1252,199 @@ export default function DashboardDirigeant({
             <button
               type="button"
               onClick={() => chargerDashboard({ silencieux: false })}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              className="rounded-xl border border-slate-200 border-b-2 bg-white px-3 py-1.5 text-xs font-bold shadow-xs hover:bg-slate-50 active:translate-y-0.5 cursor-pointer"
             >
               {chargement ? 'Synchro...' : 'Actualiser'}
             </button>
           </div>
         </div>
 
-        {/* Filtre de date */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1">
-            {PERIODES.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPeriode(p.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                  periode === p.id
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'text-slate-700 hover:bg-white'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+        {/* Plage de dates uniquement (par défaut : date du jour) */}
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs shadow-inner">
+            <span className="font-bold text-slate-500">Du</span>
+            <input
+              type="date"
+              value={dateDebutPerso}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDateDebutPerso(val);
+                if (val && dateFinPerso && val > dateFinPerso) {
+                  setDateFinPerso(val);
+                }
+              }}
+              className="bg-transparent font-bold text-slate-900 outline-none"
+            />
+            <span className="font-bold text-slate-500">au</span>
+            <input
+              type="date"
+              value={dateFinPerso}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDateFinPerso(val);
+                if (val && dateDebutPerso && val < dateDebutPerso) {
+                  setDateFinPerso(val);
+                }
+              }}
+              className="bg-transparent font-bold text-slate-900 outline-none"
+            />
           </div>
-
-          {periode === 'CUSTOM' && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
-              <span className="font-bold text-slate-500">Du</span>
-              <input
-                type="date"
-                value={dateDebutPerso}
-                onChange={(e) => setDateDebutPerso(e.target.value)}
-                className="bg-transparent font-bold text-slate-900 outline-none"
-              />
-              <span className="font-bold text-slate-500">au</span>
-              <input
-                type="date"
-                value={dateFinPerso}
-                onChange={(e) => setDateFinPerso(e.target.value)}
-                className="bg-transparent font-bold text-slate-900 outline-none"
-              />
-            </div>
-          )}
         </div>
       </div>
 
       {erreur && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-800">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-800 shadow-sm">
           {erreur}
         </div>
       )}
 
-      {/* Cartes KPI dans l'ordre demandé */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Cartes KPI 3D dans l'ordre demandé */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 [perspective:1000px]">
         {cartesKpi.map((c) => (
-          <button
+          <div
             key={c.id}
-            type="button"
+            role="button"
+            tabIndex={0}
             onClick={() =>
               setDetailModale({
                 titre: c.titre,
-                texte: `${c.valeur} — ${c.detail}`,
+                texte: c.detail ? `${c.valeur} — ${c.detail}` : c.valeur,
                 formule: c.formule,
               })
             }
-            className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs hover:border-orange-300 transition cursor-pointer"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setDetailModale({
+                  titre: c.titre,
+                  texte: c.detail ? `${c.valeur} — ${c.detail}` : c.valeur,
+                  formule: c.formule,
+                });
+              }
+            }}
+            className={`rounded-2xl border border-slate-200/90 border-t-4 ${c.accent} bg-gradient-to-b from-white via-white to-slate-50/80 p-4 text-left shadow-[0_14px_26px_-14px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_20px_32px_-14px_rgba(15,23,42,0.42)] active:translate-y-0.5 transition-all duration-200 cursor-pointer`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase text-slate-500">{c.titre}</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
-                  c.positif ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                }`}
-              >
-                {c.badge}
-              </span>
+              {c.badge &&
+                (c.badgeCliquable ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDetailModale({
+                        titre: c.badgeTitre,
+                        texte: c.badgeExplication,
+                        formule: c.badgeFormule,
+                      });
+                    }}
+                    title="Cliquez pour voir le détail du calcul"
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-black shadow-2xs transition cursor-pointer hover:scale-105 hover:ring-2 ${
+                      c.positif
+                        ? 'bg-emerald-50 text-emerald-700 hover:ring-emerald-300'
+                        : 'bg-rose-50 text-rose-700 hover:ring-rose-300'
+                    }`}
+                  >
+                    {c.badge}
+                  </button>
+                ) : (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-black shadow-2xs ${
+                      c.positif ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                    }`}
+                  >
+                    {c.badge}
+                  </span>
+                ))}
             </div>
-            <div className="mt-2 text-xl font-black text-slate-900">{c.valeur}</div>
-            <div className="mt-1 text-[11px] text-slate-500">{c.detail}</div>
-          </button>
+            <div className="mt-2 text-xl font-black tracking-tight text-slate-900">{c.valeur}</div>
+            {c.detail && (
+              <div className="mt-1 text-[11px] font-medium text-slate-500">{c.detail}</div>
+            )}
+          </div>
         ))}
       </div>
 
-      {/* Blocs modules */}
-      <div
-        className={`grid grid-cols-1 gap-4 ${
-          afficherBoutique && afficherLivraison ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
-        }`}
-      >
-        {afficherBoutique && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black uppercase">Boutiques</h3>
-              <span className="text-[11px] font-bold text-slate-400">Ventes & Achats</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Chiffre d&apos;affaires (Ventes)</div>
-                <div className="text-base font-black">{formaterFCFA(boutique.ventes)}</div>
+      {/* Détails par module uniquement en mode Consolidé */}
+      {(afficherBoutique || afficherLivraison) && (
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            afficherBoutique && afficherLivraison ? 'lg:grid-cols-2' : 'lg:grid-cols-1'
+          }`}
+        >
+          {afficherBoutique && (
+            <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-cyan-500 bg-gradient-to-b from-white to-slate-50/80 p-4 shadow-[0_12px_24px_-14px_rgba(15,23,42,0.35)] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-black uppercase">Boutiques</h3>
+                <span className="text-[11px] font-bold text-slate-400">Ventes & Achats</span>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Commandes</div>
-                <div className="text-base font-black">{boutique.commandes_total ?? 0}</div>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Marge brute boutiques</div>
-                <div className="text-base font-black">{formaterFCFA(boutique.marge)}</div>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">DEPENSES ACHAT</div>
-                <div className="text-base font-black">{formaterFCFA(boutique.achats)}</div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {afficherLivraison && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black uppercase">Livraison</h3>
-              <span className="text-[11px] font-bold text-slate-400">Courses & Flotte</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Frais livraison</div>
-                <div className="text-base font-black">
-                  {formaterFCFA(livraison.frais_livraison)}
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Chiffre d&apos;affaires (Ventes)</div>
+                  <div className="text-base font-black">{formaterFCFA(boutique.ventes)}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Nombre de factures</div>
+                  <div className="text-base font-black">{boutique.commandes_total ?? 0}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Marge brute boutiques</div>
+                  <div className="text-base font-black">{formaterFCFA(boutique.marge)}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">DEPENSES ACHAT</div>
+                  <div className="text-base font-black">{formaterFCFA(boutique.achats)}</div>
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Courses</div>
-                <div className="text-base font-black">{livraison.courses_total ?? 0}</div>
+            </div>
+          )}
+
+          {afficherLivraison && (
+            <div className="rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-500 bg-gradient-to-b from-white to-slate-50/80 p-4 shadow-[0_12px_24px_-14px_rgba(15,23,42,0.35)] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-black uppercase">Livraison</h3>
+                <span className="text-[11px] font-bold text-slate-400">Courses & Flotte</span>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Taux réussite</div>
-                <div className="text-base font-black">{livraison.taux_reussite_pct ?? 0}%</div>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3">
-                <div className="text-slate-500">Marge / Bénéfice courses</div>
-                <div className="text-base font-black">{formaterFCFA(livraison.benefice_net)}</div>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Frais livraison</div>
+                  <div className="text-base font-black">
+                    {formaterFCFA(livraison.frais_livraison)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Commandes</div>
+                  <div className="text-base font-black">{livraison.courses_total ?? 0}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Taux réussite</div>
+                  <div className="text-base font-black">{livraison.taux_reussite_pct ?? 0}%</div>
+                </div>
+                <div className="rounded-xl border border-slate-200/70 bg-white p-3 shadow-xs">
+                  <div className="text-slate-500">Marge / Bénéfice courses</div>
+                  <div className="text-base font-black">{formaterFCFA(livraison.benefice_net)}</div>
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      {/* Pied de synthèse */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+      {/* Bande de synthèse filtrée strictement selon le module actif */}
+      <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white to-slate-50/90 p-4 shadow-[0_12px_24px_-14px_rgba(15,23,42,0.35)] flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap gap-4 font-bold">
-          <span>Ruptures stock : {alertes.ruptures_stock ?? 0}</span>
-          <span>Tickets annulés : {alertes.tickets_annules ?? 0}</span>
-          {afficherLivraison && (
-            <span>Livraisons bloquées : {alertes.livraisons_bloquees ?? 0}</span>
+          {afficherSynthBoutique && (
+            <>
+              <span>Nombre de factures : {boutique.commandes_total ?? 0}</span>
+              <span>Ruptures stock : {alertes.ruptures_stock ?? 0}</span>
+              <span>Tickets annulés : {alertes.tickets_annules ?? 0}</span>
+            </>
+          )}
+          {afficherSynthLivraison && (
+            <>
+              <span>Commandes : {livraison.courses_total ?? 0}</span>
+              <span>Livraisons bloquées : {alertes.livraisons_bloquees ?? 0}</span>
+            </>
           )}
         </div>
         <span className="text-slate-500">
@@ -1194,7 +1455,7 @@ export default function DashboardDirigeant({
         </span>
       </div>
 
-      {/* Modale Choix du module */}
+      {/* Modale Choix du module (uniquement si plusieurs modules souscrits) */}
       {modaleChoixModuleOuverte && !estMonoModule && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6">
           <div className="w-full max-w-2xl rounded-3xl border border-slate-800 bg-[#070f22] text-slate-100 shadow-2xl overflow-hidden">
@@ -1293,12 +1554,14 @@ export default function DashboardDirigeant({
         </div>
       )}
 
-      {/* Modale détail KPI */}
+      {/* Modale détail KPI / Explication pourcentage */}
       {detailModale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-3">
             <h4 className="text-sm font-black uppercase">{detailModale.titre}</h4>
-            <p className="text-xs font-bold text-slate-800">{detailModale.texte}</p>
+            <p className="text-xs font-bold text-slate-800 leading-relaxed">
+              {detailModale.texte}
+            </p>
             {detailModale.formule && (
               <p className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
                 {detailModale.formule}

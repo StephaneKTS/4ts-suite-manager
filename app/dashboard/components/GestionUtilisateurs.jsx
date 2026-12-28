@@ -1073,6 +1073,8 @@ export default function GestionUtilisateurs({
       ecrireCacheSecurise(cleCacheRoles, rolesNettoyes);
 
       if (rawUsersModule.length === 0 && dataEnt && !verifierLicenceExpiree(dataEnt)) {
+        const mdpEntrepriseAuto =
+          String(dataEnt.mot_de_passe || dataEnt.code_pin_activation || '').trim() || null;
         const payloadAdminAuto = {
           id_entreprise: entrepriseId,
           module: moduleActuel,
@@ -1081,6 +1083,7 @@ export default function GestionUtilisateurs({
           prenom: '',
           email: (dataEnt.email || '').trim().toLowerCase(),
           telephone: dataEnt.telephone || '',
+          mot_de_passe: mdpEntrepriseAuto,
           id_role: adminRole ? adminRole.id : null,
           nom_role: 'ADMINISTRATEUR',
           statut: 'ACTIF',
@@ -1095,6 +1098,9 @@ export default function GestionUtilisateurs({
             insertedAdmin &&
             appartientStrictementEntrepriseEtModule(insertedAdmin, entrepriseId, moduleActuel)
           ) {
+            if (mdpEntrepriseAuto) {
+              enregistrerMotDePasseLocal(entrepriseId, insertedAdmin, mdpEntrepriseAuto);
+            }
             rawUsersModule = [insertedAdmin];
           }
         } catch {}
@@ -1296,7 +1302,7 @@ export default function GestionUtilisateurs({
       let prochainDefaut = prev.id_depot_defaut ? String(prev.id_depot_defaut) : '';
       const prochains = existe ? actuels.filter((id) => id !== idStr) : [...actuels, idStr];
       if (existe && prochainDefaut === idStr) prochainDefaut = prochains[0] || '';
-      if (!existe && !prochainDefaut) prochainDefaut = idStr;
+      if (!existe && !prochaineDefaut) prochainDefaut = idStr;
       return { ...prev, depots_autorises: prochains, id_depot_defaut: prochainDefaut };
     });
   };
@@ -1318,7 +1324,7 @@ export default function GestionUtilisateurs({
       let prochainDefaut = prev.id_bureau_vote_defaut ? String(prev.id_bureau_vote_defaut) : '';
       const prochains = existe ? actuels.filter((id) => id !== idStr) : [...actuels, idStr];
       if (existe && prochainDefaut === idStr) prochainDefaut = prochains[0] || '';
-      if (!existe && !prochainDefaut) prochainDefaut = idStr;
+      if (!existe && !prochaineDefaut) prochainDefaut = idStr;
       return { ...prev, bureaux_vote_autorises: prochains, id_bureau_vote_defaut: prochainDefaut };
     });
   };
@@ -1658,7 +1664,9 @@ export default function GestionUtilisateurs({
 
       const mdpSaisi = String(nouveauUser.mot_de_passe || '').trim();
       const mdpPrecedent = userEnEdition ? lireMotDePasseLocal(entrepriseId, userEnEdition) : '';
-      const mdpEffectif = aDroitAppli ? mdpSaisi || mdpPrecedent || null : null;
+      const mdpEffectif = aDroitAppli
+        ? mdpSaisi || mdpPrecedent || (userEnEdition?.has_password ? undefined : null)
+        : null;
 
       const basePayload = {
         id_entreprise: entrepriseId,
@@ -1680,7 +1688,6 @@ export default function GestionUtilisateurs({
         email: emailFinal,
         pays: nouveauUser.pays,
         telephone: numeroComplet,
-        mot_de_passe: mdpEffectif,
         id_role: nouveauUser.id_role || null,
         nom_role: nomRoleFinal,
         id_caisse: caisseDefautNettoyee,
@@ -1697,6 +1704,9 @@ export default function GestionUtilisateurs({
         permissions: permissionsEffectives,
         modules_cibles: modulesPayload,
       };
+      if (mdpEffectif !== undefined) {
+        basePayload.mot_de_passe = mdpEffectif;
+      }
 
       let savedUser = null;
       if (userEnEdition && userEnEdition.id) {
@@ -1723,8 +1733,9 @@ export default function GestionUtilisateurs({
         };
       }
 
-      if (aDroitAppli && mdpEffectif) {
-        enregistrerMotDePasseLocal(entrepriseId, savedUser, mdpEffectif);
+      const mdpAConserverLocal = mdpEffectif || mdpPrecedent || '';
+      if (aDroitAppli && mdpAConserverLocal) {
+        enregistrerMotDePasseLocal(entrepriseId, savedUser, mdpAConserverLocal);
       } else if (!aDroitAppli) {
         effacerMotDePasseLocal(entrepriseId, savedUser);
       }
@@ -1755,6 +1766,13 @@ export default function GestionUtilisateurs({
         );
       }
 
+      const hasPwdFinal = Boolean(
+        aDroitAppli &&
+          (savedUser.has_password ||
+            mdpAConserverLocal ||
+            (userEnEdition && userEnEdition.has_password))
+      );
+
       const userNormalise = {
         ...savedUser,
         created_at: savedUser.created_at || userEnEdition?.created_at || new Date().toISOString(),
@@ -1766,8 +1784,8 @@ export default function GestionUtilisateurs({
         id_bureau_vote_defaut: bureauDefautNettoye || null,
         bureaux_vote_autorises: listeBureauxFinale,
         acces_application: aDroitAppli,
-        has_password: Boolean(aDroitAppli && (savedUser.has_password || mdpEffectif)),
-        mot_de_passe: aDroitAppli ? mdpEffectif || '' : null,
+        has_password: hasPwdFinal,
+        mot_de_passe: aDroitAppli ? mdpAConserverLocal : null,
         permissions: permissionsEffectives,
       };
 

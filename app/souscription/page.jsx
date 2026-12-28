@@ -1,12 +1,80 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 const generateUniqueId = () => {
   const randomNum = Math.floor(100000 + Math.random() * 900000);
   return '4TS-' + randomNum;
 };
+
+const CLE_COFFRE_OFFLINE = '4ts_auth_offline_vault_v1';
+
+const normaliserTelCameroun = (raw) => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('237') && digits.length >= 12) return digits.slice(0, 12);
+  if (digits.length === 9 && digits.startsWith('6')) return `237${digits}`;
+  if (digits.length === 10 && digits.startsWith('0')) return `237${digits.slice(1)}`;
+  return digits;
+};
+
+function enregistrerCoffreSouscriptionLocal(form, modules, modulePrincipal) {
+  if (typeof window === 'undefined') return;
+  try {
+    const idEnt = String(form.entrepriseId || '').trim().toUpperCase();
+    const email = String(form.email || '').trim().toLowerCase();
+    const tel = normaliserTelCameroun(form.telephone) || String(form.telephone || '').trim();
+    const mdp = String(form.pinCode || '').trim();
+    const nomEnt = String(form.nomEntreprise || '').trim().toUpperCase();
+
+    if (idEnt && mdp) {
+      const cleMdp = `4ts_mdp_users_${idEnt}`;
+      const regRaw = localStorage.getItem(cleMdp);
+      const reg = regRaw ? JSON.parse(regRaw) : {};
+      const entreeMdp = { mot_de_passe: mdp, updated_at: Date.now() };
+      if (email) reg[`EMAIL:${email}`] = entreeMdp;
+      reg[`NOM:${nomEnt}_`] = entreeMdp;
+      localStorage.setItem(cleMdp, JSON.stringify(reg));
+    }
+
+    const rawCoffre = localStorage.getItem(CLE_COFFRE_OFFLINE);
+    const coffre = rawCoffre ? JSON.parse(rawCoffre) : [];
+    const liste = Array.isArray(coffre) ? coffre : [];
+    const mods = Object.keys(modules || {})
+      .filter((m) => modules[m])
+      .map((m) => m.toUpperCase());
+
+    const nouvelleEntree = {
+      identifiantSaisi: (email || tel || idEnt).toLowerCase(),
+      email,
+      telephone: tel,
+      nomComplet: nomEnt,
+      entrepriseId: idEnt,
+      nomEntreprise: nomEnt,
+      mdpStocke: mdp,
+      pinUtilise: mdp,
+      matrixPermissions: { _plein_acces: true },
+      moduleActifEntreprise: modulePrincipal || mods[0] || 'BOUTIQUE',
+      sessionUtilisateurObj: {
+        id: null,
+        nom_complet: nomEnt,
+        prenom: '',
+        email,
+        telephone: tel,
+        nom_role: 'ADMINISTRATEUR',
+        role: 'ADMINISTRATEUR',
+        modules_cibles: mods.length > 0 ? mods : ['BOUTIQUE'],
+        id_entreprise: idEnt,
+      },
+      misAJourLe: Date.now(),
+    };
+
+    const filtree = liste.filter((item) => String(item.entrepriseId || '').toUpperCase() !== idEnt);
+    filtree.unshift(nouvelleEntree);
+    localStorage.setItem(CLE_COFFRE_OFFLINE, JSON.stringify(filtree.slice(0, 30)));
+  } catch (e) {}
+}
 
 export default function SouscriptionWizard() {
   const [estMonte, setEstMonte] = useState(false);
@@ -45,13 +113,13 @@ export default function SouscriptionWizard() {
     remisesDuree: [
       { seuil: 3, taux: 5 },
       { seuil: 6, taux: 10 },
-      { seuil: 12, taux: 15 }
+      { seuil: 12, taux: 15 },
     ],
     remisesUsers: [
       { seuil: 10, taux: 5 },
       { seuil: 20, taux: 10 },
-      { seuil: 50, taux: 15 }
-    ]
+      { seuil: 50, taux: 15 },
+    ],
   });
 
   const [otpInput, setOtpInput] = useState('');
@@ -61,55 +129,92 @@ export default function SouscriptionWizard() {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
     const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
     return createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false }
+      auth: { persistSession: false, autoRefreshToken: false },
     });
   };
 
-  // Fonction centralisée pour finaliser l'enregistrement en mode contournement
-  const finaliserCreationSansPaiement = async (targetForm, targetModules) => {
-    const supabase = getSupabaseClient();
-    const modulesSelectionnes = Object.keys(targetModules)
-      .filter((m) => targetModules[m])
-      .map((m) => m.toUpperCase());
-    const modulePrincipalInitial = modulesSelectionnes[0] || 'BOUTIQUE';
+  const finaliserCreationCompteServeur = useCallback(
+    async (targetForm, targetModules, targetFacturation = null, statutLicence = 'ACTIF') => {
+      const modsMap = targetModules || { Boutique: true };
+      const modulesSelectionnes = Object.keys(modsMap)
+        .filter((m) => modsMap[m])
+        .map((m) => m.toUpperCase());
+      const modulePrincipalInitial = modulesSelectionnes[0] || 'BOUTIQUE';
+      const modulesFinal = modulesSelectionnes.length > 0 ? modulesSelectionnes : ['BOUTIQUE'];
+      const motDePasseNettoye = String(targetForm.pinCode || '').trim();
+      const telNormalise =
+        normaliserTelCameroun(targetForm.telephone) || String(targetForm.telephone || '').trim();
+      const idEntrepriseNettoye = String(targetForm.entrepriseId || '').trim().toUpperCase();
 
-    const payloadEntreprise = {
-      id_entreprise: targetForm.entrepriseId,
-      nom_entreprise: targetForm.nomEntreprise.trim(),
-      email: targetForm.email.trim(),
-      telephone: targetForm.telephone.trim(),
-      mot_de_passe: targetForm.pinCode.trim(),
-      code_pin_activation: targetForm.pinCode.trim(),
-      espaces_souscrits: modulesSelectionnes.length > 0 ? modulesSelectionnes : ['BOUTIQUE'],
-      module_actif: modulePrincipalInitial,
-      duree_abonnement_mois: Number(targetForm.duree) || 1,
-      limite_utilisateurs: Number(targetForm.utilisateurs) || 1,
-      statut_licence: 'ACTIF',
-      created_at: new Date().toISOString()
-    };
+      const payloadEntreprise = {
+        espaces_souscrits: modulesFinal,
+        modules_souscrits: modulesFinal,
+        module_actif: modulePrincipalInitial,
+        duree_abonnement_mois: Number(targetForm.duree) || 1,
+        limite_utilisateurs: typeOffre === 'personnel' ? 1 : Number(targetForm.utilisateurs) || 1,
+        type_offre: typeOffre,
+        montant_total: targetFacturation?.totalGeneral ?? null,
+        created_at: new Date().toISOString(),
+      };
 
-    const { error: insertError } = await supabase
-      .from('entreprises')
-      .upsert([payloadEntreprise], { onConflict: 'id_entreprise' });
+      const res = await fetch('/api/souscription/finaliser', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entrepriseId: idEntrepriseNettoye,
+          nomEntreprise: String(targetForm.nomEntreprise || '').trim(),
+          email: String(targetForm.email || '').trim().toLowerCase(),
+          telephone: telNormalise,
+          motDePasse: motDePasseNettoye,
+          codePinActivation: motDePasseNettoye,
+          modulePrincipal: modulePrincipalInitial,
+          modulesSelectionnes: modulesFinal,
+          plan: typeOffre === 'personnel' ? 'INDIVIDUEL' : 'ENTREPRISE',
+          statutLicence,
+          payloadEntreprise,
+        }),
+      });
 
-    if (insertError) {
-      throw new Error("Erreur base de données lors de la création de l'entreprise (vérifiez les règles RLS) : " + insertError.message);
-    }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(
+          data?.error ||
+            "Erreur serveur lors de l'initialisation de l'entreprise et de son administrateur."
+        );
+      }
 
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('entrepriseId', targetForm.entrepriseId);
-      localStorage.setItem('entreprise_id', targetForm.entrepriseId);
-      localStorage.setItem('emailConnecte', targetForm.email.trim());
-      localStorage.setItem('utilisateurConnecte', targetForm.nomEntreprise.trim());
-      localStorage.setItem('module_actif', modulePrincipalInitial);
-      localStorage.setItem('moduleActif', modulePrincipalInitial);
-      localStorage.removeItem('pending_enterprise');
-    }
+      const formNormalise = {
+        ...targetForm,
+        entrepriseId: idEntrepriseNettoye,
+        telephone: telNormalise,
+      };
 
-    setFormData(targetForm);
-    setModules(targetModules);
-    setStep(5);
-  };
+      enregistrerCoffreSouscriptionLocal(formNormalise, modsMap, modulePrincipalInitial);
+
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('entrepriseId', idEntrepriseNettoye);
+        localStorage.setItem('entreprise_id', idEntrepriseNettoye);
+        localStorage.setItem('module_actif', modulePrincipalInitial);
+        localStorage.setItem('moduleActif', modulePrincipalInitial);
+        localStorage.removeItem('pending_enterprise');
+        localStorage.removeItem('4ts_session_active');
+        sessionStorage.removeItem('4ts_session_active');
+      }
+
+      setFormData(formNormalise);
+      setModules(modsMap);
+      setStep(5);
+    },
+    [typeOffre]
+  );
+
+  // Alias conservé pour compatibilité interne
+  const finaliserCreationSansPaiement = useCallback(
+    async (targetForm, targetModules) => {
+      await finaliserCreationCompteServeur(targetForm, targetModules, null, 'ACTIF');
+    },
+    [finaliserCreationCompteServeur]
+  );
 
   useEffect(() => {
     setEstMonte(true);
@@ -125,50 +230,64 @@ export default function SouscriptionWizard() {
           .maybeSingle();
 
         if (tarifsData && tarifsData.valeur) {
-          const parsedTarifs = typeof tarifsData.valeur === 'string' ? JSON.parse(tarifsData.valeur) : tarifsData.valeur;
-          
+          const parsedTarifs =
+            typeof tarifsData.valeur === 'string'
+              ? JSON.parse(tarifsData.valeur)
+              : tarifsData.valeur;
+
           setTarifsConfig({
             Boutique: parsedTarifs.Boutique || { installation: 25000, mensuelPerUser: 5000 },
             Logistique: parsedTarifs.Logistique || { installation: 20000, mensuelPerUser: 4000 },
             Livraison: parsedTarifs.Livraison || { installation: 25000, mensuelPerUser: 5000 },
             Tontine: parsedTarifs.Tontine || { installation: 25000, mensuelPerUser: 2500 },
             Electorat: parsedTarifs.Electorat || { installation: 30000, mensuelPerUser: 5000 },
-            remisesDuree: Array.isArray(parsedTarifs.remisesDuree) ? parsedTarifs.remisesDuree : [
-              { seuil: 3, taux: 5 }, { seuil: 6, taux: 10 }, { seuil: 12, taux: 15 }
-            ],
-            remisesUsers: Array.isArray(parsedTarifs.remisesUsers) ? parsedTarifs.remisesUsers : [
-              { seuil: 10, taux: 5 }, { seuil: 20, taux: 10 }, { seuil: 50, taux: 15 }
-            ]
+            remisesDuree: Array.isArray(parsedTarifs.remisesDuree)
+              ? parsedTarifs.remisesDuree
+              : [
+                  { seuil: 3, taux: 5 },
+                  { seuil: 6, taux: 10 },
+                  { seuil: 12, taux: 15 },
+                ],
+            remisesUsers: Array.isArray(parsedTarifs.remisesUsers)
+              ? parsedTarifs.remisesUsers
+              : [
+                  { seuil: 10, taux: 5 },
+                  { seuil: 20, taux: 10 },
+                  { seuil: 50, taux: 15 },
+                ],
           });
         }
       } catch (err) {
-        console.warn("Erreur lors du chargement des configurations tarifaires distantes :", err);
+        console.warn('Erreur lors du chargement des configurations tarifaires distantes :', err);
       }
     };
 
     chargerConfigTarifsDistant();
 
-    // Interception du retour de paiement (CinetPay ou Contournement)
     const queryParams = new URLSearchParams(window.location.search);
     const transactionIdParam = queryParams.get('transaction_id');
     const isBypassed = queryParams.get('bypassed') === 'true';
-    
+
     if (transactionIdParam) {
       const pendingData = localStorage.getItem('pending_enterprise');
       if (pendingData) {
-        const { formData: savedForm, modules: savedModules, facturation: savedFacturation } = JSON.parse(pendingData);
-        
+        const {
+          formData: savedForm,
+          modules: savedModules,
+          facturation: savedFacturation,
+        } = JSON.parse(pendingData);
+
         const verifierEtActiverCompte = async () => {
           setLoading(true);
           setErrorMsg('');
           try {
-            // Si le retour provient du mode contournement validé par l'API
+            const mods = savedModules || { Boutique: true };
+
             if (isBypassed) {
-              await finaliserCreationSansPaiement(savedForm, savedModules);
+              await finaliserCreationCompteServeur(savedForm, mods, savedFacturation, 'ACTIF');
               return;
             }
 
-            // Sinon vérification classique auprès de CinetPay
             const res = await fetch('/api/verifier-paiement', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -176,23 +295,21 @@ export default function SouscriptionWizard() {
                 transaction_id: transactionIdParam,
                 entrepriseId: savedForm.entrepriseId,
                 formData: savedForm,
-                modules: savedModules,
-                facturation: savedFacturation
-              })
+                modules: mods,
+                facturation: savedFacturation,
+              }),
             });
 
             const data = await res.json();
 
             if (res.ok && data.success) {
-              setFormData(savedForm);
-              setStep(5);
-              localStorage.removeItem('pending_enterprise');
+              await finaliserCreationCompteServeur(savedForm, mods, savedFacturation, 'ACTIF');
             } else {
-              setErrorMsg(data.message || "Échec de la validation du paiement par le serveur.");
+              setErrorMsg(data.message || 'Échec de la validation du paiement par le serveur.');
               setStep(4);
             }
           } catch (err) {
-            setErrorMsg("Erreur lors de la validation : " + err.message);
+            setErrorMsg('Erreur lors de la validation : ' + err.message);
             setStep(4);
           } finally {
             setLoading(false);
@@ -202,7 +319,7 @@ export default function SouscriptionWizard() {
         verifierEtActiverCompte();
       }
     }
-  }, []);
+  }, [finaliserCreationCompteServeur]);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -235,7 +352,9 @@ export default function SouscriptionWizard() {
     const totalAbonnementBrut = sousTotalMensuelPerUser * nbUsers * nbMois;
 
     let remiseDureePct = 0;
-    const remisesDureeTriees = [...(tarifsConfig.remisesDuree || [])].sort((a, b) => a.seuil - b.seuil);
+    const remisesDureeTriees = [...(tarifsConfig.remisesDuree || [])].sort(
+      (a, b) => a.seuil - b.seuil
+    );
     remisesDureeTriees.forEach((palier) => {
       if (nbMois >= Number(palier.seuil)) {
         remiseDureePct = Number(palier.taux) || 0;
@@ -244,7 +363,9 @@ export default function SouscriptionWizard() {
 
     let remiseUsersPct = 0;
     if (typeOffre === 'entreprise') {
-      const remisesUsersTriees = [...(tarifsConfig.remisesUsers || [])].sort((a, b) => a.seuil - b.seuil);
+      const remisesUsersTriees = [...(tarifsConfig.remisesUsers || [])].sort(
+        (a, b) => a.seuil - b.seuil
+      );
       remisesUsersTriees.forEach((palier) => {
         if (nbUsers >= Number(palier.seuil)) {
           remiseUsersPct = Number(palier.taux) || 0;
@@ -265,7 +386,7 @@ export default function SouscriptionWizard() {
       montantRemise,
       totalGeneral,
       nbUsers,
-      nbMois
+      nbMois,
     };
   };
 
@@ -277,41 +398,39 @@ export default function SouscriptionWizard() {
     setErrorMsg('');
 
     try {
-      const cleanEmail = formData.email ? formData.email.trim() : '';
-      const cleanPhone = formData.telephone ? formData.telephone.trim() : '';
+      const cleanEmail = formData.email ? formData.email.trim().toLowerCase() : '';
+      const cleanPhone = normaliserTelCameroun(formData.telephone) || (formData.telephone ? formData.telephone.trim() : '');
       const supabase = getSupabaseClient();
-      
-      const { data: emailData, error: emailErr } = await supabase
-        .from('entreprises')
-        .select('email')
-        .eq('email', cleanEmail)
-        .maybeSingle();
 
-      if (emailErr) {
-        console.warn("Avertissement lecture email:", emailErr);
+      if (cleanEmail) {
+        const { data: emailData, error: emailErr } = await supabase
+          .from('entreprises')
+          .select('email')
+          .eq('email', cleanEmail)
+          .maybeSingle();
+
+        if (emailErr) console.warn('Avertissement lecture email:', emailErr);
+        if (emailData) {
+          throw new Error('Cet e-mail est déjà associé à une entreprise enregistrée.');
+        }
       }
 
-      if (emailData) {
-        throw new Error("Cet e-mail est déjà associé à une entreprise enregistrée.");
-      }
+      if (cleanPhone) {
+        const { data: phoneData, error: phoneErr } = await supabase
+          .from('entreprises')
+          .select('telephone')
+          .eq('telephone', cleanPhone)
+          .maybeSingle();
 
-      const { data: phoneData, error: phoneErr } = await supabase
-        .from('entreprises')
-        .select('telephone')
-        .eq('telephone', cleanPhone)
-        .maybeSingle();
-
-      if (phoneErr) {
-        console.warn("Avertissement lecture téléphone:", phoneErr);
-      }
-
-      if (phoneData) {
-        throw new Error("Ce numéro de téléphone est déjà associé à une entreprise enregistrée.");
+        if (phoneErr) console.warn('Avertissement lecture téléphone:', phoneErr);
+        if (phoneData) {
+          throw new Error('Ce numéro de téléphone est déjà associé à une entreprise enregistrée.');
+        }
       }
 
       setStep(2);
     } catch (err) {
-      setErrorMsg(err.message || "Erreur lors de la vérification des informations.");
+      setErrorMsg(err.message || 'Erreur lors de la vérification des informations.');
     } finally {
       setLoading(false);
     }
@@ -326,14 +445,18 @@ export default function SouscriptionWizard() {
     const regexComplexite = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
 
     if (!regexComplexite.test(pin)) {
-      setErrorMsg("Le mot de passe / code PIN doit contenir au moins 8 caractères, incluant au moins une majuscule, une minuscule, un chiffre et un caractère spécial.");
+      setErrorMsg(
+        'Le mot de passe / code PIN doit contenir au moins 8 caractères, incluant au moins une majuscule, une minuscule, un chiffre et un caractère spécial.'
+      );
       setLoading(false);
       return;
     }
 
     try {
       const cleanEmail = formData.email ? formData.email.trim() : '';
-      const cleanNomEntreprise = formData.nomEntreprise ? formData.nomEntreprise.trim() : 'Mon Activité';
+      const cleanNomEntreprise = formData.nomEntreprise
+        ? formData.nomEntreprise.trim()
+        : 'Mon Activité';
 
       const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
       setServerOtp(generatedOtp);
@@ -341,11 +464,11 @@ export default function SouscriptionWizard() {
       const resMail = await fetch('/api/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          email: cleanEmail, 
-          otpCode: generatedOtp, 
-          nomEntreprise: cleanNomEntreprise 
-        })
+        body: JSON.stringify({
+          email: cleanEmail,
+          otpCode: generatedOtp,
+          nomEntreprise: cleanNomEntreprise,
+        }),
       });
 
       const dataRes = await resMail.json();
@@ -355,7 +478,9 @@ export default function SouscriptionWizard() {
 
       setStep(3);
     } catch (err) {
-      setErrorMsg("Erreur d'envoi OTP : " + (err.message || "Vérifiez votre connexion internet."));
+      setErrorMsg(
+        "Erreur d'envoi OTP : " + (err.message || 'Vérifiez votre connexion internet.')
+      );
     } finally {
       setLoading(false);
     }
@@ -366,7 +491,7 @@ export default function SouscriptionWizard() {
     setErrorMsg('');
 
     if (otpInput.trim() !== serverOtp.trim()) {
-      setErrorMsg("Code OTP incorrect ou expiré. Veuillez vérifier votre boîte e-mail.");
+      setErrorMsg('Code OTP incorrect ou expiré. Veuillez vérifier votre boîte e-mail.');
       return;
     }
 
@@ -381,7 +506,6 @@ export default function SouscriptionWizard() {
     try {
       const supabase = getSupabaseClient();
 
-      // 1. Vérification côté client (si la table est lisible)
       let modeContournementActif = false;
       try {
         const { data: configData } = await supabase
@@ -393,57 +517,61 @@ export default function SouscriptionWizard() {
         if (configData) {
           let val = configData.valeur;
           if (typeof val === 'string') {
-            try { val = JSON.parse(val); } catch (e) {}
+            try {
+              val = JSON.parse(val);
+            } catch (e) {}
           }
-          modeContournementActif = val === true || val === 'true' || String(val).toLowerCase() === 'true';
+          modeContournementActif =
+            val === true || val === 'true' || String(val).toLowerCase() === 'true';
         }
       } catch (errConfig) {
-        modeContournementActif = typeof window !== 'undefined' && localStorage.getItem('4ts_contournement_cinetpay') === 'true';
+        modeContournementActif =
+          typeof window !== 'undefined' &&
+          localStorage.getItem('4ts_contournement_cinetpay') === 'true';
       }
 
-      // Si détecté directement côté client, on valide sans passer par l'API
       if (modeContournementActif) {
-        await finaliserCreationSansPaiement(formData, modules);
+        await finaliserCreationCompteServeur(formData, modules, facturation, 'ACTIF');
         setLoading(false);
         return;
       }
 
-      // 2. Appel de l'API (qui vérifie également le contournement côté serveur)
       const transactionId = '4TS_' + Date.now();
+      const telNormalise =
+        normaliserTelCameroun(formData.telephone) || formData.telephone;
 
       const response = await fetch('/api/initier-paiement', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           transaction_id: transactionId,
           amount: facturation.totalGeneral,
           description: `Souscription 4TS Suite Manager - ${formData.nomEntreprise}`,
           customer_name: formData.nomEntreprise,
           customer_email: formData.email,
-          customer_phone_number: formData.telephone,
+          customer_phone_number: telNormalise,
         }),
       });
 
       const result = await response.json();
 
       if (response.ok && result.success) {
-        // Si l'API confirme que le contournement est actif côté serveur
         if (result.bypassed) {
-          await finaliserCreationSansPaiement(formData, modules);
+          await finaliserCreationCompteServeur(formData, modules, facturation, 'ACTIF');
           setLoading(false);
           return;
         }
 
-        // Sinon redirection normale vers la page de paiement CinetPay
         if (result.payment_url) {
-          localStorage.setItem('pending_enterprise', JSON.stringify({
-            formData,
-            modules,
-            facturation,
-            transactionId
-          }));
+          localStorage.setItem(
+            'pending_enterprise',
+            JSON.stringify({
+              formData: { ...formData, telephone: telNormalise },
+              modules,
+              facturation,
+              transactionId,
+            })
+          );
           window.location.href = result.payment_url;
           return;
         }
@@ -457,32 +585,38 @@ export default function SouscriptionWizard() {
   };
 
   if (!estMonte) {
-    return <div className="min-h-screen bg-slate-100 flex items-center justify-center font-bold text-slate-500">Chargement...</div>;
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center font-bold text-slate-500">
+        Chargement...
+      </div>
+    );
   }
+
+  const telAffichage = normaliserTelCameroun(formData.telephone) || formData.telephone;
+  const identifiantConseille = (formData.email || telAffichage || formData.entrepriseId).trim();
+  const lienConnexion = `/connexion?entreprise=${encodeURIComponent(
+    formData.entrepriseId
+  )}&identifiant=${encodeURIComponent(identifiantConseille)}`;
 
   return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-3 sm:p-6 font-sans">
       <div className="bg-white border border-slate-200 shadow-2xl rounded-2xl w-full max-w-2xl overflow-hidden">
-        
         <div className="bg-[#005a5b] text-white text-center px-6 py-8 flex flex-col items-center justify-center relative">
           <div className="mb-3 flex items-center justify-center">
-            <img 
-              src="/logo-4ts.png" 
-              alt="4TS Suite Manager Logo" 
+            <img
+              src="/logo-4ts.png"
+              alt="4TS Suite Manager Logo"
               className="h-14 w-auto object-contain bg-white/10 p-2 rounded-2xl shadow-md"
             />
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            Suite Manager
-          </h1>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Suite Manager</h1>
           <p className="text-emerald-100 text-xs sm:text-sm mt-1 font-medium">
-            {step === 5 ? 'Souscription Validée' : 'Étape ' + step + ' sur 4'}
+            {step === 5 ? 'Souscription Validée — Connexion requise' : 'Étape ' + step + ' sur 4'}
           </p>
         </div>
 
         <div className="p-5 sm:p-8">
-          
           {errorMsg && (
             <div className="mb-6 p-4 bg-rose-50 border border-rose-300 text-rose-800 rounded-xl text-sm font-semibold text-center shadow-sm">
               {errorMsg}
@@ -495,30 +629,49 @@ export default function SouscriptionWizard() {
                 ✓
               </div>
               <div>
-                <h2 className="text-2xl font-bold text-slate-800">Félicitations pour votre souscription !</h2>
+                <h2 className="text-2xl font-bold text-slate-800">
+                  Félicitations pour votre souscription !
+                </h2>
                 <p className="text-slate-600 text-sm mt-1">
-                  Votre espace <strong>{formData.nomEntreprise}</strong> est enregistré et activé sur le système <strong>4TS Suite Manager</strong>.
+                  Votre espace <strong>{formData.nomEntreprise}</strong> et son compte
+                  administrateur sont enregistrés. Cliquez sur le bouton ci-dessous pour{' '}
+                  <strong>vous connecter</strong> avec vos identifiants et le mot de passe créé lors
+                  de la souscription.
                 </p>
               </div>
 
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-left text-sm space-y-2">
-                <p><strong>ID Unique :</strong> <span className="text-[#005a5b] font-mono font-bold">{formData.entrepriseId}</span></p>
-                <p><strong>Administrateur :</strong> {formData.email}</p>
-                <p><strong>Modules :</strong> {Object.keys(modules).filter(m => modules[m]).map(m => m.toUpperCase()).join(', ') || 'BOUTIQUE'}</p>
+                <p>
+                  <strong>ID Unique :</strong>{' '}
+                  <span className="text-[#005a5b] font-mono font-bold">
+                    {formData.entrepriseId}
+                  </span>
+                </p>
+                <p>
+                  <strong>Identifiant Administrateur :</strong> {formData.email}
+                  {telAffichage ? ` (${telAffichage})` : ''}
+                </p>
+                <p>
+                  <strong>Modules :</strong>{' '}
+                  {Object.keys(modules)
+                    .filter((m) => modules[m])
+                    .map((m) => m.toUpperCase())
+                    .join(', ') || 'BOUTIQUE'}
+                </p>
               </div>
 
               <div className="space-y-3 pt-2">
                 <a
-                  href={`/dashboard?entreprise=${formData.entrepriseId}`}
-                  className="block w-full bg-[#005a5b] hover:bg-[#004243] text-white font-bold py-3.5 px-4 rounded-xl shadow-lg transition text-center"
+                  href={lienConnexion}
+                  className="block w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg transition text-center uppercase tracking-wider text-xs"
                 >
-                  Accéder à mon espace Web ({formData.entrepriseId})
+                  Se connecter à mon espace ({formData.entrepriseId})
                 </a>
               </div>
             </div>
           ) : (
             <>
-              {/* ÉTAPE 1 : Informations de base */}
+              {/* ÉTAPE 1 */}
               {step === 1 && (
                 <form onSubmit={handleStep1Submit} className="space-y-5">
                   <div>
@@ -587,16 +740,17 @@ export default function SouscriptionWizard() {
                 </form>
               )}
 
-              {/* ÉTAPE 2 : Saisie du mot de passe / code PIN */}
+              {/* ÉTAPE 2 */}
               {step === 2 && (
                 <form onSubmit={handleStep2Submit} className="space-y-5">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                      Mot de passe / Code PIN d'Activation <span className="text-orange-500">*</span>
+                      Mot de passe / Code PIN d&apos;Activation{' '}
+                      <span className="text-orange-500">*</span>
                     </label>
                     <div className="relative">
                       <input
-                        type={showPin ? "text" : "password"}
+                        type={showPin ? 'text' : 'password'}
                         name="pinCode"
                         required
                         value={formData.pinCode}
@@ -635,12 +789,12 @@ export default function SouscriptionWizard() {
                 </form>
               )}
 
-              {/* ÉTAPE 3 : Vérification OTP */}
+              {/* ÉTAPE 3 */}
               {step === 3 && (
                 <form onSubmit={handleStep3Submit} className="space-y-5 text-center">
                   <p className="text-sm text-slate-600">
-                    Un code de vérification à 6 chiffres a été envoyé à l'adresse <strong>{formData.email}</strong>. 
-                    Veuillez consulter votre boîte de réception.
+                    Un code de vérification à 6 chiffres a été envoyé à l&apos;adresse{' '}
+                    <strong>{formData.email}</strong>. Veuillez consulter votre boîte de réception.
                   </p>
 
                   <div className="max-w-xs mx-auto">
@@ -667,38 +821,49 @@ export default function SouscriptionWizard() {
                       type="submit"
                       className="w-1/2 bg-[#007a78] hover:bg-[#005a5b] text-white font-bold py-3 rounded-xl transition shadow-lg cursor-pointer"
                     >
-                      Valider l'OTP
+                      Valider l&apos;OTP
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* ÉTAPE 4 : Choix des modules, durée, volume et paiement */}
+              {/* ÉTAPE 4 */}
               {step === 4 && (
                 <form onSubmit={handleCinetPayPayment} className="space-y-5">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-orange-600 mb-2">
-                      Type d'utilisation <span className="text-orange-500">*</span>
+                      Type d&apos;utilisation <span className="text-orange-500">*</span>
                     </label>
                     <div className="grid grid-cols-2 gap-3">
                       <div
-                        onClick={() => { setTypeOffre('personnel'); setFormData({...formData, utilisateurs: 1}); }}
+                        onClick={() => {
+                          setTypeOffre('personnel');
+                          setFormData({ ...formData, utilisateurs: 1 });
+                        }}
                         className={`p-3 rounded-xl border text-center cursor-pointer transition select-none ${
-                          typeOffre === 'personnel' ? 'border-[#005a5b] bg-[#005a5b]/10 font-bold text-[#005a5b] shadow-sm' : 'border-slate-200 bg-slate-50 text-slate-600'
+                          typeOffre === 'personnel'
+                            ? 'border-[#005a5b] bg-[#005a5b]/10 font-bold text-[#005a5b] shadow-sm'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
                         }`}
                       >
                         <div className="text-sm">👤 Entreprise individuelle</div>
-                        <div className="text-[10px] text-slate-500 font-normal">1 Utilisateur unique</div>
+                        <div className="text-[10px] text-slate-500 font-normal">
+                          1 Utilisateur unique
+                        </div>
                       </div>
 
                       <div
                         onClick={() => setTypeOffre('entreprise')}
                         className={`p-3 rounded-xl border text-center cursor-pointer transition select-none ${
-                          typeOffre === 'entreprise' ? 'border-[#005a5b] bg-[#005a5b]/10 font-bold text-[#005a5b] shadow-sm' : 'border-slate-200 bg-slate-50 text-slate-600'
+                          typeOffre === 'entreprise'
+                            ? 'border-[#005a5b] bg-[#005a5b]/10 font-bold text-[#005a5b] shadow-sm'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
                         }`}
                       >
                         <div className="text-sm">🏢 Entreprise</div>
-                        <div className="text-[10px] text-slate-500 font-normal">Multi-utilisateurs</div>
+                        <div className="text-[10px] text-slate-500 font-normal">
+                          Multi-utilisateurs
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -764,7 +929,9 @@ export default function SouscriptionWizard() {
                         value={typeOffre === 'personnel' ? 1 : formData.utilisateurs}
                         onChange={handleChange}
                         className={`w-full border rounded-xl px-3.5 py-3 text-sm ${
-                          typeOffre === 'personnel' ? 'bg-slate-100 text-slate-500 cursor-not-allowed border-slate-300 font-bold' : 'bg-slate-50 text-slate-800 border-slate-200 focus:bg-white focus:ring-2 focus:ring-[#005a5b]'
+                          typeOffre === 'personnel'
+                            ? 'bg-slate-100 text-slate-500 cursor-not-allowed border-slate-300 font-bold'
+                            : 'bg-slate-50 text-slate-800 border-slate-200 focus:bg-white focus:ring-2 focus:ring-[#005a5b]'
                         }`}
                       />
                     </div>
@@ -772,12 +939,16 @@ export default function SouscriptionWizard() {
 
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2 text-xs text-slate-600">
                     <div className="flex justify-between">
-                      <span>Frais d'installation :</span>
-                      <span className="font-semibold">{facturation.fraisInstallation.toLocaleString()} XAF</span>
+                      <span>Frais d&apos;installation :</span>
+                      <span className="font-semibold">
+                        {facturation.fraisInstallation.toLocaleString()} XAF
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span>Abonnement :</span>
-                      <span className="font-semibold">{facturation.abonnementBrut.toLocaleString()} XAF</span>
+                      <span className="font-semibold">
+                        {facturation.abonnementBrut.toLocaleString()} XAF
+                      </span>
                     </div>
                     {facturation.remisePct > 0 && (
                       <div className="flex justify-between text-emerald-600 font-bold">
@@ -787,7 +958,9 @@ export default function SouscriptionWizard() {
                     )}
                     <div className="border-t pt-2 flex justify-between items-center text-slate-900 font-extrabold text-sm">
                       <span>MONTANT TOTAL :</span>
-                      <span className="text-orange-600 text-lg">{facturation.totalGeneral.toLocaleString()} XAF</span>
+                      <span className="text-orange-600 text-lg">
+                        {facturation.totalGeneral.toLocaleString()} XAF
+                      </span>
                     </div>
                   </div>
 
@@ -815,7 +988,6 @@ export default function SouscriptionWizard() {
           <p className="text-center text-[11px] text-slate-400 mt-6 font-medium">
             Plateforme sécurisée — 4TS Suite Manager Ecosystem
           </p>
-
         </div>
       </div>
     </div>

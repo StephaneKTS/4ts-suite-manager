@@ -107,9 +107,7 @@ async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}
   if (tokenToVerify) {
     const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(tokenToVerify);
     if (!userErr && userData?.user) {
-      const userEmail = String(userData.user.email || '')
-        .trim()
-        .toLowerCase();
+      const userEmail = String(userData.user.email || '').trim().toLowerCase();
 
       if (userEmail === SUPER_ADMIN_EMAIL) {
         return { ok: true, isSuperAdmin: true, authEmail: userEmail };
@@ -131,9 +129,7 @@ async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}
   }
 
   if (ALLOW_LEGACY_EMAIL_AUTH) {
-    const emailHeader = String(req.headers.get('x-4ts-user-email') || '')
-      .trim()
-      .toLowerCase();
+    const emailHeader = String(req.headers.get('x-4ts-user-email') || '').trim().toLowerCase();
 
     if (emailHeader === SUPER_ADMIN_EMAIL || roleHeader.includes('SUPER')) {
       if (isRead || Boolean(superAdminToken) || Boolean(sessionToken) || Boolean(bearerToken)) {
@@ -167,7 +163,6 @@ async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}
       }
     }
 
-    // Accepte le jeton de session custom généré par /api/auth/login (y compris en écriture)
     const customToken = sessionToken || bearerToken;
     if (customToken && /^[a-f0-9]{24,}$/i.test(customToken)) {
       const { data: entExiste } = await supabaseAdmin
@@ -185,7 +180,7 @@ async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}
   return { ok: false, status: 401, error: 'Session non authentifiée' };
 }
 
-function construirePayloadSecurise(rawPayload, entrepriseId, { isUpdate = false } = {}) {
+function construirePayloadSecurise(rawPayload, entrepriseId, { isUpdate = false, entrepriseDb = null } = {}) {
   const safePayload = { id_entreprise: entrepriseId };
 
   ALLOWED_USER_FIELDS.forEach((field) => {
@@ -203,12 +198,26 @@ function construirePayloadSecurise(rawPayload, entrepriseId, { isUpdate = false 
 
   if (safePayload.acces_application === false) {
     safePayload.mot_de_passe = null;
-  } else if (isUpdate && Object.prototype.hasOwnProperty.call(safePayload, 'mot_de_passe')) {
+  } else if (isUpdate) {
     const mdp = String(safePayload.mot_de_passe ?? '').trim();
     if (!mdp) {
       delete safePayload.mot_de_passe;
     } else {
       safePayload.mot_de_passe = mdp;
+    }
+  } else {
+    const mdp = String(safePayload.mot_de_passe ?? '').trim();
+    const roleUpper = String(safePayload.nom_role || '').trim().toUpperCase();
+    const mdpEntreprise = String(
+      entrepriseDb?.mot_de_passe || entrepriseDb?.code_pin_activation || ''
+    ).trim();
+
+    if (mdp) {
+      safePayload.mot_de_passe = mdp;
+    } else if (roleUpper === 'ADMINISTRATEUR' && mdpEntreprise) {
+      safePayload.mot_de_passe = mdpEntreprise;
+    } else {
+      delete safePayload.mot_de_passe;
     }
   }
 
@@ -319,7 +328,10 @@ export async function POST(req) {
     return NextResponse.json({ error: 'Licence expirée : écriture interdite' }, { status: 403 });
   }
 
-  const safePayload = construirePayloadSecurise(payload, entrepriseId, { isUpdate: false });
+  const safePayload = construirePayloadSecurise(payload, entrepriseId, {
+    isUpdate: false,
+    entrepriseDb: ent,
+  });
   if (!String(safePayload.nom_complet || '').trim()) {
     return NextResponse.json({ error: 'nom_complet requis' }, { status: 400 });
   }
@@ -360,7 +372,10 @@ export async function PATCH(req) {
     return NextResponse.json({ error: 'Licence expirée : modification interdite' }, { status: 403 });
   }
 
-  const safePayload = construirePayloadSecurise(payload, entrepriseId, { isUpdate: true });
+  const safePayload = construirePayloadSecurise(payload, entrepriseId, {
+    isUpdate: true,
+    entrepriseDb: ent,
+  });
   const { data, error } = await supabaseAdmin
     .from('utilisateurs')
     .update(safePayload)

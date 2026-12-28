@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 
 const TYPES_CHAMPS_DEFAUT = [
   { value: 'nom_commercial', label: 'Nom commercial / Raison sociale', placeholder: 'Ex. KEITA SHOP' },
+  { value: 'logo_entreprise', label: "Logo de l'entreprise", placeholder: 'Choisir une image (PNG, JPG, WebP)' },
   { value: 'telephone', label: 'Téléphone', placeholder: 'Ex. +237 6XX XX XX XX' },
   { value: 'whatsapp', label: 'Numéro WhatsApp', placeholder: 'Ex. +237 6XX XX XX XX' },
   { value: 'email', label: 'Adresse e-mail', placeholder: 'Ex. contact@entreprise.cm' },
@@ -35,6 +36,40 @@ function normaliserLibelleMention(ligne, catalogue = TYPES_CHAMPS_DEFAUT) {
   const perso = String(ligne?.libellePerso ?? ligne?.labelPerso ?? '').trim();
   if (perso) return perso;
   return obtenirLibelleDefaut(ligne?.type, catalogue);
+}
+
+function compresserImageLogo(file, maxDim = 400) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Impossible de lire le fichier image."));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (file.type === 'image/svg+xml') {
+        resolve(dataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve(dataUrl);
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const format = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(format, 0.85));
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function getCleStockageInfosEntreprise(entrepriseId) {
@@ -150,12 +185,14 @@ export function construireEnteteImpressionDepuisConfig(config, nomFallback = '',
   const actives = lignes.filter((l) => l.afficherEntete && String(l.valeur || '').trim());
 
   const ligneNom = actives.find((l) => l.type === 'nom_commercial');
+  const ligneLogo = actives.find((l) => l.type === 'logo_entreprise');
   const nom =
     String(ligneNom?.valeur || config?.nomEntreprise || nomFallback || '').trim() ||
     'ENTREPRISE';
+  const logo = String(ligneLogo?.valeur || '').trim();
 
   const mentionsEntete = actives
-    .filter((l) => l.type !== 'nom_commercial')
+    .filter((l) => l.type !== 'nom_commercial' && l.type !== 'logo_entreprise')
     .map((l) => ({
       id: l.id,
       type: l.type,
@@ -173,6 +210,8 @@ export function construireEnteteImpressionDepuisConfig(config, nomFallback = '',
   return {
     nom,
     raison_sociale: nom,
+    logo,
+    logo_url: logo,
     telephone: premierTel,
     email: premierMail,
     adresse: [premiereAdresse, premierBp ? `BP ${premierBp}` : ''].filter(Boolean).join(' • '),
@@ -270,6 +309,23 @@ export default function EspaceInformationsEntreprise({
   const [nouveauNomLigne, setNouveauNomLigne] = useState('');
   const [nouveauPlaceholderLigne, setNouveauPlaceholderLigne] = useState('');
   const [cibleModaleLigneId, setCibleModaleLigneId] = useState(null);
+
+  const inputRefs = useRef({});
+  const ligneIdAFocusRef = useRef(null);
+
+  useEffect(() => {
+    if (modaleChoixOuverte || !ligneIdAFocusRef.current) return;
+    const cibleId = ligneIdAFocusRef.current;
+    const timer = window.setTimeout(() => {
+      const el = inputRefs.current[cibleId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+      ligneIdAFocusRef.current = null;
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [lignes, modaleChoixOuverte]);
 
   useEffect(() => {
     let actif = true;
@@ -390,6 +446,7 @@ export default function EspaceInformationsEntreprise({
     }
 
     if (cibleModaleLigneId) {
+      ligneIdAFocusRef.current = cibleModaleLigneId;
       setLignes((prev) =>
         prev.map((l) =>
           l.id === cibleModaleLigneId
@@ -400,7 +457,9 @@ export default function EspaceInformationsEntreprise({
       setModaleChoixOuverte(false);
     } else {
       const valeurInit = cleUnique === 'nom_commercial' ? nomEntreprise : '';
-      setLignes((prev) => [...prev, creerLigne(cleUnique, valeurInit, true, nomPropre)]);
+      const nouvelleLigne = creerLigne(cleUnique, valeurInit, true, nomPropre);
+      ligneIdAFocusRef.current = nouvelleLigne.id;
+      setLignes((prev) => [...prev, nouvelleLigne]);
       setModaleChoixOuverte(false);
     }
 
@@ -421,6 +480,7 @@ export default function EspaceInformationsEntreprise({
     (typeValue) => {
       setTypeSelectionne(typeValue);
       if (cibleModaleLigneId) {
+        ligneIdAFocusRef.current = cibleModaleLigneId;
         setLignes((prev) =>
           prev.map((l) =>
             l.id === cibleModaleLigneId
@@ -430,7 +490,9 @@ export default function EspaceInformationsEntreprise({
         );
       } else {
         const valeurInit = typeValue === 'nom_commercial' ? nomEntreprise : '';
-        setLignes((prev) => [...prev, creerLigne(typeValue, valeurInit, true, '')]);
+        const nouvelleLigne = creerLigne(typeValue, valeurInit, true, '');
+        ligneIdAFocusRef.current = nouvelleLigne.id;
+        setLignes((prev) => [...prev, nouvelleLigne]);
       }
       setModaleChoixOuverte(false);
       setMessageEtat('');
@@ -442,6 +504,19 @@ export default function EspaceInformationsEntreprise({
     setLignes((prev) => prev.map((ligne) => (ligne.id === id ? { ...ligne, ...patch } : ligne)));
     setMessageEtat('');
   }, []);
+
+  const gererSelectionLogo = useCallback(
+    async (ligneId, file) => {
+      if (!file) return;
+      try {
+        const dataUrl = await compresserImageLogo(file, 400);
+        modifierLigne(ligneId, { valeur: dataUrl });
+      } catch (err) {
+        setMessageEtat(`Enregistré localement uniquement : ${err?.message || 'Erreur image.'}`);
+      }
+    },
+    [modifierLigne]
+  );
 
   const supprimerLigne = useCallback((id) => {
     setLignes((prev) => prev.filter((ligne) => ligne.id !== id));
@@ -514,6 +589,8 @@ export default function EspaceInformationsEntreprise({
                 nom: nomFinal,
                 nom_entreprise: nomFinal,
                 raison_sociale: nomFinal,
+                logo: resume.logo || existant.logo || '',
+                logo_url: resume.logo_url || existant.logo_url || '',
                 telephone: resume.telephone || existant.telephone || '',
                 email: resume.email || existant.email || '',
                 adresse: resume.adresse || existant.adresse || '',
@@ -568,12 +645,17 @@ export default function EspaceInformationsEntreprise({
   return (
     <div className="w-full min-w-0 space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-4 text-slate-100 sm:p-5">
       <div className="flex flex-col gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-1">
           <h2 className="text-base font-bold tracking-wide text-white sm:text-lg">
             INFORMATIONS ENTREPRISE
           </h2>
           <p className="text-xs text-slate-400">
             Configurez les lignes affichées sur vos tickets, factures et proformas.
+          </p>
+          <p className="text-[11px] font-medium text-emerald-300">
+            Important : cochez la case <strong className="text-white">En-tête</strong> sur chaque
+            ligne que vous souhaitez faire apparaître en haut de vos documents imprimés (les lignes
+            décochées restent enregistrées mais masquées).
           </p>
         </div>
 
@@ -604,9 +686,12 @@ export default function EspaceInformationsEntreprise({
           </div>
         ) : (
           lignes.map((ligne) => {
-            const meta = catalogue.find((t) => t.value === ligne.type) || TYPES_CHAMPS_DEFAUT[9];
+            const meta =
+              catalogue.find((t) => t.value === ligne.type) ||
+              TYPES_CHAMPS_DEFAUT[TYPES_CHAMPS_DEFAUT.length - 1];
             const libelleAffiche = normaliserLibelleMention(ligne, catalogue);
             const estRenomme = String(ligne.libellePerso ?? ligne.labelPerso ?? '').trim().length > 0;
+            const estLogo = ligne.type === 'logo_entreprise';
 
             return (
               <div
@@ -637,23 +722,73 @@ export default function EspaceInformationsEntreprise({
                   </div>
 
                   <div className="min-w-0 lg:col-span-5">
-                    <input
-                      type="text"
-                      value={ligne.valeur || ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        modifierLigne(ligne.id, { valeur: val });
-                        if (ligne.type === 'nom_commercial') {
-                          setNomEntreprise(val);
-                        }
-                      }}
-                      placeholder={meta.placeholder}
-                      className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
-                    />
+                    {estLogo ? (
+                      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2">
+                        {ligne.valeur ? (
+                          <img
+                            src={ligne.valeur}
+                            alt="Logo entreprise"
+                            className="h-10 w-10 rounded object-contain bg-white p-0.5"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-400">Aucun logo</span>
+                        )}
+                        <label
+                          ref={(el) => {
+                            if (el) inputRefs.current[ligne.id] = el;
+                            else delete inputRefs.current[ligne.id];
+                          }}
+                          tabIndex={0}
+                          className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                        >
+                          {ligne.valeur ? 'Changer le logo' : 'Choisir un logo'}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              void gererSelectionLogo(ligne.id, file);
+                            }}
+                          />
+                        </label>
+                        {ligne.valeur && (
+                          <button
+                            type="button"
+                            onClick={() => modifierLigne(ligne.id, { valeur: '' })}
+                            className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+                          >
+                            Effacer
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <input
+                        ref={(el) => {
+                          if (el) inputRefs.current[ligne.id] = el;
+                          else delete inputRefs.current[ligne.id];
+                        }}
+                        type="text"
+                        value={ligne.valeur || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          modifierLigne(ligne.id, { valeur: val });
+                          if (ligne.type === 'nom_commercial') {
+                            setNomEntreprise(val);
+                          }
+                        }}
+                        placeholder={meta.placeholder}
+                        className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                      />
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-3 lg:justify-end">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-200">
+                    <label
+                      title="Cochez cette case pour afficher cette ligne dans l'en-tête des documents"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-200"
+                    >
                       <input
                         type="checkbox"
                         checked={Boolean(ligne.afficherEntete)}
@@ -681,10 +816,22 @@ export default function EspaceInformationsEntreprise({
       </div>
 
       <div className="min-w-0 rounded-xl border border-slate-700 bg-white p-4 text-slate-900">
-        <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-          Aperçu en-tête documents
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Aperçu en-tête documents
+          </span>
+          <span className="text-[10px] text-slate-500">
+            Seules les lignes cochées « En-tête » et renseignées s&apos;affichent ici.
+          </span>
         </div>
         <div className="text-center">
+          {apercuEntete.logo && (
+            <img
+              src={apercuEntete.logo}
+              alt="Logo entreprise"
+              className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain"
+            />
+          )}
           <div className="break-words text-base font-extrabold uppercase tracking-wide sm:text-lg">
             {apercuEntete.nom}
           </div>

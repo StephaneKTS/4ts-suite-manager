@@ -72,6 +72,9 @@ export default function ConnexionEntreprise() {
     if (digits.length === 9 && digits.startsWith('6')) {
       return `237${digits}`;
     }
+    if (digits.length === 10 && digits.startsWith('0')) {
+      return `237${digits.slice(1)}`;
+    }
     return digits;
   };
 
@@ -237,7 +240,19 @@ export default function ConnexionEntreprise() {
     }
 
     purgerSessionActive();
-    setIdentifiant('');
+
+    // Pré-remplissage uniquement de l'identifiant (jamais du mot de passe) après souscription
+    let identifiantInitial = '';
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const idQuery = String(params.get('identifiant') || '').trim();
+        const entQuery = String(params.get('entreprise') || '').trim();
+        identifiantInitial = idQuery || entQuery;
+      } catch (e) {}
+    }
+
+    setIdentifiant(identifiantInitial);
     setPinCode('');
 
     return () => {
@@ -257,6 +272,8 @@ export default function ConnexionEntreprise() {
         marquerSessionActive();
         localStorage.removeItem(CLE_NOUVELLE_CONNEXION);
         localStorage.removeItem('4ts_connexion_hors_ligne');
+        localStorage.removeItem('4ts_mode_lecture_seule');
+        localStorage.removeItem('4ts_licence_expiree');
         localStorage.setItem('4ts_mode_explorer_public', '1');
         localStorage.setItem('4ts_acces_gratuit_explorer', '1');
         localStorage.setItem('4ts_onglet_dashboard', 'explorer');
@@ -512,6 +529,8 @@ export default function ConnexionEntreprise() {
     lowerEmail,
     estRechercheTelephone,
     connexionHorsLigne = false,
+    modeLectureSeule = false,
+    licenceExpiree = false,
     enregistrerCache = true,
   }) => {
     if (redirectionLanceeRef.current) return;
@@ -557,10 +576,19 @@ export default function ConnexionEntreprise() {
       localStorage.removeItem('4ts_connexion_hors_ligne');
     }
 
+    if (modeLectureSeule || licenceExpiree) {
+      localStorage.setItem('4ts_mode_lecture_seule', '1');
+      localStorage.setItem('4ts_licence_expiree', '1');
+    } else {
+      localStorage.removeItem('4ts_mode_lecture_seule');
+      localStorage.removeItem('4ts_licence_expiree');
+    }
+
     if (sessionUtilisateurObj) {
       const userPayload = {
         ...sessionUtilisateurObj,
         ...(sessionToken ? { session_token: sessionToken } : {}),
+        ...(modeLectureSeule || licenceExpiree ? { mode_lecture_seule: true } : {}),
       };
       localStorage.setItem('utilisateur_connecte', JSON.stringify(userPayload));
       localStorage.setItem('4ts_user', JSON.stringify(userPayload));
@@ -639,7 +667,7 @@ export default function ConnexionEntreprise() {
             enregistrerSessionLocaleAuth({
               cleanIdentifiant,
               cleanPin,
-              mdpStocke: '',
+              mdpStocke: String(u.mot_de_passe || '').trim(),
               entrepriseIdCible: String(u.id_entreprise).trim(),
               nomUtilisateurConnecte:
                 `${u.nom_complet || ''} ${u.prenom || ''}`.trim() || cleanIdentifiant,
@@ -756,7 +784,7 @@ export default function ConnexionEntreprise() {
           finaliserConnexionEtRediriger({
             cleanIdentifiant,
             cleanPin,
-            mdpStocke: '',
+            mdpStocke: cleanPin,
             entrepriseIdCible: entrepriseIdResolu,
             nomUtilisateurConnecte: nomUserResolu,
             nomEntreprise:
@@ -770,6 +798,8 @@ export default function ConnexionEntreprise() {
             lowerEmail,
             estRechercheTelephone,
             connexionHorsLigne: false,
+            modeLectureSeule: Boolean(data?.modeLectureSeule),
+            licenceExpiree: Boolean(data?.licenceExpiree),
             enregistrerCache: true,
           });
           setLoading(false);
@@ -938,7 +968,7 @@ export default function ConnexionEntreprise() {
         finaliserConnexionEtRediriger({
           cleanIdentifiant,
           cleanPin,
-          mdpStocke: '',
+          mdpStocke: String(trouve.mot_de_passe || '').trim(),
           entrepriseIdCible,
           nomUtilisateurConnecte:
             `${trouve.nom_complet || ''} ${trouve.prenom || ''}`.trim() || cleanIdentifiant,
@@ -995,7 +1025,7 @@ export default function ConnexionEntreprise() {
         finaliserConnexionEtRediriger({
           cleanIdentifiant,
           cleanPin,
-          mdpStocke: '',
+          mdpStocke: String(ent.mot_de_passe || ent.code_pin_activation || '').trim(),
           entrepriseIdCible,
           nomUtilisateurConnecte: ent.nom_entreprise || 'Administrateur',
           nomEntreprise: ent.nom_entreprise || entrepriseIdCible,

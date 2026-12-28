@@ -665,7 +665,7 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
 
         <form onSubmit={MettreAJourProfil} className="space-y-3">
           <div
-            className={`${innerCardBg} p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors`}
+            className={`${innerCardBg} p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors`}
           >
             <div className="flex items-center gap-4 min-w-0">
               <input
@@ -695,12 +695,11 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
                 </div>
               </div>
 
-              <div className="space-y-1 overflow-hidden">
-                <span className={`block text-[9px] uppercase font-bold ${labelText}`}>
-                  ENTREPRISE RATTACHÉE :{' '}
-                  <strong className={titleColor}>{nomEntrepriseAffiche}</strong>
-                </span>
-                <span className={`text-[9px] font-mono block ${subTitleColor}`}>
+              <div className="space-y-0.5 overflow-hidden">
+                <strong className={`block text-[11px] uppercase font-black truncate ${titleColor}`}>
+                  {nomEntrepriseAffiche}
+                </strong>
+                <span className={`text-[9.5px] font-mono block ${subTitleColor}`}>
                   ID : {idEffectif}
                 </span>
                 <h4 className={`font-extrabold uppercase text-sm truncate ${titleColor}`}>
@@ -713,10 +712,10 @@ export default function MonProfil({ entrepriseId = '', isDarkMode = false }) {
               <button
                 type="button"
                 onClick={() => setModeAction('infos_entreprise')}
-                className={`shrink-0 px-3 py-2 rounded-xl font-black uppercase text-[9px] transition shadow-sm cursor-pointer flex items-center gap-1.5 ${accentBtnBg}`}
+                className="shrink-0 w-full sm:w-auto px-4 py-3 rounded-xl font-black uppercase text-[11px] tracking-wide transition shadow-md cursor-pointer flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500/80"
                 title="Configurer les informations et en-têtes d'impression de l'entreprise"
               >
-                <span>🏢</span>
+                <span className="text-sm">🏢</span>
                 <span>Infos Entreprise</span>
               </button>
             )}

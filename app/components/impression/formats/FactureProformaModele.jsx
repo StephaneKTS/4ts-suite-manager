@@ -64,6 +64,13 @@ export default function FactureProformaModele({
     proforma?.nom_boutique ||
     'ENTREPRISE';
 
+  const logoEntreprise = String(
+    entreprise?.logo ||
+      entreprise?.logo_url ||
+      entreprise?.config_impression_entreprise?.logo ||
+      ''
+  ).trim();
+
   const mentionsEntete = Array.isArray(entreprise?.mentions_entete)
     ? entreprise.mentions_entete.filter((m) => m && String(m.valeur || '').trim())
     : [];
@@ -113,33 +120,50 @@ export default function FactureProformaModele({
           borderBottom: '1.5px solid #000',
           paddingBottom: '7px',
           marginBottom: '7px',
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: '10px',
         }}
       >
-        <div style={{ fontSize: '16px', fontWeight: 'bold', textTransform: 'uppercase' }}>
-          {nomEntreprise}
-        </div>
-        {mentionsEntete.length > 0 ? (
-          <div style={{ fontSize: '8.8px', marginTop: '2px', display: 'flex', flexWrap: 'wrap', gap: '2px 8px' }}>
-            {mentionsEntete.map((m, idx) => (
-              <span key={m.id || idx}>
-                <strong>{m.libelle} :</strong> {m.valeur}
-              </span>
-            ))}
-          </div>
-        ) : (
-          <>
-            {(adresse || telephone) && (
-              <div style={{ fontSize: '9.5px', marginTop: '2px' }}>
-                {[adresse, telephone && `Tél : ${telephone}`].filter(Boolean).join(' • ')}
-              </div>
-            )}
-            {(rccm || niu) && (
-              <div style={{ fontSize: '8.5px', marginTop: '1px' }}>
-                {[rccm && `RCCM : ${rccm}`, niu && `NIU : ${niu}`].filter(Boolean).join(' | ')}
-              </div>
-            )}
-          </>
+        {logoEntreprise && (
+          <img
+            src={logoEntreprise}
+            alt={`Logo ${nomEntreprise}`}
+            style={{
+              maxHeight: '52px',
+              maxWidth: '110px',
+              objectFit: 'contain',
+              flexShrink: 0,
+            }}
+          />
         )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: '16px', fontWeight: 'bold', textTransform: 'uppercase' }}>
+            {nomEntreprise}
+          </div>
+          {mentionsEntete.length > 0 ? (
+            <div style={{ fontSize: '8.8px', marginTop: '2px', display: 'flex', flexWrap: 'wrap', gap: '2px 8px' }}>
+              {mentionsEntete.map((m, idx) => (
+                <span key={m.id || idx}>
+                  <strong>{m.libelle} :</strong> {m.valeur}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <>
+              {(adresse || telephone) && (
+                <div style={{ fontSize: '9.5px', marginTop: '2px' }}>
+                  {[adresse, telephone && `Tél : ${telephone}`].filter(Boolean).join(' • ')}
+                </div>
+              )}
+              {(rccm || niu) && (
+                <div style={{ fontSize: '8.5px', marginTop: '1px' }}>
+                  {[rccm && `RCCM : ${rccm}`, niu && `NIU : ${niu}`].filter(Boolean).join(' | ')}
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* ZONE INFÉRIEURE : INFORMATIONS DE LA FACTURE PROFORMA */}

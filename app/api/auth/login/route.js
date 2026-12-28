@@ -21,7 +21,9 @@ const telCanon = (v) => {
   const d = digitsOnly(v);
   if (!d) return '';
   if (d.startsWith('00237') && d.length >= 14) return d.slice(2);
+  if (d.startsWith('237') && d.length >= 12) return d.slice(0, 12);
   if (d.length === 9 && d.startsWith('6')) return `237${d}`;
+  if (d.length === 10 && d.startsWith('0')) return `237${d.slice(1)}`;
   return d;
 };
 
@@ -47,7 +49,9 @@ const verifierMotDePasse = (stocke, fourni) => {
 const estLicenceExpiree = (ent) => {
   if (!ent) return false;
   const statut = String(ent.statut_licence || ent.statut || '').trim().toUpperCase();
-  if (['EXPIREE', 'EXPIRED', 'SUSPENDUE', 'BLOQUEE'].includes(statut)) return true;
+  if (['EXPIREE', 'EXPIRED', 'SUSPENDUE', 'BLOQUEE', 'EXPIRE', 'SUSPENDU'].includes(statut)) {
+    return true;
+  }
   const dateFin = ent.date_expiration || ent.date_fin_licence || ent.expiration_licence;
   if (dateFin) {
     const ts = Date.parse(dateFin);
@@ -102,14 +106,95 @@ export async function POST(request) {
       return matchEmail || matchEnt || matchTel;
     });
 
-    if (candidats.length === 0) {
-      return NextResponse.json(
-        { ok: false, error: 'Identifiant ou mot de passe incorrect. Accès non autorisé.' },
-        { status: 401 }
-      );
+    let user = null;
+    let entreprise = null;
+
+    if (candidats.length > 0) {
+      user =
+        candidats.find((u) => {
+          const mdpU = String(u.mot_de_passe ?? '').trim();
+          return (
+            u.acces_application !== false &&
+            mdpU &&
+            verifierMotDePasse(mdpU, mdpFourni)
+          );
+        }) ||
+        candidats.find((u) => u.acces_application !== false) ||
+        candidats[0];
     }
 
-    const user = candidats.find((u) => u.acces_application !== false) || candidats[0];
+    // Fallback sur `entreprises` si aucun utilisateur trouvé ou mot de passe admin non encore synchronisé
+    if (!user) {
+      const { data: entsRows, error: errEnts } = await supabaseAdmin
+        .from('entreprises')
+        .select('*');
+
+      if (errEnts) {
+        return NextResponse.json(
+          { ok: false, error: `Erreur base de données : ${errEnts.message}` },
+          { status: 500 }
+        );
+      }
+
+      const entMatch = (entsRows || []).find((ent) => {
+        const matchEmail = ent.email && String(ent.email).trim().toLowerCase() === idLower;
+        const matchId =
+          ent.id_entreprise && String(ent.id_entreprise).trim().toLowerCase() === idLower;
+        const matchTel = telCible && telCanon(ent.telephone) === telCible;
+        if (!matchEmail && !matchId && !matchTel) return false;
+
+        const mdpEnt = String(ent.mot_de_passe ?? '').trim();
+        const pinEnt = String(ent.code_pin_activation ?? '').trim();
+        return (
+          (mdpEnt && verifierMotDePasse(mdpEnt, mdpFourni)) ||
+          (pinEnt && verifierMotDePasse(pinEnt, mdpFourni))
+        );
+      });
+
+      if (!entMatch) {
+        return NextResponse.json(
+          { ok: false, error: 'Identifiant ou mot de passe incorrect. Accès non autorisé.' },
+          { status: 401 }
+        );
+      }
+
+      entreprise = entMatch;
+      const modPrincipal = String(
+        entMatch.module_actif ||
+          (Array.isArray(entMatch.espaces_souscrits) && entMatch.espaces_souscrits[0]) ||
+          'BOUTIQUE'
+      )
+        .trim()
+        .toUpperCase()
+        .replace('ESPACE_', '');
+
+      const modulesCibles =
+        Array.isArray(entMatch.espaces_souscrits) && entMatch.espaces_souscrits.length > 0
+          ? entMatch.espaces_souscrits.map((m) => String(m).toUpperCase())
+          : [modPrincipal];
+
+      const adminPayload = {
+        id_entreprise: entMatch.id_entreprise,
+        nom_complet: entMatch.nom_entreprise || entMatch.id_entreprise,
+        email: entMatch.email || null,
+        telephone: telCanon(entMatch.telephone) || entMatch.telephone || null,
+        mot_de_passe: mdpFourni,
+        nom_role: 'ADMINISTRATEUR',
+        statut: 'ACTIF',
+        acces_application: true,
+        module: modPrincipal,
+        modules_cibles: modulesCibles,
+        permissions: { _plein_acces: true },
+      };
+
+      const { data: insertedAdmin } = await supabaseAdmin
+        .from('utilisateurs')
+        .insert(adminPayload)
+        .select('*')
+        .maybeSingle();
+
+      user = insertedAdmin || { id: `auto-${entMatch.id_entreprise}`, ...adminPayload };
+    }
 
     if (user.acces_application === false) {
       return NextResponse.json(
@@ -126,36 +211,51 @@ export async function POST(request) {
       );
     }
 
-    const mdpStocke = String(user.mot_de_passe ?? '').trim();
-    if (!mdpStocke || !verifierMotDePasse(mdpStocke, mdpFourni)) {
+    const entrepriseId = String(user.id_entreprise || '').trim();
+    if (!entreprise && entrepriseId) {
+      const { data: ent } = await supabaseAdmin
+        .from('entreprises')
+        .select('*')
+        .eq('id_entreprise', entrepriseId)
+        .maybeSingle();
+      entreprise = ent || null;
+    }
+
+    const roleUserUpper = String(user.nom_role || '').trim().toUpperCase();
+    const estAdminEntreprise = ['ADMINISTRATEUR', 'ADMIN', 'SUPER ADMINISTRATEUR'].includes(
+      roleUserUpper
+    );
+    const mdpEntreprise = String(
+      entreprise?.mot_de_passe ?? entreprise?.code_pin_activation ?? ''
+    ).trim();
+
+    let mdpStocke = String(user.mot_de_passe ?? '').trim();
+    let motDePasseValide = Boolean(mdpStocke && verifierMotDePasse(mdpStocke, mdpFourni));
+
+    if (!motDePasseValide && !mdpStocke && estAdminEntreprise && mdpEntreprise) {
+      if (verifierMotDePasse(mdpEntreprise, mdpFourni)) {
+        motDePasseValide = true;
+        mdpStocke = mdpEntreprise;
+        if (user.id && !String(user.id).startsWith('auto-')) {
+          await supabaseAdmin
+            .from('utilisateurs')
+            .update({ mot_de_passe: mdpEntreprise })
+            .eq('id', user.id)
+            .eq('id_entreprise', entrepriseId);
+        }
+      }
+    }
+
+    if (!motDePasseValide) {
       return NextResponse.json(
         { ok: false, error: 'Identifiant ou mot de passe incorrect. Accès non autorisé.' },
         { status: 401 }
       );
     }
 
-    const entrepriseId = String(user.id_entreprise || '').trim();
-    const { data: entreprise } = entrepriseId
-      ? await supabaseAdmin
-          .from('entreprises')
-          .select('*')
-          .eq('id_entreprise', entrepriseId)
-          .maybeSingle()
-      : { data: null };
-
     const emailUser = String(user.email || '').trim().toLowerCase();
     const estSuperAdmin = emailUser === 'stephs7352@gmail.com';
-
-    if (entreprise && estLicenceExpiree(entreprise) && !estSuperAdmin) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'LICENCE_EXPIREE',
-          error: 'La licence de cette entreprise est expirée ou suspendue.',
-        },
-        { status: 403 }
-      );
-    }
+    const licenceExpiree = Boolean(entreprise && estLicenceExpiree(entreprise) && !estSuperAdmin);
 
     let permissions = { _aucun_acces: true };
     const roleUpper = String(user.nom_role || '').trim().toUpperCase();
@@ -213,6 +313,8 @@ export async function POST(request) {
       nomEntreprise: entreprise?.nom_entreprise || entrepriseId || '4TS SUITE MANAGER',
       permissions,
       moduleActif: moduleActif || 'BOUTIQUE',
+      licenceExpiree,
+      modeLectureSeule: licenceExpiree,
       utilisateur: {
         ...utilisateurSafe,
         has_password: Boolean(mdpStocke || _hash),

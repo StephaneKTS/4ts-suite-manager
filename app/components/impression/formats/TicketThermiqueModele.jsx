@@ -71,6 +71,13 @@ export default function TicketThermiqueModele({
     ticket?.nom_boutique ||
     'ENTREPRISE';
 
+  const logoEntreprise = String(
+    entreprise?.logo ||
+      entreprise?.logo_url ||
+      entreprise?.config_impression_entreprise?.logo ||
+      ''
+  ).trim();
+
   const mentionsEntete = Array.isArray(entreprise?.mentions_entete)
     ? entreprise.mentions_entete.filter((m) => m && String(m.valeur || '').trim())
     : [];
@@ -154,50 +161,70 @@ export default function TicketThermiqueModele({
           borderBottom: isA4 ? '1.5px solid #000' : '1px dashed #000',
           paddingBottom: isA4 ? '7px' : '4px',
           marginBottom: isA4 ? '7px' : '4px',
+          display: isA4 ? 'flex' : 'block',
+          alignItems: isA4 ? 'flex-start' : undefined,
+          gap: isA4 ? '10px' : undefined,
         }}
       >
-        <div
-          style={{
-            fontWeight: 'bold',
-            fontSize: isA4 ? '16px' : is58 ? '11px' : '13px',
-            textTransform: 'uppercase',
-            letterSpacing: '0.3px',
-          }}
-        >
-          {nomEntreprise}
-        </div>
+        {logoEntreprise && (
+          <img
+            src={logoEntreprise}
+            alt={`Logo ${nomEntreprise}`}
+            style={{
+              maxHeight: isA4 ? '52px' : is58 ? '26px' : '34px',
+              maxWidth: isA4 ? '110px' : is58 ? '72px' : '96px',
+              objectFit: 'contain',
+              margin: isA4 ? '0' : '0 auto 3px',
+              display: 'block',
+              flexShrink: 0,
+            }}
+          />
+        )}
 
-        {mentionsEntete.length > 0 ? (
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div
             style={{
-              fontSize: isA4 ? '9px' : is58 ? '6.4px' : '7.3px',
-              marginTop: '2px',
-              display: 'flex',
-              flexWrap: 'wrap',
-              justifyContent: isA4 ? 'flex-start' : 'center',
-              gap: '2px 8px',
+              fontWeight: 'bold',
+              fontSize: isA4 ? '16px' : is58 ? '11px' : '13px',
+              textTransform: 'uppercase',
+              letterSpacing: '0.3px',
             }}
           >
-            {mentionsEntete.map((m, idx) => (
-              <span key={m.id || idx}>
-                <strong>{m.libelle} :</strong> {m.valeur}
-              </span>
-            ))}
+            {nomEntreprise}
           </div>
-        ) : (
-          <>
-            {(adresse || telephone) && (
-              <div style={{ fontSize: isA4 ? '9.5px' : is58 ? '6.8px' : '7.8px', marginTop: '2px' }}>
-                {[adresse, telephone && `Tél : ${telephone}`].filter(Boolean).join(' • ')}
-              </div>
-            )}
-            {infosLegales && (
-              <div style={{ fontSize: isA4 ? '8.8px' : is58 ? '6.5px' : '7.2px', marginTop: '1px' }}>
-                {infosLegales}
-              </div>
-            )}
-          </>
-        )}
+
+          {mentionsEntete.length > 0 ? (
+            <div
+              style={{
+                fontSize: isA4 ? '9px' : is58 ? '6.4px' : '7.3px',
+                marginTop: '2px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: isA4 ? 'flex-start' : 'center',
+                gap: '2px 8px',
+              }}
+            >
+              {mentionsEntete.map((m, idx) => (
+                <span key={m.id || idx}>
+                  <strong>{m.libelle} :</strong> {m.valeur}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <>
+              {(adresse || telephone) && (
+                <div style={{ fontSize: isA4 ? '9.5px' : is58 ? '6.8px' : '7.8px', marginTop: '2px' }}>
+                  {[adresse, telephone && `Tél : ${telephone}`].filter(Boolean).join(' • ')}
+                </div>
+              )}
+              {infosLegales && (
+                <div style={{ fontSize: isA4 ? '8.8px' : is58 ? '6.5px' : '7.2px', marginTop: '1px' }}>
+                  {infosLegales}
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* ZONE INFÉRIEURE D'EN-TÊTE : INFORMATIONS DE LA FACTURE / TICKET */}
