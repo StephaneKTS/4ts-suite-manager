@@ -1228,6 +1228,75 @@ const entrepriseActive = (() => {
     }
   };
 
+const verifierLicenceLectureSeule = (userObjSession) => {
+    if (typeof window === 'undefined') return false;
+    const clesFlag = [
+      `4ts_licence_expiree_${entrepriseId}`,
+      '4ts_mode_lecture_seule',
+      '4ts_licence_lecture_seule',
+    ];
+    for (const k of clesFlag) {
+      const val = localStorage.getItem(k);
+      if (val === '1' || val === 'true') return true;
+    }
+
+    const clesObjet = [
+      `4ts_entreprise_${entrepriseId}`,
+      '4ts_entreprise_active',
+      'entrepriseActive',
+      'entreprise_active',
+    ];
+    for (const k of clesObjet) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const statut = String(
+          parsed?.statut_licence || parsed?.statut || parsed?.licence_statut || ''
+        ).toUpperCase();
+        const dateExp = parsed?.date_expiration || parsed?.expiration_licence || parsed?.expire_le;
+        const expireParDate = dateExp ? Date.parse(dateExp) < Date.now() : false;
+        if (
+          parsed?.licence_expiree === true ||
+          parsed?.lecture_seule === true ||
+          statut.includes('EXPIRE') ||
+          statut.includes('SUSPEND') ||
+          expireParDate
+        ) {
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    return Boolean(userObjSession?.lecture_seule || userObjSession?.licence_expiree);
+  };
+
+  const appliquerPermissionsEffectives = (userObjSession) => {
+    const base = userObjSession?.permissions
+      ? userObjSession.permissions['ventes_historiques'] ||
+        userObjSession.permissions['caisse'] ||
+        userObjSession.permissions['ventes'] ||
+        {}
+      : {};
+
+    if (verifierLicenceLectureSeule(userObjSession)) {
+      setPermissions({
+        lecture: true,
+        creation: false,
+        modification: false,
+        suppression: false,
+      });
+      return;
+    }
+
+    setPermissions({
+      lecture: base.lecture ?? true,
+      creation: base.creation ?? true,
+      modification: base.modification ?? false,
+      suppression: base.suppression ?? false,
+    });
+  };
+
   const chargerDonneesEtPermissions = async ({ afficherIndicateur = false } = {}) => {
     if (chargementEnCoursRef.current) return;
     chargementEnCoursRef.current = true;
@@ -1259,28 +1328,17 @@ const entrepriseActive = (() => {
           ).toUpperCase();
 
           setCaissierNomActuel(nomReelCaissier);
+} catch (_) {
+  nomRoleUser = 'UTILISATEUR';
+}
+} // <-- ferme if (utilisateurConnecteStr)
 
-          if (userObjSession.permissions) {
-            const pHist =
-              userObjSession.permissions['ventes_historiques'] ||
-              userObjSession.permissions['caisse'] ||
-              userObjSession.permissions['ventes'];
-            if (pHist) {
-              setPermissions({
-                lecture: pHist.lecture ?? true,
-                creation: pHist.creation ?? true,
-                modification: pHist.modification ?? false,
-                suppression: pHist.suppression ?? false,
-              });
-            }
-          }
-        } catch (e) {
-          setCaissierNomActuel(nomReelCaissier);
-        }
-      } else {
+         try {
+        appliquerPermissionsEffectives(userObjSession);
+      } catch (e) {
         setCaissierNomActuel(nomReelCaissier);
       }
-
+       
       const rawActuel = localSync.recupererDonneesLocales(cacheKey, {
         ignorerExpiration: true,
       });
@@ -2345,9 +2403,7 @@ const imprimerProforma = (proforma) => {
 
     // Ferme l'aperçu/mode impression et revient à la fenêtre de facturation
     setDocumentImpressionMode(null);
-    setAfficherApercuImpression?.(false);
-    setModeImpression?.(false);
-    setOngletActif?.('FACTURATION');
+    
   };
 
   const mediaQueryList = window.matchMedia ? window.matchMedia('print') : null;
@@ -4171,13 +4227,22 @@ const validerClotureCaisseEtVerser = async (e) => {
   const ticketImpressionActif = ticketSelectionne || ticketDernierValide || null;
 
   const declencherImpressionSecurisee = (ticketCible, { retourVente = false } = {}) => {
-  const ticketAImprimer = ticketCible || ticketImpressionActif || null;
-  if (!ticketAImprimer) {
+  const ticketAImprimer =
+    ticketCible ||
+    ticketSelectionne ||
+    ticketDernierValide ||
+    (Array.isArray(ventes) && ventes.length > 0 ? ventes[0] : null) ||
+    null;
+
+  if (!ticketAImprimer && documentImpressionMode !== 'PROFORMAT') {
     setModalAlerteMessage("Aucun ticket récent ou sélectionné à imprimer.");
     return;
   }
 
-  setTicketSelectionne(ticketAImprimer);
+  if (ticketAImprimer) {
+    setDocumentImpressionMode('TICKET');
+    setTicketSelectionne(ticketAImprimer);
+  }
   fermerModalesApresPrintRef.current = retourVente;
 
   let nettoye = false;
@@ -4211,8 +4276,8 @@ const validerClotureCaisseEtVerser = async (e) => {
   requestAnimationFrame(() => {
     setTimeout(() => {
       window.print();
-      setTimeout(nettoyerApresImpression, 800);
-    }, 60);
+      setTimeout(nettoyerApresImpression, 1200);
+    }, 80);
   });
 };
 
@@ -4222,7 +4287,7 @@ const validerClotureCaisseEtVerser = async (e) => {
   );
 
   return (
-    <div className="h-full max-h-[82vh] flex flex-col space-y-1 text-[10px] font-sans overflow-hidden text-slate-900">
+    <div className="no-print h-full max-h-[82vh] flex flex-col space-y-1 text-[10px] font-sans overflow-hidden text-slate-900">
 
       {modalConfirmationData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 animate-in fade-in duration-200">
@@ -4283,109 +4348,55 @@ const validerClotureCaisseEtVerser = async (e) => {
 
       <style dangerouslySetInnerHTML={{ __html: `
   @media print {
-    html, body {
-      width: 100% !important;
-      min-width: 100% !important;
-      height: auto !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      overflow: visible !important;
-      background: #ffffff !important;
-    }
-
-    body * {
-      visibility: hidden !important;
-    }
-
-    .ticket-impression-container,
-    .ticket-impression-container * {
-      visibility: visible !important;
-      box-sizing: border-box !important;
-    }
-
-    .ticket-impression-container {
-      display: block !important;
-      position: static !important;
-      float: none !important;
-      inset: auto !important;
-      margin: 0 !important;
-      background: #ffffff !important;
-      color: #000000 !important;
-      overflow: visible !important;
-      transform: none !important;
-    }
-
-    ${formatImpression === 'TICKET_80' ? `
-      @page {
-        size: auto;
-        margin: 0mm;
-      }
-      .ticket-impression-container {
-        width: 100% !important;
-        max-width: 100% !important;
-        padding: 1.5mm 2mm 4mm 2mm !important;
-        font-family: 'Courier New', Courier, monospace !important;
-        font-size: 8.5px !important;
-        line-height: 1.25 !important;
-      }
-      .ticket-impression-container table {
-        width: 100% !important;
-        max-width: 100% !important;
-        table-layout: fixed !important;
-        border-collapse: collapse !important;
-      }
-      .ticket-impression-container th,
-      .ticket-impression-container td {
-        padding: 2px 1px !important;
-        overflow-wrap: anywhere !important;
-        word-break: break-word !important;
-      }
-    ` : `
-      @page {
-        size: A4 portrait;
-        margin: 8mm;
-      }
-      .ticket-impression-container {
-        width: 100% !important;
-        max-width: 100% !important;
-        padding: 0 !important;
-        font-family: Arial, Helvetica, sans-serif !important;
-        font-size: 11px !important;
-        line-height: 1.35 !important;
-      }
-      .ticket-impression-container > div,
-      .ticket-impression-container .table-a4,
-      .ticket-impression-container table {
-        width: 100% !important;
-        max-width: 100% !important;
-      }
-      .ticket-impression-container table {
-        table-layout: auto !important;
-        border-collapse: collapse !important;
-      }
-      .ticket-impression-container th,
-      .ticket-impression-container td {
-        padding: 5px 6px !important;
-        white-space: nowrap !important;
-      }
-      .ticket-impression-container td:nth-child(2),
-      .ticket-impression-container th:nth-child(2) {
-        width: 42% !important;
-        white-space: normal !important;
-        overflow-wrap: anywhere !important;
-      }
-      .ticket-impression-container .bloc-total-a4 {
-        width: 100% !important;
-        display: flex !important;
-        justify-content: flex-end !important;
-        break-inside: avoid !important;
-        page-break-inside: avoid !important;
-      }
-    `}
+  @page {
+    size: auto;
+    margin: 2mm;
   }
+
+  html,
+  body,
+  #__next,
+  main,
+  [data-testid="dashboard-root"],
+  .ticket-impression-root,
+  .ticket-impression-container {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    position: static !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .no-print,
+  .no-print * {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  .ticket-impression-container,
+  .ticket-impression-container * {
+    visibility: visible !important;
+  }
+
+  .ticket-impression-container {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    z-index: 2147483647 !important;
+  }
+}
 ` }} />
 
-      <div className="ticket-impression-container hidden">
+      <div
+  className="ticket-impression-root ticket-impression-container hidden print:block bg-white text-black"
+  data-print-mode={documentImpressionMode || 'TICKET'}
+>
         {documentImpressionMode === 'PROFORMAT' && proformaSelectionnee ? (
           <div style={{ width: '100%', boxSizing: 'border-box' }}>
             <div style={{ textAlign: 'center', borderBottom: '2px solid #000', paddingBottom: '6px', marginBottom: '8px' }}>
