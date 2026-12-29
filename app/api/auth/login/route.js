@@ -27,6 +27,11 @@ const telCanon = (v) => {
   return d;
 };
 
+const local9 = (v) => {
+  const c = telCanon(v);
+  return c.startsWith('237') && c.length > 9 ? c.slice(3) : c;
+};
+
 const verifierMotDePasse = (stocke, fourni) => {
   if (!stocke || !fourni) return false;
   const a = String(stocke).trim();
@@ -76,6 +81,7 @@ export async function POST(request) {
     const mdpFourni = String(
       body?.mot_de_passe ?? body?.password ?? body?.pin ?? body?.code_pin ?? ''
     ).trim();
+    const entrepriseParam = String(body?.entreprise ?? body?.id_entreprise ?? '').trim();
 
     if (!idBrut || !mdpFourni) {
       return NextResponse.json(
@@ -86,6 +92,7 @@ export async function POST(request) {
 
     const idLower = idBrut.toLowerCase();
     const telCible = telCanon(idBrut);
+    const local9Cible = local9(idBrut);
 
     const { data: rows, error } = await supabaseAdmin
       .from('utilisateurs')
@@ -123,7 +130,7 @@ export async function POST(request) {
         candidats[0];
     }
 
-    // Fallback sur `entreprises` si aucun utilisateur trouvé ou mot de passe admin non encore synchronisé
+    // Fallback sur `entreprises`
     if (!user) {
       const { data: entsRows, error: errEnts } = await supabaseAdmin
         .from('entreprises')
@@ -151,49 +158,171 @@ export async function POST(request) {
         );
       });
 
-      if (!entMatch) {
+      if (entMatch) {
+        entreprise = entMatch;
+        const modPrincipal = String(
+          entMatch.module_actif ||
+            (Array.isArray(entMatch.espaces_souscrits) && entMatch.espaces_souscrits[0]) ||
+            'BOUTIQUE'
+        )
+          .trim()
+          .toUpperCase()
+          .replace('ESPACE_', '');
+
+        const modulesCibles =
+          Array.isArray(entMatch.espaces_souscrits) && entMatch.espaces_souscrits.length > 0
+            ? entMatch.espaces_souscrits.map((m) => String(m).toUpperCase())
+            : [modPrincipal];
+
+        const adminPayload = {
+          id_entreprise: entMatch.id_entreprise,
+          nom_complet: entMatch.nom_entreprise || entMatch.id_entreprise,
+          email: entMatch.email || null,
+          telephone: telCanon(entMatch.telephone) || entMatch.telephone || null,
+          mot_de_passe: mdpFourni,
+          nom_role: 'ADMINISTRATEUR',
+          statut: 'ACTIF',
+          acces_application: true,
+          module: modPrincipal,
+          modules_cibles: modulesCibles,
+          permissions: { _plein_acces: true },
+        };
+
+        const { data: insertedAdmin } = await supabaseAdmin
+          .from('utilisateurs')
+          .insert(adminPayload)
+          .select('*')
+          .maybeSingle();
+
+        user = insertedAdmin || { id: `auto-${entMatch.id_entreprise}`, ...adminPayload };
+      }
+    }
+
+    // Fallback partenaire livraison (`partenaire_livraison_acces`)
+    if (!user) {
+      let queryPart = supabaseAdmin
+        .from('partenaire_livraison_acces')
+        .select('*')
+        .eq('actif', true)
+        .eq('module', 'LIVRAISON');
+
+      if (entrepriseParam) {
+        queryPart = queryPart.eq('id_entreprise', entrepriseParam);
+      }
+
+      const { data: partRows } = await queryPart;
+      const identCandidates = new Set(
+        [idLower, local9Cible, telCible].filter(Boolean)
+      );
+
+      const partMatch = (partRows || []).find((r) => {
+        const idRow = String(r.identifiant_connexion || '').trim().toLowerCase();
+        const idRowLocal = local9(idRow);
+        const matchIdent =
+          identCandidates.has(idRow) || (idRowLocal && identCandidates.has(idRowLocal));
+        if (!matchIdent) return false;
+        return (
+          verifierMotDePasse(r.mot_de_passe, mdpFourni) ||
+          verifierMotDePasse(r.mot_de_passe_hash, mdpFourni)
+        );
+      });
+
+      if (!partMatch) {
         return NextResponse.json(
           { ok: false, error: 'Identifiant ou mot de passe incorrect. Accès non autorisé.' },
           { status: 401 }
         );
       }
 
-      entreprise = entMatch;
-      const modPrincipal = String(
-        entMatch.module_actif ||
-          (Array.isArray(entMatch.espaces_souscrits) && entMatch.espaces_souscrits[0]) ||
-          'BOUTIQUE'
-      )
-        .trim()
-        .toUpperCase()
-        .replace('ESPACE_', '');
+      const entrepriseIdPart = String(partMatch.id_entreprise || '').trim();
+      const fournisseurIdPart = String(partMatch.id_fournisseur || '').trim();
 
-      const modulesCibles =
-        Array.isArray(entMatch.espaces_souscrits) && entMatch.espaces_souscrits.length > 0
-          ? entMatch.espaces_souscrits.map((m) => String(m).toUpperCase())
-          : [modPrincipal];
+      const [resEntPart, resFournPart, resMatPart] = await Promise.all([
+        supabaseAdmin
+          .from('entreprises')
+          .select('*')
+          .eq('id_entreprise', entrepriseIdPart)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('fournisseurs')
+          .select('id, nom_fournisseur, telephone, email, id_depot, statut_stockage')
+          .eq('id', fournisseurIdPart)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('partenaire_livraison_matrices')
+          .select('*')
+          .eq('id_entreprise', entrepriseIdPart)
+          .eq('id_fournisseur', fournisseurIdPart)
+          .maybeSingle(),
+      ]);
 
-      const adminPayload = {
-        id_entreprise: entMatch.id_entreprise,
-        nom_complet: entMatch.nom_entreprise || entMatch.id_entreprise,
-        email: entMatch.email || null,
-        telephone: telCanon(entMatch.telephone) || entMatch.telephone || null,
-        mot_de_passe: mdpFourni,
-        nom_role: 'ADMINISTRATEUR',
-        statut: 'ACTIF',
-        acces_application: true,
-        module: modPrincipal,
-        modules_cibles: modulesCibles,
-        permissions: { _plein_acces: true },
+      const entPart = resEntPart?.data || null;
+      const fournPart = resFournPart?.data || null;
+      const matricePart = resMatPart?.data || {
+        preset_code: 'PARTENAIRE_SAISIE',
+        voir_stocks: true,
+        voir_rapports_stock: true,
+        voir_livraisons: true,
+        voir_rapports_livraison: true,
+        creer_commande_livraison: true,
+        modifier_statut_commande: false,
+        assigner_livreur: false,
+        cloturer_livraison: false,
+        acces_actions_superviseur: false,
       };
 
-      const { data: insertedAdmin } = await supabaseAdmin
-        .from('utilisateurs')
-        .insert(adminPayload)
-        .select('*')
-        .maybeSingle();
+      const nomPartenaire = String(
+        fournPart?.nom_fournisseur || partMatch.identifiant_connexion || 'PARTENAIRE'
+      ).toUpperCase();
 
-      user = insertedAdmin || { id: `auto-${entMatch.id_entreprise}`, ...adminPayload };
+      const sessionPartenaire = {
+        id_entreprise: entrepriseIdPart,
+        id_fournisseur: fournisseurIdPart,
+        nom_fournisseur: nomPartenaire,
+        identifiant_connexion: String(partMatch.identifiant_connexion || idBrut),
+        module: 'LIVRAISON',
+        id_depot: fournPart?.id_depot || null,
+        statut_stockage: fournPart?.statut_stockage || 'AVEC_STOCKAGE',
+        doit_changer_mot_de_passe: Boolean(partMatch.doit_changer_mot_de_passe),
+        matrice: matricePart,
+        connecte_le: Date.now(),
+      };
+
+      const licenceExpireePart = Boolean(entPart && estLicenceExpiree(entPart));
+      const sessionTokenPart = crypto.randomBytes(24).toString('hex');
+
+      return NextResponse.json({
+        ok: true,
+        estPartenaireLivraison: true,
+        token: sessionTokenPart,
+        sessionToken: sessionTokenPart,
+        entrepriseId: entrepriseIdPart,
+        nomUtilisateur: nomPartenaire,
+        nomEntreprise: entPart?.nom_entreprise || entrepriseIdPart,
+        permissions: {
+          _partenaire_livraison: true,
+          fournisseurs: true,
+          ...matricePart,
+        },
+        moduleActif: 'LIVRAISON',
+        licenceExpiree: licenceExpireePart,
+        modeLectureSeule: licenceExpireePart,
+        sessionPartenaire,
+        utilisateur: {
+          id: fournisseurIdPart,
+          nom_complet: nomPartenaire,
+          prenom: 'PARTENAIRE',
+          email: fournPart?.email || '',
+          telephone: fournPart?.telephone || idBrut,
+          nom_role: 'PARTENAIRE_LIVRAISON',
+          role: 'PARTENAIRE_LIVRAISON',
+          modules_cibles: ['LIVRAISON'],
+          id_entreprise: entrepriseIdPart,
+          partenaire_livraison: sessionPartenaire,
+          has_password: true,
+        },
+        entreprise: entPart || null,
+      });
     }
 
     if (user.acces_application === false) {

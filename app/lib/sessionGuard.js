@@ -21,10 +21,17 @@ const CLES_SESSION_LOCAL = [
   'entreprise_id',
   'id_entreprise',
   'utilisateur_connecte',
+  '4ts_user',
+  '4ts_user_email',
+  '4ts_session_token',
   'permissions_utilisateur',
   'moduleActif',
   'module_actif',
+  'partenaire_livraison_session',
+  'partenaire_livraison_matrice',
   '4ts_connexion_hors_ligne',
+  '4ts_mode_lecture_seule',
+  '4ts_licence_expiree',
   CLE_LAST_ACTIVE,
   CLE_CLOSED_AT,
   CLE_RELOAD_UNTIL,
@@ -43,7 +50,8 @@ function possedeIdentiteLocale() {
         localStorage.getItem('utilisateurConnecte') ||
         localStorage.getItem('utilisateur_connecte') ||
         localStorage.getItem('emailConnecte') ||
-        localStorage.getItem('telephoneConnecte')
+        localStorage.getItem('telephoneConnecte') ||
+        localStorage.getItem('partenaire_livraison_session')
     );
   } catch (e) {
     return false;
@@ -120,6 +128,7 @@ export function purgerSessionActive(supabaseClient = null) {
     sessionStorage.removeItem(CLE_SESSION_ACTIVE);
     sessionStorage.removeItem(CLE_DASH_ACTIVITY);
     sessionStorage.removeItem(CLE_DASH_CLOSED);
+    sessionStorage.removeItem('4ts_session_token');
     CLES_SESSION_LOCAL.forEach((cle) => localStorage.removeItem(cle));
     Object.keys(localStorage).forEach((cle) => {
       if (cle.startsWith('sb-') && cle.endsWith('-auth-token')) {

@@ -241,7 +241,6 @@ export default function ConnexionEntreprise() {
 
     purgerSessionActive();
 
-    // Pré-remplissage uniquement de l'identifiant (jamais du mot de passe) après souscription
     let identifiantInitial = '';
     if (typeof window !== 'undefined') {
       try {
@@ -514,6 +513,128 @@ export default function ConnexionEntreprise() {
     };
   };
 
+  const tenterConnexionPartenaireLivraison = async (cleanIdentifiant, cleanPin) => {
+    if (typeof navigator === 'undefined' || !navigator.onLine) {
+      return { ok: false, reseau: false };
+    }
+
+    let entrepriseParam = '';
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        entrepriseParam = String(params.get('entreprise') || '').trim();
+      } catch (e) {}
+    }
+
+    const estEmail = cleanIdentifiant.includes('@');
+    const identNormalise = estEmail
+      ? cleanIdentifiant.toLowerCase()
+      : local9Safe(normaliserTelephoneCanonique(cleanIdentifiant)) || cleanIdentifiant.trim();
+
+    try {
+      let query = supabase
+        .from('partenaire_livraison_acces')
+        .select('*')
+        .eq('actif', true)
+        .eq('module', 'LIVRAISON')
+        .eq('identifiant_connexion', identNormalise);
+
+      if (entrepriseParam) {
+        query = query.eq('id_entreprise', entrepriseParam);
+      }
+
+      const { data: rows, error, timeout } = await localSync.avecTimeout(
+        query,
+        TIMEOUT_AUTH_RAPIDE_MS
+      );
+
+      if (timeout || error || !Array.isArray(rows) || rows.length === 0) {
+        return { ok: false, reseau: Boolean(timeout) };
+      }
+
+      const ligne = rows.find(
+        (r) =>
+          verifierMotDePasseCache(r.mot_de_passe, cleanPin) ||
+          verifierMotDePasseCache(r.mot_de_passe_hash, cleanPin)
+      );
+
+      if (!ligne?.id_entreprise || !ligne?.id_fournisseur) {
+        return { ok: false, reseau: true };
+      }
+
+      const entrepriseIdCible = String(ligne.id_entreprise).trim();
+      const fournisseurIdCible = String(ligne.id_fournisseur).trim();
+
+      const [resFournisseur, resMatrice] = await Promise.all([
+        localSync.avecTimeout(
+          supabase
+            .from('fournisseurs')
+            .select('id, nom_fournisseur, telephone, email, id_depot, statut_stockage')
+            .eq('id', fournisseurIdCible)
+            .maybeSingle(),
+          TIMEOUT_AUTH_RAPIDE_MS
+        ),
+        localSync.avecTimeout(
+          supabase
+            .from('partenaire_livraison_matrices')
+            .select('*')
+            .eq('id_entreprise', entrepriseIdCible)
+            .eq('id_fournisseur', fournisseurIdCible)
+            .maybeSingle(),
+          TIMEOUT_AUTH_RAPIDE_MS
+        ),
+      ]);
+
+      const fournisseur = resFournisseur?.data || null;
+      const matrice = resMatrice?.data || {
+        preset_code: 'PARTENAIRE_SAISIE',
+        voir_stocks: true,
+        voir_rapports_stock: true,
+        voir_livraisons: true,
+        voir_rapports_livraison: true,
+        creer_commande_livraison: true,
+        modifier_statut_commande: false,
+        assigner_livreur: false,
+        cloturer_livraison: false,
+        acces_actions_superviseur: false,
+      };
+
+      const nomPartenaire = String(
+        fournisseur?.nom_fournisseur || ligne.identifiant_connexion || 'PARTENAIRE'
+      ).toUpperCase();
+
+      const sessionPartenaire = {
+        id_entreprise: entrepriseIdCible,
+        id_fournisseur: fournisseurIdCible,
+        nom_fournisseur: nomPartenaire,
+        identifiant_connexion: String(ligne.identifiant_connexion || identNormalise),
+        module: 'LIVRAISON',
+        id_depot: fournisseur?.id_depot || null,
+        statut_stockage: fournisseur?.statut_stockage || 'AVEC_STOCKAGE',
+        doit_changer_mot_de_passe: Boolean(ligne.doit_changer_mot_de_passe),
+        matrice,
+        connecte_le: Date.now(),
+      };
+
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('partenaire_livraison_session', JSON.stringify(sessionPartenaire));
+        localStorage.setItem('partenaire_livraison_matrice', JSON.stringify(matrice));
+      }
+
+      return {
+        ok: true,
+        entrepriseIdCible,
+        nomPartenaire,
+        moduleActif: 'LIVRAISON',
+        matrice,
+        sessionPartenaire,
+        fournisseur,
+      };
+    } catch (e) {
+      return { ok: false, reseau: false };
+    }
+  };
+
   const finaliserConnexionEtRediriger = ({
     cleanIdentifiant,
     cleanPin,
@@ -532,6 +653,8 @@ export default function ConnexionEntreprise() {
     modeLectureSeule = false,
     licenceExpiree = false,
     enregistrerCache = true,
+    estPartenaireLivraison = false,
+    sessionPartenaire = null,
   }) => {
     if (redirectionLanceeRef.current) return;
     redirectionLanceeRef.current = true;
@@ -551,6 +674,12 @@ export default function ConnexionEntreprise() {
       if (entTrim) {
         localStorage.removeItem(`4ts_nav_state_${entTrim}`);
         sessionStorage.removeItem(`4ts_nav_state_${entTrim}`);
+      }
+      if (estPartenaireLivraison && sessionPartenaire) {
+        localStorage.setItem('partenaire_livraison_session', JSON.stringify(sessionPartenaire));
+        if (sessionPartenaire.matrice) {
+          localStorage.setItem('partenaire_livraison_matrice', JSON.stringify(sessionPartenaire.matrice));
+        }
       }
     } catch (e) {}
 
@@ -628,7 +757,10 @@ export default function ConnexionEntreprise() {
     localStorage.setItem('module_actif', moduleActifEntreprise);
 
     setPinCode('');
-    router.replace(`/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}`);
+    const cibleUrl = estPartenaireLivraison
+      ? `/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}&module=LIVRAISON&partenaire=1`
+      : `/dashboard?entreprise=${encodeURIComponent(entrepriseIdCible)}`;
+    router.replace(cibleUrl);
   };
 
   const revaliderEnArrierePlan = async (
@@ -749,6 +881,14 @@ export default function ConnexionEntreprise() {
     const estRechercheTelephone = !estEmail && telVariantes.length > 0;
     const isStrictEntrepriseId = /^4TS-/i.test(cleanIdentifiant);
 
+    let entrepriseQuery = '';
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        entrepriseQuery = String(params.get('entreprise') || '').trim();
+      } catch (e) {}
+    }
+
     const reseauDisponible = typeof window !== 'undefined' && navigator.onLine;
 
     if (reseauDisponible) {
@@ -764,6 +904,7 @@ export default function ConnexionEntreprise() {
             identifiant: cleanIdentifiant,
             mot_de_passe: cleanPin,
             pin: cleanPin,
+            ...(entrepriseQuery ? { entreprise: entrepriseQuery } : {}),
           }),
         });
         clearTimeout(timer);
@@ -801,31 +942,67 @@ export default function ConnexionEntreprise() {
             modeLectureSeule: Boolean(data?.modeLectureSeule),
             licenceExpiree: Boolean(data?.licenceExpiree),
             enregistrerCache: true,
+            estPartenaireLivraison: Boolean(data?.estPartenaireLivraison),
+            sessionPartenaire: data?.sessionPartenaire || null,
           });
-          setLoading(false);
-          return;
-        }
-
-        if (res.status !== 404 && res.status < 500) {
-          setErrorMsg(
-            data?.error || 'Identifiant ou mot de passe incorrect. Accès non autorisé.'
-          );
           setLoading(false);
           return;
         }
       } catch (err) {
         clearTimeout(timer);
         if (!estErreurReseau(err) && navigator.onLine) {
-          setErrorMsg('Identifiant ou mot de passe incorrect. Accès non autorisé.');
-          setLoading(false);
-          return;
+          // On laisse le repli partenaire / base vérifier avant d'échouer
+        } else {
+          setHorsLigneOuLent(true);
         }
-        setHorsLigneOuLent(true);
       }
     } else {
       setHorsLigneOuLent(true);
     }
 
+    // 1. Vérification directe en base sur l'identifiant unique du partenaire (secours si API indisponible)
+    if (reseauDisponible) {
+      const partenaireAuth = await tenterConnexionPartenaireLivraison(cleanIdentifiant, cleanPin);
+      if (partenaireAuth.ok) {
+        finaliserConnexionEtRediriger({
+          cleanIdentifiant,
+          cleanPin,
+          mdpStocke: cleanPin,
+          entrepriseIdCible: partenaireAuth.entrepriseIdCible,
+          nomUtilisateurConnecte: partenaireAuth.nomPartenaire,
+          nomEntreprise: partenaireAuth.entrepriseIdCible,
+          matrixPermissions: {
+            _partenaire_livraison: true,
+            fournisseurs: true,
+            ...partenaireAuth.matrice,
+          },
+          moduleActifEntreprise: 'LIVRAISON',
+          sessionUtilisateurObj: {
+            id: partenaireAuth.sessionPartenaire.id_fournisseur,
+            nom_complet: partenaireAuth.nomPartenaire,
+            prenom: 'PARTENAIRE',
+            email: partenaireAuth.fournisseur?.email || '',
+            telephone: partenaireAuth.fournisseur?.telephone || cleanIdentifiant,
+            nom_role: 'PARTENAIRE_LIVRAISON',
+            role: 'PARTENAIRE_LIVRAISON',
+            modules_cibles: ['LIVRAISON'],
+            id_entreprise: partenaireAuth.entrepriseIdCible,
+            partenaire_livraison: partenaireAuth.sessionPartenaire,
+          },
+          estEmail,
+          lowerEmail,
+          estRechercheTelephone,
+          connexionHorsLigne: false,
+          enregistrerCache: true,
+          estPartenaireLivraison: true,
+          sessionPartenaire: partenaireAuth.sessionPartenaire,
+        });
+        setLoading(false);
+        return;
+      }
+    }
+
+    // 2. Repli cache hors ligne (uniquement si hors ligne)
     let resultatCache = tenterConnexionDepuisCacheLocal(cleanIdentifiant, cleanPin);
     if (!resultatCache.session && typeof localSync?.chargerCoffreAuth === 'function') {
       const itemsIdb = await localSync.chargerCoffreAuth();

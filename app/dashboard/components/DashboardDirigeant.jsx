@@ -176,6 +176,7 @@ export default function DashboardDirigeant({
     tresorerieJournalManuel: 0,
     tresorerieCreancesClients: 0,
     repartitionPaiements: [],
+    articlesRupture: [],
     sourceDisponible: false,
   });
 
@@ -184,6 +185,8 @@ export default function DashboardDirigeant({
   const [erreur, setErreur] = useState('');
   const [detailModale, setDetailModale] = useState(null);
   const [modaleChoixModuleOuverte, setModaleChoixModuleOuverte] = useState(false);
+  const [modaleRupturesOuverte, setModaleRupturesOuverte] = useState(false);
+  const [rechercheRupture, setRechercheRupture] = useState('');
 
   const debounceTimerRef = useRef(null);
   const reconnectTimerRef = useRef(null);
@@ -280,7 +283,9 @@ export default function DashboardDirigeant({
             appliquerFiltreModuleRequete(
               supabase
                 .from('articles_stock')
-                .select('id, id_article, Prix_Achat, prix_achat, Prix_Vente, prix_vente, module')
+                .select(
+                  'id_article, Code_Barre, Designation, Famille, Prix_Achat, Prix_Vente, Quantite_Stock, Seuil_Alerte, suivi_stock, module'
+                )
                 .eq('id_entreprise', entrepriseId)
             ).range(debut, fin)
           ),
@@ -342,30 +347,54 @@ export default function DashboardDirigeant({
         ]);
 
         const mapArticles = new Map();
-        if (
+        const articlesFiltresBruts =
           articlesFiltreRes.status === 'fulfilled' &&
           !articlesFiltreRes.value.error &&
           Array.isArray(articlesFiltreRes.value.data)
-        ) {
-          articlesFiltreRes.value.data
-            .filter((a) => correspondModuleFiltre(a.module))
-            .forEach((a) => {
-              const key = String(a.id_article ?? a.id ?? '').trim();
-              if (key) mapArticles.set(key, a);
-            });
-        }
+            ? articlesFiltreRes.value.data
+            : [];
 
-        const mapArticlesBoutique = new Map();
-        if (
+        const articlesBoutiqueBruts =
           articlesBoutiqueRes.status === 'fulfilled' &&
           !articlesBoutiqueRes.value.error &&
           Array.isArray(articlesBoutiqueRes.value.data)
-        ) {
-          articlesBoutiqueRes.value.data.forEach((a) => {
-            const key = String(a.id_article ?? a.id ?? '').trim();
-            if (key) mapArticlesBoutique.set(key, a);
-          });
-        }
+            ? articlesBoutiqueRes.value.data
+            : [];
+
+        const sourceArticlesRows =
+          articlesFiltresBruts.length > 0 ? articlesFiltresBruts : articlesBoutiqueBruts;
+
+        const articlesFiltresRows = sourceArticlesRows.filter((a) =>
+          correspondModuleFiltre(a.module)
+        );
+
+        articlesFiltresRows.forEach((a) => {
+          const key = String(a.id_article ?? a.id ?? '').trim();
+          if (key) mapArticles.set(key, a);
+        });
+
+        const articlesRupture = articlesFiltresRows
+          .filter((a) => {
+            const suivi = a.suivi_stock !== false;
+            const qte = Number(a.Quantite_Stock ?? a.quantite_stock ?? 0);
+            return suivi && Number.isFinite(qte) && qte <= 0;
+          })
+          .map((a, idx) => ({
+            id: a.id_article ?? a.id ?? idx,
+            designation: a.Designation || a.designation || `Article #${a.id_article ?? a.id ?? idx}`,
+            codeBarre: a.Code_Barre || '',
+            famille: a.Famille || '',
+            quantite: Number(a.Quantite_Stock ?? a.quantite_stock ?? 0),
+            seuil: Number(a.Seuil_Alerte ?? a.seuil_alerte ?? 0),
+            module: String(a.module || 'BOUTIQUE').toUpperCase().trim(),
+          }))
+          .sort((a, b) => a.designation.localeCompare(b.designation, 'fr', { sensitivity: 'base' }));
+
+        const mapArticlesBoutique = new Map();
+        articlesBoutiqueBruts.forEach((a) => {
+          const key = String(a.id_article ?? a.id ?? '').trim();
+          if (key) mapArticlesBoutique.set(key, a);
+        });
 
         const tarifsActifs =
           tarifsRes.status === 'fulfilled' &&
@@ -727,6 +756,7 @@ export default function DashboardDirigeant({
           tresorerieJournalManuel,
           tresorerieCreancesClients,
           repartitionPaiements,
+          articlesRupture,
           sourceDisponible,
         });
       } catch {
@@ -1018,6 +1048,17 @@ export default function DashboardDirigeant({
       ? metriquesReelles.repartitionPaiements
       : data?.series?.repartition_paiements || [];
 
+  const articlesRuptureFiltres = useMemo(() => {
+    const q = normaliserTexteSansAccent(rechercheRupture);
+    if (!q) return metriquesReelles.articlesRupture;
+    return metriquesReelles.articlesRupture.filter(
+      (art) =>
+        normaliserTexteSansAccent(art.designation).includes(q) ||
+        normaliserTexteSansAccent(art.codeBarre).includes(q) ||
+        normaliserTexteSansAccent(art.famille).includes(q)
+    );
+  }, [metriquesReelles.articlesRupture, rechercheRupture]);
+
   const modeConsolideActif = !estMonoModule && moduleFiltre === 'GLOBAL';
   const afficherBoutique = modeConsolideActif && modulesActifs.includes('BOUTIQUE');
   const afficherLivraison = modeConsolideActif && modulesActifs.includes('LIVRAISON');
@@ -1188,6 +1229,10 @@ export default function DashboardDirigeant({
   ]);
 
   const moduleAffiche = estMonoModule ? libelleModule(moduleUnique) : libelleModule(moduleFiltre);
+  const compteurRuptures =
+    metriquesReelles.articlesRupture.length > 0
+      ? metriquesReelles.articlesRupture.length
+      : (alertes.ruptures_stock ?? 0);
 
   return (
     <div className="space-y-4 text-slate-900">
@@ -1432,11 +1477,22 @@ export default function DashboardDirigeant({
 
       {/* Bande de synthèse filtrée strictement selon le module actif */}
       <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white to-slate-50/90 p-4 shadow-[0_12px_24px_-14px_rgba(15,23,42,0.35)] flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap gap-4 font-bold">
+        <div className="flex flex-wrap items-center gap-4 font-bold">
           {afficherSynthBoutique && (
             <>
               <span>Nombre de factures : {boutique.commandes_total ?? 0}</span>
-              <span>Ruptures stock : {alertes.ruptures_stock ?? 0}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setRechercheRupture('');
+                  setModaleRupturesOuverte(true);
+                }}
+                title="Cliquer pour afficher la liste des articles en rupture"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-rose-800 hover:bg-rose-100 hover:border-rose-300 transition cursor-pointer"
+              >
+                <span>Ruptures stock : {compteurRuptures}</span>
+                <span aria-hidden="true">↗</span>
+              </button>
               <span>Tickets annulés : {alertes.tickets_annules ?? 0}</span>
             </>
           )}
@@ -1454,6 +1510,77 @@ export default function DashboardDirigeant({
             .join(', ') || 'Aucun'}
         </span>
       </div>
+
+      {/* Modale Liste des articles en rupture de stock */}
+      {modaleRupturesOuverte && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-3 sm:p-6">
+          <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 px-5 py-4">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-black uppercase text-rose-800">
+                  {moduleAffiche}
+                </span>
+                <h3 className="mt-1 text-base font-black uppercase tracking-tight">
+                  Articles en rupture ({articlesRuptureFiltres.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModaleRupturesOuverte(false)}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+
+            <div className="border-b border-slate-100 px-5 py-3 bg-white">
+              <input
+                type="text"
+                value={rechercheRupture}
+                onChange={(e) => setRechercheRupture(e.target.value)}
+                placeholder="Rechercher un article (désignation, code-barre, famille)..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-900 outline-none focus:border-slate-400 focus:bg-white"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-3">
+              {articlesRuptureFiltres.length === 0 ? (
+                <div className="rounded-2xl border border-slate-100 bg-slate-50 p-6 text-center text-xs font-bold text-slate-500">
+                  Aucun article en rupture trouvé pour ce périmètre.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {articlesRuptureFiltres.map((art) => (
+                    <div
+                      key={art.id}
+                      className="flex items-center justify-between gap-3 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-black text-slate-900 truncate">{art.designation}</div>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap gap-2">
+                          <span>{art.module}</span>
+                          {art.famille && <span>· {art.famille}</span>}
+                          {art.codeBarre && <span>· {art.codeBarre}</span>}
+                          {art.seuil > 0 && <span>· Seuil : {art.seuil}</span>}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-black ${
+                          art.quantite < 0
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        Qté : {art.quantite}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modale Choix du module (uniquement si plusieurs modules souscrits) */}
       {modaleChoixModuleOuverte && !estMonoModule && (

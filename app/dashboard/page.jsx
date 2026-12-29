@@ -72,6 +72,89 @@ const CLE_NOUVELLE_CONNEXION = '4ts_nouvelle_connexion';
 
 const MODULES_SUPER_ADMIN_UNIQUEMENT = new Set(['super_admin_panel']);
 
+const GUIDE_PARTENAIRE_LIVRAISON = [
+  {
+    id: 'appli',
+    titre: '1. Présentation de l’application',
+    resume: '4TS Suite Manager (Module Livraison) permet de suivre vos stocks déposés, vos commandes et vos rapports depuis mobile, tablette ou ordinateur.',
+    etapes: [
+      'Ouvrez le lien HTTPS reçu par WhatsApp dans votre navigateur.',
+      'Installez l’application sur votre écran d’accueil (PWA) pour un accès rapide et une meilleure stabilité.',
+      'Les actions autorisées dépendent de votre matrice de permissions (saisie, consultation ou supervision).',
+    ],
+  },
+  {
+    id: 'connexion',
+    titre: '2. Comment se connecter',
+    resume: 'Utilisez l’identifiant sans indicatif (ex. 6XXXXXXXX ou email) et le mot de passe 4TS@... fournis par votre gestionnaire.',
+    etapes: [
+      'Vérifiez que l’identifiant et l’entreprise/module correspondent bien à votre accès.',
+      'Saisissez le mot de passe fourni puis validez la connexion.',
+      'Vous pouvez modifier votre mot de passe depuis votre espace une fois connecté.',
+    ],
+  },
+  {
+    id: 'commande',
+    titre: '3. Créer une commande de livraison',
+    resume: 'Saisissez une commande liée à votre dépôt partenaire ou à votre stock disponible selon vos droits.',
+    etapes: [
+      'Ouvrez l’onglet Livraisons / Commandes puis cliquez sur « + Nouvelle commande ».',
+      'Sélectionnez le destinataire, l’adresse/zone et les articles avec leurs quantités.',
+      'Contrôlez le récapitulatif et validez pour générer la commande et la mise à jour du suivi.',
+    ],
+  },
+  {
+    id: 'articles',
+    titre: '4. Consulter la liste des articles',
+    resume: 'Retrouvez l’ensemble des références rattachées à votre compte et à votre dépôt.',
+    etapes: [
+      'Accédez à la section Articles / Catalogue du module Livraison.',
+      'Utilisez la barre de recherche (nom, code ou référence) pour filtrer rapidement.',
+      'Cliquez sur une ligne pour consulter le détail, le conditionnement ou la disponibilité.',
+    ],
+  },
+  {
+    id: 'statistiques',
+    titre: '5. Lancer les statistiques sur un article',
+    resume: 'Analysez la rotation, les sorties et l’évolution d’un article précis avant de réapprovisionner.',
+    etapes: [
+      'Ouvrez la fiche de l’article ou sélectionnez-le dans la liste.',
+      'Cliquez sur « Statistiques » (ou l’icône graphique) pour charger l’historique.',
+      'Ajustez la période (jour, semaine, mois) pour comparer commandes, livraisons et ruptures.',
+    ],
+  },
+  {
+    id: 'rapport-stock',
+    titre: '6. Afficher un rapport de stock',
+    resume: 'Contrôlez les quantités disponibles, réservées et les écarts éventuels sur votre dépôt attitré.',
+    etapes: [
+      'Ouvrez Rapports > Rapport de stock.',
+      'Filtrez par dépôt partenaire, statut de stockage ou date de clôture.',
+      'Vérifiez le stock réel avant de lancer une nouvelle campagne de commandes.',
+    ],
+  },
+  {
+    id: 'rapport-livraison',
+    titre: '7. Consulter les rapports de livraison',
+    resume: 'Suivez l’état d’avancement des courses : en cours, livrées, reportées ou annulées.',
+    etapes: [
+      'Ouvrez Rapports > Rapports de livraison.',
+      'Filtrez par plage de dates, statut ou référence de bon.',
+      'Consultez ou exportez le récapitulatif pour votre rapprochement quotidien.',
+    ],
+  },
+  {
+    id: 'explorer',
+    titre: '8. Utiliser le menu gratuit Explorer',
+    resume: 'Le bouton Explorer sur l’écran de connexion permet de découvrir l’interface en lecture/démo sans compte partenaire.',
+    etapes: [
+      'Depuis la page de connexion, cliquez sur « Explorer ».',
+      'Parcourez les écrans de démonstration autorisés (les zones sensibles comme Comptabilité ou Mon Profil restent masquées).',
+      'Revenez ensuite sur la connexion pour saisir vos identifiants réels.',
+    ],
+  },
+];
+
 const BOUQUETS_FEUX_ARTIFICE = [
   { top: '28%', left: '22%', baseDelay: 0, colors: ['#f97316', '#facc15', '#ef4444', '#ffffff'] },
   { top: '24%', left: '78%', baseDelay: 600, colors: ['#22c55e', '#38bdf8', '#facc15', '#ffffff'] },
@@ -81,6 +164,26 @@ const BOUQUETS_FEUX_ARTIFICE = [
 ];
 
 const ANGLES_ETINCELLES = Array.from({ length: 14 }, (_, i) => (i * 360) / 14);
+
+function lireSessionPartenaireLocale(entrepriseIdCible) {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem('partenaire_livraison_session');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.id_fournisseur) return null;
+    if (
+      entrepriseIdCible &&
+      parsed.id_entreprise &&
+      String(parsed.id_entreprise) !== String(entrepriseIdCible)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    return null;
+  }
+}
 
 function obtenirCleJourLocal(date = new Date()) {
   const annee = date.getFullYear();
@@ -393,6 +496,7 @@ function DashboardContent() {
   const [mounted, setMounted] = useState(false);
   const [authentifie, setAuthentifie] = useState(false);
   const [modeExplorerPublic, setModeExplorerPublic] = useState(false);
+  const [sessionPartenaire, setSessionPartenaire] = useState(null);
 
   const [baseActive, setBaseActive] = useState('NOUVELLE');
   const clientActif = baseActive === 'ANCIENNE' ? supabaseAncien : supabase;
@@ -421,6 +525,9 @@ function DashboardContent() {
   const [ongletNavigation, setOngletNavigation] = useState('accueil');
   const [sousVuesModules, setSousVuesModules] = useState({});
   const [nombreCommandesEnAttente, setNombreCommandesEnAttente] = useState(0);
+
+  const [guideOuvert, setGuideOuvert] = useState(false);
+  const [chapitreGuideActif, setChapitreGuideActif] = useState(GUIDE_PARTENAIRE_LIVRAISON[0].id);
 
   const [moduleCourant, setModuleCourant] = useState('BOUTIQUE');
   const [utilisateurConnecte, setUtilisateurConnecte] = useState('');
@@ -517,6 +624,7 @@ function DashboardContent() {
     }
 
     if (estExplorerInvite) {
+      setSessionPartenaire(null);
       localStorage.setItem('4ts_mode_explorer_public', '1');
       localStorage.setItem('4ts_acces_gratuit_explorer', '1');
       localStorage.setItem('4ts_onglet_dashboard', 'explorer');
@@ -532,7 +640,12 @@ function DashboardContent() {
     }
 
     const idEntEffectif = entrepriseIdParam || session.entLocal || null;
-    const identifiantPresent = Boolean(session.userLocal || session.emailLocal);
+    const partSess = lireSessionPartenaireLocale(idEntEffectif);
+    setSessionPartenaire(partSess);
+
+    const identifiantPresent = Boolean(
+      session.userLocal || session.emailLocal || partSess?.id_fournisseur
+    );
 
     if (!identifiantPresent && !idEntEffectif) {
       setAuthentifie(false);
@@ -540,7 +653,7 @@ function DashboardContent() {
       return;
     }
 
-    const entrepriseFinale = idEntEffectif || session.entLocal || '';
+    const entrepriseFinale = idEntEffectif || partSess?.id_entreprise || session.entLocal || '';
     if (entrepriseFinale) {
       setEntrepriseId(entrepriseFinale);
       localStorage.setItem('entrepriseId', entrepriseFinale);
@@ -559,14 +672,21 @@ function DashboardContent() {
       effacerCleNavigation(entrepriseFinale);
     }
 
-    setUtilisateurConnecte(session.userLocal || session.emailLocal.toUpperCase() || 'UTILISATEUR');
+    if (partSess?.id_fournisseur) {
+      const nomPart = String(partSess.nom_fournisseur || partSess.nom || 'PARTENAIRE').toUpperCase();
+      setUtilisateurConnecte(nomPart);
+      setRoleUtilisateurConnecte('PARTENAIRE_LIVRAISON');
+      setModuleCourant('LIVRAISON');
+    } else {
+      setUtilisateurConnecte(session.userLocal || session.emailLocal.toUpperCase() || 'UTILISATEUR');
+      if (session.roleLocal) {
+        setRoleUtilisateurConnecte(session.roleLocal);
+      }
+      if (session.modLocal) {
+        setModuleCourant(session.modLocal);
+      }
+    }
     setEmailConnecte(session.emailLocal || '');
-    if (session.roleLocal) {
-      setRoleUtilisateurConnecte(session.roleLocal);
-    }
-    if (session.modLocal) {
-      setModuleCourant(session.modLocal);
-    }
 
     const changementEntrepriseUrl = Boolean(
       entrepriseIdParam && session.entLocal && entrepriseIdParam !== session.entLocal
@@ -587,10 +707,14 @@ function DashboardContent() {
             ? navSauvegardee.moduleActif
             : null;
         setModuleActif(modRestaure);
-        setOngletNavigation(navSauvegardee.ongletNavigation || 'accueil');
-        setVueDirigeantActive(Boolean(navSauvegardee.vueDirigeantActive));
+        setOngletNavigation(
+          partSess?.id_fournisseur && navSauvegardee.ongletNavigation === 'rapports'
+            ? 'accueil'
+            : navSauvegardee.ongletNavigation || 'accueil'
+        );
+        setVueDirigeantActive(partSess?.id_fournisseur ? false : Boolean(navSauvegardee.vueDirigeantActive));
         setSousVuesModules(navSauvegardee.sousVues || {});
-        if (navSauvegardee.moduleCourant) {
+        if (!partSess?.id_fournisseur && navSauvegardee.moduleCourant) {
           setModuleCourant(navSauvegardee.moduleCourant.toUpperCase());
         }
         initDirigeantRef.current = true;
@@ -989,6 +1113,12 @@ function DashboardContent() {
 
     const synchroniserModuleStockage = () => {
       if (typeof window !== 'undefined') {
+        const partSess = lireSessionPartenaireLocale(entrepriseId);
+        setSessionPartenaire(partSess);
+        if (partSess?.id_fournisseur) {
+          setModuleCourant('LIVRAISON');
+          return;
+        }
         const modStock = (
           localStorage.getItem('module_actif') ||
           localStorage.getItem('moduleActif') ||
@@ -1007,7 +1137,7 @@ function DashboardContent() {
       window.removeEventListener('storage', synchroniserModuleStockage);
       clearInterval(intervalId);
     };
-  }, [mounted, modeExplorerPublic, moduleCourant]);
+  }, [mounted, modeExplorerPublic, moduleCourant, entrepriseId]);
 
   const basculerTheme = () => {
     const nouveauMode = !isDarkMode;
@@ -1183,7 +1313,7 @@ function DashboardContent() {
     const cacheUsersInitial = localSync.recupererDonneesLocales(cleSyncUsers, {
       ignorerExpiration: true,
     });
-    if (cacheUsersInitial.length > 0) {
+    if (cacheUsersInitial.length > 0 && !sessionPartenaire?.id_fournisseur) {
       appliquerUtilisateursLocaux(cacheUsersInitial);
     }
 
@@ -1214,7 +1344,7 @@ function DashboardContent() {
           synchroniserCoffreAuthLocal(entData);
         }
 
-        if (utilisateurConnecte || emailConnecte) {
+        if (!sessionPartenaire?.id_fournisseur && (utilisateurConnecte || emailConnecte)) {
           const { data: userData } = await localSync.avecTimeout(
             clientActif
               .from('utilisateurs')
@@ -1234,7 +1364,13 @@ function DashboardContent() {
     }
 
     fetchEntrepriseData();
-  }, [mounted, authentifie, modeExplorerPublic, entrepriseId, baseActive, isOnline]);
+  }, [mounted, authentifie, modeExplorerPublic, entrepriseId, baseActive, isOnline, sessionPartenaire?.id_fournisseur]);
+
+  const estPartenaireConnecte = Boolean(
+    !modeExplorerPublic &&
+      moduleCourant === 'LIVRAISON' &&
+      sessionPartenaire?.id_fournisseur
+  );
 
   const estModeBoutique = moduleCourant === 'BOUTIQUE';
   const estModeLivraison = moduleCourant === 'LIVRAISON';
@@ -1243,15 +1379,17 @@ function DashboardContent() {
   const emailActuel = (emailConnecte || '').toLowerCase().trim();
   const emailProprietaireEntreprise = (infosEntreprise.email || '').toLowerCase().trim();
 
-  const estSuperAdmin = !modeExplorerPublic && emailActuel === EMAIL_SUPER_ADMIN;
+  const estSuperAdmin = !modeExplorerPublic && !estPartenaireConnecte && emailActuel === EMAIL_SUPER_ADMIN;
   const estProprietaireEntreprise =
     !modeExplorerPublic &&
+    !estPartenaireConnecte &&
     emailActuel !== '' &&
     emailProprietaireEntreprise !== '' &&
     emailActuel === emailProprietaireEntreprise;
 
   const estAdministrateurGlobal =
     !modeExplorerPublic &&
+    !estPartenaireConnecte &&
     (estSuperAdmin || roleUtilisateurConnecte === 'ADMINISTRATEUR' || estProprietaireEntreprise);
 
   // ✅ Sauvegarde automatique de la fenêtre ouverte & sous-vues pour survivre au rechargement (F5)
@@ -1323,7 +1461,7 @@ function DashboardContent() {
 
   // ✅ À chaque nouvelle connexion du Directeur, ouverture directe du Dashboard Directeur sur l'accueil
   useEffect(() => {
-    if (!mounted || !authentifie || modeExplorerPublic) return;
+    if (!mounted || !authentifie || modeExplorerPublic || estPartenaireConnecte) return;
     if (!estAdministrateurGlobal) {
       setVueDirigeantActive(false);
       return;
@@ -1338,6 +1476,7 @@ function DashboardContent() {
     mounted,
     authentifie,
     modeExplorerPublic,
+    estPartenaireConnecte,
     estAdministrateurGlobal,
     ongletNavigation,
     moduleActif,
@@ -1402,10 +1541,10 @@ function DashboardContent() {
   }, [mounted, licenceExpiree]);
 
   useEffect(() => {
-    if (estModeElectorat && ongletNavigation === 'rapports') {
+    if ((estModeElectorat || estPartenaireConnecte) && ongletNavigation === 'rapports') {
       setOngletNavigation('accueil');
     }
-  }, [estModeElectorat, ongletNavigation]);
+  }, [estModeElectorat, estPartenaireConnecte, ongletNavigation]);
 
   const entrepriseIdNotif =
     entrepriseId ||
@@ -1421,14 +1560,22 @@ function DashboardContent() {
     verifierSuppression,
   } = usePermissions(entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant);
 
-  const autoriserLecture = (cle) => estSuperAdmin || verifierPermission(cle, estAdministrateurGlobal);
-  const droitCreer = (cle) => !licenceExpiree && (estSuperAdmin || verifierCreation(cle, estAdministrateurGlobal));
-  const droitModifier = (cle) => !licenceExpiree && (estSuperAdmin || verifierModification(cle, estAdministrateurGlobal));
-  const droitSupprimer = (cle) => !licenceExpiree && (estSuperAdmin || verifierSuppression(cle, estAdministrateurGlobal));
+  const autoriserLecture = (cle) =>
+    estSuperAdmin || (estPartenaireConnecte && cle === 'fournisseurs') || verifierPermission(cle, estAdministrateurGlobal);
+  const droitCreer = (cle) =>
+    !licenceExpiree && !estPartenaireConnecte && (estSuperAdmin || verifierCreation(cle, estAdministrateurGlobal));
+  const droitModifier = (cle) =>
+    !licenceExpiree && !estPartenaireConnecte && (estSuperAdmin || verifierModification(cle, estAdministrateurGlobal));
+  const droitSupprimer = (cle) =>
+    !licenceExpiree && !estPartenaireConnecte && (estSuperAdmin || verifierSuppression(cle, estAdministrateurGlobal));
 
   const tenterAccesModule = (moduleId, nomModuleAffichage) => {
     if (modeExplorerPublic) return;
     maintenirContinuitéSessionLocale();
+    if (estPartenaireConnecte && moduleId !== 'fournisseurs') {
+      alert(`⛔ Accès refusé : Module "${nomModuleAffichage}" non autorisé pour ce compte partenaire.`);
+      return;
+    }
     if (estSuperAdmin || !isOnline || verifierPermission(moduleId, estAdministrateurGlobal)) {
       setVueDirigeantActive(false);
       setModuleActif(moduleId);
@@ -1775,10 +1922,15 @@ function DashboardContent() {
   const moduleEffectif = modeExplorerPublic && moduleActif !== 'billetterie' ? null : moduleActif;
   const afficherDashboardDirigeant =
     !modeExplorerPublic &&
+    !estPartenaireConnecte &&
     estAdministrateurGlobal &&
     ongletEffectif === 'accueil' &&
     !moduleEffectif &&
     vueDirigeantActive;
+
+  const chapitreGuideCourant =
+    GUIDE_PARTENAIRE_LIVRAISON.find((c) => c.id === chapitreGuideActif) ||
+    GUIDE_PARTENAIRE_LIVRAISON[0];
 
   const contenuApp = (
     <div
@@ -1905,6 +2057,7 @@ function DashboardContent() {
               className={`text-[9px] sm:text-[10px] font-mono mt-0.5 uppercase leading-none whitespace-nowrap truncate ${subTextClass}`}
             >
               {modeExplorerPublic ? 'EXPLORER GRATUIT' : moduleCourant} | 👤 {utilisateurConnecte}{' '}
+              {estPartenaireConnecte ? ' [🤝 PARTENAIRE]' : ''}
               {estSuperAdmin ? ' [🛡️ SUPER-ADMIN]' : ''}
               {!modeExplorerPublic && baseActive === 'ANCIENNE' ? ' [📦 ARCHIVE]' : ''}
               {licenceExpiree
@@ -1991,6 +2144,7 @@ function DashboardContent() {
                 onClick={() => {
                   maintenirContinuitéSessionLocale();
                   if (
+                    !estPartenaireConnecte &&
                     ['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
                       moduleEffectif
                     )
@@ -2007,7 +2161,8 @@ function DashboardContent() {
                     : 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'
                 } h-7 font-bold px-2.5 py-0 rounded-md text-[10px] transition border shadow-2xs flex items-center gap-1 cursor-pointer whitespace-nowrap`}
               >
-                {['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
+                {!estPartenaireConnecte &&
+                ['journal', 'grand_livre', 'controle', 'plan_comptable', 'caisses'].includes(
                   moduleEffectif
                 )
                   ? '← Comptabilité'
@@ -2048,7 +2203,7 @@ function DashboardContent() {
               onOuvrirModules={allerAccueilModule}
             />
           </div>
-        ) : ongletEffectif === 'rapports' && !moduleEffectif && !estModeElectorat ? (
+        ) : ongletEffectif === 'rapports' && !moduleEffectif && !estModeElectorat && !estPartenaireConnecte ? (
           <div className="space-y-2.5 w-full">
             <h2
               className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
@@ -2490,6 +2645,79 @@ function DashboardContent() {
         )}
       </div>
 
+      {/* MODALE GUIDE PARTENAIRE (OUVERTE DEPUIS LA BARRE DU BAS) */}
+      {guideOuvert && (
+        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-5">
+          <div className="bg-white text-slate-900 rounded-3xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-sky-700 px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-sky-200">
+                  4TS Suite Manager • Module Livraison
+                </p>
+                <h4 className="font-black text-sm sm:text-base uppercase">
+                  📘 Guide complet d&apos;utilisation partenaire
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuideOuvert(false)}
+                className="text-white/80 hover:text-white font-black text-base px-2.5 py-1 rounded-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 flex-1 min-h-0">
+              <div className="border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50 p-3 overflow-y-auto space-y-1.5">
+                {GUIDE_PARTENAIRE_LIVRAISON.map((chap) => {
+                  const actif = chap.id === chapitreGuideCourant.id;
+                  return (
+                    <button
+                      key={chap.id}
+                      type="button"
+                      onClick={() => setChapitreGuideActif(chap.id)}
+                      className={`w-full text-left px-3 py-2 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                        actif
+                          ? 'bg-orange-600 text-white shadow-xs'
+                          : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                      }`}
+                    >
+                      {chap.titre}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="md:col-span-2 p-5 sm:p-6 overflow-y-auto space-y-4 text-xs">
+                <h5 className="font-black text-slate-900 text-sm uppercase">
+                  {chapitreGuideCourant.titre}
+                </h5>
+                <p className="text-slate-700 font-medium bg-sky-50 border border-sky-200 rounded-xl p-3.5">
+                  {chapitreGuideCourant.resume}
+                </p>
+                <ol className="list-decimal list-inside space-y-2.5 text-slate-800 font-medium">
+                  {chapitreGuideCourant.etapes.map((etape, i) => (
+                    <li key={i} className="leading-relaxed">
+                      {etape}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 px-5 py-3 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setGuideOuvert(false)}
+                className="bg-slate-900 hover:bg-slate-800 text-white font-black px-5 py-2 rounded-xl text-xs uppercase cursor-pointer"
+              >
+                Fermer le guide
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 3. BARRE DE NAVIGATION INFÉRIEURE */}
       <div
         className={`bottom-0 left-0 right-0 z-30 ${bgHeaderNav} border-t py-2.5 px-6 flex justify-around items-center shadow-2xl shrink-0 w-full`}
@@ -2512,7 +2740,30 @@ function DashboardContent() {
           </button>
         )}
 
-        {!modeExplorerPublic && !estModeTontine && !estModeElectorat && (
+        {!modeExplorerPublic && estPartenaireConnecte && (
+          <button
+            type="button"
+            onClick={() => {
+              maintenirContinuitéSessionLocale();
+              setChapitreGuideActif(GUIDE_PARTENAIRE_LIVRAISON[0].id);
+              setGuideOuvert(true);
+            }}
+            className={`flex flex-col items-center space-y-0.5 transition cursor-pointer ${
+              guideOuvert
+                ? isDarkMode
+                  ? 'text-cyan-400 font-extrabold scale-105'
+                  : 'text-blue-600 font-extrabold scale-105'
+                : isDarkMode
+                  ? 'text-cyan-200/60 hover:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            <span className="text-lg">📘</span>
+            <span className="text-[10px]">Guide</span>
+          </button>
+        )}
+
+        {!modeExplorerPublic && !estPartenaireConnecte && !estModeTontine && !estModeElectorat && (
           <button
             onClick={() => {
               maintenirContinuitéSessionLocale();
