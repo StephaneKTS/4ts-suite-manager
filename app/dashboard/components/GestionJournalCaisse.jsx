@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
 
+const TAILLE_PAGE = 20;
+
 const MOTIFS_STANDARDS = [
   'CARBURANT',
   'TRANSPORT / DÉPLACEMENT',
@@ -173,6 +175,75 @@ const verifierLicenceExpireeLocale = () => {
   return flag === 'true' || flag === '1';
 };
 
+function BarrePagination({
+  pageActuelle,
+  totalElements,
+  taillePage = TAILLE_PAGE,
+  onChangerPage,
+  libelleElement = 'ligne(s)'
+}) {
+  const totalPages = Math.max(1, Math.ceil(totalElements / taillePage));
+  const pageSure = Math.min(Math.max(1, pageActuelle), totalPages);
+  const debut = totalElements === 0 ? 0 : (pageSure - 1) * taillePage + 1;
+  const fin = Math.min(totalElements, pageSure * taillePage);
+
+  if (totalElements === 0) return null;
+
+  const btnBase =
+    'px-2.5 py-1.5 rounded-lg text-[10px] font-black border transition select-none shrink-0';
+  const btnActif = 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 cursor-pointer';
+  const btnInactif = 'bg-slate-50 text-slate-300 border-slate-200 cursor-not-allowed';
+
+  return (
+    <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600">
+      <div className="font-bold">
+        Affichage <span className="font-black text-slate-900">{debut}–{fin}</span> sur{' '}
+        <span className="font-black text-slate-900">{totalElements}</span> {libelleElement}
+      </div>
+
+      <div className="flex items-center gap-1 flex-wrap">
+        <button
+          type="button"
+          disabled={pageSure <= 1}
+          onClick={() => onChangerPage(1)}
+          title="Première page"
+          className={`${btnBase} ${pageSure <= 1 ? btnInactif : btnActif}`}
+        >
+          |◀
+        </button>
+        <button
+          type="button"
+          disabled={pageSure <= 1}
+          onClick={() => onChangerPage(pageSure - 1)}
+          className={`${btnBase} ${pageSure <= 1 ? btnInactif : btnActif}`}
+        >
+          ◀ Préc.
+        </button>
+        <span className="px-3 py-1.5 rounded-lg text-[10px] font-black bg-orange-600 text-white border border-orange-700 shadow-2xs shrink-0">
+          Page {pageSure} / {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={pageSure >= totalPages}
+          onClick={() => onChangerPage(pageSure + 1)}
+          className={`${btnBase} ${pageSure >= totalPages ? btnInactif : btnActif}`}
+        >
+          Suiv. ▶
+        </button>
+        <button
+          type="button"
+          disabled={pageSure >= totalPages}
+          onClick={() => onChangerPage(totalPages)}
+          title="Dernière page"
+          className={`${btnBase} ${pageSure >= totalPages ? btnInactif : btnActif}`}
+        >
+          ▶|
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function GestionJournalCaisse({
   entrepriseId = '4TS-234321',
   vueInitiale = 'saisie_operations',
@@ -271,10 +342,10 @@ export default function GestionJournalCaisse({
   const premierJourMoisStr = obtenirPremierJourDuMois();
   const dernierJourMoisStr = obtenirDernierJourDuMois();
 
-  const [limiteHistorique, setLimiteHistorique] = useState(20);
-  const [limiteGrandLivre, setLimiteGrandLivre] = useState(20);
-  const [limiteJournal, setLimiteJournal] = useState(20);
-  const [limiteEtatsCaisse, setLimiteEtatsCaisse] = useState(20);
+  const [pageHistorique, setPageHistorique] = useState(1);
+  const [pageGrandLivre, setPageGrandLivre] = useState(1);
+  const [pageJournal, setPageJournal] = useState(1);
+  const [pageEtatsCaisse, setPageEtatsCaisse] = useState(1);
   const [limiteModal, setLimiteModal] = useState(50);
 
   const [modaleSelection, setModaleSelection] = useState(null);
@@ -313,19 +384,19 @@ export default function GestionJournalCaisse({
   const [filtreCaissierId, setFiltreCaissierId] = useState('');
 
   useEffect(() => {
-    setLimiteHistorique(20);
+    setPageHistorique(1);
   }, [caisseHistoriqueId, historiqueDateDebut, historiqueDateFin]);
 
   useEffect(() => {
-    setLimiteGrandLivre(20);
+    setPageGrandLivre(1);
   }, [dateDebutLivre, dateFinLivre, compteLivreId, tiersLivreFiltre]);
 
   useEffect(() => {
-    setLimiteJournal(20);
+    setPageJournal(1);
   }, [dateDebutJournal, dateFinJournal, caisseSelectionneeJournal]);
 
   useEffect(() => {
-    setLimiteEtatsCaisse(20);
+    setPageEtatsCaisse(1);
   }, [filtreDateDebut, filtreDateFin, filtreCaisseId, filtreCaissierId]);
 
   useEffect(() => {
@@ -1592,7 +1663,12 @@ export default function GestionJournalCaisse({
     return 0;
   });
 
-  const resultatGrandLivreAffiches = resultatGrandLivreTries.slice(0, limiteGrandLivre);
+  const totalPagesGrandLivre = Math.max(1, Math.ceil(resultatGrandLivreTries.length / TAILLE_PAGE));
+  const pageGrandLivreSure = Math.min(pageGrandLivre, totalPagesGrandLivre);
+  const resultatGrandLivreAffiches = resultatGrandLivreTries.slice(
+    (pageGrandLivreSure - 1) * TAILLE_PAGE,
+    pageGrandLivreSure * TAILLE_PAGE
+  );
 
   const idsCaissesModuleActuel = new Set(caisses.map(c => String(c.id).trim()));
 
@@ -1732,7 +1808,12 @@ export default function GestionJournalCaisse({
     return 0;
   });
 
-  const mouvementsJournalAffiches = mouvementsJournalTries.slice(0, limiteJournal);
+  const totalPagesJournal = Math.max(1, Math.ceil(mouvementsJournalTries.length / TAILLE_PAGE));
+  const pageJournalSure = Math.min(pageJournal, totalPagesJournal);
+  const mouvementsJournalAffiches = mouvementsJournalTries.slice(
+    (pageJournalSure - 1) * TAILLE_PAGE,
+    pageJournalSure * TAILLE_PAGE
+  );
 
   const reportAnterieurMouvements = mouvements
     .filter(m => {
@@ -1800,7 +1881,12 @@ export default function GestionJournalCaisse({
       };
     });
 
-  const mouvementsManuelsAffiches = mouvementsManuelsFiltres.slice(0, limiteHistorique);
+  const totalPagesHistorique = Math.max(1, Math.ceil(mouvementsManuelsFiltres.length / TAILLE_PAGE));
+  const pageHistoriqueSure = Math.min(pageHistorique, totalPagesHistorique);
+  const mouvementsManuelsAffiches = mouvementsManuelsFiltres.slice(
+    (pageHistoriqueSure - 1) * TAILLE_PAGE,
+    pageHistoriqueSure * TAILLE_PAGE
+  );
 
   const commandesLivreurNonCloturees =
     moduleActuel === 'LIVRAISON' && livreurControle
@@ -2017,7 +2103,12 @@ export default function GestionJournalCaisse({
     return 0;
   });
 
-  const etatsCaisseAffiches = etatsCaisseTries.slice(0, limiteEtatsCaisse);
+  const totalPagesEtatsCaisse = Math.max(1, Math.ceil(etatsCaisseTries.length / TAILLE_PAGE));
+  const pageEtatsCaisseSure = Math.min(pageEtatsCaisse, totalPagesEtatsCaisse);
+  const etatsCaisseAffiches = etatsCaisseTries.slice(
+    (pageEtatsCaisseSure - 1) * TAILLE_PAGE,
+    pageEtatsCaisseSure * TAILLE_PAGE
+  );
 
   const caisseSaisieObj = caissesAfficheesListe.find(c => String(c.id) === resoudreIdCaisseCanonique(enteteSaisie.id_caisse));
   const compteSaisieObj = comptes.find(c => String(c.id) === String(ligneUnique.id_compte));
@@ -2196,20 +2287,20 @@ export default function GestionJournalCaisse({
           {modalNouveauOuverte && (
             <div
               onClick={() => setModalNouveauOuverte(false)}
-              className="fixed inset-0 z-50 flex items-start justify-center pt-6 sm:pt-12 p-3 bg-slate-950/70 backdrop-blur-2xs overflow-y-auto"
+              className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 md:p-6 bg-slate-950/70 backdrop-blur-2xs overflow-y-auto"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="bg-white text-slate-900 w-full max-w-2xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-auto"
+                className="bg-white text-slate-900 w-full max-w-[360px] sm:max-w-[500px] md:max-w-[580px] lg:max-w-[640px] rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-auto"
               >
-                <div className="flex items-center justify-between p-3.5 border-b border-slate-200 bg-slate-900 text-white">
-                  <h3 className="font-extrabold text-xs uppercase tracking-wider text-orange-400">
-                    {idOperationEnCoursModif ? "💾 Modifier l'opération de caisse" : '➕ Nouvelle opération de caisse'}
+                <div className="flex items-center justify-between px-3 py-2.5 sm:px-4 sm:py-3 border-b border-slate-200 bg-slate-900 text-white">
+                  <h3 className="font-extrabold text-[11px] sm:text-xs uppercase tracking-wider text-orange-400 truncate pr-2">
+                    {idOperationEnCoursModif ? "💾 Modifier l'opération" : '➕ Nouvelle opération'}
                   </h3>
                   <button
                     type="button"
                     onClick={() => setModalNouveauOuverte(false)}
-                    className="text-slate-400 hover:text-white font-bold p-1 rounded-lg transition cursor-pointer"
+                    className="text-slate-400 hover:text-white font-bold p-1 rounded-lg transition cursor-pointer shrink-0"
                   >
                     ✕
                   </button>
@@ -2221,102 +2312,102 @@ export default function GestionJournalCaisse({
                     setModalNouveauOuverte(false);
                   }}
                   onKeyDown={gererKeyDownFormulaire}
-                  className="p-4 space-y-3 bg-slate-50 max-h-[80vh] overflow-y-auto"
+                  className="p-3 sm:p-4 space-y-2.5 bg-slate-50 max-h-[82vh] overflow-y-auto"
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2">
                     <input
                       type="date"
                       required
                       disabled={estLectureSeule}
                       value={enteteSaisie.date}
                       onChange={(e) => setEnteteSaisie({ ...enteteSaisie, date: e.target.value })}
-                      className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs shrink-0 w-[125px] disabled:bg-slate-100"
+                      className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs shrink-0 w-[118px] sm:w-[126px] disabled:bg-slate-100"
                     />
 
                     <button
                       type="button"
                       disabled={estLectureSeule}
                       onClick={() => ouvrirModaleSelection('caisse_saisie')}
-                      className="flex-1 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
+                      className="flex-1 min-w-[140px] bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
                     >
                       <span className="truncate uppercase">
                         {caisseSaisieObj ? `💵 ${caisseSaisieObj.nom_caisse || caisseSaisieObj.code_caisse}` : '-- CAISSE * --'}
                       </span>
-                      <span className="text-slate-400 text-[10px] shrink-0">▼</span>
+                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
                     </button>
 
                     {enteteSaisie.id_caisse && (
                       <div
-                        className={`px-3 py-1 rounded-lg text-right border shadow-2xs flex flex-col items-end justify-center shrink-0 ${
+                        className={`px-2.5 py-1 rounded-lg text-right border shadow-2xs flex flex-col items-end justify-center shrink-0 ${
                           calculerSoldeCaisse(enteteSaisie.id_caisse) < 0
                             ? 'bg-red-50 border-red-200 text-red-700'
                             : 'bg-emerald-50 border-emerald-200 text-emerald-700'
                         }`}
                       >
-                        <span className="text-[8px] uppercase font-black leading-none mb-0.5">SOLDE</span>
-                        <span className="text-[11px] font-black leading-none">
+                        <span className="text-[7px] sm:text-[8px] uppercase font-black leading-none mb-0.5">SOLDE</span>
+                        <span className="text-[10px] sm:text-[11px] font-black leading-none whitespace-nowrap">
                           {calculerSoldeCaisse(enteteSaisie.id_caisse).toLocaleString('fr-FR')} CFA
                         </span>
                       </div>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 items-center">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                     <button
                       type="button"
                       disabled={estLectureSeule}
                       onClick={() => ouvrirModaleSelection('compte_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
+                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
                     >
                       <span className="truncate uppercase">
                         {compteSaisieObj
                           ? `${compteSaisieObj.code_compte ? compteSaisieObj.code_compte + ' - ' : ''}${compteSaisieObj.intitule_compte}`
                           : '-- COMPTE * --'}
                       </span>
-                      <span className="text-slate-400 text-[10px] shrink-0">▼</span>
+                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
                     </button>
 
                     <button
                       type="button"
                       disabled={estLectureSeule}
                       onClick={() => ouvrirModaleSelection('tiers_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
+                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
                     >
                       <span className="truncate uppercase">
                         {tiersSaisieObj ? tiersSaisieObj.nom_complet : '-- TIERS --'}
                       </span>
-                      <span className="text-slate-400 text-[10px] shrink-0">▼</span>
+                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <div className="sm:col-span-4">
                       <input
                         type="text"
                         disabled={estLectureSeule}
                         placeholder="N° PIÈCE"
                         value={ligneUnique.piece_physique}
                         onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
-                        className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center disabled:bg-slate-100"
+                        className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center disabled:bg-slate-100"
                       />
                     </div>
-                    <div className="col-span-8">
+                    <div className="sm:col-span-8">
                       <button
                         type="button"
                         disabled={estLectureSeule}
                         onClick={() => ouvrirModaleSelection('motif_saisie')}
-                        className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
+                        className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
                       >
                         <span className="truncate uppercase">
                           {utilisateurMotif ? `📝 ${utilisateurMotif}` : '-- MOTIF * --'}
                         </span>
-                        <span className="text-slate-400 text-[10px] shrink-0">🔍</span>
+                        <span className="text-slate-400 text-[9px] shrink-0">🔍</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-0.5">
+                    <div className="sm:col-span-6">
                       <input
                         type="number"
                         required
@@ -2331,7 +2422,7 @@ export default function GestionJournalCaisse({
                         }`}
                       />
                     </div>
-                    <div className="col-span-6 flex items-center justify-end gap-1.5">
+                    <div className="sm:col-span-6 flex items-center justify-end gap-1.5">
                       {idOperationEnCoursModif && (
                         <button
                           type="button"
@@ -2465,17 +2556,13 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              {limiteHistorique < mouvementsManuelsFiltres.length && (
-                <div className="pt-2 pb-4 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setLimiteHistorique(prev => prev + 20)}
-                    className="py-2.5 px-5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-md cursor-pointer"
-                  >
-                    📥 Charger 20 lignes de plus ({limiteHistorique} / {mouvementsManuelsFiltres.length})
-                  </button>
-                </div>
-              )}
+              <BarrePagination
+                pageActuelle={pageHistoriqueSure}
+                totalElements={mouvementsManuelsFiltres.length}
+                taillePage={TAILLE_PAGE}
+                onChangerPage={setPageHistorique}
+                libelleElement="opération(s)"
+              />
             </div>
           )}
 
@@ -2579,17 +2666,13 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              {limiteGrandLivre < resultatGrandLivreTries.length && (
-                <div className="pt-2 pb-4 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setLimiteGrandLivre(prev => prev + 20)}
-                    className="py-2.5 px-5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-md cursor-pointer"
-                  >
-                    📥 Charger 20 lignes de plus ({limiteGrandLivre} / {resultatGrandLivreTries.length})
-                  </button>
-                </div>
-              )}
+              <BarrePagination
+                pageActuelle={pageGrandLivreSure}
+                totalElements={resultatGrandLivreTries.length}
+                taillePage={TAILLE_PAGE}
+                onChangerPage={setPageGrandLivre}
+                libelleElement="écriture(s)"
+              />
             </div>
           )}
 
@@ -2703,17 +2786,13 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              {limiteJournal < mouvementsJournalTries.length && (
-                <div className="pt-2 pb-4 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setLimiteJournal(prev => prev + 20)}
-                    className="py-2.5 px-5 bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] rounded-xl uppercase transition shadow-md cursor-pointer"
-                  >
-                    📥 Charger 20 lignes de plus ({limiteJournal} / {mouvementsJournalTries.length})
-                  </button>
-                </div>
-              )}
+              <BarrePagination
+                pageActuelle={pageJournalSure}
+                totalElements={mouvementsJournalTries.length}
+                taillePage={TAILLE_PAGE}
+                onChangerPage={setPageJournal}
+                libelleElement="ligne(s)"
+              />
             </div>
           )}
         </div>
@@ -2906,6 +2985,14 @@ export default function GestionJournalCaisse({
                   </tbody>
                 </table>
               </div>
+
+              <BarrePagination
+                pageActuelle={pageEtatsCaisseSure}
+                totalElements={etatsCaisseTries.length}
+                taillePage={TAILLE_PAGE}
+                onChangerPage={setPageEtatsCaisse}
+                libelleElement="état(s)"
+              />
             </div>
           )}
         </div>
@@ -2938,13 +3025,67 @@ export default function GestionJournalCaisse({
 
             <div className="p-3.5 space-y-2.5 max-h-[75vh] overflow-y-auto">
               {modaleSelection === 'compte_saisie' && afficherFormulaireNouveauCompte ? (
-                <form onSubmit={enregistrerNouveauCompteComptable} className="bg-orange-50/70 p-3.5 rounded-xl border border-orange-200 space-y-3">
+                <form
+                  onSubmit={enregistrerNouveauCompteComptable}
+                  className="bg-orange-50/70 p-3.5 rounded-xl border border-orange-200 space-y-3"
+                >
+                  <div className="space-y-1">
+                    <span className="block text-[9px] font-black uppercase text-orange-900">
+                      Type de compte *
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormNouveauCompte((prev) => ({
+                            ...prev,
+                            type_compte: 'CHARGE',
+                            code_compte: String(prev.code_compte || '').startsWith('7')
+                              ? `605${Math.floor(100 + Math.random() * 900)}`
+                              : prev.code_compte,
+                          }))
+                        }
+                        className={`py-1.5 px-2.5 rounded-lg text-[10px] font-black uppercase border cursor-pointer transition ${
+                          formNouveauCompte.type_compte === 'CHARGE'
+                            ? 'bg-red-600 text-white border-red-700'
+                            : 'bg-white text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        📉 Charge (Classe 6)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormNouveauCompte((prev) => ({
+                            ...prev,
+                            type_compte: 'PRODUIT',
+                            code_compte: String(prev.code_compte || '').startsWith('6')
+                              ? `707${Math.floor(100 + Math.random() * 900)}`
+                              : prev.code_compte,
+                          }))
+                        }
+                        className={`py-1.5 px-2.5 rounded-lg text-[10px] font-black uppercase border cursor-pointer transition ${
+                          formNouveauCompte.type_compte === 'PRODUIT'
+                            ? 'bg-emerald-600 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        📈 Produit (Classe 7)
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="text"
                       required
                       value={formNouveauCompte.code_compte}
-                      onChange={(e) => setFormNouveauCompte({ ...formNouveauCompte, code_compte: e.target.value.toUpperCase() })}
+                      onChange={(e) =>
+                        setFormNouveauCompte({
+                          ...formNouveauCompte,
+                          code_compte: e.target.value.toUpperCase(),
+                        })
+                      }
                       className="bg-white border border-orange-300 rounded-lg p-2 font-mono font-black text-orange-600 text-[10px]"
                     />
                     <input
@@ -2952,15 +3093,28 @@ export default function GestionJournalCaisse({
                       required
                       placeholder="INTITULÉ *"
                       value={formNouveauCompte.intitule}
-                      onChange={(e) => setFormNouveauCompte({ ...formNouveauCompte, intitule: e.target.value.toUpperCase() })}
+                      onChange={(e) =>
+                        setFormNouveauCompte({
+                          ...formNouveauCompte,
+                          intitule: e.target.value.toUpperCase(),
+                        })
+                      }
                       className="bg-white border border-orange-300 rounded-lg p-2 font-black text-slate-900 text-[10px]"
                     />
                   </div>
                   <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setAfficherFormulaireNouveauCompte(false)} className="bg-slate-200 px-3 py-1.5 rounded-lg text-[10px] font-black cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => setAfficherFormulaireNouveauCompte(false)}
+                      className="bg-slate-200 px-3 py-1.5 rounded-lg text-[10px] font-black cursor-pointer"
+                    >
                       Annuler
                     </button>
-                    <button type="submit" disabled={estLectureSeule} className="bg-emerald-600 text-white px-4 py-1.5 rounded-lg text-[10px] font-black cursor-pointer">
+                    <button
+                      type="submit"
+                      disabled={estLectureSeule}
+                      className="bg-emerald-600 text-white px-4 py-1.5 rounded-lg text-[10px] font-black cursor-pointer"
+                    >
                       Enregistrer
                     </button>
                   </div>
@@ -3120,22 +3274,62 @@ export default function GestionJournalCaisse({
 
               {modaleSelection === 'motif_saisie' && (() => {
                 const qNorm = normaliserTexteRecherche(rechercheModale);
-                const motifsFiltres = listeMotifsUniques.filter(m => normaliserTexteRecherche(m).includes(qNorm));
+                const motifsFiltres = listeMotifsUniques.filter((m) =>
+                  normaliserTexteRecherche(m).includes(qNorm)
+                );
+                const motifCandidat = rechercheModale.trim().toUpperCase();
+                const existeDeja = listeMotifsUniques.some(
+                  (m) => normaliserTexteRecherche(m) === qNorm
+                );
+
+                const validerNouveauMotif = () => {
+                  if (!motifCandidat || estLectureSeule) return;
+                  ajouterMotifPersonnalise(motifCandidat);
+                  setUtilisateurMotif(motifCandidat);
+                  fermerModaleSelection();
+                };
+
                 return (
-                  <div className="space-y-1.5 max-h-[50vh] overflow-y-auto">
-                    {motifsFiltres.slice(0, limiteModal).map((motif, idx) => (
-                      <div
-                        key={idx}
-                        onClick={() => {
-                          setUtilisateurMotif(motif);
-                          fermerModaleSelection();
-                        }}
-                        className="p-3 rounded-xl border cursor-pointer bg-white hover:bg-orange-50/60 border-slate-200 flex justify-between items-center"
-                      >
-                        <span className="font-black text-slate-900 text-[11px] uppercase">📝 {motif}</span>
-                        <span className="text-[9px] text-slate-500 font-bold">CHOISIR</span>
+                  <div className="space-y-2">
+                    {!estLectureSeule && (
+                      <div className="bg-orange-50/70 p-2.5 rounded-xl border border-orange-200 flex items-center justify-between gap-2">
+                        <span className="font-black text-orange-900 text-[9px] uppercase truncate">
+                          + CRÉER UN MOTIF {motifCandidat ? `: ${motifCandidat}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!motifCandidat}
+                          onClick={validerNouveauMotif}
+                          className="bg-orange-600 hover:bg-orange-500 disabled:bg-slate-300 text-white font-black px-3 py-1.5 rounded-lg text-[10px] uppercase cursor-pointer shrink-0"
+                        >
+                          {existeDeja ? 'UTILISER' : 'AJOUTER'}
+                        </button>
                       </div>
-                    ))}
+                    )}
+
+                    <div className="space-y-1.5 max-h-[50vh] overflow-y-auto">
+                      {motifsFiltres.length === 0 ? (
+                        <div className="p-3 text-center text-slate-500 font-bold text-[10px] bg-slate-50 rounded-xl border border-slate-200">
+                          Aucun motif trouvé. Tape un nom dans la recherche puis clique sur AJOUTER.
+                        </div>
+                      ) : (
+                        motifsFiltres.slice(0, limiteModal).map((motif, idx) => (
+                          <div
+                            key={idx}
+                            onClick={() => {
+                              setUtilisateurMotif(motif);
+                              fermerModaleSelection();
+                            }}
+                            className="p-3 rounded-xl border cursor-pointer bg-white hover:bg-orange-50/60 border-slate-200 flex justify-between items-center"
+                          >
+                            <span className="font-black text-slate-900 text-[11px] uppercase">
+                              📝 {motif}
+                            </span>
+                            <span className="text-[9px] text-slate-500 font-bold">CHOISIR</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
                 );
               })()}
