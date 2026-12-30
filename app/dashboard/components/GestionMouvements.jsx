@@ -4847,64 +4847,73 @@ if (typeof window !== 'undefined') {
             )}
 
             {modalArticleOuvert && !estDocumentVerrouilleLectureSeule && (
-              <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center z-50 p-4 pt-10">
-                <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-5">
-                  <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                    <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2">
-                      <span>🔍</span> SÉLECTIONNER UN ARTICLE
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() => setModalArticleOuvert(false)}
-                      className="text-slate-400 font-black text-sm p-1 cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div>
-                    <input
-                      type="text"
-                      value={recherchePopup}
-                      onChange={(e) => setRecherchePopup(e.target.value.toUpperCase())}
-                      placeholder="RECHERCHER UN ARTICLE..."
-                      autoFocus
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-black text-slate-900 uppercase text-xs"
-                    />
-                  </div>
-                  <div className="max-h-[350px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
-                    {articlesPopupFiltres.length === 0 ? (
-                      <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                        Aucun article trouvé.
-                      </div>
-                    ) : (
-                      articlesPopupFiltres.map((art) => {
-                        const artId = art.id_article || art.id;
-                        const stockActuel = calculerStockPourDepotActuel(artId);
-                        const estEpuise = stockActuel <= 0 && ongletPrincipal !== 'ACHATS';
-                        return (
-                          <div
-                            key={artId}
-                            onClick={() =>
-                              !enTrainDeSauvegarder && selectionnerArticleEtFocusQte(art)
-                            }
-                            className={`p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between shadow-2xs ${estEpuise ? 'bg-slate-100 opacity-60' : 'bg-white hover:border-orange-500'}`}
-                          >
-                            <span className="font-black text-xs text-slate-900 uppercase truncate">
-                              {art.Designation || art.designation}
-                            </span>
-                            <span className="font-black text-xs mt-1 text-slate-700">
-                              Stock :{' '}
-                              <strong
-                                className={stockActuel <= 0 ? 'text-rose-600' : 'text-emerald-700'}
-                              >
-                                {stockActuel}
-                              </strong>
-                            </span>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
+              <div className="fixed inset-0 z-50 w-screen h-dvh bg-white flex flex-col overflow-hidden">
+                <div className="flex justify-between items-center border-b border-slate-200 px-4 py-3 shrink-0 bg-slate-900 text-white">
+                  <h4 className="font-black uppercase text-xs sm:text-sm flex items-center gap-2">
+                    <span>🔍</span> SÉLECTIONNER UN ARTICLE ({articlesPopupFiltres.length})
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalArticleOuvert(false);
+                      setRecherchePopup('');
+                    }}
+                    className="text-slate-300 hover:text-white font-black text-base px-2.5 py-1 rounded-lg bg-slate-800 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="px-4 py-3 border-b border-slate-100 shrink-0 bg-slate-50">
+                  <input
+                    type="text"
+                    value={recherchePopup}
+                    onChange={(e) => setRecherchePopup(e.target.value.toUpperCase())}
+                    placeholder="RECHERCHER UN ARTICLE..."
+                    autoFocus
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 font-black text-slate-900 uppercase text-xs sm:text-sm focus:ring-2 focus:ring-orange-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 content-start">
+                  {articlesPopupFiltres.length === 0 ? (
+                    <div className="col-span-full py-12 text-center text-slate-400 font-bold italic text-xs sm:text-sm">
+                      Aucun article trouvé.
+                    </div>
+                  ) : (
+                    articlesPopupFiltres.map((art) => {
+                      const artId = art.id_article || art.id;
+                      const stockActuel = calculerStockPourDepotActuel(artId);
+                      const estEpuise = stockActuel <= 0 && ongletPrincipal !== 'ACHATS';
+                      const designationComplete = art.Designation || art.designation || '';
+                      return (
+                        <button
+                          key={artId}
+                          type="button"
+                          onClick={() =>
+                            !enTrainDeSauvegarder && selectionnerArticleEtFocusQte(art)
+                          }
+                          className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-2 shadow-2xs ${
+                            estEpuise
+                              ? 'bg-slate-100 border-slate-200 opacity-65'
+                              : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40'
+                          }`}
+                        >
+                          <span className="font-black text-xs sm:text-sm text-slate-900 uppercase break-words whitespace-normal leading-snug">
+                            {designationComplete}
+                          </span>
+                          <span className="font-black text-xs text-slate-700 shrink-0">
+                            Stock :{' '}
+                            <strong
+                              className={stockActuel <= 0 ? 'text-rose-600' : 'text-emerald-700'}
+                            >
+                              {stockActuel}
+                            </strong>
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
