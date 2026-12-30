@@ -2192,7 +2192,7 @@ export default function GestionProduction({
         <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-2.5 sm:p-4">
           <form
             onSubmit={enregistrerFicheProduction}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl p-3.5 sm:p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl p-3.5 sm:p-5 space-y-3 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
               <h3 className="font-black uppercase text-xs sm:text-sm text-slate-900">
@@ -2250,50 +2250,55 @@ export default function GestionProduction({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_88px_118px_auto] gap-2 items-end bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 sm:p-3">
-              <FieldButton
-                label="Ingrédient"
-                value={
-                  ingredientSaisieObj
-                    ? `${getDesignation(ingredientSaisieObj)} · ${getPrixAchat(
-                        ingredientSaisieObj
-                      ).toLocaleString()}`
-                    : 'Choisir'
-                }
-                onClick={() => ouvrirModale('INGREDIENT_FICHE')}
-                surface="white"
-                compact
-              />
-              <div className="min-w-0">
-                <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
-                  Qté
-                </label>
-                <input
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  disabled={!autoriseSaveNomenclature}
-                  value={quantiteIngredientSaisie}
-                  onFocus={selectionnerToutAuClic}
-                  onChange={(e) => setQuantiteIngredientSaisie(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-2 py-2 font-black text-center text-[10px] sm:text-xs"
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 sm:p-3 space-y-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_64px_84px] sm:grid-cols-[minmax(0,1fr)_88px_124px] gap-1.5 sm:gap-2 items-end min-w-0">
+                <FieldButton
+                  label="Ingrédient"
+                  value={
+                    ingredientSaisieObj
+                      ? `${getDesignation(ingredientSaisieObj)} · ${getPrixAchat(
+                          ingredientSaisieObj
+                        ).toLocaleString()}`
+                      : 'Choisir'
+                  }
+                  onClick={() => ouvrirModale('INGREDIENT_FICHE')}
+                  surface="white"
+                  compact
+                />
+                <div className="min-w-0">
+                  <label className="block text-[8px] sm:text-[10px] font-black uppercase text-slate-500 mb-1 truncate">
+                    Qté
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    disabled={!autoriseSaveNomenclature}
+                    value={quantiteIngredientSaisie}
+                    onFocus={selectionnerToutAuClic}
+                    onChange={(e) => setQuantiteIngredientSaisie(e.target.value)}
+                    className="w-full min-w-0 bg-white border border-slate-200 rounded-xl px-1.5 sm:px-2 py-2 font-black text-center text-[10px] sm:text-xs"
+                  />
+                </div>
+                <FieldButton
+                  label="Unité"
+                  value={uniteIngredientSaisie}
+                  onClick={() => ouvrirModale('UNITE_FICHE')}
+                  surface="white"
+                  compact
                 />
               </div>
-              <FieldButton
-                label="Unité"
-                value={uniteIngredientSaisie}
-                onClick={() => ouvrirModale('UNITE_FICHE')}
-                surface="white"
-                compact
-              />
+
               {autoriseSaveNomenclature && (
-                <button
-                  type="button"
-                  onClick={ajouterIngredientALaFiche}
-                  className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-3.5 rounded-xl uppercase cursor-pointer whitespace-nowrap text-[10px] sm:text-xs"
-                >
-                  + Ajouter
-                </button>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={ajouterIngredientALaFiche}
+                    className="w-[84px] sm:w-[124px] bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap text-[10px] sm:text-xs text-center"
+                  >
+                    + Ajouter
+                  </button>
+                </div>
               )}
             </div>
 

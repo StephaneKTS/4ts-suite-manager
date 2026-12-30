@@ -190,13 +190,13 @@ function BarrePagination({
   if (totalElements === 0) return null;
 
   const btnBase =
-    'px-2.5 py-1.5 rounded-lg text-[10px] font-black border transition select-none shrink-0';
+    'px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg text-[9px] sm:text-[10px] font-black border transition select-none shrink-0';
   const btnActif = 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 cursor-pointer';
   const btnInactif = 'bg-slate-50 text-slate-300 border-slate-200 cursor-not-allowed';
 
   return (
-    <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600">
-      <div className="font-bold">
+    <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-[9px] sm:text-[10px] text-slate-600">
+      <div className="font-bold shrink-0">
         Affichage <span className="font-black text-slate-900">{debut}–{fin}</span> sur{' '}
         <span className="font-black text-slate-900">{totalElements}</span> {libelleElement}
       </div>
@@ -219,7 +219,7 @@ function BarrePagination({
         >
           ◀ Préc.
         </button>
-        <span className="px-3 py-1.5 rounded-lg text-[10px] font-black bg-orange-600 text-white border border-orange-700 shadow-2xs shrink-0">
+        <span className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[9px] sm:text-[10px] font-black bg-orange-600 text-white border border-orange-700 shadow-2xs shrink-0">
           Page {pageSure} / {totalPages}
         </span>
         <button
@@ -2200,7 +2200,7 @@ export default function GestionJournalCaisse({
   };
 
   return (
-    <div className="space-y-2 text-[11px] font-sans max-w-full overflow-hidden px-0.5 sm:px-0 pb-20 relative">
+    <div className="space-y-2 text-[11px] font-sans max-w-full overflow-x-clip px-0.5 sm:px-0 pb-12 sm:pb-16 relative">
       {estLectureSeule && (
         <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-3 py-2 text-[10px] font-bold flex items-center justify-between">
           <span>🔒 Licence expirée : consultation et impression actives, création/modification/suppression désactivées.</span>
@@ -2287,13 +2287,13 @@ export default function GestionJournalCaisse({
           {modalNouveauOuverte && (
             <div
               onClick={() => setModalNouveauOuverte(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 md:p-6 bg-slate-950/70 backdrop-blur-2xs overflow-y-auto"
+              className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-slate-950/70 backdrop-blur-2xs overflow-y-auto"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="bg-white text-slate-900 w-full max-w-[360px] sm:max-w-[500px] md:max-w-[580px] lg:max-w-[640px] rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-auto"
+                className="bg-white text-slate-900 w-[calc(100vw-0.75rem)] sm:w-[92vw] md:w-[82vw] lg:max-w-3xl xl:max-w-4xl min-w-0 rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-auto"
               >
-                <div className="flex items-center justify-between px-3 py-2.5 sm:px-4 sm:py-3 border-b border-slate-200 bg-slate-900 text-white">
+                <div className="flex items-center justify-between px-3 py-2.5 sm:px-5 sm:py-3.5 border-b border-slate-200 bg-slate-900 text-white">
                   <h3 className="font-extrabold text-[11px] sm:text-xs uppercase tracking-wider text-orange-400 truncate pr-2">
                     {idOperationEnCoursModif ? "💾 Modifier l'opération" : '➕ Nouvelle opération'}
                   </h3>
@@ -2312,52 +2312,35 @@ export default function GestionJournalCaisse({
                     setModalNouveauOuverte(false);
                   }}
                   onKeyDown={gererKeyDownFormulaire}
-                  className="p-3 sm:p-4 space-y-2.5 bg-slate-50 max-h-[82vh] overflow-y-auto"
+                  className="p-2.5 sm:p-4 md:p-5 space-y-2.5 bg-slate-50 max-h-[84vh] overflow-y-auto"
                 >
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2">
+                  {/* Ligne 1 : Date + N° Pièce forcés sur la même ligne */}
+                  <div className="grid grid-cols-[132px_minmax(0,1fr)] sm:grid-cols-[152px_minmax(0,1fr)] gap-2 items-center min-w-0">
                     <input
                       type="date"
                       required
                       disabled={estLectureSeule}
                       value={enteteSaisie.date}
                       onChange={(e) => setEnteteSaisie({ ...enteteSaisie, date: e.target.value })}
-                      className="bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs shrink-0 w-[118px] sm:w-[126px] disabled:bg-slate-100"
+                      className="w-full min-w-0 bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs disabled:bg-slate-100"
                     />
-
-                    <button
-                      type="button"
+                    <input
+                      type="text"
                       disabled={estLectureSeule}
-                      onClick={() => ouvrirModaleSelection('caisse_saisie')}
-                      className="flex-1 min-w-[140px] bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
-                    >
-                      <span className="truncate uppercase">
-                        {caisseSaisieObj ? `💵 ${caisseSaisieObj.nom_caisse || caisseSaisieObj.code_caisse}` : '-- CAISSE * --'}
-                      </span>
-                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
-                    </button>
-
-                    {enteteSaisie.id_caisse && (
-                      <div
-                        className={`px-2.5 py-1 rounded-lg text-right border shadow-2xs flex flex-col items-end justify-center shrink-0 ${
-                          calculerSoldeCaisse(enteteSaisie.id_caisse) < 0
-                            ? 'bg-red-50 border-red-200 text-red-700'
-                            : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        }`}
-                      >
-                        <span className="text-[7px] sm:text-[8px] uppercase font-black leading-none mb-0.5">SOLDE</span>
-                        <span className="text-[10px] sm:text-[11px] font-black leading-none whitespace-nowrap">
-                          {calculerSoldeCaisse(enteteSaisie.id_caisse).toLocaleString('fr-FR')} CFA
-                        </span>
-                      </div>
-                    )}
+                      placeholder="N° PIÈCE"
+                      value={ligneUnique.piece_physique}
+                      onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
+                      className="w-full min-w-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs disabled:bg-slate-100"
+                    />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                  {/* Ligne 2 : Compte + Caisse + Solde forcés sur la même ligne */}
+                  <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-1.5 sm:gap-2 items-center min-w-0">
                     <button
                       type="button"
                       disabled={estLectureSeule}
                       onClick={() => ouvrirModaleSelection('compte_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
+                      className="w-full min-w-0 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2 sm:px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer disabled:opacity-60"
                     >
                       <span className="truncate uppercase">
                         {compteSaisieObj
@@ -2370,59 +2353,78 @@ export default function GestionJournalCaisse({
                     <button
                       type="button"
                       disabled={estLectureSeule}
+                      onClick={() => ouvrirModaleSelection('caisse_saisie')}
+                      className="w-full min-w-0 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2 sm:px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer disabled:opacity-60"
+                    >
+                      <span className="truncate uppercase">
+                        {caisseSaisieObj ? `💵 ${caisseSaisieObj.nom_caisse || caisseSaisieObj.code_caisse}` : '-- CAISSE * --'}
+                      </span>
+                      <span className="text-slate-400 text-[9px] shrink-0">▼</span>
+                    </button>
+
+                    {enteteSaisie.id_caisse ? (
+                      <div
+                        className={`px-2 py-1 rounded-lg text-right border shadow-2xs flex flex-col items-end justify-center shrink-0 ${
+                          calculerSoldeCaisse(enteteSaisie.id_caisse) < 0
+                            ? 'bg-red-50 border-red-200 text-red-700'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        }`}
+                      >
+                        <span className="text-[7px] uppercase font-black leading-none mb-0.5">SOLDE</span>
+                        <span className="text-[9px] sm:text-[10px] font-black leading-none whitespace-nowrap">
+                          {calculerSoldeCaisse(enteteSaisie.id_caisse).toLocaleString('fr-FR')} CFA
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-400 text-[9px] font-black shrink-0">
+                        SOLDE
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Ligne 3 : Tiers + Motif sur la même ligne */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center min-w-0">
+                    <button
+                      type="button"
+                      disabled={estLectureSeule}
                       onClick={() => ouvrirModaleSelection('tiers_saisie')}
-                      className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
+                      className="w-full min-w-0 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-60"
                     >
                       <span className="truncate uppercase">
                         {tiersSaisieObj ? tiersSaisieObj.nom_complet : '-- TIERS --'}
                       </span>
                       <span className="text-slate-400 text-[9px] shrink-0">▼</span>
                     </button>
+
+                    <button
+                      type="button"
+                      disabled={estLectureSeule}
+                      onClick={() => ouvrirModaleSelection('motif_saisie')}
+                      className="w-full min-w-0 bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1.5 text-left cursor-pointer disabled:opacity-60"
+                    >
+                      <span className="truncate uppercase">
+                        {utilisateurMotif ? `📝 ${utilisateurMotif}` : '-- MOTIF * --'}
+                      </span>
+                      <span className="text-slate-400 text-[9px] shrink-0">🔍</span>
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <div className="sm:col-span-4">
-                      <input
-                        type="text"
-                        disabled={estLectureSeule}
-                        placeholder="N° PIÈCE"
-                        value={ligneUnique.piece_physique}
-                        onChange={(e) => setLigneUnique({ ...ligneUnique, piece_physique: e.target.value.toUpperCase() })}
-                        className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-[10px] sm:text-[11px] font-mono font-bold text-slate-900 uppercase shadow-2xs text-center disabled:bg-slate-100"
-                      />
-                    </div>
-                    <div className="sm:col-span-8">
-                      <button
-                        type="button"
-                        disabled={estLectureSeule}
-                        onClick={() => ouvrirModaleSelection('motif_saisie')}
-                        className="w-full bg-white hover:bg-orange-50/40 border border-slate-300 rounded-lg px-2.5 py-1.5 font-black text-slate-900 text-[10px] sm:text-[11px] shadow-2xs flex items-center justify-between gap-1 text-left cursor-pointer truncate disabled:opacity-60"
-                      >
-                        <span className="truncate uppercase">
-                          {utilisateurMotif ? `📝 ${utilisateurMotif}` : '-- MOTIF * --'}
-                        </span>
-                        <span className="text-slate-400 text-[9px] shrink-0">🔍</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-0.5">
-                    <div className="sm:col-span-6">
-                      <input
-                        type="number"
-                        required
-                        min="1"
-                        disabled={estLectureSeule}
-                        placeholder="MONTANT *"
-                        value={ligneUnique.montant}
-                        onChange={(e) => setLigneUnique({ ...ligneUnique, montant: e.target.value })}
-                        onFocus={(e) => e.target.select()}
-                        className={`w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-black shadow-2xs disabled:bg-slate-100 ${
-                          sensCompteSaisie === 'ENTREE' ? 'text-emerald-600' : 'text-orange-600'
-                        }`}
-                      />
-                    </div>
-                    <div className="sm:col-span-6 flex items-center justify-end gap-1.5">
+                  {/* Ligne 4 : Montant + bouton Valider sur la même ligne (alignés à droite en bas) */}
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2 pt-1 min-w-0">
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      disabled={estLectureSeule}
+                      placeholder="MONTANT *"
+                      value={ligneUnique.montant}
+                      onChange={(e) => setLigneUnique({ ...ligneUnique, montant: e.target.value })}
+                      onFocus={(e) => e.target.select()}
+                      className={`flex-1 sm:flex-none sm:w-44 min-w-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-black shadow-2xs disabled:bg-slate-100 ${
+                        sensCompteSaisie === 'ENTREE' ? 'text-emerald-600' : 'text-orange-600'
+                      }`}
+                    />
+                    <div className="flex items-center gap-2 shrink-0">
                       {idOperationEnCoursModif && (
                         <button
                           type="button"
@@ -2431,7 +2433,7 @@ export default function GestionJournalCaisse({
                             await supprimerOperation(idOperationEnCoursModif, 'mvt', numeroPieceEnCoursModif);
                             setModalNouveauOuverte(false);
                           }}
-                          className={`font-black px-3 py-1.5 rounded-lg text-[11px] ${
+                          className={`font-black px-3 py-1.5 rounded-lg text-[11px] shrink-0 ${
                             estLectureSeule
                               ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                               : 'bg-red-600 hover:bg-red-500 text-white cursor-pointer'
@@ -2444,7 +2446,7 @@ export default function GestionJournalCaisse({
                       <button
                         type="submit"
                         disabled={enTrainDeSauvegarder || estLectureSeule}
-                        className={`flex-1 font-black px-3 py-1.5 rounded-lg shadow-2xs transition text-[10px] uppercase whitespace-nowrap text-center ${
+                        className={`font-black px-5 py-1.5 rounded-lg shadow-2xs transition text-[10px] sm:text-[11px] uppercase whitespace-nowrap ${
                           estLectureSeule
                             ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
                             : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
@@ -2506,7 +2508,7 @@ export default function GestionJournalCaisse({
                 </span>
               </div>
 
-              <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[42vh] sm:max-h-[50vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black uppercase text-[9px] sticky top-0 z-10">
                     <tr>
@@ -2556,13 +2558,15 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              <BarrePagination
-                pageActuelle={pageHistoriqueSure}
-                totalElements={mouvementsManuelsFiltres.length}
-                taillePage={TAILLE_PAGE}
-                onChangerPage={setPageHistorique}
-                libelleElement="opération(s)"
-              />
+              <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-2xs border-t border-slate-100 rounded-b-xl">
+                <BarrePagination
+                  pageActuelle={pageHistoriqueSure}
+                  totalElements={mouvementsManuelsFiltres.length}
+                  taillePage={TAILLE_PAGE}
+                  onChangerPage={setPageHistorique}
+                  libelleElement="opération(s)"
+                />
+              </div>
             </div>
           )}
 
@@ -2618,7 +2622,7 @@ export default function GestionJournalCaisse({
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[42vh] sm:max-h-[50vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-800 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2666,13 +2670,15 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              <BarrePagination
-                pageActuelle={pageGrandLivreSure}
-                totalElements={resultatGrandLivreTries.length}
-                taillePage={TAILLE_PAGE}
-                onChangerPage={setPageGrandLivre}
-                libelleElement="écriture(s)"
-              />
+              <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-2xs border-t border-slate-100 rounded-b-xl">
+                <BarrePagination
+                  pageActuelle={pageGrandLivreSure}
+                  totalElements={resultatGrandLivreTries.length}
+                  taillePage={TAILLE_PAGE}
+                  onChangerPage={setPageGrandLivre}
+                  libelleElement="écriture(s)"
+                />
+              </div>
             </div>
           )}
 
@@ -2713,7 +2719,7 @@ export default function GestionJournalCaisse({
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[48vh] sm:max-h-[58vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
+              <div className="overflow-x-auto max-h-[42vh] sm:max-h-[50vh] overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-2xs relative">
                 <table className="w-full text-left text-[10px]">
                   <thead className="bg-slate-100 text-slate-900 border-b border-slate-200 font-black text-[9px] uppercase sticky top-0 z-10">
                     <tr>
@@ -2786,13 +2792,15 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              <BarrePagination
-                pageActuelle={pageJournalSure}
-                totalElements={mouvementsJournalTries.length}
-                taillePage={TAILLE_PAGE}
-                onChangerPage={setPageJournal}
-                libelleElement="ligne(s)"
-              />
+              <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-2xs border-t border-slate-100 rounded-b-xl">
+                <BarrePagination
+                  pageActuelle={pageJournalSure}
+                  totalElements={mouvementsJournalTries.length}
+                  taillePage={TAILLE_PAGE}
+                  onChangerPage={setPageJournal}
+                  libelleElement="ligne(s)"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -2986,13 +2994,15 @@ export default function GestionJournalCaisse({
                 </table>
               </div>
 
-              <BarrePagination
-                pageActuelle={pageEtatsCaisseSure}
-                totalElements={etatsCaisseTries.length}
-                taillePage={TAILLE_PAGE}
-                onChangerPage={setPageEtatsCaisse}
-                libelleElement="état(s)"
-              />
+              <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-2xs border-t border-slate-100 rounded-b-xl">
+                <BarrePagination
+                  pageActuelle={pageEtatsCaisseSure}
+                  totalElements={etatsCaisseTries.length}
+                  taillePage={TAILLE_PAGE}
+                  onChangerPage={setPageEtatsCaisse}
+                  libelleElement="état(s)"
+                />
+              </div>
             </div>
           )}
         </div>
