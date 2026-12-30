@@ -2884,7 +2884,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
           }`}
         >
-          📈 Stat
+          📈 Statistique
         </button>
 
         <button
@@ -2910,10 +2910,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           <div className={`p-2 space-y-1.5 border-2 border-orange-500/40 ${cardStyle}`}>
             <div className="flex justify-between items-center gap-2 pb-1 border-b border-slate-100">
               <span className="font-extrabold text-[9px] uppercase text-orange-600 shrink-0">
-                🔍 FILTRE &amp; RECHERCHE
+                🔍 RECHERCHE 
               </span>
 
-              <div className="relative flex-1 max-w-[240px]">
+              <div className="relative flex-1 max-w-[340px]">
                 <input
                   type="text"
                   disabled={enTrainDeSauvegarder}
@@ -4344,13 +4344,19 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       )}
 
       {afficherModalSelectionArticle && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-6 z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden space-y-3 p-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
-                <span>🔍</span> SÉLECTIONNER UN ARTICLE [{moduleActuel}]
-              </h4>
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center pt-4 z-50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh] p-4 space-y-3">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <h4 className="font-black text-slate-900 uppercase text-xs flex items-center gap-1.5">
+                  <span>🔍</span> SÉLECTIONNER UN ARTICLE [{moduleActuel}]
+                </h4>
+                <span className="bg-orange-100 text-orange-800 px-2 py-0.5 rounded-full font-black text-[9px]">
+                  {articlesModalFiltres.length} / {articles.length}
+                </span>
+              </div>
               <button
+                type="button"
                 disabled={enTrainDeSauvegarder}
                 onClick={() => setAfficherModalSelectionArticle(false)}
                 className="text-slate-400 hover:text-slate-700 font-black text-sm px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition cursor-pointer"
@@ -4359,41 +4365,61 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               </button>
             </div>
 
-            <input
-              type="text"
-              autoFocus
-              disabled={enTrainDeSauvegarder}
-              value={rechercheModalArticle}
-              onFocus={(e) => e.target.select()}
-              onChange={(e) => setRechercheModalArticle(e.target.value.toUpperCase())}
-              placeholder="RECHERCHER..."
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
-            />
+            <div className="relative shrink-0">
+              <input
+                type="text"
+                autoFocus
+                disabled={enTrainDeSauvegarder}
+                value={rechercheModalArticle}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setRechercheModalArticle(e.target.value.toUpperCase())}
+                placeholder="RECHERCHER UN ARTICLE..."
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 pr-8 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+              {rechercheModalArticle && (
+                <button
+                  type="button"
+                  onClick={() => setRechercheModalArticle('')}
+                  className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 font-black text-xs cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
 
-            <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
+            <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
               {articlesModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
+                <div className="col-span-full py-8 text-center text-slate-400 font-bold italic text-xs">
                   Aucun article trouvé.
                 </div>
               ) : (
                 articlesModalFiltres.map((art) => {
                   const idA = String(art.id_article || art.id);
                   const nomArt = art.Designation || art.designation || '';
+                  const estActif = String(articleSelectionneStatId) === idA;
 
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={idA}
                       onClick={() => {
                         if (enTrainDeSauvegarder) return;
                         setArticleSelectionneStatId(idA);
                         setAfficherModalSelectionArticle(false);
                       }}
-                      className="p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs bg-white"
+                      className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 text-left shadow-2xs ${
+                        estActif
+                          ? 'border-orange-500 bg-orange-50/80 text-orange-950'
+                          : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 bg-white text-slate-900'
+                      }`}
                     >
-                      <span className="font-black text-xs text-slate-900 uppercase truncate">
+                      <span className="font-black text-xs uppercase break-words leading-snug">
                         {nomArt}
                       </span>
-                    </div>
+                      {estActif && (
+                        <span className="text-[9px] font-black text-orange-600 shrink-0">✓</span>
+                      )}
+                    </button>
                   );
                 })
               )}

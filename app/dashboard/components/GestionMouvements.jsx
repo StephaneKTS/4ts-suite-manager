@@ -841,7 +841,9 @@ const [lignesPanier, setLignesPanier] = useState(() =>
     () => etatSauvegardeInit?.numeroDocOriginal ?? null
   );
 
-  const [etatInitialEdition, setEtatInitialEdition] = useState(null);
+  const [etatInitialEdition, setEtatInitialEdition] = useState(
+  () => etatSauvegardeInit?.etatInitialEdition ?? null
+);
 
   const [colonneTri, setColonneTri] = useState('date');
   const [ordreTri, setOrdreTri] = useState('desc');
@@ -1892,12 +1894,13 @@ useEffect(() => {
         lignesPanier,
         mouvementEnEditionId,
         numeroDocOriginal,
+        etatInitialEdition,
       });
       sessionStorage.setItem(cleEtatMouvements, payload);
       localStorage.setItem(cleEtatMouvements, payload);
     } catch (e) {}
 
-if (
+    if (
       typeof onChangerSousVue === 'function' &&
       derniereSousVueNotifieeRef.current !== ongletPrincipal
     ) {
@@ -1920,7 +1923,18 @@ if (
     lignesPanier,
     mouvementEnEditionId,
     numeroDocOriginal,
+    etatInitialEdition,
   ]);
+
+  useEffect(() => {
+    if (mouvementEnEditionId && !etatInitialEdition) {
+      setEtatInitialEdition({
+        enTete: JSON.parse(JSON.stringify(enTeteDoc)),
+        lignes: JSON.parse(JSON.stringify(lignesPanier)),
+        typeOp: typeOperation,
+      });
+    }
+  }, [mouvementEnEditionId, etatInitialEdition, enTeteDoc, lignesPanier, typeOperation]);
 
   useEffect(() => {
     if (estLectureSeule && !mouvementEnEditionId && modeAffichage === 'SAISIE') {
@@ -2424,7 +2438,16 @@ if (
     if (!mouvementEnEditionId && !peutCreerTable) return;
     if (!verifierEnTeteRempli()) return;
 
+    const artId = String(art.id_article ?? art.id ?? '');
+    const ligneExistante = lignesPanier.find((l) => String(l.id_article) === artId);
+
     setArticleSelectionneTemp(art);
+    if (ongletPrincipal === 'MOUVEMENTS' && typeOperation === 'INVENTAIRE' && ligneExistante) {
+      setQuantiteSaisie(Number(ligneExistante.quantite ?? 0));
+    } else {
+      setQuantiteSaisie(1);
+    }
+
     const puAchat =
       estModeBoutique && ongletPrincipal === 'ACHATS' ? obtenirPrixAchatArticle(art) : 0;
     setPrixUnitaireSaisi(puAchat > 0 ? puAchat : 0);
@@ -4882,41 +4905,50 @@ if (typeof window !== 'undefined') {
                     </div>
                   ) : (
                     articlesPopupFiltres.map((art) => {
-                      const artId = art.id_article || art.id;
-                      const stockActuel = calculerStockPourDepotActuel(artId);
-                      const estEpuise = stockActuel <= 0 && ongletPrincipal !== 'ACHATS';
-                      const designationComplete = art.Designation || art.designation || '';
-                      return (
-                        <button
-                          key={artId}
-                          type="button"
-                          onClick={() =>
-                            !enTrainDeSauvegarder && selectionnerArticleEtFocusQte(art)
-                          }
-                          className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-2 shadow-2xs ${
-                            estEpuise
-                              ? 'bg-slate-100 border-slate-200 opacity-65'
-                              : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40'
-                          }`}
-                        >
-                          <span className="font-black text-xs sm:text-sm text-slate-900 uppercase break-words whitespace-normal leading-snug">
-                            {designationComplete}
-                          </span>
-                          <span className="font-black text-xs text-slate-700 shrink-0">
-                            Stock :{' '}
-                            <strong
-                              className={stockActuel <= 0 ? 'text-rose-600' : 'text-emerald-700'}
-                            >
-                              {stockActuel}
-                            </strong>
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
+                        const artId = art.id_article || art.id;
+                        const stockActuel = calculerStockPourDepotActuel(artId);
+                        const ligneDoc = lignesPanier.find(
+                          (l) => String(l.id_article) === String(artId)
+                        );
+                        const qteDansDoc = ligneDoc ? Number(ligneDoc.quantite || 0) : null;
+                        const estEpuise = stockActuel <= 0 && ongletPrincipal !== 'ACHATS';
+                        const designationComplete = art.Designation || art.designation || '';
+                        return (
+                          <button
+                            key={artId}
+                            type="button"
+                            onClick={() =>
+                              !enTrainDeSauvegarder && selectionnerArticleEtFocusQte(art)
+                            }
+                            className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-2 shadow-2xs ${
+                              estEpuise
+                                ? 'bg-slate-100 border-slate-200 opacity-65'
+                                : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/40'
+                            }`}
+                          >
+                            <span className="font-black text-xs sm:text-sm text-slate-900 uppercase break-words whitespace-normal leading-snug">
+                              {designationComplete}
+                            </span>
+                            <span className="font-black text-xs text-slate-700 shrink-0">
+                              Stock :{' '}
+                              <strong
+                                className={stockActuel <= 0 ? 'text-rose-600' : 'text-emerald-700'}
+                              >
+                                {stockActuel}
+                              </strong>
+                              {qteDansDoc !== null && (
+                                <span className="ml-2 text-orange-700">
+                                  (Dans doc : <strong>{qteDansDoc}</strong>)
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
             <div className="flex-1 flex flex-col justify-between bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm space-y-2.5 p-3">
               <div className="flex-1 overflow-auto border border-slate-800 rounded-xl flex flex-col">
