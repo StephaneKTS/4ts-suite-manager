@@ -42,6 +42,7 @@ const MODULES_BOUTIQUE = [
   { id: 'emplacements_stock', nom: '📍 Emplacements & Zones' },
   { id: 'familles_articles', nom: '🏷️ Familles & Catégories' },
   { id: 'mouvements_stock', nom: '🔄 Mouvements Stock' },
+  { id: 'gestion_production', nom: '🏭 Gestion de la Production' },
   { id: 'approvisionnements', nom: '📥 Approvisionnements' },
   { id: 'clients', nom: '👥 Fichier Clients' },
   { id: 'categories_clients', nom: '🏷️ Catégories Clients' },

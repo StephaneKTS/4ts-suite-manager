@@ -1840,9 +1840,9 @@ function DashboardContent() {
           <GestionProduction
             entrepriseId={entrepriseId}
             isDarkMode={isDarkMode}
-            autoriserCreation={droitCreer('mouvements_stock')}
-            autoriserModification={droitModifier('mouvements_stock')}
-            autoriserSuppression={droitSupprimer('mouvements_stock')}
+            autoriserCreation={droitCreer('gestion_production')}
+            autoriserModification={droitModifier('gestion_production')}
+            autoriserSuppression={droitSupprimer('gestion_production')}
           />
         );
       case 'plan_comptable':
@@ -2578,7 +2578,7 @@ function DashboardContent() {
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
                 </div>
               )}
-              {autoriserLecture('mouvements_stock') && (
+              {autoriserLecture('gestion_production') && (
                 <div onClick={() => tenterAccesModule('production', 'Gestion de la Production')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
                   <span className="text-2xl group-hover:scale-110 transition">🏭</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Production</span>

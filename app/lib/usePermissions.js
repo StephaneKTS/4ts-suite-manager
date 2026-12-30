@@ -32,6 +32,10 @@ const EQUIVALENTS_MODULES = {
   familles_articles: 'familles_articles',
   mouvements: 'mouvements_stock',
   mouvements_stock: 'mouvements_stock',
+  production: 'gestion_production',
+  gestion_production: 'gestion_production',
+  fiches_production: 'gestion_production',
+  production_articles: 'gestion_production',
   caisse: 'caisse',
   caisses: 'caisse',
   ventes: 'caisse',
@@ -72,6 +76,17 @@ const parserJsonSafe = (valeur, fallback = null) => {
     }
   }
   return fallback;
+};
+
+const lireLicenceExpireeLocale = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const flag =
+      localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+    return flag === 'true' || flag === '1';
+  } catch {
+    return false;
+  }
 };
 
 const lireSessionPartenaireLocal = (entrepriseId) => {
@@ -171,13 +186,13 @@ const normaliserObjetPerm = (perm) => {
     return { lecture: perm, creation: perm, modification: perm, suppression: perm };
   }
   if (perm && typeof perm === 'object') {
-    const lecture = Boolean(perm.lecture ?? perm.voir ?? perm.acces ?? false);
+    const lecture = Boolean(perm.lecture ?? perm.voir ?? perm.acces ?? perm.read ?? false);
     return {
       ...perm,
       lecture,
-      creation: Boolean(perm.creation ?? perm.ajouter ?? false),
-      modification: Boolean(perm.modification ?? perm.modifier ?? false),
-      suppression: Boolean(perm.suppression ?? perm.supprimer ?? false),
+      creation: Boolean(perm.creation ?? perm.ajouter ?? perm.create ?? false),
+      modification: Boolean(perm.modification ?? perm.modifier ?? perm.update ?? false),
+      suppression: Boolean(perm.suppression ?? perm.supprimer ?? perm.delete ?? false),
     };
   }
   return { lecture: false, creation: false, modification: false, suppression: false };
@@ -212,7 +227,7 @@ const lirePermissionsInitiales = (utilisateurConnecte, emailConnecte, entreprise
   if (userPerms && typeof userPerms === 'object' && Object.keys(userPerms).length > 0) {
     return userPerms;
   }
-if (partenaire?.id_fournisseur) {
+  if (partenaire?.id_fournisseur) {
     return {
       fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
     };
@@ -234,6 +249,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
     lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId)
   );
   const [chargementPermissions, setChargementPermissions] = useState(true);
+  const [estLicenceExpiree, setEstLicenceExpiree] = useState(() => lireLicenceExpireeLocale());
 
   const [caissesAutorisees, setCaissesAutorisees] = useState(() =>
     extraireListeIds(lireUtilisateurConnecteLocal(), 'caisses_autorisees', 'id_caisse_defaut', 'id_caisse')
@@ -244,6 +260,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
 
   const rafraichirPermissionsLive = useCallback(async () => {
     if (typeof window === 'undefined') return;
+    setEstLicenceExpiree(lireLicenceExpireeLocale());
 
     const partenaire = lireSessionPartenaireLocal(entrepriseId);
     if (partenaire?.id_fournisseur && String(moduleCourant || '').toUpperCase() === 'LIVRAISON') {
@@ -260,11 +277,12 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
         }
 
         const { data: rows, error } = await query;
-        const matrice = !error && Array.isArray(rows) && rows.length > 0
-          ? normaliserMatricePartenaire(rows)
-          : normaliserMatricePartenaire(partenaire.matrices || partenaire.permissions || null) || {
-              fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
-            };
+        const matrice =
+          !error && Array.isArray(rows) && rows.length > 0
+            ? normaliserMatricePartenaire(rows)
+            : normaliserMatricePartenaire(partenaire.matrices || partenaire.permissions || null) || {
+                fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
+              };
 
         setPermissionsUser(matrice);
         try {
@@ -370,8 +388,9 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
       setCaissesAutorisees(caissesIds);
       setDepotsAutorises(depotsIds);
 
+      const permsFallback = lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId);
       const permsAStocker =
-        permsFinales || lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId);
+        permsFinales && Object.keys(permsFinales).length > 0 ? permsFinales : permsFallback;
       setPermissionsUser(permsAStocker);
 
       try {
@@ -395,6 +414,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
   }, [entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant]);
 
   useEffect(() => {
+    setEstLicenceExpiree(lireLicenceExpireeLocale());
     setPermissionsUser(lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId));
     rafraichirPermissionsLive();
   }, [entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant, rafraichirPermissionsLive]);
@@ -416,6 +436,10 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
 
     const handleStorageChange = (e) => {
       if (!e.key) return;
+      if (e.key === 'licence_expiree' || e.key === '4ts_licence_expiree') {
+        setEstLicenceExpiree(lireLicenceExpireeLocale());
+        return;
+      }
       if (
         CLES_USER_STORAGE.includes(e.key) ||
         e.key === 'permissions_utilisateur' ||
@@ -472,14 +496,26 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
   const verifierPermission = (moduleId, estSuperAdmin = false) =>
     estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).lecture === true;
 
-  const verifierCreation = (moduleId, estSuperAdmin = false) =>
-    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).creation === true;
+  const verifierCreation = (moduleId, estSuperAdmin = false) => {
+    if (estLicenceExpiree) return false;
+    return estSuperAdmin
+      ? true
+      : trouverPermissionModule(permissionsUser, moduleId).creation === true;
+  };
 
-  const verifierModification = (moduleId, estSuperAdmin = false) =>
-    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).modification === true;
+  const verifierModification = (moduleId, estSuperAdmin = false) => {
+    if (estLicenceExpiree) return false;
+    return estSuperAdmin
+      ? true
+      : trouverPermissionModule(permissionsUser, moduleId).modification === true;
+  };
 
-  const verifierSuppression = (moduleId, estSuperAdmin = false) =>
-    estSuperAdmin ? true : trouverPermissionModule(permissionsUser, moduleId).suppression === true;
+  const verifierSuppression = (moduleId, estSuperAdmin = false) => {
+    if (estLicenceExpiree) return false;
+    return estSuperAdmin
+      ? true
+      : trouverPermissionModule(permissionsUser, moduleId).suppression === true;
+  };
 
   const verifierCaisseAutorisee = (caisseId, estSuperAdmin = false) => {
     if (estSuperAdmin || permissionsUser?._plein_acces) return true;
@@ -500,6 +536,8 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
     caissesAutorisees,
     depotsAutorises,
     chargementPermissions,
+    estLicenceExpiree,
+    estLectureSeuleLicence: estLicenceExpiree,
     verifierPermission,
     verifierCreation,
     verifierModification,

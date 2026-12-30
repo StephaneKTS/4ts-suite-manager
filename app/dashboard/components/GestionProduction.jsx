@@ -76,6 +76,17 @@ const lireModuleStocke = () => {
   return 'BOUTIQUE';
 };
 
+const lireLicenceExpireeLocale = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const flag =
+      localStorage.getItem('licence_expiree') || localStorage.getItem('4ts_licence_expiree');
+    return flag === 'true' || flag === '1';
+  } catch {
+    return false;
+  }
+};
+
 const normaliserCleArticle = (val) => String(val ?? '').trim();
 
 const selectionnerToutAuClic = (e) => {
@@ -97,10 +108,22 @@ const serialiserIngredientsSnapshot = (liste = []) =>
     }))
   );
 
-export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
+export default function GestionProduction({
+  entrepriseId = '4TS-290136',
+  autoriserLecture = true,
+  autoriserCreation = false,
+  autoriserModification = false,
+  autoriserSuppression = false,
+}) {
   const conteneurRef = useRef(null);
   const [moduleActuel, setModuleActuel] = useState(() => lireModuleStocke());
+  const [estLicenceExpiree, setEstLicenceExpiree] = useState(() => lireLicenceExpireeLocale());
   const syncEnCoursRef = useRef(false);
+
+  const estLectureSeule = estLicenceExpiree;
+  const peutCreer = !estLectureSeule && Boolean(autoriserCreation);
+  const peutModifier = !estLectureSeule && Boolean(autoriserModification);
+  const peutSupprimer = !estLectureSeule && Boolean(autoriserSuppression);
 
   const entrepriseNorm = useMemo(
     () => String(entrepriseId || '4TS-290136').trim().toUpperCase(),
@@ -108,14 +131,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   );
 
   useEffect(() => {
-    const synchroniserModule = () => {
+    const synchroniserEtat = () => {
       const courant = lireModuleStocke();
       setModuleActuel((prev) => (prev === courant ? prev : courant));
+      const expiree = lireLicenceExpireeLocale();
+      setEstLicenceExpiree((prev) => (prev === expiree ? prev : expiree));
     };
-    synchroniserModule();
+    synchroniserEtat();
     if (typeof window === 'undefined') return;
-    window.addEventListener('storage', synchroniserModule);
-    return () => window.removeEventListener('storage', synchroniserModule);
+    window.addEventListener('storage', synchroniserEtat);
+    return () => window.removeEventListener('storage', synchroniserEtat);
   }, []);
 
   useEffect(() => {
@@ -248,6 +273,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   );
 
   const ouvrirModaleNouvelleNomenclature = () => {
+    if (!peutCreer) return;
     setFicheEnEditionId(null);
     setProduitFicheId('');
     setQuantiteBaseFiche(1);
@@ -1025,6 +1051,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   };
 
   const definirRoleArticle = async (article, nouveauRole) => {
+    if (!peutModifier) return;
     const id = getIdArticle(article);
     const roleActuel = getRoleArticle(article);
     if (roleActuel === nouveauRole) return;
@@ -1054,6 +1081,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   };
 
   const chargerFicheDansFormulaire = (fiche, lignesFicheCourante) => {
+    if (!peutModifier) return;
     const lignesSource =
       Array.isArray(lignesFicheCourante) && lignesFicheCourante.length > 0
         ? lignesFicheCourante
@@ -1127,7 +1155,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   ]);
 
   const supprimerNomenclature = async (fiche) => {
-    if (!fiche) return;
+    if (!fiche || !peutSupprimer) return;
     setEnCours(true);
     setFeedback(null);
     try {
@@ -1185,6 +1213,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
   }, [ingredientsFiche, chargesAdditionnellesFiche, quantiteBaseFiche, articles]);
 
   const ajouterIngredientALaFiche = () => {
+    if (!peutCreer && !peutModifier) return;
     const idIng = normaliserCleArticle(ingredientSelectionneId);
     if (!idIng) {
       setFeedback({ type: 'erreur', texte: 'Sélectionnez un ingrédient.' });
@@ -1258,7 +1287,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
   const enregistrerFicheProduction = async (e) => {
     e.preventDefault();
-    if (!estModifieFormulaireNomenclature) return;
+    const autoriseSave = ficheEnEditionId ? peutModifier : peutCreer;
+    if (!autoriseSave || !estModifieFormulaireNomenclature) return;
     const prodKey = normaliserCleArticle(produitFicheId);
     if (!prodKey) {
       setFeedback({ type: 'erreur', texte: 'Choisissez un article à produire.' });
@@ -1448,7 +1478,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
 
   const executerProduction = async (e) => {
     e.preventDefault();
-    if (enCours || !simulationProduction.fiche || !estModifieProduction) return;
+    if (!peutCreer || enCours || !simulationProduction.fiche || !estModifieProduction) return;
     if (!depotMatieresPremieresId || !depotDestinationId) {
       setFeedback({ type: 'erreur', texte: 'Sélectionnez les deux dépôts.' });
       return;
@@ -1577,6 +1607,14 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     }
   };
 
+  if (!autoriserLecture) {
+    return (
+      <div className="bg-rose-50 border border-rose-300 text-rose-950 p-3 rounded-xl text-xs font-bold">
+        Accès refusé au module Production.
+      </div>
+    );
+  }
+
   if (!estBoutique) {
     return (
       <div className="bg-amber-50 border border-amber-300 text-amber-950 p-3 rounded-xl text-xs font-bold">
@@ -1623,6 +1661,8 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
     : 'Choisir';
   const libelleDepotSource = depotMPObj ? getNomDepot(depotMPObj) : 'Choisir';
   const libelleDepotDest = depotDestObj ? getNomDepot(depotDestObj) : 'Choisir';
+
+  const autoriseSaveNomenclature = ficheEnEditionId ? peutModifier : peutCreer;
 
   return (
     <div ref={conteneurRef} className="space-y-2.5 text-xs text-slate-900 w-full max-w-6xl mx-auto px-1.5 py-2 sm:p-4">
@@ -1690,6 +1730,12 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
         </nav>
       </header>
 
+      {estLectureSeule && (
+        <div className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 font-bold text-[11px]">
+          🔒 Licence expirée : consultation active, création, modification et suppression désactivées.
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`px-3 py-2 rounded-xl border font-semibold flex items-center justify-between gap-2 text-[11px] ${
@@ -1729,10 +1775,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </label>
               <input
                 type="date"
+                disabled={!peutCreer}
                 value={dateProduction}
                 onFocus={selectionnerToutAuClic}
                 onChange={(e) => setDateProduction(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-semibold text-slate-900 text-[10px] sm:text-xs"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-semibold text-slate-900 text-[10px] sm:text-xs disabled:opacity-60"
               />
             </div>
             <FieldButton
@@ -1749,10 +1796,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 type="number"
                 min="0.01"
                 step="any"
+                disabled={!peutCreer}
                 value={quantiteAProduire}
                 onFocus={selectionnerToutAuClic}
                 onChange={(e) => setQuantiteAProduire(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-black text-slate-900 text-[10px] sm:text-xs"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-black text-slate-900 text-[10px] sm:text-xs disabled:opacity-60"
               />
             </div>
           </div>
@@ -1778,11 +1826,12 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               </label>
               <input
                 type="text"
+                disabled={!peutCreer}
                 value={motifProduction}
                 onFocus={selectionnerToutAuClic}
                 onChange={(e) => setMotifProduction(e.target.value)}
                 placeholder="Optionnel"
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-semibold uppercase text-slate-900 text-[10px] sm:text-xs"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 sm:px-3 py-2 font-semibold uppercase text-slate-900 text-[10px] sm:text-xs disabled:opacity-60"
               />
             </div>
           </div>
@@ -1839,18 +1888,20 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                     </strong>
                   </span>
                 </div>
-                <button
-                  type="submit"
-                  disabled={
-                    enCours ||
-                    simulationProduction.manqueStock ||
-                    simulationProduction.lignes.length === 0 ||
-                    !estModifieProduction
-                  }
-                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black px-5 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap"
-                >
-                  {enCours ? 'Validation…' : 'Valider'}
-                </button>
+                {peutCreer && (
+                  <button
+                    type="submit"
+                    disabled={
+                      enCours ||
+                      simulationProduction.manqueStock ||
+                      simulationProduction.lignes.length === 0 ||
+                      !estModifieProduction
+                    }
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black px-5 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap"
+                  >
+                    {enCours ? 'Validation…' : 'Valider'}
+                  </button>
+                )}
               </div>
             </>
           ) : (
@@ -1880,19 +1931,21 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               >
                 Liste
               </button>
-              <button
-                type="button"
-                onClick={ouvrirModaleNouvelleNomenclature}
-                className="px-3 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black uppercase cursor-pointer bg-orange-600 hover:bg-orange-700 text-white transition whitespace-nowrap"
-              >
-                + Nouveau
-              </button>
+              {peutCreer && (
+                <button
+                  type="button"
+                  onClick={ouvrirModaleNouvelleNomenclature}
+                  className="px-3 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black uppercase cursor-pointer bg-orange-600 hover:bg-orange-700 text-white transition whitespace-nowrap"
+                >
+                  + Nouveau
+                </button>
+              )}
             </div>
           </div>
 
           {fiches.length === 0 ? (
             <div className="border border-dashed border-slate-200 rounded-xl py-8 px-3 text-center text-slate-400 italic text-[11px] sm:text-xs">
-              Aucune nomenclature. Cliquez sur <strong>+ Nouveau</strong> pour en créer une.
+              Aucune nomenclature.{peutCreer ? ' Cliquez sur + Nouveau pour en créer une.' : ''}
             </div>
           ) : (
             <>
@@ -2037,6 +2090,9 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                       key={id}
                       art={art}
                       role={role}
+                      disabledAction={!peutModifier}
+                      peutCreerFiche={peutCreer}
+                      peutModifierFiche={peutModifier}
                       afficherAction={afficherColonneActionArticles}
                       peutAfficherIngredients={peutAfficher}
                       stockReel={stockReel}
@@ -2050,8 +2106,11 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                       onToggleOuvert={() => peutAfficher && setArticleOuvertId(estOuvert ? null : id)}
                       onDefinirRole={(r) => definirRoleArticle(art, r)}
                       onOuvrirFiche={() => {
-                        if (ficheLiee) chargerFicheDansFormulaire(ficheLiee, lignesLiees);
-                        else {
+                        if (ficheLiee) {
+                          if (!peutModifier) return;
+                          chargerFicheDansFormulaire(ficheLiee, lignesLiees);
+                        } else {
+                          if (!peutCreer) return;
                           setFicheEnEditionId(null);
                           setProduitFicheId(id);
                           setIngredientsFiche([]);
@@ -2167,6 +2226,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   type="number"
                   min="1"
                   step="any"
+                  disabled={!autoriseSaveNomenclature}
                   value={quantiteBaseFiche}
                   onFocus={selectionnerToutAuClic}
                   onChange={(e) => setQuantiteBaseFiche(e.target.value)}
@@ -2181,6 +2241,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   type="number"
                   min="0"
                   step="any"
+                  disabled={!autoriseSaveNomenclature}
                   value={chargesAdditionnellesFiche}
                   onFocus={selectionnerToutAuClic}
                   onChange={(e) => setChargesAdditionnellesFiche(e.target.value)}
@@ -2211,6 +2272,7 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                   type="number"
                   min="0.01"
                   step="any"
+                  disabled={!autoriseSaveNomenclature}
                   value={quantiteIngredientSaisie}
                   onFocus={selectionnerToutAuClic}
                   onChange={(e) => setQuantiteIngredientSaisie(e.target.value)}
@@ -2224,13 +2286,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 surface="white"
                 compact
               />
-              <button
-                type="button"
-                onClick={ajouterIngredientALaFiche}
-                className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-3.5 rounded-xl uppercase cursor-pointer whitespace-nowrap text-[10px] sm:text-xs"
-              >
-                + Ajouter
-              </button>
+              {autoriseSaveNomenclature && (
+                <button
+                  type="button"
+                  onClick={ajouterIngredientALaFiche}
+                  className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-black py-2 px-3.5 rounded-xl uppercase cursor-pointer whitespace-nowrap text-[10px] sm:text-xs"
+                >
+                  + Ajouter
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
@@ -2281,23 +2345,25 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                             className="px-2.5 py-2 text-center"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIngredientsFiche((prev) =>
-                                  prev.filter(
-                                    (x) => normaliserCleArticle(x.id_article_ingredient) !== cleIng
-                                  )
-                                );
-                                if (ingredientEnEditionCle === cleIng) {
-                                  setIngredientEnEditionCle(null);
-                                }
-                              }}
-                              className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                              aria-label="Retirer"
-                            >
-                              ✕
-                            </button>
+                            {autoriseSaveNomenclature && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIngredientsFiche((prev) =>
+                                    prev.filter(
+                                      (x) => normaliserCleArticle(x.id_article_ingredient) !== cleIng
+                                    )
+                                  );
+                                  if (ingredientEnEditionCle === cleIng) {
+                                    setIngredientEnEditionCle(null);
+                                  }
+                                }}
+                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                aria-label="Retirer"
+                              >
+                                ✕
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -2326,13 +2392,15 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
                 >
                   Fermer
                 </button>
-                <button
-                  type="submit"
-                  disabled={enCours || !estModifieFormulaireNomenclature}
-                  className="bg-orange-600 hover:bg-orange-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black px-5 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap"
-                >
-                  {enCours ? 'Enregistrement…' : 'Enregistrer'}
-                </button>
+                {autoriseSaveNomenclature && (
+                  <button
+                    type="submit"
+                    disabled={enCours || !estModifieFormulaireNomenclature}
+                    className="bg-orange-600 hover:bg-orange-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black px-5 py-2.5 rounded-xl uppercase cursor-pointer whitespace-nowrap"
+                  >
+                    {enCours ? 'Enregistrement…' : 'Enregistrer'}
+                  </button>
+                )}
               </div>
             </div>
           </form>
@@ -2367,37 +2435,41 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const idStr = String(ficheActionObj.id);
-                  const todayIso = new Date().toISOString().split('T')[0];
-                  setFicheChoisieId(idStr);
-                  setSnapshotProductionInitial(
-                    JSON.stringify({
-                      ficheId: idStr,
-                      depotMP: String(depotMatieresPremieresId || ''),
-                      depotDest: String(depotDestinationId || ''),
-                      qte: Number(quantiteAProduire || 1),
-                      date: String(dateProduction || todayIso),
-                      motif: String(motifProduction || '').trim(),
-                    })
-                  );
-                  setFicheActionModaleId(null);
-                  setAfficherDetailsDansModale(false);
-                  setOnglet('LANCER');
-                }}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
-              >
-                Produire
-              </button>
-              <button
-                type="button"
-                onClick={() => chargerFicheDansFormulaire(ficheActionObj, ficheActionLignes)}
-                className="bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
-              >
-                Modifier
-              </button>
+              {peutCreer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idStr = String(ficheActionObj.id);
+                    const todayIso = new Date().toISOString().split('T')[0];
+                    setFicheChoisieId(idStr);
+                    setSnapshotProductionInitial(
+                      JSON.stringify({
+                        ficheId: idStr,
+                        depotMP: String(depotMatieresPremieresId || ''),
+                        depotDest: String(depotDestinationId || ''),
+                        qte: Number(quantiteAProduire || 1),
+                        date: String(dateProduction || todayIso),
+                        motif: String(motifProduction || '').trim(),
+                      })
+                    );
+                    setFicheActionModaleId(null);
+                    setAfficherDetailsDansModale(false);
+                    setOnglet('LANCER');
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
+                >
+                  Produire
+                </button>
+              )}
+              {peutModifier && (
+                <button
+                  type="button"
+                  onClick={() => chargerFicheDansFormulaire(ficheActionObj, ficheActionLignes)}
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
+                >
+                  Modifier
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setAfficherDetailsDansModale((prev) => !prev)}
@@ -2405,14 +2477,16 @@ export default function GestionProduction({ entrepriseId = '4TS-290136' }) {
               >
                 {afficherDetailsDansModale ? 'Masquer' : 'Voir'}
               </button>
-              <button
-                type="button"
-                disabled={enCours}
-                onClick={() => supprimerNomenclature(ficheActionObj)}
-                className="bg-rose-600 hover:bg-rose-700 text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
-              >
-                Supprimer
-              </button>
+              {peutSupprimer && (
+                <button
+                  type="button"
+                  disabled={enCours}
+                  onClick={() => supprimerNomenclature(ficheActionObj)}
+                  className="bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-black py-2.5 rounded-xl uppercase cursor-pointer"
+                >
+                  Supprimer
+                </button>
+              )}
             </div>
 
             {afficherDetailsDansModale && (
@@ -2624,6 +2698,9 @@ function FieldButton({ label, value, onClick, tone = 'default', surface = 'slate
 function ArticleRoleRow({
   art,
   role,
+  disabledAction = false,
+  peutCreerFiche = false,
+  peutModifierFiche = false,
   afficherAction,
   peutAfficherIngredients,
   stockReel,
@@ -2639,6 +2716,7 @@ function ArticleRoleRow({
   onOuvrirFiche,
 }) {
   const colSpanTotal = afficherAction ? 4 : 3;
+  const peutActionFiche = ficheLiee ? peutModifierFiche : peutCreerFiche;
 
   return (
     <>
@@ -2654,8 +2732,8 @@ function ArticleRoleRow({
           )}
           {getDesignation(art)}
         </td>
-        <td className="px-2 py-2 text-center font-mono text-emerald-700">{stockReel}</td>
-        <td className="px-2 py-2 text-center whitespace-nowrap">
+        <td className="px-2.5 py-2 text-center font-mono text-emerald-700">{stockReel}</td>
+        <td className="px-2.5 py-2 text-center whitespace-nowrap">
           <span className="px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase bg-slate-100 text-slate-800">
             {libelleRole(role)}
           </span>
@@ -2669,12 +2747,14 @@ function ArticleRoleRow({
                   <button
                     key={r}
                     type="button"
-                    disabled={estActif}
+                    disabled={disabledAction || estActif}
                     onClick={() => onDefinirRole(r)}
                     className={`px-2 py-1 rounded-lg text-[9px] sm:text-[10px] font-black transition ${
                       estActif
                         ? 'bg-slate-900 text-white opacity-75 cursor-not-allowed'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
+                        : disabledAction
+                          ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
                     }`}
                   >
                     {libelleRole(r)}
@@ -2692,13 +2772,15 @@ function ArticleRoleRow({
               <span className="text-[11px] font-black uppercase text-slate-700">
                 Ingrédients ({lignesLiees.length})
               </span>
-              <button
-                type="button"
-                onClick={onOuvrirFiche}
-                className="px-2.5 py-1 rounded-lg bg-orange-600 text-white text-[10px] font-black uppercase cursor-pointer"
-              >
-                {ficheLiee ? 'Modifier' : 'Rattacher'}
-              </button>
+              {peutActionFiche && (
+                <button
+                  type="button"
+                  onClick={onOuvrirFiche}
+                  className="px-2.5 py-1 rounded-lg bg-orange-600 text-white text-[10px] font-black uppercase cursor-pointer"
+                >
+                  {ficheLiee ? 'Modifier' : 'Rattacher'}
+                </button>
+              )}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {lignesLiees.map((l) => {
