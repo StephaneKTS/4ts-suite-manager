@@ -26,9 +26,13 @@ const LISTE_PAYS = [
 const MATRICE_DEFAUT_PARTENAIRE = {
   preset_code: 'PARTENAIRE_SAISIE',
   voir_stocks: true,
+  voir_liste_articles: true,
+  voir_stats_articles: false,
   voir_rapports_stock: true,
   voir_livraisons: true,
   voir_rapports_livraison: true,
+  voir_approvisionnements: true,
+  voir_achats: false,
   creer_commande_livraison: true,
   modifier_statut_commande: false,
   assigner_livreur: false,
@@ -36,16 +40,56 @@ const MATRICE_DEFAUT_PARTENAIRE = {
   acces_actions_superviseur: false,
 };
 
+const PRESETS_MATRICE_PARTENAIRE = {
+  PARTENAIRE_LECTURE: {
+    preset_code: 'PARTENAIRE_LECTURE',
+    voir_stocks: true,
+    voir_liste_articles: true,
+    voir_stats_articles: false,
+    voir_rapports_stock: true,
+    voir_livraisons: true,
+    voir_rapports_livraison: true,
+    voir_approvisionnements: false,
+    voir_achats: false,
+    creer_commande_livraison: false,
+    modifier_statut_commande: false,
+    assigner_livreur: false,
+    cloturer_livraison: false,
+    acces_actions_superviseur: false,
+  },
+  PARTENAIRE_SAISIE: { ...MATRICE_DEFAUT_PARTENAIRE },
+  PARTENAIRE_SUPERVISEUR: {
+    preset_code: 'PARTENAIRE_SUPERVISEUR',
+    voir_stocks: true,
+    voir_liste_articles: true,
+    voir_stats_articles: true,
+    voir_rapports_stock: true,
+    voir_livraisons: true,
+    voir_rapports_livraison: true,
+    voir_approvisionnements: true,
+    voir_achats: true,
+    creer_commande_livraison: true,
+    modifier_statut_commande: true,
+    assigner_livreur: true,
+    cloturer_livraison: true,
+    acces_actions_superviseur: true,
+  },
+};
+
 const CHAMPS_MATRICE_PARTENAIRE = [
-  { key: 'voir_stocks', label: 'Voir les stocks' },
-  { key: 'voir_rapports_stock', label: 'Rapports de stock' },
-  { key: 'voir_livraisons', label: 'Voir les livraisons' },
-  { key: 'voir_rapports_livraison', label: 'Rapports de livraison' },
-  { key: 'creer_commande_livraison', label: 'Créer une commande' },
-  { key: 'modifier_statut_commande', label: 'Modifier statut commande' },
-  { key: 'assigner_livreur', label: 'Assigner un livreur' },
-  { key: 'cloturer_livraison', label: 'Clôturer livraison' },
-  { key: 'acces_actions_superviseur', label: 'Actions superviseur' },
+  { key: 'voir_stocks', label: 'Voir les stocks', groupe: 'consultation' },
+  { key: 'voir_liste_articles', label: 'Liste des articles', groupe: 'consultation' },
+  { key: 'voir_stats_articles', label: 'Stats articles', groupe: 'consultation' },
+  { key: 'voir_rapports_stock', label: 'Rapports de stock', groupe: 'consultation' },
+  { key: 'voir_livraisons', label: 'Voir les livraisons', groupe: 'consultation' },
+  { key: 'voir_rapports_livraison', label: 'Rapports de livraison', groupe: 'consultation' },
+  { key: 'voir_approvisionnements', label: 'Approvisionnements', groupe: 'consultation' },
+  { key: 'voir_achats', label: 'Achats liés', groupe: 'consultation' },
+  { key: 'creer_commande_livraison', label: 'Créer une commande', groupe: 'actions' },
+  { key: 'modifier_statut_commande', label: 'Modifier statut commande', groupe: 'actions' },
+  { key: 'assigner_livreur', label: 'Assigner un livreur', groupe: 'actions' },
+  { key: 'cloturer_livraison', label: 'Clôturer livraison', groupe: 'actions' },
+  { key: 'acces_actions_superviseur', label: 'Actions superviseur', groupe: 'actions' },
 ];
 
 const FORMULAIRE_VIDE = {
@@ -149,10 +193,66 @@ const GUIDE_PARTENAIRE_LIVRAISON = [
   },
 ];
 
-const normaliserMatrice = (raw) => ({
-  ...MATRICE_DEFAUT_PARTENAIRE,
-  ...(raw && typeof raw === 'object' ? raw : {}),
-});
+const normaliserMatrice = (raw) => {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const presetCode = String(src.preset_code || MATRICE_DEFAUT_PARTENAIRE.preset_code)
+    .trim()
+    .toUpperCase();
+
+  return {
+    preset_code: presetCode || MATRICE_DEFAUT_PARTENAIRE.preset_code,
+    voir_stocks:
+      typeof src.voir_stocks === 'boolean' ? src.voir_stocks : MATRICE_DEFAUT_PARTENAIRE.voir_stocks,
+    voir_liste_articles:
+      typeof src.voir_liste_articles === 'boolean'
+        ? src.voir_liste_articles
+        : MATRICE_DEFAUT_PARTENAIRE.voir_liste_articles,
+    voir_stats_articles:
+      typeof src.voir_stats_articles === 'boolean'
+        ? src.voir_stats_articles
+        : MATRICE_DEFAUT_PARTENAIRE.voir_stats_articles,
+    voir_rapports_stock:
+      typeof src.voir_rapports_stock === 'boolean'
+        ? src.voir_rapports_stock
+        : MATRICE_DEFAUT_PARTENAIRE.voir_rapports_stock,
+    voir_livraisons:
+      typeof src.voir_livraisons === 'boolean'
+        ? src.voir_livraisons
+        : MATRICE_DEFAUT_PARTENAIRE.voir_livraisons,
+    voir_rapports_livraison:
+      typeof src.voir_rapports_livraison === 'boolean'
+        ? src.voir_rapports_livraison
+        : MATRICE_DEFAUT_PARTENAIRE.voir_rapports_livraison,
+    voir_approvisionnements:
+      typeof src.voir_approvisionnements === 'boolean'
+        ? src.voir_approvisionnements
+        : MATRICE_DEFAUT_PARTENAIRE.voir_approvisionnements,
+    voir_achats:
+      typeof src.voir_achats === 'boolean'
+        ? src.voir_achats
+        : MATRICE_DEFAUT_PARTENAIRE.voir_achats,
+    creer_commande_livraison:
+      typeof src.creer_commande_livraison === 'boolean'
+        ? src.creer_commande_livraison
+        : MATRICE_DEFAUT_PARTENAIRE.creer_commande_livraison,
+    modifier_statut_commande:
+      typeof src.modifier_statut_commande === 'boolean'
+        ? src.modifier_statut_commande
+        : MATRICE_DEFAUT_PARTENAIRE.modifier_statut_commande,
+    assigner_livreur:
+      typeof src.assigner_livreur === 'boolean'
+        ? src.assigner_livreur
+        : MATRICE_DEFAUT_PARTENAIRE.assigner_livreur,
+    cloturer_livraison:
+      typeof src.cloturer_livraison === 'boolean'
+        ? src.cloturer_livraison
+        : MATRICE_DEFAUT_PARTENAIRE.cloturer_livraison,
+    acces_actions_superviseur:
+      typeof src.acces_actions_superviseur === 'boolean'
+        ? src.acces_actions_superviseur
+        : MATRICE_DEFAUT_PARTENAIRE.acces_actions_superviseur,
+  };
+};
 
 const normaliserSnapshotFormulaire = (form) =>
   JSON.stringify({
@@ -556,8 +656,7 @@ export default function GestionFournisseurs({
           let reqMatrices = supabase
             .from('partenaire_livraison_matrices')
             .select('*')
-            .eq('id_entreprise', entrepriseId)
-            .eq('module', 'LIVRAISON');
+            .eq('id_entreprise', entrepriseId);
 
           if (estPartenaireConnecte && idFournisseurConnecte) {
             reqAcces = reqAcces.eq('id_fournisseur', idFournisseurConnecte);
@@ -580,7 +679,7 @@ export default function GestionFournisseurs({
           if (!resMatrices.error && Array.isArray(resMatrices.data)) {
             const mapM = {};
             resMatrices.data.forEach((row) => {
-              mapM[String(row.id_fournisseur)] = row;
+              mapM[String(row.id_fournisseur)] = normaliserMatrice(row);
             });
             setMatricesParPartenaire(mapM);
           }
@@ -650,36 +749,10 @@ export default function GestionFournisseurs({
   };
 
   const appliquerPresetMatrice = (presetCode) => {
-    const presets = {
-      PARTENAIRE_LECTURE: {
-        preset_code: 'PARTENAIRE_LECTURE',
-        voir_stocks: true,
-        voir_rapports_stock: true,
-        voir_livraisons: true,
-        voir_rapports_livraison: true,
-        creer_commande_livraison: false,
-        modifier_statut_commande: false,
-        assigner_livreur: false,
-        cloturer_livraison: false,
-        acces_actions_superviseur: false,
-      },
-      PARTENAIRE_SAISIE: { ...MATRICE_DEFAUT_PARTENAIRE },
-      PARTENAIRE_SUPERVISEUR: {
-        preset_code: 'PARTENAIRE_SUPERVISEUR',
-        voir_stocks: true,
-        voir_rapports_stock: true,
-        voir_livraisons: true,
-        voir_rapports_livraison: true,
-        creer_commande_livraison: true,
-        modifier_statut_commande: true,
-        assigner_livreur: true,
-        cloturer_livraison: true,
-        acces_actions_superviseur: true,
-      },
-    };
+    const cible = PRESETS_MATRICE_PARTENAIRE[presetCode] || MATRICE_DEFAUT_PARTENAIRE;
     setNouveauPartenaire((prev) => ({
       ...prev,
-      matrice: presets[presetCode] || { ...MATRICE_DEFAUT_PARTENAIRE },
+      matrice: { ...cible },
     }));
   };
 
@@ -845,12 +918,11 @@ export default function GestionFournisseurs({
     }
 
     const matriceNormalisee = normaliserMatrice(nouveauPartenaire.matrice);
-    await supabase.from('partenaire_livraison_matrices').upsert(
+    const { error: errMat } = await supabase.from('partenaire_livraison_matrices').upsert(
       [
         {
           id_entreprise: entrepriseId,
           id_fournisseur: idStr,
-          module: 'LIVRAISON',
           ...matriceNormalisee,
           updated_by: emailActuel || utilisateurConnecte || 'ADMIN',
           updated_at: new Date().toISOString(),
@@ -858,6 +930,7 @@ export default function GestionFournisseurs({
       ],
       { onConflict: 'id_entreprise,id_fournisseur' }
     );
+    if (errMat) throw errMat;
   };
 
   const confirmerEnregistrement = async () => {
@@ -1424,6 +1497,8 @@ export default function GestionFournisseurs({
       : null;
 
   const matriceCourante = normaliserMatrice(nouveauPartenaire.matrice);
+  const champsConsultation = CHAMPS_MATRICE_PARTENAIRE.filter((c) => c.groupe === 'consultation');
+  const champsActions = CHAMPS_MATRICE_PARTENAIRE.filter((c) => c.groupe === 'actions');
 
   return (
     <div className="space-y-3 text-[11px] font-sans max-w-6xl mx-auto p-1 sm:p-3">
@@ -1760,7 +1835,7 @@ export default function GestionFournisseurs({
                           </span>
                         </label>
 
-                        <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                        <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-black text-[10px] uppercase text-slate-900">
                               🧭 Matrice des droits partenaire (Livraison)
@@ -1787,22 +1862,50 @@ export default function GestionFournisseurs({
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            {CHAMPS_MATRICE_PARTENAIRE.map((champ) => (
-                              <label
-                                key={champ.key}
-                                className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer text-[10px] font-bold text-slate-800"
-                              >
-                                <input
-                                  type="checkbox"
-                                  disabled={enTrainDeSauvegarder}
-                                  checked={Boolean(matriceCourante[champ.key])}
-                                  onChange={() => toggleMatriceChamp(champ.key)}
-                                  className="w-3.5 h-3.5 text-orange-600 rounded border-slate-300 cursor-pointer"
-                                />
-                                <span>{champ.label}</span>
-                              </label>
-                            ))}
+                          <div className="space-y-2">
+                            <span className="block text-[9px] font-black uppercase text-slate-500">
+                              Consultation &amp; Rapports
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {champsConsultation.map((champ) => (
+                                <label
+                                  key={champ.key}
+                                  className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer text-[10px] font-bold text-slate-800"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={enTrainDeSauvegarder}
+                                    checked={Boolean(matriceCourante[champ.key])}
+                                    onChange={() => toggleMatriceChamp(champ.key)}
+                                    className="w-3.5 h-3.5 text-orange-600 rounded border-slate-300 cursor-pointer"
+                                  />
+                                  <span>{champ.label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 pt-2 border-t border-slate-100">
+                            <span className="block text-[9px] font-black uppercase text-slate-500">
+                              Actions &amp; Supervision
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {champsActions.map((champ) => (
+                                <label
+                                  key={champ.key}
+                                  className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer text-[10px] font-bold text-slate-800"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={enTrainDeSauvegarder}
+                                    checked={Boolean(matriceCourante[champ.key])}
+                                    onChange={() => toggleMatriceChamp(champ.key)}
+                                    className="w-3.5 h-3.5 text-orange-600 rounded border-slate-300 cursor-pointer"
+                                  />
+                                  <span>{champ.label}</span>
+                                </label>
+                              ))}
+                            </div>
                           </div>
                         </div>
 

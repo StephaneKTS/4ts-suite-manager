@@ -1561,22 +1561,31 @@ function DashboardContent() {
   } = usePermissions(entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant);
 
   const autoriserLecture = (cle) =>
-    estSuperAdmin || (estPartenaireConnecte && cle === 'fournisseurs') || verifierPermission(cle, estAdministrateurGlobal);
+    estSuperAdmin ||
+    (estPartenaireConnecte && cle === 'fournisseurs') ||
+    verifierPermission(cle, estAdministrateurGlobal);
+
   const droitCreer = (cle) =>
-    !licenceExpiree && !estPartenaireConnecte && (estSuperAdmin || verifierCreation(cle, estAdministrateurGlobal));
+    !licenceExpiree &&
+    (estSuperAdmin || verifierCreation(cle, estAdministrateurGlobal));
+
   const droitModifier = (cle) =>
-    !licenceExpiree && !estPartenaireConnecte && (estSuperAdmin || verifierModification(cle, estAdministrateurGlobal));
+    !licenceExpiree &&
+    (estSuperAdmin || verifierModification(cle, estAdministrateurGlobal));
+
   const droitSupprimer = (cle) =>
-    !licenceExpiree && !estPartenaireConnecte && (estSuperAdmin || verifierSuppression(cle, estAdministrateurGlobal));
+    !licenceExpiree &&
+    (estSuperAdmin || verifierSuppression(cle, estAdministrateurGlobal));
 
   const tenterAccesModule = (moduleId, nomModuleAffichage) => {
     if (modeExplorerPublic) return;
     maintenirContinuitéSessionLocale();
-    if (estPartenaireConnecte && moduleId !== 'fournisseurs') {
-      alert(`⛔ Accès refusé : Module "${nomModuleAffichage}" non autorisé pour ce compte partenaire.`);
-      return;
-    }
-    if (estSuperAdmin || !isOnline || verifierPermission(moduleId, estAdministrateurGlobal)) {
+    if (
+      estSuperAdmin ||
+      !isOnline ||
+      (estPartenaireConnecte && moduleId === 'fournisseurs') ||
+      verifierPermission(moduleId, estAdministrateurGlobal)
+    ) {
       setVueDirigeantActive(false);
       setModuleActif(moduleId);
     } else {

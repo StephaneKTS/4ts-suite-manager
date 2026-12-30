@@ -33,7 +33,7 @@ const EQUIVALENTS_MODULES = {
   mouvements: 'mouvements_stock',
   mouvements_stock: 'mouvements_stock',
   caisse: 'caisse',
-  caisses: 'caisses',
+  caisses: 'caisse',
   ventes: 'caisse',
   ventes_historiques: 'caisse',
   clients: 'clients',
@@ -51,7 +51,6 @@ const EQUIVALENTS_MODULES = {
   utilisateurs: 'roles_utilisateurs',
   roles_utilisateurs: 'roles_utilisateurs',
   gestion_tables: 'gestion_tables',
-  // Module Électorat
   saisie_pv: 'electorat_saisie_pv',
   scan_pv: 'electorat_saisie_pv',
   saisie_terrain_scan_pv: 'electorat_saisie_pv',
@@ -73,6 +72,81 @@ const parserJsonSafe = (valeur, fallback = null) => {
     }
   }
   return fallback;
+};
+
+const lireSessionPartenaireLocal = (entrepriseId) => {
+  if (typeof window === 'undefined') return null;
+  const parsed = parserJsonSafe(localStorage.getItem('partenaire_livraison_session'), null);
+  if (!parsed?.id_fournisseur) return null;
+  if (
+    entrepriseId &&
+    parsed.id_entreprise &&
+    String(parsed.id_entreprise) !== String(entrepriseId)
+  ) {
+    return null;
+  }
+  return parsed;
+};
+
+const lireMatricePartenaireLocale = (entrepriseId) => {
+  if (typeof window === 'undefined') return null;
+  const session = lireSessionPartenaireLocal(entrepriseId);
+  const directe = parserJsonSafe(localStorage.getItem('partenaire_livraison_matrice'), null);
+  return directe || session?.matrice || session?.matrices || session?.permissions || null;
+};
+
+const normaliserMatricePartenaire = (rowsOrObj) => {
+  const source = Array.isArray(rowsOrObj) ? rowsOrObj[0] : rowsOrObj;
+  const m = parserJsonSafe(source, null);
+  if (!m || typeof m !== 'object') return null;
+
+  const base = m.permissions || m.matrices || m;
+  if (
+    base &&
+    typeof base === 'object' &&
+    !Array.isArray(base) &&
+    base.fournisseurs &&
+    typeof base.fournisseurs === 'object'
+  ) {
+    return {
+      fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
+      ...base,
+    };
+  }
+
+  const peutVoirStock = Boolean(
+    m.voir_stocks ?? m.voir_liste_articles ?? m.voir_rapports_stock ?? false
+  );
+  const peutVoirLivraison = Boolean(
+    m.voir_livraisons ?? m.voir_rapports_livraison ?? m.creer_commande_livraison ?? false
+  );
+  const peutVoirAppro = Boolean(m.voir_approvisionnements ?? false);
+  const peutVoirAchats = Boolean(m.voir_achats ?? false);
+  const peutCreerCmd = Boolean(m.creer_commande_livraison ?? false);
+  const peutModifierCmd = Boolean(
+    m.modifier_statut_commande ?? m.assigner_livreur ?? m.cloturer_livraison ?? false
+  );
+
+  return {
+    fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
+    articles: { lecture: peutVoirStock, creation: false, modification: false, suppression: false },
+    articles_stock: { lecture: peutVoirStock, creation: false, modification: false, suppression: false },
+    depots_stock: { lecture: peutVoirStock, creation: false, modification: false, suppression: false },
+    mouvements_stock: { lecture: peutVoirStock, creation: false, modification: false, suppression: false },
+    commandes_livraison: {
+      lecture: peutVoirLivraison,
+      creation: peutCreerCmd,
+      modification: peutModifierCmd,
+      suppression: false,
+    },
+    approvisionnements: {
+      lecture: peutVoirAppro,
+      creation: peutVoirAppro,
+      modification: false,
+      suppression: false,
+    },
+    achats: { lecture: peutVoirAchats, creation: false, modification: false, suppression: false },
+  };
 };
 
 const lireUtilisateurConnecteLocal = () => {
@@ -109,8 +183,14 @@ const normaliserObjetPerm = (perm) => {
   return { lecture: false, creation: false, modification: false, suppression: false };
 };
 
-const lirePermissionsInitiales = (utilisateurConnecte, emailConnecte) => {
+const lirePermissionsInitiales = (utilisateurConnecte, emailConnecte, entrepriseId) => {
   if (typeof window === 'undefined') return { _aucun_acces: true };
+
+  const partenaire = lireSessionPartenaireLocal(entrepriseId);
+  if (partenaire?.id_fournisseur) {
+    const matriceLocale = normaliserMatricePartenaire(lireMatricePartenaireLocale(entrepriseId));
+    if (matriceLocale) return matriceLocale;
+  }
 
   const userLocal = lireUtilisateurConnecteLocal();
   const emailEffectif = String(
@@ -132,7 +212,11 @@ const lirePermissionsInitiales = (utilisateurConnecte, emailConnecte) => {
   if (userPerms && typeof userPerms === 'object' && Object.keys(userPerms).length > 0) {
     return userPerms;
   }
-
+if (partenaire?.id_fournisseur) {
+    return {
+      fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
+    };
+  }
   return { _aucun_acces: true };
 };
 
@@ -147,7 +231,7 @@ const extraireListeIds = (record, champListe, champDefaut, champSec) => {
 
 export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant) {
   const [permissionsUser, setPermissionsUser] = useState(() =>
-    lirePermissionsInitiales(utilisateurConnecte, emailConnecte)
+    lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId)
   );
   const [chargementPermissions, setChargementPermissions] = useState(true);
 
@@ -160,6 +244,39 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
 
   const rafraichirPermissionsLive = useCallback(async () => {
     if (typeof window === 'undefined') return;
+
+    const partenaire = lireSessionPartenaireLocal(entrepriseId);
+    if (partenaire?.id_fournisseur && String(moduleCourant || '').toUpperCase() === 'LIVRAISON') {
+      setChargementPermissions(true);
+      try {
+        let query = supabase
+          .from('partenaire_livraison_matrices')
+          .select('*')
+          .eq('id_fournisseur', partenaire.id_fournisseur);
+
+        const entPart = entrepriseId || partenaire.id_entreprise;
+        if (entPart) {
+          query = query.eq('id_entreprise', entPart);
+        }
+
+        const { data: rows, error } = await query;
+        const matrice = !error && Array.isArray(rows) && rows.length > 0
+          ? normaliserMatricePartenaire(rows)
+          : normaliserMatricePartenaire(partenaire.matrices || partenaire.permissions || null) || {
+              fournisseurs: { lecture: true, creation: false, modification: false, suppression: false },
+            };
+
+        setPermissionsUser(matrice);
+        try {
+          localStorage.setItem('permissions_utilisateur', JSON.stringify(matrice));
+        } catch {}
+      } catch (err) {
+        console.error('Erreur chargement matrice partenaire:', err);
+      } finally {
+        setChargementPermissions(false);
+      }
+      return;
+    }
 
     const userLocal = lireUtilisateurConnecteLocal();
     const emailCible = String(
@@ -253,7 +370,8 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
       setCaissesAutorisees(caissesIds);
       setDepotsAutorises(depotsIds);
 
-      const permsAStocker = permsFinales || lirePermissionsInitiales(utilisateurConnecte, emailConnecte);
+      const permsAStocker =
+        permsFinales || lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId);
       setPermissionsUser(permsAStocker);
 
       try {
@@ -277,7 +395,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
   }, [entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant]);
 
   useEffect(() => {
-    setPermissionsUser(lirePermissionsInitiales(utilisateurConnecte, emailConnecte));
+    setPermissionsUser(lirePermissionsInitiales(utilisateurConnecte, emailConnecte, entrepriseId));
     rafraichirPermissionsLive();
   }, [entrepriseId, utilisateurConnecte, emailConnecte, moduleCourant, rafraichirPermissionsLive]);
 
@@ -301,6 +419,7 @@ export function usePermissions(entrepriseId, utilisateurConnecte, emailConnecte,
       if (
         CLES_USER_STORAGE.includes(e.key) ||
         e.key === 'permissions_utilisateur' ||
+        e.key === 'partenaire_livraison_session' ||
         e.key.startsWith('4ts_personnel_sync_')
       ) {
         rafraichirPermissionsLive();

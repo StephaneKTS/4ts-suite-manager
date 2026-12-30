@@ -3,23 +3,38 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { localSync } from '../../lib/localSync';
+import {
+  getPartenaireScope,
+  appliquerScopePartenaireQuery,
+  filtrerListePartenaire,
+} from '../../lib/partenaireScope';
 
 const EMAIL_SUPER_ADMIN = 'stephs7352@gmail.com';
 
-export default function GestionCommandesLivraison({ entrepriseId: propEntrepriseId = '4TS-234321' }) {
-  const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
+export default function GestionCommandesLivraison({
+  entrepriseId: propEntrepriseId = '4TS-234321',
+  lectureSeuleLicence = false,
+}) {
+ const [entrepriseId, setEntrepriseId] = useState(propEntrepriseId);
+const [partenaireScope, setPartenaireScope] = useState(() =>
+    getPartenaireScope(propEntrepriseId)
+  );
+  const estPartenaireConnecte = Boolean(partenaireScope?.estPartenaire);
+
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const entParam = params.get('entreprise');
+      const entEffective = entParam || entrepriseId || propEntrepriseId;
       if (entParam) {
         setEntrepriseId(entParam);
       } else if (!entrepriseId && propEntrepriseId) {
         setEntrepriseId(propEntrepriseId);
       }
+      setPartenaireScope(getPartenaireScope(entEffective));
     }
-  }, [propEntrepriseId]);
+  }, [propEntrepriseId, entrepriseId]);
 
   const obtenirDateLocaleStr = () => {
     const d = new Date();
@@ -196,6 +211,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [commandeEnEdition, setCommandeEnEdition] = useState(null);
   const [snapshotCommandeInitiale, setSnapshotCommandeInitiale] = useState(null);
   const [documentEnLectureSeule, setDocumentEnLectureSeule] = useState(false);
+  const estLectureSeuleGlobale = Boolean(documentEnLectureSeule || lectureSeuleLicence);
 
   const [clotureEnEdition, setClotureEnEdition] = useState(null);
   const [modalModificationClotureOuverte, setModalModificationClotureOuverte] = useState(false);
@@ -289,9 +305,15 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
   const [rechercheRapportLivreurInput, setRechercheRapportLivreurInput] = useState('');
 
   const [rapportPartenaire, setRapportPartenaire] = useState('');
+
   const [modalRapportPartenaireOuverte, setModalRapportPartenaireOuverte] = useState(false);
   const [rechercheRapportPartenaireInput, setRechercheRapportPartenaireInput] = useState('');
-
+useEffect(() => {
+    if (!partenaireScope?.estPartenaire) return;
+    setIdPartenaire(partenaireScope.id_fournisseur);
+    setFiltrePartenaire(partenaireScope.id_fournisseur);
+    setRapportPartenaire(partenaireScope.id_fournisseur);
+  }, [partenaireScope]);
   const [clotureDateDebut, setClotureDateDebut] = useState(dateDuJourStr);
   const [clotureDateFin, setClotureDateFin] = useState(dateDuJourStr);
   const [clotureLivreur, setClotureLivreur] = useState('');
@@ -406,6 +428,48 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
   const confirmerValidationIdentifiantDateAnterieure = async (e) => {
     if (e) e.preventDefault();
+    const emailSaisi = (identifiantSaisiValidation || '').trim().toLowerCase();
+    const mdpSaisi = motDePasseSaisiValidation || '';
+
+    if (!emailSaisi || !mdpSaisi) {
+      setErreurValidationIdentifiant('Email et mot de passe requis.');
+      return;
+    }
+
+    const userAdminMatch = utilisateurs.find((u) => {
+      const uEmail = String(u.email || '').trim().toLowerCase();
+      if (uEmail !== emailSaisi) return false;
+      if (uEmail === EMAIL_SUPER_ADMIN) return true;
+      const roleNom = String(
+        u.nom_role ||
+        u.role ||
+        rolesList.find((r) => String(r.id) === String(u.id_role))?.nom_role ||
+        ''
+      ).trim().toUpperCase();
+      return ['ADMINISTRATEUR', 'ADMIN', 'SUPER ADMINISTRATEUR', 'SUPER_ADMIN'].includes(roleNom);
+    });
+
+    if (!userAdminMatch) {
+      setErreurValidationIdentifiant("Compte non autorisé (Administrateur ou Super Administrateur requis).");
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine && supabase?.auth?.signInWithPassword) {
+      try {
+        const { error: authErr } = await supabase.auth.signInWithPassword({
+          email: emailSaisi,
+          password: mdpSaisi,
+        });
+        if (authErr) {
+          setErreurValidationIdentifiant('Identifiants invalides.');
+          return;
+        }
+      } catch (err) {
+        setErreurValidationIdentifiant('Vérification impossible pour le moment.');
+        return;
+      }
+    }
+
     setModalValidationIdentifiantOuverte(false);
     setErreurValidationIdentifiant('');
     setIdentifiantSaisiValidation('');
@@ -642,18 +706,31 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
     );
     const cacheLignesObj = (lignesLocales && typeof lignesLocales === 'object' && !Array.isArray(lignesLocales)) ? lignesLocales : {};
 
-    const aCacheLocal = cacheCmdList.length > 0;
-    if (cacheCmdList.length > 0) setCommandes(cacheCmdList);
-    if (Object.keys(cacheLignesObj).length > 0) setLignesCommandesMap(cacheLignesObj);
-    if (Array.isArray(partenairesLocaux) && partenairesLocaux.length > 0) setPartenaires(partenairesLocaux);
-    if (Array.isArray(articlesLocaux) && articlesLocaux.length > 0) setArticles(articlesLocaux);
-    if (Array.isArray(depotsLocaux) && depotsLocaux.length > 0) setDepots(depotsLocaux);
-    if (Array.isArray(emplacementsLocaux) && emplacementsLocaux.length > 0) setEmplacements(emplacementsLocaux);
-    if (Array.isArray(grilleLocale) && grilleLocale.length > 0) setGrilleTarifaire(grilleLocale);
-    if (Array.isArray(mouvementsLocaux)) setMouvements(mouvementsLocaux);
-    if (Array.isArray(approLocaux)) setApprovisionnements(approLocaux);
-    if (Array.isArray(caissesLocales) && caissesLocales.length > 0) setCaisses(caissesLocales);
-    if (Array.isArray(cloturesLocales) && cloturesLocales.length > 0) setCloturesEffectuees(cloturesLocales);
+    const cacheCmdFiltrees = filtrerListePartenaire(
+  cacheCmdList,
+  partenaireScope,
+  'id_partenaire'
+);
+const partenairesLocauxFiltres = filtrerListePartenaire(
+  partenairesLocaux,
+  partenaireScope,
+  'id'
+);
+
+const aCacheLocal = cacheCmdFiltrees.length > 0;
+if (cacheCmdFiltrees.length > 0) setCommandes(cacheCmdFiltrees);
+if (Object.keys(cacheLignesObj).length > 0) setLignesCommandesMap(cacheLignesObj);
+if (Array.isArray(partenairesLocauxFiltres) && partenairesLocauxFiltres.length > 0) {
+  setPartenaires(partenairesLocauxFiltres);
+}
+if (Array.isArray(articlesLocaux) && articlesLocaux.length > 0) setArticles(articlesLocaux);
+if (Array.isArray(depotsLocaux) && depotsLocaux.length > 0) setDepots(depotsLocaux);
+if (Array.isArray(emplacementsLocaux) && emplacementsLocaux.length > 0) setEmplacements(emplacementsLocaux);
+if (Array.isArray(grilleLocale) && grilleLocale.length > 0) setGrilleTarifaire(grilleLocale);
+if (Array.isArray(mouvementsLocaux)) setMouvements(mouvementsLocaux);
+if (Array.isArray(approLocaux)) setApprovisionnements(approLocaux);
+if (Array.isArray(caissesLocales) && caissesLocales.length > 0) setCaisses(caissesLocales);
+if (Array.isArray(cloturesLocales) && cloturesLocales.length > 0) setCloturesEffectuees(cloturesLocales);
 
     if (!aCacheLocal) {
       setChargement(true);
@@ -669,11 +746,17 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
 
       const [resCmd, resLignesAll, resPart, resArt, resDep, resEmp, resUser] = await Promise.all([
         recupererToutSansLimite(
-          () => supabase.from('commandes_livraison_en_tete')
-            .select('*')
-            .eq('id_entreprise', currentEntId)
-            .eq('module', moduleActuel)
-            .order('created_at', { ascending: false }),
+          () =>
+            appliquerScopePartenaireQuery(
+              supabase
+                .from('commandes_livraison_en_tete')
+                .select('*')
+                .eq('id_entreprise', currentEntId)
+                .eq('module', moduleActuel)
+                .order('created_at', { ascending: false }),
+              partenaireScope,
+              'id_partenaire'
+            ),
           limiteSupabase
         ),
         recupererToutSansLimite(
@@ -683,7 +766,7 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
             .order('id', { ascending: true })
         ),
         recupererToutSansLimite(
-          () => supabase.from('fournisseurs').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel)
+          () => appliquerScopePartenaireQuery(supabase.from('fournisseurs').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel), partenaireScope, 'id')
         ),
         recupererToutSansLimite(
           () => supabase.from('articles_stock').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false })
@@ -727,12 +810,20 @@ export default function GestionCommandesLivraison({ entrepriseId: propEntreprise
         return fileAttenteActive || estLoc;
       });
 
-      const commandesFusionnees = [...commandesLocalesNonRefletees, ...commandesData];
+      const commandesFusionneesBrutes = [...commandesLocalesNonRefletees, ...commandesData];
+const commandesFusionnees = filtrerListePartenaire(
+  commandesFusionneesBrutes,
+  partenaireScope,
+  'id_partenaire'
+);
 
-      if (commandesFusionnees.length > 0 || !fileAttenteActive) {
-        setCommandes(commandesFusionnees);
-        localSync.sauvegarderDonneesLocales(`commandes_livraison_${currentEntId}`, commandesFusionnees);
-      }
+if (commandesFusionnees.length > 0 || !fileAttenteActive) {
+  setCommandes(commandesFusionnees);
+  localSync.sauvegarderDonneesLocales(
+    `commandes_livraison_${currentEntId}`,
+    commandesFusionnees
+  );
+}
 
       const mapLignes = {};
       Object.keys(cacheLignesObj).forEach(k => {
@@ -919,7 +1010,7 @@ let realtimeDebounceTimer = null;
           event: '*',
           schema: 'public',
           table: 'articles_stock',
-          filter: `entreprise_id=eq.${currentEntId}`,
+          filter: `id_entreprise=eq.${currentEntId}`,
         },
         () => {
           if (estActifRealtime) declencherRefreshStockRealtime();
@@ -931,7 +1022,19 @@ let realtimeDebounceTimer = null;
           event: '*',
           schema: 'public',
           table: 'mouvements_stock',
-          filter: `entreprise_id=eq.${currentEntId}`,
+          filter: `id_entreprise=eq.${currentEntId}`,
+        },
+        () => {
+          if (estActifRealtime) declencherRefreshStockRealtime();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'commandes_livraison_en_tete',
+          filter: `id_entreprise=eq.${currentEntId}`,
         },
         () => {
           if (estActifRealtime) declencherRefreshStockRealtime();
@@ -1324,19 +1427,24 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
           const estSuiviArticle = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
 
           if (estSuiviArticle !== false && estSuiviArticle !== 0) {
-            const payloadMouvement = {
-              id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              id_entreprise: currentEntId,
-              module: moduleActuel,
-              type_mouvement: 'SORTIE',
-              id_depot_source: depotSourceMvt,
-              id_emplacement_source: empIdTrouve,
-              id_depot_destination: null,
-              id_article: itemArtId,
-              quantite: Math.round(Number(item.quantite || 0)),
-              motif_remarque: `LIVRAISON EFFECTIVE ${cmd.numero_commande} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
-              created_at: `${dateCmdNorm}T12:00:00`,
-            };
+            const estIdCmdLocal =
+  String(cmd.id || '').startsWith('local_') ||
+  String(cmd.id || '').startsWith('temp_');
+
+const payloadMouvement = {
+  id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  id_entreprise: currentEntId,
+  id_commande: estIdCmdLocal ? null : cmd.id,
+  module: moduleActuel,
+  type_mouvement: 'SORTIE',
+  id_depot_source: depotSourceMvt,
+  id_emplacement_source: empIdTrouve,
+  id_depot_destination: null,
+  id_article: itemArtId,
+  quantite: Math.round(Number(item.quantite || 0)),
+  motif_remarque: `LIVRAISON EFFECTIVE ${cmd.numero_commande} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
+  created_at: `${dateCmdNorm}T12:00:00`,
+};
 
             nouveauxMouvements.push(payloadMouvement);
 
@@ -1376,7 +1484,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const handleChangementPartenaire = (partenaireId, conserverNumero = false, lectureSeuleForcee = null) => {
-    const estLectureSeule = lectureSeuleForcee !== null ? lectureSeuleForcee : documentEnLectureSeule;
+    const estLectureSeule = lectureSeuleForcee !== null ? lectureSeuleForcee : estLectureSeuleGlobale;
     if (estLectureSeule) return;
     setIdPartenaire(partenaireId);
     if (!commandeEnEdition) setLignesSaisies([]);
@@ -1434,7 +1542,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const handleChangementDate = (nouvelleDate) => {
-    if (documentEnLectureSeule) {
+    if (estLectureSeuleGlobale) {
       setModalDoublonMessage('Modification interdite : ce document est en consultation seule.');
       return;
     }
@@ -1445,7 +1553,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const handleChangementAdresse = (valeur) => {
-    if (documentEnLectureSeule) return;
+    if (estLectureSeuleGlobale) return;
     setAdresseLivraison(valeur);
     const zoneCorrespondante = grilleTarifaire.find(
       t => (t.nom_zone || '').trim().toUpperCase() === valeur.trim().toUpperCase()
@@ -1613,19 +1721,30 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   const napGlobal = parseFloat(montantSaisi) || 0;
 
   const validerEnteteEtOuvrirPanier = async () => {
-    if (documentEnLectureSeule || validationEnteteEnCours) return;
+    if (estLectureSeuleGlobale || validationEnteteEnCours) return;
 
-    const dateNormalisee = normaliserDateISO(dateCommande);
+  const dateNormalisee = normaliserDateISO(dateCommande);
 
-    if (!permissions.peut_creer) {
-      setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de création.');
-      return;
-    }
+  if (!permissions.peut_creer) {
+    setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de création.');
+    return;
+  }
 
-    if (!livreurEstRenseigne) {
-      setModalDoublonMessage('La sélection du livreur est obligatoire avant de continuer.');
-      return;
-    }
+  const roleEffectif = String(
+    permissions?.nom_role ||
+    permissions?.role ||
+    ''
+  ).trim().toUpperCase();
+
+  const estPartenaireConnecte = Boolean(
+    permissions?.est_partenaire ||
+    roleEffectif === 'PARTENAIRE'
+  );
+
+  if (!estPartenaireConnecte && !livreurEstRenseigne) {
+    setModalDoublonMessage('La sélection du livreur est obligatoire avant de continuer.');
+    return;
+  }
 
     if (!numeroClient.trim() || numeroClient.trim().length !== 9) {
       setModalDoublonMessage('Le numéro du client est obligatoire et doit comporter exactement 9 caractères.');
@@ -1691,11 +1810,23 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const ajouterArticleAuPanier = async (artObj) => {
-    if (documentEnLectureSeule) return;
-    if (!livreurEstRenseigne) {
-      setModalDoublonMessage('La sélection du livreur est obligatoire.');
-      return;
-    }
+    if (estLectureSeuleGlobale) return;
+
+  const roleEffectif = String(
+    permissions?.nom_role ||
+    permissions?.role ||
+    ''
+  ).trim().toUpperCase();
+
+  const estPartenaireConnecte = Boolean(
+    permissions?.est_partenaire ||
+    roleEffectif === 'PARTENAIRE'
+  );
+
+  if (!estPartenaireConnecte && !livreurEstRenseigne) {
+    setModalDoublonMessage('La sélection du livreur est obligatoire.');
+    return;
+  }
     if (!numeroClient.trim() || numeroClient.trim().length !== 9) {
       setModalDoublonMessage('Veuillez saisir un numéro de client valide à exactement 9 chiffres.');
       if (inputNumeroClientRef.current) {
@@ -1715,7 +1846,8 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
     let stockDisp = 999999;
 
     if (estSuivi !== false && estSuivi !== 0) {
-      stockDisp = await recupererStockReelRPC(idArt, livreurAssigne, idPartenaire, depotId);
+      const livreurPourStock = estPartenaireConnecte ? null : livreurAssigne;
+stockDisp = await recupererStockReelRPC(idArt, livreurPourStock, idPartenaire, depotId);
       if (stockDisp <= 0) {
         setModalDoublonMessage('Cet article est épuisé ou indisponible pour ce dépôt/livreur.');
         return;
@@ -1752,23 +1884,33 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const modifierQuantiteLigne = async (index, delta) => {
-    if (documentEnLectureSeule) return;
-    const nouvellesLignes = [...lignesSaisies];
-    const nouvelleQte = Number(nouvellesLignes[index].quantite || 0) + delta;
-    if (nouvelleQte <= 0) {
-      setLignesSaisies(nouvellesLignes.filter((_, i) => i !== index));
-    } else {
-      const artId = String(nouvellesLignes[index].id_article ?? nouvellesLignes[index].article_id ?? '').trim();
-      const articleConcerne = articles.find(a => String(a.id_article ?? a.id) === artId);
-      const estSuivi = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
+  if (estLectureSeuleGlobale) return;
+  const nouvellesLignes = [...lignesSaisies];
+  const nouvelleQte = Number(nouvellesLignes[index].quantite || 0) + delta;
+  if (nouvelleQte <= 0) {
+    setLignesSaisies(nouvellesLignes.filter((_, i) => i !== index));
+  } else {
+    const artId = String(nouvellesLignes[index].id_article ?? nouvellesLignes[index].article_id ?? '').trim();
+    const articleConcerne = articles.find(a => String(a.id_article ?? a.id) === artId);
+    const estSuivi = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
 
-      if (estSuivi !== false && estSuivi !== 0) {
-        const stockDisp = await recupererStockReelRPC(artId, livreurAssigne, idPartenaire, depotId);
-        if (nouvelleQte > stockDisp) {
-          setModalDoublonMessage(`Quantité supérieure au stock disponible (${stockDisp}) !`);
-          return;
-        }
+    if (estSuivi !== false && estSuivi !== 0) {
+      const roleEffectif = String(
+        permissions?.nom_role ||
+        permissions?.role ||
+        ''
+      ).trim().toUpperCase();
+      const estPartenaireConnecte = Boolean(
+        permissions?.est_partenaire ||
+        roleEffectif === 'PARTENAIRE'
+      );
+      const livreurPourStock = estPartenaireConnecte ? null : livreurAssigne;
+      const stockDisp = await recupererStockReelRPC(artId, livreurPourStock, idPartenaire, depotId);
+      if (nouvelleQte > stockDisp) {
+        setModalDoublonMessage(`Quantité supérieure au stock disponible (${stockDisp}) !`);
+        return;
       }
+    }
 
       nouvellesLignes[index] = {
         ...nouvellesLignes[index],
@@ -1780,7 +1922,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const supprimerLignePanier = (index) => {
-    if (documentEnLectureSeule) return;
+    if (estLectureSeuleGlobale) return;
     setLignesSaisies(lignesSaisies.filter((_, i) => i !== index));
   };
 
@@ -1849,7 +1991,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
   };
 
   const supprimerCommandeActuelle = async () => {
-    if (!commandeEnEdition || sauvegardeEnCours || documentEnLectureSeule) return;
+    if (!commandeEnEdition || sauvegardeEnCours || estLectureSeuleGlobale) return;
 
     if (!permissions.peut_supprimer) {
       setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de suppression.');
@@ -1969,25 +2111,35 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
 
   const sauvegarderCommande = async (e) => {
     if (e) e.preventDefault();
-    if (sauvegardeEnCours || documentEnLectureSeule) return;
+    if (sauvegardeEnCours || estLectureSeuleGlobale) return;
 
-    const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-    const dateNormalisee = normaliserDateISO(dateCommande);
-    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
+  const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
+  const dateNormalisee = normaliserDateISO(dateCommande);
+  const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
 
-    if (commandeEnEdition && !permissions.peut_modifier) {
-      setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de modification.');
-      return;
-    }
-    if (!commandeEnEdition && !permissions.peut_creer) {
-      setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de création.');
-      return;
-    }
+  if (commandeEnEdition && !permissions.peut_modifier) {
+    setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de modification.');
+    return;
+  }
+  if (!commandeEnEdition && !permissions.peut_creer) {
+    setModalDoublonMessage('Accès refusé : Votre profil ne dispose pas des droits de création.');
+    return;
+  }
 
-    if (!livreurEstRenseigne) {
-      setModalDoublonMessage('La sélection du livreur est obligatoire pour valider la commande.');
-      return;
-    }
+  const roleEffectif = String(
+    permissions?.nom_role ||
+    permissions?.role ||
+    ''
+  ).trim().toUpperCase();
+  const estPartenaireConnecte = Boolean(
+    permissions?.est_partenaire ||
+    roleEffectif === 'PARTENAIRE'
+  );
+
+  if (!estPartenaireConnecte && !livreurEstRenseigne) {
+    setModalDoublonMessage('La sélection du livreur est obligatoire pour valider la commande.');
+    return;
+  }
 
     if (!numeroClient.trim() || numeroClient.trim().length !== 9) {
       setModalDoublonMessage('Le numéro du client est obligatoire et doit comporter exactement 9 caractères.');
@@ -3823,11 +3975,11 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
             <div className="grid grid-cols-12 gap-1.5">
               <div className="col-span-3">
                 <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase">Date *</label>
-                <input type="date" required disabled={documentEnLectureSeule} value={dateCommande} onChange={(e) => handleChangementDate(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs disabled:opacity-70 disabled:bg-slate-100" />
+                <input type="date" required disabled={estLectureSeuleGlobale} value={dateCommande} onChange={(e) => handleChangementDate(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs disabled:opacity-70 disabled:bg-slate-100" />
               </div>
               <div className="col-span-6">
                 <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase">Partenaire *</label>
-                <button type="button" disabled={documentEnLectureSeule} onClick={() => { if (documentEnLectureSeule) return; setRecherchePartenaireInput(''); setModalPartenaireOuverte(true); }} className="w-full bg-white border border-slate-300 rounded p-1 font-extrabold text-slate-900 text-[10px] shadow-xs text-left flex justify-between items-center truncate disabled:opacity-70">
+                <button type="button" disabled={estLectureSeuleGlobale} onClick={() => { if (documentEnLectureSeule) return; setRecherchePartenaireInput(''); setModalPartenaireOuverte(true); }} className="w-full bg-white border border-slate-300 rounded p-1 font-extrabold text-slate-900 text-[10px] shadow-xs text-left flex justify-between items-center truncate disabled:opacity-70">
                   <span className="truncate">{idPartenaire ? (partenaires.find(p => String(p.id) === String(idPartenaire))?.nom_fournisseur || partenaires.find(p => String(p.id) === String(idPartenaire))?.nom || '') : ''}</span>
                   <span className="text-slate-400 shrink-0 text-[8px]">🔍</span>
                 </button>
@@ -3836,7 +3988,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
                 <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase">N° CMD *</label>
                 <div className="flex items-center bg-white border border-slate-300 rounded overflow-hidden shadow-xs">
                   <span className="bg-slate-100 px-1 py-1 text-[8px] font-black text-orange-600 border-r border-slate-300 shrink-0">CMD-</span>
-                  <input ref={inputNumeroCmdRef} type="text" inputMode="numeric" pattern="[0-9]*" disabled={documentEnLectureSeule} value={numeroCommande} onChange={(e) => setNumeroCommande(e.target.value.replace(/[^0-9]/g, ''))} onFocus={(e) => e.target.select()} className="w-full p-1 font-mono text-[9px] font-black text-slate-900 bg-white focus:outline-none disabled:opacity-70 text-center" />
+                  <input ref={inputNumeroCmdRef} type="text" inputMode="numeric" pattern="[0-9]*" disabled={estLectureSeuleGlobale} value={numeroCommande} onChange={(e) => setNumeroCommande(e.target.value.replace(/[^0-9]/g, ''))} onFocus={(e) => e.target.select()} className="w-full p-1 font-mono text-[9px] font-black text-slate-900 bg-white focus:outline-none disabled:opacity-70 text-center" />
                 </div>
               </div>
             </div>
@@ -3860,7 +4012,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
                   pattern="[0-9]*"
                   required
                   maxLength={9}
-                  disabled={documentEnLectureSeule}
+                  disabled={estLectureSeuleGlobale}
                   value={numeroClient}
                   onChange={(e) => setNumeroClient(e.target.value.replace(/\D/g, ''))}
                   onKeyDown={(e) => {
@@ -3876,14 +4028,14 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
               </div>
               <div>
                 <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase truncate">Adresse *</label>
-                <input ref={inputAdresseRef} type="text" required list="liste-zones-commandes" disabled={documentEnLectureSeule} value={adresseLivraison} onChange={(e) => handleChangementAdresse(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs uppercase disabled:opacity-70" />
+                <input ref={inputAdresseRef} type="text" required list="liste-zones-commandes" disabled={estLectureSeuleGlobale} value={adresseLivraison} onChange={(e) => handleChangementAdresse(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs uppercase disabled:opacity-70" />
                 <datalist id="liste-zones-commandes">
                   {grilleTarifaire.map((tarif) => (<option key={tarif.id} value={tarif.nom_zone}>{tarif.nom_zone} ({Number(tarif.frais).toLocaleString('fr-FR')} F)</option>))}
                 </datalist>
               </div>
               <div>
                 <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase truncate">Montant *</label>
-                <input ref={inputMontantRef} type="number" inputMode="numeric" step="0.01" required disabled={documentEnLectureSeule} value={montantSaisi} onChange={(e) => setMontantSaisi(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs disabled:opacity-70" />
+                <input ref={inputMontantRef} type="number" inputMode="numeric" step="0.01" required disabled={estLectureSeuleGlobale} value={montantSaisi} onChange={(e) => setMontantSaisi(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs disabled:opacity-70" />
               </div>
             </div>
 
@@ -3891,11 +4043,11 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
               <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                 <div>
                   <label className="block font-black mb-0.5 text-[8px] text-orange-700 uppercase">Point A (Départ) *</label>
-                  <input type="text" required disabled={documentEnLectureSeule} value={pointADepart} onChange={(e) => setPointADepart(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-orange-50/50 border border-orange-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs uppercase disabled:opacity-70" />
+                  <input type="text" required disabled={estLectureSeuleGlobale} value={pointADepart} onChange={(e) => setPointADepart(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-orange-50/50 border border-orange-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs uppercase disabled:opacity-70" />
                 </div>
                 <div>
                   <label className="block font-black mb-0.5 text-[8px] text-slate-700 uppercase">Nature colis</label>
-                  <input type="text" disabled={documentEnLectureSeule} value={natureColis} onChange={(e) => setNatureColis(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs uppercase disabled:opacity-70" />
+                  <input type="text" disabled={estLectureSeuleGlobale} value={natureColis} onChange={(e) => setNatureColis(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-slate-300 rounded p-1 font-bold text-slate-900 text-[10px] shadow-xs uppercase disabled:opacity-70" />
                 </div>
               </div>
             )}
@@ -3911,20 +4063,20 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
             <div className="grid grid-cols-3 gap-1.5">
               <div>
                 <label className="block font-black mb-0.5 text-[8px] text-blue-900 uppercase truncate">Frais</label>
-                <input type="number" inputMode="numeric" step="0.01" disabled={documentEnLectureSeule} value={fraisLivraisonSaisi} onChange={(e) => setFraisLivraisonSaisi(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-blue-300 rounded p-1 font-bold text-blue-900 text-[10px] shadow-xs disabled:opacity-70" />
+                <input type="number" inputMode="numeric" step="0.01" disabled={estLectureSeuleGlobale} value={fraisLivraisonSaisi} onChange={(e) => setFraisLivraisonSaisi(e.target.value)} onFocus={(e) => e.target.select()} className="w-full bg-white border border-blue-300 rounded p-1 font-bold text-blue-900 text-[10px] shadow-xs disabled:opacity-70" />
               </div>
               <div>
                 <label className="block font-black mb-0.5 text-[8px] text-blue-900 uppercase truncate">
                   Livreur * <span className={`text-[7px] font-bold ${livreurEstRenseigne ? 'text-emerald-600' : 'text-rose-600'}`}>({livreurEstRenseigne ? 'OK' : 'Obligatoire'})</span>
                 </label>
-                <button type="button" disabled={documentEnLectureSeule} onClick={() => { if (documentEnLectureSeule) return; setRechercheLivreurInput(''); setModalLivreurOuverte(true); }} className={`w-full bg-white border rounded p-1 font-extrabold text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70 ${livreurEstRenseigne ? 'border-emerald-500 text-blue-900' : 'border-rose-400 text-rose-500'}`}>
+                <button type="button" disabled={estLectureSeuleGlobale} onClick={() => { if (estLectureSeuleGlobale) return; setRechercheLivreurInput(''); setModalLivreurOuverte(true); }} className={`w-full bg-white border rounded p-1 font-extrabold text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70 ${livreurEstRenseigne ? 'border-emerald-500 text-blue-900' : 'border-rose-400 text-rose-500'}`}>
                   <span className="truncate">{livreurEstRenseigne ? livreurAssigne : 'Choisir...'}</span>
                   <span className="text-slate-400 shrink-0 text-[7px]">🔍</span>
                 </button>
               </div>
               <div>
                 <label className="block font-black mb-0.5 text-[8px] text-blue-900 uppercase truncate">Statut *</label>
-                <button type="button" disabled={documentEnLectureSeule} onClick={() => { if (documentEnLectureSeule) return; setModalStatutCreationOuverte(true); }} className="w-full bg-white border border-blue-300 rounded p-1 font-extrabold text-blue-900 text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70">
+                <button type="button" disabled={estLectureSeuleGlobale} onClick={() => { if (estLectureSeuleGlobale) return; setModalStatutCreationOuverte(true); }} className="w-full bg-white border border-blue-300 rounded p-1 font-extrabold text-blue-900 text-[9px] shadow-xs uppercase text-left flex justify-between items-center truncate disabled:opacity-70">
                   <span className="truncate">{statutCommandeSaisi}</span>
                   <span className="text-slate-400 shrink-0 text-[7px]">▼</span>
                 </button>
@@ -3936,7 +4088,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
             <div className="bg-white p-2.5 rounded-xl shadow-md border border-slate-200 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-black text-slate-900 uppercase text-[9.5px]">Articles & Panier ({lignesSaisies.length})</span>
-                <button type="button" disabled={!enteteValide || documentEnLectureSeule || validationEnteteEnCours} onClick={validerEnteteEtOuvrirPanier} className="bg-orange-600 hover:bg-orange-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] shadow-xs transition disabled:opacity-50">
+                <button type="button" disabled={!enteteValide || estLectureSeuleGlobale || validationEnteteEnCours} onClick={validerEnteteEtOuvrirPanier} className="bg-orange-600 hover:bg-orange-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] shadow-xs transition disabled:opacity-50">
                   {validationEnteteEnCours ? 'Chargement...' : '➕ Ajouter les articles'}
                 </button>
               </div>
@@ -3972,7 +4124,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
             </div>
 
             <div className="flex gap-1.5 w-full pt-0.5 items-center">
-              {commandeEnEdition && !documentEnLectureSeule && permissions.peut_supprimer ? (
+              {commandeEnEdition && !estLectureSeuleGlobale && permissions.peut_supprimer ? (
                 <button type="button" disabled={sauvegardeEnCours} onClick={supprimerCommandeActuelle} className="bg-red-600 hover:bg-red-700 text-white font-black px-3 py-1.5 rounded-lg text-[9px] transition shadow-xs disabled:opacity-50 flex items-center justify-center gap-1 shrink-0">
                   <span>🗑️</span><span>Supprimer</span>
                 </button>
@@ -3982,7 +4134,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
                 Fermer
               </button>
 
-              {!documentEnLectureSeule && ((commandeEnEdition && permissions.peut_modifier) || (!commandeEnEdition && permissions.peut_creer)) && (
+              {!estLectureSeuleGlobale && ((commandeEnEdition && permissions.peut_modifier) || (!commandeEnEdition && permissions.peut_creer)) && (
                 <button type="button" disabled={sauvegardeEnCours || !enteteValide || !panierValidePourValidation || (commandeEnEdition && !aEteModifie)} onClick={() => setModalConfirmationOuverte(true)} className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black py-1.5 px-2 rounded-lg text-[9px] transition shadow-xs text-center truncate">
                   {commandeEnEdition ? 'Mettre à jour ➔' : 'Valider la commande ➔'}
                 </button>

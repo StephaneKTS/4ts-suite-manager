@@ -15,6 +15,99 @@ const supabaseAdmin =
       })
     : null;
 
+const MATRICE_PARTENAIRE_DEFAUT = {
+  preset_code: 'PARTENAIRE_SAISIE',
+  voir_stocks: true,
+  voir_liste_articles: true,
+  voir_stats_articles: false,
+  voir_rapports_stock: true,
+  voir_livraisons: true,
+  voir_rapports_livraison: true,
+  voir_approvisionnements: true,
+  voir_achats: false,
+  creer_commande_livraison: true,
+  modifier_statut_commande: false,
+  assigner_livreur: false,
+  cloturer_livraison: false,
+  acces_actions_superviseur: false,
+};
+
+const CLES_ECRITURE_PARTENAIRE = [
+  'creer_commande_livraison',
+  'modifier_statut_commande',
+  'assigner_livreur',
+  'cloturer_livraison',
+  'acces_actions_superviseur',
+];
+
+const normaliserMatricePartenaire = (raw, lectureSeule = false) => {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const presetCode = String(src.preset_code || MATRICE_PARTENAIRE_DEFAUT.preset_code)
+    .trim()
+    .toUpperCase();
+
+  const merged = {
+    ...MATRICE_PARTENAIRE_DEFAUT,
+    preset_code: presetCode || MATRICE_PARTENAIRE_DEFAUT.preset_code,
+    voir_stocks:
+      typeof src.voir_stocks === 'boolean' ? src.voir_stocks : MATRICE_PARTENAIRE_DEFAUT.voir_stocks,
+    voir_liste_articles:
+      typeof src.voir_liste_articles === 'boolean'
+        ? src.voir_liste_articles
+        : MATRICE_PARTENAIRE_DEFAUT.voir_liste_articles,
+    voir_stats_articles:
+      typeof src.voir_stats_articles === 'boolean'
+        ? src.voir_stats_articles
+        : MATRICE_PARTENAIRE_DEFAUT.voir_stats_articles,
+    voir_rapports_stock:
+      typeof src.voir_rapports_stock === 'boolean'
+        ? src.voir_rapports_stock
+        : MATRICE_PARTENAIRE_DEFAUT.voir_rapports_stock,
+    voir_livraisons:
+      typeof src.voir_livraisons === 'boolean'
+        ? src.voir_livraisons
+        : MATRICE_PARTENAIRE_DEFAUT.voir_livraisons,
+    voir_rapports_livraison:
+      typeof src.voir_rapports_livraison === 'boolean'
+        ? src.voir_rapports_livraison
+        : MATRICE_PARTENAIRE_DEFAUT.voir_rapports_livraison,
+    voir_approvisionnements:
+      typeof src.voir_approvisionnements === 'boolean'
+        ? src.voir_approvisionnements
+        : MATRICE_PARTENAIRE_DEFAUT.voir_approvisionnements,
+    voir_achats:
+      typeof src.voir_achats === 'boolean' ? src.voir_achats : MATRICE_PARTENAIRE_DEFAUT.voir_achats,
+    creer_commande_livraison:
+      typeof src.creer_commande_livraison === 'boolean'
+        ? src.creer_commande_livraison
+        : MATRICE_PARTENAIRE_DEFAUT.creer_commande_livraison,
+    modifier_statut_commande:
+      typeof src.modifier_statut_commande === 'boolean'
+        ? src.modifier_statut_commande
+        : MATRICE_PARTENAIRE_DEFAUT.modifier_statut_commande,
+    assigner_livreur:
+      typeof src.assigner_livreur === 'boolean'
+        ? src.assigner_livreur
+        : MATRICE_PARTENAIRE_DEFAUT.assigner_livreur,
+    cloturer_livraison:
+      typeof src.cloturer_livraison === 'boolean'
+        ? src.cloturer_livraison
+        : MATRICE_PARTENAIRE_DEFAUT.cloturer_livraison,
+    acces_actions_superviseur:
+      typeof src.acces_actions_superviseur === 'boolean'
+        ? src.acces_actions_superviseur
+        : MATRICE_PARTENAIRE_DEFAUT.acces_actions_superviseur,
+  };
+
+  if (!lectureSeule) return merged;
+
+  const verrouillee = { ...merged };
+  for (const cle of CLES_ECRITURE_PARTENAIRE) {
+    verrouillee[cle] = false;
+  }
+  return verrouillee;
+};
+
 const digitsOnly = (v) => String(v || '').replace(/[^0-9]/g, '');
 
 const telCanon = (v) => {
@@ -222,8 +315,8 @@ export async function POST(request) {
           identCandidates.has(idRow) || (idRowLocal && identCandidates.has(idRowLocal));
         if (!matchIdent) return false;
         return (
-          verifierMotDePasse(r.mot_de_passe, mdpFourni) ||
-          verifierMotDePasse(r.mot_de_passe_hash, mdpFourni)
+          verifierMotDePasse(r.mot_de_passe_hash, mdpFourni) ||
+          verifierMotDePasse(r.mot_de_passe, mdpFourni)
         );
       });
 
@@ -258,18 +351,8 @@ export async function POST(request) {
 
       const entPart = resEntPart?.data || null;
       const fournPart = resFournPart?.data || null;
-      const matricePart = resMatPart?.data || {
-        preset_code: 'PARTENAIRE_SAISIE',
-        voir_stocks: true,
-        voir_rapports_stock: true,
-        voir_livraisons: true,
-        voir_rapports_livraison: true,
-        creer_commande_livraison: true,
-        modifier_statut_commande: false,
-        assigner_livreur: false,
-        cloturer_livraison: false,
-        acces_actions_superviseur: false,
-      };
+      const licenceExpireePart = Boolean(entPart && estLicenceExpiree(entPart));
+      const matricePart = normaliserMatricePartenaire(resMatPart?.data, licenceExpireePart);
 
       const nomPartenaire = String(
         fournPart?.nom_fournisseur || partMatch.identifiant_connexion || 'PARTENAIRE'
@@ -288,7 +371,6 @@ export async function POST(request) {
         connecte_le: Date.now(),
       };
 
-      const licenceExpireePart = Boolean(entPart && estLicenceExpiree(entPart));
       const sessionTokenPart = crypto.randomBytes(24).toString('hex');
 
       return NextResponse.json({

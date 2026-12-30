@@ -1302,7 +1302,7 @@ export default function GestionUtilisateurs({
       let prochainDefaut = prev.id_depot_defaut ? String(prev.id_depot_defaut) : '';
       const prochains = existe ? actuels.filter((id) => id !== idStr) : [...actuels, idStr];
       if (existe && prochainDefaut === idStr) prochainDefaut = prochains[0] || '';
-      if (!existe && !prochaineDefaut) prochainDefaut = idStr;
+      if (!existe && !prochainDefaut) prochainDefaut = idStr;
       return { ...prev, depots_autorises: prochains, id_depot_defaut: prochainDefaut };
     });
   };
