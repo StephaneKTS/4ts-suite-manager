@@ -53,6 +53,15 @@ const formaterNomPersonne = (u) => {
     .join(' ');
 };
 
+const estErreurColonneManquante = (err, nomColonne) => {
+  const msg = String(err?.message || err?.details || err || '').toLowerCase();
+  return (
+    msg.includes('schema cache') ||
+    msg.includes('does not exist') ||
+    (nomColonne && msg.includes(String(nomColonne).toLowerCase()))
+  );
+};
+
 function lireContexteOperateurLocal(entrepriseId) {
   if (typeof window === 'undefined') {
     return { userId: null, userNom: 'CAISSIÈRE', role: '', caisseId: null, caisseNom: '' };
@@ -147,6 +156,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   const [operateur, setOperateur] = useState(() => lireContexteOperateurLocal(entrepriseId));
   const supporteColonneCaissierNomRef = useRef(true);
+  const supporteColonneIdCaisseRef = useRef(true);
 
   const [modalConfirmation, setModalConfirmation] = useState({
     visible: false,
@@ -216,7 +226,9 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
 
   const obtenirProprietaireCommande = useCallback((cmd) => {
     if (!cmd) return { caisseId: null, userId: null, nom: '' };
-    const caisseId = cmd.id_caisse ?? cmd.caisse_id ?? null;
+    const caisseId = supporteColonneIdCaisseRef.current
+      ? cmd.id_caisse ?? cmd.caisse_id ?? null
+      : cmd.caisse_id ?? null;
     const userId =
       cmd.encaisse_par_id ?? cmd.traite_par_id ?? cmd.caissier_id ?? cmd.utilisateur_id ?? null;
     const nom = String(
@@ -533,8 +545,61 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     };
   }, [entrepriseId, rafraichirOperateur]);
 
+  const mettreAJourCommandeAvecRepliSchema = async (idCommande, patch, extraBuilderFn) => {
+    const patchCourant = { ...patch };
+
+    if (!supporteColonneIdCaisseRef.current) {
+      delete patchCourant.id_caisse;
+    }
+    if (!supporteColonneCaissierNomRef.current) {
+      delete patchCourant.caissier_nom;
+    }
+
+    const executer = async (objPatch) => {
+      let query = supabase
+        .from('commandes_clients_qr')
+        .update(objPatch)
+        .eq('id', idCommande)
+        .eq('id_entreprise', entrepriseId);
+      if (extraBuilderFn) query = extraBuilderFn(query);
+      return query.select().maybeSingle();
+    };
+
+    let res = await executer(patchCourant);
+    if (!res.error) return res;
+
+    if (Object.prototype.hasOwnProperty.call(patchCourant, 'caissier_nom') && estErreurColonneManquante(res.error, 'caissier_nom')) {
+      supporteColonneCaissierNomRef.current = false;
+      delete patchCourant.caissier_nom;
+      res = await executer(patchCourant);
+      if (!res.error) return res;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(patchCourant, 'id_caisse') && estErreurColonneManquante(res.error, 'id_caisse')) {
+      supporteColonneIdCaisseRef.current = false;
+      delete patchCourant.id_caisse;
+      if (Object.keys(patchCourant).length === 0) {
+        return { data: null, error: null, colonneIdCaisseAbsente: true };
+      }
+      res = await executer(patchCourant);
+      return { ...res, colonneIdCaisseAbsente: true };
+    }
+
+    return res;
+  };
+
+  const appliquerGardeProprietaire = (query, caisseAffectee, opCourant) => {
+    const estAdmin = opCourant.role === 'ADMINISTRATEUR' || opCourant.role === 'ADMIN';
+    if (estAdmin || !caisseAffectee || !supporteColonneIdCaisseRef.current) return query;
+    return query.eq('id_caisse', caisseAffectee);
+  };
+
   const sApproprierCommandeSiLibre = async (cmdObj, opCourant) => {
     if (!cmdObj) return { ok: false, commande: null };
+
+    if (!supporteColonneIdCaisseRef.current) {
+      return { ok: true, commande: cmdObj };
+    }
 
     const prop = obtenirProprietaireCommande(cmdObj);
     if (prop.caisseId) {
@@ -551,37 +616,26 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
       return { ok: false, commande: cmdObj, raison: 'AUCUNE_CAISSE_ACTIVE' };
     }
 
-    const patchAppropriation = supporteColonneCaissierNomRef.current
-      ? { id_caisse: opCourant.caisseId, caissier_nom: opCourant.userNom || 'CAISSIÈRE' }
-      : { id_caisse: opCourant.caisseId };
+    const patchAppropriation = {
+      id_caisse: opCourant.caisseId,
+      ...(supporteColonneCaissierNomRef.current
+        ? { caissier_nom: opCourant.userNom || 'CAISSIÈRE' }
+        : {}),
+    };
 
-    const { data: maj, error } = await supabase
-      .from('commandes_clients_qr')
-      .update(patchAppropriation)
-      .eq('id', cmdObj.id)
-      .eq('id_entreprise', entrepriseId)
-      .is('id_caisse', null)
-      .select()
-      .maybeSingle();
+    const { data: maj, error, colonneIdCaisseAbsente } = await mettreAJourCommandeAvecRepliSchema(
+      cmdObj.id,
+      patchAppropriation,
+      (q) => q.is('id_caisse', null)
+    );
+
+    if (colonneIdCaisseAbsente) {
+      return { ok: true, commande: cmdObj };
+    }
 
     if (error) {
-      supporteColonneCaissierNomRef.current = false;
-      const { data: majSimple, error: errSimple } = await supabase
-        .from('commandes_clients_qr')
-        .update({ id_caisse: opCourant.caisseId })
-        .eq('id', cmdObj.id)
-        .eq('id_entreprise', entrepriseId)
-        .is('id_caisse', null)
-        .select()
-        .maybeSingle();
-      if (errSimple || !majSimple) {
-        await chargerCommandesQR();
-        return { ok: false, commande: cmdObj, raison: 'CONCURRENCE' };
-      }
-      return {
-        ok: true,
-        commande: { ...majSimple, caissier_nom: majSimple.caissier_nom || opCourant.userNom },
-      };
+      await chargerCommandesQR();
+      return { ok: false, commande: cmdObj, raison: 'CONCURRENCE' };
     }
 
     if (!maj) {
@@ -650,6 +704,47 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
     }
   };
 
+  const destockerCommandeIdempotent = async (cmdEnrichie, numeroElegant) => {
+    let detailsArticles = [];
+    try {
+      detailsArticles =
+        typeof cmdEnrichie.details_articles === 'string'
+          ? JSON.parse(cmdEnrichie.details_articles || '[]')
+          : cmdEnrichie.details_articles || [];
+    } catch (e) {}
+
+    const motifMarqueur = `VENTE COMMANDE QR ${numeroElegant}`;
+    const { data: existants } = await supabase
+      .from('mouvements_stock')
+      .select('id')
+      .eq('id_entreprise', entrepriseId)
+      .eq('module', 'BOUTIQUE')
+      .eq('type_mouvement', 'SORTIE')
+      .ilike('motif_remarque', `${motifMarqueur}%`)
+      .limit(1);
+
+    if (Array.isArray(existants) && existants.length > 0) {
+      return;
+    }
+
+    for (const art of detailsArticles) {
+      const artId = art.id || art.id_article;
+      if (artId) {
+        const payloadMouvement = {
+          id_entreprise: entrepriseId,
+          module: 'BOUTIQUE',
+          type_mouvement: 'SORTIE',
+          id_depot_source: cmdEnrichie.id_depot || null,
+          id_depot_destination: null,
+          id_article: parseInt(artId),
+          quantite: Number(art.quantite || 0),
+          motif_remarque: `${motifMarqueur} (${cmdEnrichie.nom_client || 'CLIENT'})`,
+        };
+        await supabase.from('mouvements_stock').insert([payloadMouvement]);
+      }
+    }
+  };
+
   const executerChangementStatutServi = async (idCommande) => {
     if (idsEnCoursDeTraitement.has(idCommande)) return;
     setIdsEnCoursDeTraitement((prev) => new Set(prev).add(idCommande));
@@ -693,47 +788,50 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         ...(caisseAffectee ? { id_caisse: caisseAffectee } : {}),
       };
 
-      const { data: cmdMaj, error: errUpdate } = await supabase
-        .from('commandes_clients_qr')
-        .update(patchServi)
-        .eq('id', idCommande)
-        .eq('id_entreprise', entrepriseId)
-        .select()
-        .single();
+      const { data: cmdMaj, error: errUpdate } = await mettreAJourCommandeAvecRepliSchema(
+        idCommande,
+        patchServi,
+        (q) => appliquerGardeProprietaire(q.neq('statut', 'SERVI'), caisseAffectee, opCourant)
+      );
 
       if (errUpdate) throw errUpdate;
 
+      if (!cmdMaj) {
+        const { data: cmdActuelle } = await supabase
+          .from('commandes_clients_qr')
+          .select('*')
+          .eq('id', idCommande)
+          .eq('id_entreprise', entrepriseId)
+          .maybeSingle();
+
+        if (!cmdActuelle || estVerrouilleeParAutreCaissiere(cmdActuelle, opCourant)) {
+          setAlerteConcurrence(
+            `Commande ${formaterNumeroElegant(cmdObj.numero_commande)} déjà traitée ou verrouillée par une autre caisse.`
+          );
+          await chargerCommandesQR();
+          return;
+        }
+
+        const cmdEnrichieExistante = {
+          ...cmdActuelle,
+          id_caisse: cmdActuelle.id_caisse || caisseAffectee,
+          caissier_nom: cmdActuelle.caissier_nom || cmdAppropriee?.caissier_nom || opCourant.userNom,
+        };
+        const numeroExist = formaterNumeroElegant(cmdEnrichieExistante.numero_commande);
+        await destockerCommandeIdempotent(cmdEnrichieExistante, numeroExist);
+        await synchroniserVenteHistorique(cmdEnrichieExistante, opCourant);
+        await chargerCommandesQR();
+        return;
+      }
+
       const cmdEnrichie = {
         ...cmdMaj,
+        id_caisse: cmdMaj.id_caisse || caisseAffectee,
         caissier_nom: cmdMaj.caissier_nom || cmdAppropriee?.caissier_nom || opCourant.userNom,
       };
 
       const numeroElegant = formaterNumeroElegant(cmdEnrichie.numero_commande);
-      let detailsArticles = [];
-      try {
-        detailsArticles =
-          typeof cmdEnrichie.details_articles === 'string'
-            ? JSON.parse(cmdEnrichie.details_articles || '[]')
-            : cmdEnrichie.details_articles || [];
-      } catch (e) {}
-
-      for (const art of detailsArticles) {
-        const artId = art.id || art.id_article;
-        if (artId) {
-          const payloadMouvement = {
-            id_entreprise: entrepriseId,
-            module: 'BOUTIQUE',
-            type_mouvement: 'SORTIE',
-            id_depot_source: cmdEnrichie.id_depot || null,
-            id_depot_destination: null,
-            id_article: parseInt(artId),
-            quantite: Number(art.quantite || 0),
-            motif_remarque: `VENTE COMMANDE QR ${numeroElegant} (${cmdEnrichie.nom_client || 'CLIENT'})`,
-          };
-          await supabase.from('mouvements_stock').insert([payloadMouvement]);
-        }
-      }
-
+      await destockerCommandeIdempotent(cmdEnrichie, numeroElegant);
       await synchroniserVenteHistorique(cmdEnrichie, opCourant);
 
       if (typeof window !== 'undefined') {
@@ -803,11 +901,11 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           ...(caisseAffectee ? { id_caisse: caisseAffectee } : {}),
         };
 
-        const { error } = await supabase
-          .from('commandes_clients_qr')
-          .update(patchStatut)
-          .eq('id', idCommande)
-          .eq('id_entreprise', entrepriseId);
+        const { error } = await mettreAJourCommandeAvecRepliSchema(
+          idCommande,
+          patchStatut,
+          (q) => appliquerGardeProprietaire(q, caisseAffectee, opCourant)
+        );
 
         if (error) throw error;
         await chargerCommandesQR();
@@ -868,7 +966,7 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
           ? {
               ...c,
               statut_paiement: nouveauStatutPaiement,
-              ...(caisseCible ? { id_caisse: caisseCible } : {}),
+              ...(caisseCible && supporteColonneIdCaisseRef.current ? { id_caisse: caisseCible } : {}),
             }
           : c
       )
@@ -885,19 +983,18 @@ export default function GestionCommandesClientsQR({ entrepriseId = '4TS-290136' 
         ...(caisseCible ? { id_caisse: caisseCible } : {}),
       };
 
-      const { data: cmdMaj, error: errUpdate } = await supabase
-        .from('commandes_clients_qr')
-        .update(patchPaiement)
-        .eq('id', idCommandeCible)
-        .eq('id_entreprise', entrepriseId)
-        .select()
-        .single();
+      const { data: cmdMaj, error: errUpdate } = await mettreAJourCommandeAvecRepliSchema(
+        idCommandeCible,
+        patchPaiement,
+        (q) => appliquerGardeProprietaire(q, caisseCible, opCourant)
+      );
 
       if (errUpdate) throw errUpdate;
 
       if (cmdMaj && cmdMaj.statut === 'SERVI') {
         const cmdEnrichie = {
           ...cmdMaj,
+          id_caisse: cmdMaj.id_caisse || caisseCible,
           caissier_nom: cmdMaj.caissier_nom || cmd.caissier_nom || opCourant.userNom,
         };
         await synchroniserVenteHistorique(cmdEnrichie, opCourant);

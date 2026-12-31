@@ -658,6 +658,11 @@ const [documentImpressionMode, setDocumentImpressionMode] = useState('TICKET'); 
     roleNom === 'SUPER_ADMIN';
 
   const peutChangerDeCaissier = !enTrainDeSauvegarder && estSuperOuAdmin;
+const aCaisseAttribuee =
+    caissesAutoriseesIds.length > 0 || Boolean(caisseDefautUserId);
+  const peutVoirTousLesCaissiers = estSuperOuAdmin || !aCaisseAttribuee;
+  const verrouillerCaisseFiltres =
+    !estSuperOuAdmin && (aUneSeuleCaisseAutorisee || (aCaisseAttribuee && Boolean(caisseId)));
 const entrepriseActive = (() => {
   if (typeof window === 'undefined') return null;
   const cles = [
@@ -1796,6 +1801,45 @@ const verifierLicenceLectureSeule = (userObjSession) => {
   useEffect(() => {
     setLimiteJournal(20);
   }, [journalDateDebut, journalDateFin, journalCaisseId, journalCaissierId]);
+
+  useEffect(() => {
+    const nomSession = String(caissierNomActuel || '').trim().toUpperCase();
+    const caisseCible =
+      caissesList.find((c) => String(c.id) === String(caisseId)) ||
+      caissesList.find((c) => String(c.id) === String(caisseDefautUserId)) ||
+      null;
+
+    if (!peutVoirTousLesCaissiers && nomSession && nomSession !== 'UTILISATEUR') {
+      if (filtreTicketCaissier !== nomSession) setFiltreTicketCaissier(nomSession);
+      if (journalCaissierId !== nomSession) setJournalCaissierId(nomSession);
+      if (clotureCaissierNomSelectionne !== nomSession) {
+        setClotureCaissierId(nomSession);
+        setClotureCaissierNomSelectionne(nomSession);
+      }
+    }
+
+    if (verrouillerCaisseFiltres && caisseCible) {
+      const idCible = String(caisseCible.id);
+      const labelCible = `${caisseCible.code_caisse ? `[${caisseCible.code_caisse}] ` : ''}${caisseCible.nom_caisse || caisseCible.code_caisse || 'CAISSE'}`;
+      if (String(filtreTicketCaisse) !== idCible) setFiltreTicketCaisse(idCible);
+      if (String(journalCaisseId) !== idCible) setJournalCaisseId(idCible);
+      if (String(clotureCaisseId) !== idCible) {
+        setClotureCaisseId(idCible);
+        setClotureCaisseNomSelectionnee(labelCible);
+      }
+    }
+  }, [
+    peutVoirTousLesCaissiers,
+    verrouillerCaisseFiltres,
+    caissierNomActuel,
+    caisseId,
+    caisseDefautUserId,
+    caissesList,
+    filtreTicketCaissier,
+    journalCaissierId,
+    clotureCaissierNomSelectionne,
+    clotureCaisseId,
+  ]);
 
   const chargerPlusJournal = () => {
     if (enTrainDeSauvegarder) return;
@@ -4071,10 +4115,14 @@ const validerClotureCaisseEtVerser = async (e) => {
     setMontantReelVerseCloture('');
     setClotureDateDebut(dateDuJourStr);
     setClotureDateFin(dateDuJourStr);
-    setClotureCaisseId('');
-    setClotureCaisseNomSelectionnee('-- Choisir une caisse facturation --');
-    setClotureCaissierId('');
-    setClotureCaissierNomSelectionne('-- Choisir un caissier --');
+    if (!verrouillerCaisseFiltres) {
+      setClotureCaisseId('');
+      setClotureCaisseNomSelectionnee('-- Choisir une caisse facturation --');
+    }
+    if (peutVoirTousLesCaissiers) {
+      setClotureCaissierId('');
+      setClotureCaissierNomSelectionne('-- Choisir un caissier --');
+    }
 
     if (typeof navigator === 'undefined' || navigator.onLine) {
       await chargerDonneesEtPermissions({ afficherIndicateur: false });
@@ -5295,13 +5343,13 @@ const declencherImpressionSecurisee = (
                   type="button"
                   disabled={enTrainDeSauvegarder}
                   onClick={() => {
-                    setFiltreDateDebut(premierJourMoisStr);
-                    setFiltreDateFin(dernierJourMoisStr);
-                    setFiltreModePaiement('TOUS');
-                    setFiltreTicketCaissier('TOUS');
-                    setFiltreTicketCaisse('TOUTES');
-                    setRecherche('');
-                  }}
+            setFiltreDateDebut(premierJourMoisStr);
+            setFiltreDateFin(dernierJourMoisStr);
+            setFiltreModePaiement('TOUS');
+            setFiltreTicketCaissier(peutVoirTousLesCaissiers ? 'TOUS' : caissierNomActuel);
+            setFiltreTicketCaisse(!verrouillerCaisseFiltres ? 'TOUTES' : caisseId);
+            setRecherche('');
+          }}
                   className="text-orange-600 hover:text-orange-700 font-bold text-[9px] underline"
                 >
                   Réinitialiser
@@ -5336,12 +5384,12 @@ const declencherImpressionSecurisee = (
               <div>
                 <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caissier</label>
                 <select
-                  disabled={enTrainDeSauvegarder}
+                  disabled={enTrainDeSauvegarder || !peutVoirTousLesCaissiers}
                   value={filtreTicketCaissier}
                   onChange={(e) => setFiltreTicketCaissier(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900 disabled:bg-slate-200 disabled:text-slate-500"
                 >
-                  <option value="TOUS">Tous les caissiers</option>
+                  {peutVoirTousLesCaissiers && <option value="TOUS">Tous les caissiers</option>}
                   {optionsCaissiersTickets.map((nomCaissier) => (
                     <option key={nomCaissier} value={nomCaissier}>
                       {nomCaissier}
@@ -5352,12 +5400,12 @@ const declencherImpressionSecurisee = (
               <div>
                 <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caisse</label>
                 <select
-                  disabled={enTrainDeSauvegarder || aUneSeuleCaisseAutorisee}
+                  disabled={enTrainDeSauvegarder || verrouillerCaisseFiltres}
                   value={filtreTicketCaisse}
                   onChange={(e) => setFiltreTicketCaisse(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-900 disabled:bg-slate-200 disabled:text-slate-500"
                 >
-                  {!aUneSeuleCaisseAutorisee && <option value="TOUTES">Toutes les caisses</option>}
+                  {!verrouillerCaisseFiltres && <option value="TOUTES">Toutes les caisses</option>}
                   {(caissesAutoriseesUtilisateur.length > 0 ? caissesAutoriseesUtilisateur : caissesList).map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.nom_caisse || c.code_caisse || 'CAISSE'}
@@ -5545,12 +5593,12 @@ const declencherImpressionSecurisee = (
               <div>
                 <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caisse</label>
                 <select
-                  disabled={enTrainDeSauvegarder || aUneSeuleCaisseAutorisee}
+                  disabled={enTrainDeSauvegarder || verrouillerCaisseFiltres}
                   value={journalCaisseId}
                   onChange={(e) => setJournalCaisseId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-slate-900 disabled:bg-slate-200 disabled:text-slate-500"
                 >
-                  {!aUneSeuleCaisseAutorisee && <option value="TOUTES">Toutes les caisses</option>}
+                  {!verrouillerCaisseFiltres && <option value="TOUTES">Toutes les caisses</option>}
                   {sourceCaissesPourFiltres.map(c => (
                     <option key={c.id} value={c.id}>{c.nom_caisse}</option>
                   ))}
@@ -5560,12 +5608,12 @@ const declencherImpressionSecurisee = (
               <div>
                 <label className="block text-[8px] font-bold text-slate-500 uppercase mb-0.5">Caissier</label>
                 <select
-                  disabled={enTrainDeSauvegarder}
+                  disabled={enTrainDeSauvegarder || !peutVoirTousLesCaissiers}
                   value={journalCaissierId}
                   onChange={(e) => setJournalCaissierId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-slate-900"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[10px] font-bold text-slate-900 disabled:bg-slate-200 disabled:text-slate-500"
                 >
-                  <option value="TOUS">Tous les caissiers</option>
+                  {peutVoirTousLesCaissiers && <option value="TOUS">Tous les caissiers</option>}
                   {utilisateursList.map(u => (
                     <option key={u.id} value={u.nom_complet || u.email}>{u.nom_complet || u.email}</option>
                   ))}
