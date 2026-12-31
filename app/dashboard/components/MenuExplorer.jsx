@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { supabase } from '@/lib/supabase';
 import GestionCartographieCameroun from './GestionCartographieCameroun';
+import GuideFormation3D from './GuideFormation3D';
 
 const AstucesModal = dynamic(() => import('./AstucesModal'), { ssr: false });
 
@@ -185,69 +186,6 @@ const MODULES_CATALOGUE = [
   }
 ];
 
-const CARTES_GUIDE_FORMATION_3D = [
-  {
-    id: 'creer-article',
-    module: 'Boutique & Caisse',
-    table: 'Table : articles / catalogue',
-    titre: 'Comment créer un article',
-    icone: '🏷️',
-    badge: 'Étape 1',
-    contenu:
-      'Ouvrez le module Boutique, cliquez sur « + Nouveau », renseignez la désignation, la famille, le prix d’achat, le prix de vente et le seuil d’alerte, puis enregistrez pour qu’il apparaisse en caisse et en stock.'
-  },
-  {
-    id: 'appro-production-caisse',
-    module: 'Boutique & Caisse',
-    table: 'Tables : approvisionnements, productions, caisse & comptabilité',
-    titre: 'Approvisionnement, production & clôture caisse',
-    icone: '🧾',
-    badge: 'Flux Métier',
-    contenu:
-      'Validez vos bons d’approvisionnement pour incrémenter le stock, lancez vos nomenclatures de production si vous fabriquez, encaissez les tickets puis clôturez la caisse pour alimenter la comptabilité.'
-  },
-  {
-    id: 'livraison-dispatch',
-    module: 'Livraison & Flotte',
-    table: 'Tables : stock_livraison, tournées, commissions',
-    titre: 'Dispatcher, suivre & clôturer une livraison',
-    icone: '🛵',
-    badge: 'Terrain',
-    contenu:
-      'Affectez les articles aux livreurs depuis le stock, suivez les commandes en temps réel, puis clôturez la tournée : le système génère les rapports automatiques, les rapports de stock et calcule salaires et commissions.'
-  },
-  {
-    id: 'tontine-epargne',
-    module: 'Tontine & Épargne',
-    table: 'Tables : caisses, membres, cotisations',
-    titre: 'Piloter une tontine et l’épargne',
-    icone: '🤝',
-    badge: 'Communauté',
-    contenu:
-      'Créez la caisse, rattachez les membres, saisissez chaque cotisation ou dépôt d’épargne avec sa date et vérifiez l’ordre des levées pour garder une transparence totale.'
-  },
-  {
-    id: 'electorat-war-room',
-    module: 'Électorat',
-    table: 'Tables : partis, bureaux_vote, scrutateurs, pv_elections',
-    titre: 'Organiser un scrutin & saisir les PV',
-    icone: '🗳️',
-    badge: 'War Room QG',
-    contenu:
-      'Enregistrez les partis politiques, ouvrez les bureaux de vote et assignez les scrutateurs. À la fermeture, saisissez les rapports et PV pour consolider les tendances en direct dans la War Room QG.'
-  },
-  {
-    id: 'modules-bientot',
-    module: 'Logistique & Immobilier',
-    table: 'Tables prévues : parcs_logistiques, immeubles_appartements',
-    titre: 'Ce qui arrive : Parcs logistiques & Immobilier',
-    icone: '🏗️',
-    badge: 'Bientôt',
-    contenu:
-      'Le module Logistique couvrira l’organisation des parcs logistiques, tandis que le module Immobilier centralisera la gestion des logements au sein des immeubles et appartements.'
-  }
-];
-
 export default function MenuExplorer({
   entrepriseId = '4TS-290136',
   modeClientScan = false,
@@ -266,12 +204,6 @@ export default function MenuExplorer({
   const [modalAdminReseauxOuvert, setModalAdminReseauxOuvert] = useState(false);
   const [modalChatbotOuvert, setModalChatbotOuvert] = useState(false);
   const [estEnPause, setEstEnPause] = useState(false);
-
-  // État du guide de formation interactif en cartes 3D (fond blanc)
-  const [carteGuideIndex, setCarteGuideIndex] = useState(0);
-  const [directionSwipeGuide, setDirectionSwipeGuide] = useState(0); // -1 gauche, 1 droite, 0 repos
-  const [dragOffsetGuide, setDragOffsetGuide] = useState(0);
-  const guideDragStartX = useRef(null);
 
   const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
   const [modalConfirmationSuppression, setModalConfirmationSuppression] = useState(null);
@@ -312,39 +244,6 @@ export default function MenuExplorer({
     { id: 'couleur', question: '🎨 3/4. Quelle est votre couleur préférée ?', type: 'CHOIX', options: ['🔴 Rouge & Noir', '🔵 Bleu', '🟢 Vert', '🟡 Jaune'] },
     { id: 'plat', question: '🍲 4/4. Quel est votre plat favori ?', type: 'LIBRE' }
   ];
-
-  const balayerCarteGuide = (direction) => {
-    const total = CARTES_GUIDE_FORMATION_3D.length;
-    setDirectionSwipeGuide(direction);
-    setDragOffsetGuide(0);
-    setTimeout(() => {
-      setCarteGuideIndex((prev) => (prev + direction + total) % total);
-      setDirectionSwipeGuide(0);
-    }, 180);
-  };
-
-  const handleGuidePointerDown = (e) => {
-    guideDragStartX.current = e.clientX ?? e.touches?.[0]?.clientX ?? null;
-  };
-
-  const handleGuidePointerMove = (e) => {
-    if (guideDragStartX.current === null) return;
-    const currentX = e.clientX ?? e.touches?.[0]?.clientX ?? guideDragStartX.current;
-    setDragOffsetGuide(currentX - guideDragStartX.current);
-  };
-
-  const handleGuidePointerUp = () => {
-    if (guideDragStartX.current === null) return;
-    const delta = dragOffsetGuide;
-    guideDragStartX.current = null;
-    if (delta < -55) {
-      balayerCarteGuide(1);
-    } else if (delta > 55) {
-      balayerCarteGuide(-1);
-    } else {
-      setDragOffsetGuide(0);
-    }
-  };
 
   useEffect(() => {
     if (modalChatbotOuvert && modeChat === 'SUPPORT') {
@@ -1125,10 +1024,6 @@ export default function MenuExplorer({
     (estSuperAdmin || (peutGererAnnonces && estProprietaireAnnonce))
   );
 
-  const carteGuideCourante = CARTES_GUIDE_FORMATION_3D[carteGuideIndex];
-  const carteGuideSuivante =
-    CARTES_GUIDE_FORMATION_3D[(carteGuideIndex + 1) % CARTES_GUIDE_FORMATION_3D.length];
-
   return (
     <div className="space-y-4 font-sans text-xs pb-16">
 
@@ -1488,124 +1383,8 @@ export default function MenuExplorer({
         </div>
       </div>
 
-      {/* ================= 3B. BANDE 3D FOND BLANC : GUIDE D'UTILISATION & FORMATION ================= */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-[0_8px_0_#e2e8f0,0_18px_32px_rgba(15,23,42,0.08)] space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-300 flex items-center justify-center text-xl shadow-[0_3px_0_#cbd5e1] shrink-0">
-              📘
-            </div>
-            <div>
-              <h3 className="font-black text-slate-900 uppercase text-xs sm:text-sm">
-                Guide d&apos;utilisation &amp; Formation
-              </h3>
-              <p className="text-[10px] text-slate-500 font-bold">
-                Balayez les cartes en 3D pour découvrir chaque table et procédure (ex. créer un article).
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
-            <button
-              type="button"
-              onClick={() => balayerCarteGuide(-1)}
-              className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-black text-[10px] uppercase shadow-[0_3px_0_#cbd5e1] active:translate-y-[2px] cursor-pointer transition"
-            >
-              ← Préc.
-            </button>
-            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-black text-[10px]">
-              {carteGuideIndex + 1} / {CARTES_GUIDE_FORMATION_3D.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => balayerCarteGuide(1)}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] uppercase shadow-[0_3px_0_#475569] active:translate-y-[2px] cursor-pointer transition"
-            >
-              Balayer →
-            </button>
-          </div>
-        </div>
-
-        <div className="relative [perspective:1200px] min-h-[195px] sm:min-h-[175px] select-none">
-          {/* Carte arrière empilée pour l'effet 3D */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-3 top-2.5 bottom-0 rounded-2xl bg-slate-50 border border-slate-200 shadow-sm pointer-events-none transition-transform duration-300"
-            style={{
-              transform: 'translateY(8px) scale(0.96) rotateX(3deg)'
-            }}
-          >
-            <div className="p-4 opacity-55 flex items-center justify-between text-[10px] font-bold text-slate-500">
-              <span>{carteGuideSuivante.icone} {carteGuideSuivante.titre}</span>
-              <span className="uppercase text-[8.5px]">{carteGuideSuivante.badge}</span>
-            </div>
-          </div>
-
-          {/* Carte active balayable en 3D */}
-          <div
-            onMouseDown={handleGuidePointerDown}
-            onMouseMove={handleGuidePointerMove}
-            onMouseUp={handleGuidePointerUp}
-            onMouseLeave={handleGuidePointerUp}
-            onTouchStart={handleGuidePointerDown}
-            onTouchMove={handleGuidePointerMove}
-            onTouchEnd={handleGuidePointerUp}
-            className="relative z-10 rounded-2xl bg-white border-2 border-slate-200 hover:border-slate-300 p-4 sm:p-5 shadow-[0_7px_0_#cbd5e1,0_16px_28px_rgba(15,23,42,0.12)] cursor-grab active:cursor-grabbing transition-all duration-200 space-y-3"
-            style={{
-              transform:
-                directionSwipeGuide !== 0
-                  ? `translateX(${directionSwipeGuide * 120}%) rotateY(${directionSwipeGuide * -24}deg) rotateZ(${directionSwipeGuide * 8}deg)`
-                  : `translateX(${dragOffsetGuide}px) rotateY(${dragOffsetGuide * 0.08}deg) rotateZ(${dragOffsetGuide * 0.025}deg)`,
-              opacity: directionSwipeGuide !== 0 ? 0 : 1
-            }}
-          >
-            <div className="flex items-start justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-xl shadow-[0_3px_0_#fde68a] shrink-0">
-                  {carteGuideCourante.icone}
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-900 text-amber-300">
-                      {carteGuideCourante.module}
-                    </span>
-                    <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                      {carteGuideCourante.badge}
-                    </span>
-                  </div>
-                  <h4 className="font-black text-slate-900 text-xs sm:text-sm uppercase mt-1">
-                    {carteGuideCourante.titre}
-                  </h4>
-                </div>
-              </div>
-              <span className="text-[9px] font-mono font-bold text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
-                {carteGuideCourante.table}
-              </span>
-            </div>
-
-            <p className="text-[11px] text-slate-700 font-medium leading-relaxed">
-              {carteGuideCourante.contenu}
-            </p>
-
-            <div className="pt-1 flex items-center justify-between gap-2 text-[9.5px] text-slate-500 font-bold">
-              <span>↔ Glissez gauche/droite pour passer à la fiche suivante</span>
-              <div className="flex items-center gap-1">
-                {CARTES_GUIDE_FORMATION_3D.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setCarteGuideIndex(idx)}
-                    aria-label={`Carte ${idx + 1}`}
-                    className={`h-2 rounded-full transition-all cursor-pointer ${
-                      idx === carteGuideIndex ? 'w-5 bg-slate-900' : 'w-2 bg-slate-300'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* ================= 3B. GUIDE DE FORMATION 3D (COMPOSANT DÉDIÉ) ================= */}
+      <GuideFormation3D />
 
       {/* ================= 4. DÉCOUVREZ NOS MODULES ================= */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
