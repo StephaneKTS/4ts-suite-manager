@@ -4,6 +4,8 @@ import { createClient } from '@supabase/supabase-js';
 const SUPER_ADMIN_EMAIL = 'stephs7352@gmail.com';
 const ALLOW_LEGACY_EMAIL_AUTH =
   String(process.env.ALLOW_4TS_EMAIL_HEADER_AUTH || 'true').toLowerCase() !== 'false';
+const EXPOSE_PASSWORDS_TO_SUPER_ADMIN =
+  String(process.env.EXPOSE_4TS_PASSWORDS_TO_SUPER_ADMIN || 'false').toLowerCase() === 'true';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -71,17 +73,24 @@ function normaliserEmail(val) {
   return cleaned || null;
 }
 
-function sanitiserUtilisateur(row) {
+function sanitiserUtilisateur(row, { exposePassword = false } = {}) {
   if (!row || typeof row !== 'object') return row;
   const { mot_de_passe, password_hash, ...safeRow } = row;
+  const hasPassword = Boolean(mot_de_passe || password_hash);
+  const motDePasseClair =
+    exposePassword && typeof mot_de_passe === 'string' && mot_de_passe.trim()
+      ? mot_de_passe.trim()
+      : null;
+
   return {
     ...safeRow,
-    has_password: Boolean(mot_de_passe || password_hash),
+    has_password: hasPassword,
+    ...(exposePassword ? { mot_de_passe: motDePasseClair } : {}),
   };
 }
 
-function sanitiserListeUtilisateurs(rows) {
-  return Array.isArray(rows) ? rows.map(sanitiserUtilisateur) : [];
+function sanitiserListeUtilisateurs(rows, options = {}) {
+  return Array.isArray(rows) ? rows.map((row) => sanitiserUtilisateur(row, options)) : [];
 }
 
 async function autoriserAppel(req, entrepriseCible = '', { isRead = false } = {}) {
@@ -288,10 +297,12 @@ export async function GET(req) {
     }
   }
 
+  const exposePassword = Boolean(auth.isSuperAdmin && EXPOSE_PASSWORDS_TO_SUPER_ADMIN);
+
   return NextResponse.json({
     entreprise: entRes.data || null,
     roles: rolesList,
-    utilisateurs: sanitiserListeUtilisateurs(usersRes.data || []),
+    utilisateurs: sanitiserListeUtilisateurs(usersRes.data || [], { exposePassword }),
     caisses: caissesRes.data || [],
     depots: depotsRes.data || [],
     bureauxVote: bvRes.data || [],
@@ -339,7 +350,8 @@ export async function POST(req) {
   const { data, error } = await supabaseAdmin.from('utilisateurs').insert([safePayload]).select();
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-  return NextResponse.json({ data: sanitiserListeUtilisateurs(data || []) });
+  const exposePassword = Boolean(auth.isSuperAdmin && EXPOSE_PASSWORDS_TO_SUPER_ADMIN);
+  return NextResponse.json({ data: sanitiserListeUtilisateurs(data || [], { exposePassword }) });
 }
 
 export async function PATCH(req) {
@@ -384,7 +396,9 @@ export async function PATCH(req) {
     .select();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  return NextResponse.json({ data: sanitiserListeUtilisateurs(data || []) });
+
+  const exposePassword = Boolean(auth.isSuperAdmin && EXPOSE_PASSWORDS_TO_SUPER_ADMIN);
+  return NextResponse.json({ data: sanitiserListeUtilisateurs(data || [], { exposePassword }) });
 }
 
 export async function DELETE(req) {

@@ -10,7 +10,7 @@ import {
   verifierSessionExpireeOuFermee,
 } from './lib/sessionGuard';
 
-const ROUTES_PUBLIQUES = ['/', '/connexion', '/souscription'];
+const ROUTES_PUBLIQUES = ['/', '/connexion', '/souscription', '/client'];
 const INTERVALLE_VERIFICATION_MS = 30 * 1000;
 
 export default function SessionGuard() {
@@ -20,16 +20,19 @@ export default function SessionGuard() {
 
   useEffect(() => {
     const cheminCourant = pathname || '/';
-    const estRoutePublique = ROUTES_PUBLIQUES.includes(cheminCourant);
+    const estRoutePublique = ROUTES_PUBLIQUES.some(
+      (route) => cheminCourant === route || cheminCourant.startsWith(`${route}/`)
+    );
 
     if (estRoutePublique) {
       redirectionEnCoursRef.current = false;
+      return;
     }
 
     const verifierEtAppliquer = () => {
       if (verifierSessionExpireeOuFermee()) {
         purgerSessionActive(supabase);
-        if (!estRoutePublique && !redirectionEnCoursRef.current) {
+        if (!redirectionEnCoursRef.current) {
           redirectionEnCoursRef.current = true;
           router.replace('/connexion');
         }

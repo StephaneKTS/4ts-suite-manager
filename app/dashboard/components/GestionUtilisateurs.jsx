@@ -105,12 +105,14 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
     'x-4ts-entreprise-id': String(entrepriseId || '').trim(),
     'x-4ts-user-email': '',
     'x-4ts-session-token': '',
+    'x-4ts-super-admin-token': '',
     'x-4ts-role': '',
   };
   if (typeof window === 'undefined') return baseHeaders;
 
   let email = '';
   let token = '';
+  let superAdminToken = '';
   let role = '';
 
   const clesUsers = [
@@ -131,6 +133,11 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
       const source = parsed?.utilisateur || parsed?.user || parsed;
       if (!email) {
         email = String(source?.email || parsed?.email || '').trim().toLowerCase();
+      }
+      if (!superAdminToken) {
+        superAdminToken = String(
+          parsed?.super_admin_token || source?.super_admin_token || ''
+        ).trim();
       }
       if (!token) {
         token = String(
@@ -153,7 +160,13 @@ const lireHeadersAuth4TS = async (entrepriseId) => {
       }
     } catch {}
   }
-
+if (!superAdminToken) {
+    superAdminToken = String(
+      localStorage.getItem('4ts_super_admin_token') ||
+        sessionStorage.getItem('4ts_super_admin_token') ||
+        ''
+    ).trim();
+  }
   if (!email) {
     email = String(
       localStorage.getItem('4ts_user_email') ||
@@ -332,6 +345,16 @@ const lireMotDePasseLocal = (entrepriseId, userObj) => {
 
 const effacerMotDePasseLocal = (entrepriseId, userObj) => {
   supprimerDansRegistreLocal(cleRegistreMdpUser(entrepriseId), userObj);
+};
+
+const estHashMotDePasse = (val) => {
+  const s = String(val || '').trim();
+  return (
+    s.startsWith('$2a$') ||
+    s.startsWith('$2b$') ||
+    s.startsWith('$2y$') ||
+    s.startsWith('argon2')
+  );
 };
 
 const cleRegistreDepotsUser = (entrepriseId, moduleActuel) =>
@@ -930,8 +953,10 @@ export default function GestionUtilisateurs({
         );
       }
 
+      const mdpBrut = String(u.mot_de_passe || '').trim();
+      const mdpClairApi = mdpBrut && !estHashMotDePasse(mdpBrut) ? mdpBrut : '';
       const mdpLocal = aDroitAppli
-        ? String(u.mot_de_passe || '').trim() || lireMotDePasseLocal(entrepriseId, u)
+        ? mdpClairApi || lireMotDePasseLocal(entrepriseId, u)
         : '';
       if (aDroitAppli && mdpLocal) {
         enregistrerMotDePasseLocal(entrepriseId, u, mdpLocal);
@@ -1862,8 +1887,10 @@ export default function GestionUtilisateurs({
       modulesSouscrits.includes(m)
     );
     const aDroitAppli = Boolean(user.acces_application);
+    const mdpBrut = String(user.mot_de_passe || '').trim();
+    const mdpClairApi = mdpBrut && !estHashMotDePasse(mdpBrut) ? mdpBrut : '';
     const mdpLocal = aDroitAppli
-      ? String(user.mot_de_passe || '').trim() || lireMotDePasseLocal(entrepriseId, user)
+      ? mdpClairApi || lireMotDePasseLocal(entrepriseId, user)
       : '';
     const caissesAutoriseesDetectees = extraireCaissesAutoriseesUtilisateur(user);
     const caisseDefautDetectee =
@@ -2494,6 +2521,13 @@ export default function GestionUtilisateurs({
                         </button>
                       </div>
                     </div>
+<p className="text-[8px] font-semibold mt-1 text-amber-700">
+                        {nouveauUser.mot_de_passe
+                          ? '💾 Disponible en cache local sur ce navigateur'
+                          : nouveauUser.has_password
+                            ? '🔒 Hashé serveur (non relisible après reconnexion)'
+                            : 'Aucun mot de passe défini'}
+                      </p>
                     <div>
                       <label className="block font-bold text-[7.5px] text-slate-600 uppercase mb-0.5">
                         Email
