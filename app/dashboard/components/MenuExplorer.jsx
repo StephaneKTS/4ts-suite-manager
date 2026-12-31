@@ -57,17 +57,18 @@ const LIENS_PAR_DEFAUT = {
   telephone: '+237600000000'
 };
 
-const SERVICES_HUB_PAR_DEFAUT = [
-  {
-    id: 'billetterie',
-    titre: 'Billetterie & Pass',
-    icone: '🎟️',
-    badge: 'ACTIF',
-    accroche: 'Tickets QR, événements, voyages & encaissement express.',
-    href: '/billetterie',
-    description:
-      'Vendez, validez et suivez vos billets en temps réel avec contrôle d’accès rapide et traçabilité complète.'
-  },
+const SERVICE_BILLETTERIE_ACTIF = {
+  id: 'billetterie',
+  titre: 'Billetterie & Pass',
+  icone: '🎟️',
+  badge: 'ACTIF',
+  accroche: 'Tickets QR, événements, voyages & encaissement express.',
+  href: '/billetterie',
+  description:
+    'Vendez, validez et suivez vos billets en temps réel avec contrôle d’accès rapide et traçabilité complète.'
+};
+
+const SERVICES_EN_PRODUCTION = [
   {
     id: 'evenements-vip',
     titre: 'Événements & VIP',
@@ -100,6 +101,153 @@ const SERVICES_HUB_PAR_DEFAUT = [
   }
 ];
 
+const MODULES_CATALOGUE = [
+  {
+    id: 'boutique',
+    nom: 'Module Boutique & Caisse',
+    icone: '🛍️',
+    statut: 'DISPONIBLE',
+    resume: 'Gestion de la boutique, approvisionnement, vente, production, caisse et comptabilité.',
+    pointsForts: [
+      'Gestion complète de la boutique et du catalogue articles',
+      'Approvisionnement fournisseurs & suivi des entrées',
+      'Ventes, encaissements & tickets de caisse',
+      'Production / nomenclature & caisse quotidienne',
+      'Comptabilité intégrée et suivi des charges'
+    ],
+    tutorielTexte: `1. Ouvrez Boutique / Caisse et vérifiez vos stocks.\n2. Enregistrez vos approvisionnements ou ordres de production.\n3. Encaissez vos ventes et suivez la comptabilité.`
+  },
+  {
+    id: 'livraison',
+    nom: 'Module Livraison & Flotte',
+    icone: '🛵',
+    statut: 'DISPONIBLE',
+    resume: 'Stockage, dispatching, suivi temps réel, rapports, clôture, salaires/commissions et rapports de stock.',
+    pointsForts: [
+      'Stockage des produits et suivi de stock continu',
+      'Dispatching des articles entre les livreurs',
+      'Suivi des commandes en temps réel',
+      'Production des rapports automatiques & rapports de stock',
+      'Clôture des livraisons, calcul automatique des salaires et commissions'
+    ],
+    tutorielTexte: `1. Stockez les produits et répartissez-les entre les livreurs.\n2. Suivez les commandes en route en temps réel.\n3. Clôturez les tournées pour générer rapports, salaires et commissions.`
+  },
+  {
+    id: 'tontine',
+    nom: 'Module Tontine & Épargne',
+    icone: '🤝',
+    statut: 'DISPONIBLE',
+    resume: 'Gestion complète de tout ce qui est tontine et épargne.',
+    pointsForts: [
+      'Création et suivi des caisses de tontine et d’épargne',
+      'Enregistrement des cotisations et tours de rôle',
+      'Historique des membres, versements et soldes'
+    ],
+    tutorielTexte: `1. Sélectionnez votre groupe de tontine ou d’épargne.\n2. Enregistrez les cotisations et validez les tours.\n3. Consultez l’état des soldes et bilans.`
+  },
+  {
+    id: 'electorat',
+    nom: 'Module Électorat',
+    icone: '🗳️',
+    statut: 'DISPONIBLE',
+    resume: 'Organisation des élections, partis, bureaux de vote, scrutateurs, rapports/PV et War Room QG.',
+    pointsForts: [
+      'Organisation globale des scrutins et élections',
+      'Création des partis politiques, bureaux de vote et scrutateurs',
+      'Saisie des rapports d’élection et des procès-verbaux (PV)',
+      'Pilotage centralisé et gestion de la War Room QG'
+    ],
+    tutorielTexte: `1. Configurez les partis politiques, bureaux de vote et scrutateurs.\n2. Saisissez les rapports d’élection et PV terrain.\n3. Consolidez les résultats en direct dans la War Room QG.`
+  },
+  {
+    id: 'logistique',
+    nom: 'Module Logistique',
+    icone: '🚛',
+    statut: 'EN_DEVELOPPEMENT',
+    resume: 'Viendra gérer les parcs logistiques, transits et infrastructures dédiées.',
+    pointsForts: [
+      'Gestion des parcs logistiques et zones de stationnement',
+      'Coordination inter-villes et entrepôts'
+    ],
+    tutorielTexte: `Ce module viendra gérer les parcs logistiques. Déploiement progressif à venir.`
+  },
+  {
+    id: 'immobilier',
+    nom: 'Module Immobilier',
+    icone: '🏢',
+    statut: 'EN_DEVELOPPEMENT',
+    resume: 'Viendra gérer des logements dans les immeubles et appartements.',
+    pointsForts: [
+      'Gestion des logements, immeubles et appartements',
+      'Suivi locatif, baux et disponibilités à venir'
+    ],
+    tutorielTexte: `Ce module viendra gérer les logements dans les immeubles et appartements. Sortie prochaine.`
+  }
+];
+
+const CARTES_GUIDE_FORMATION_3D = [
+  {
+    id: 'creer-article',
+    module: 'Boutique & Caisse',
+    table: 'Table : articles / catalogue',
+    titre: 'Comment créer un article',
+    icone: '🏷️',
+    badge: 'Étape 1',
+    contenu:
+      'Ouvrez le module Boutique, cliquez sur « + Nouveau », renseignez la désignation, la famille, le prix d’achat, le prix de vente et le seuil d’alerte, puis enregistrez pour qu’il apparaisse en caisse et en stock.'
+  },
+  {
+    id: 'appro-production-caisse',
+    module: 'Boutique & Caisse',
+    table: 'Tables : approvisionnements, productions, caisse & comptabilité',
+    titre: 'Approvisionnement, production & clôture caisse',
+    icone: '🧾',
+    badge: 'Flux Métier',
+    contenu:
+      'Validez vos bons d’approvisionnement pour incrémenter le stock, lancez vos nomenclatures de production si vous fabriquez, encaissez les tickets puis clôturez la caisse pour alimenter la comptabilité.'
+  },
+  {
+    id: 'livraison-dispatch',
+    module: 'Livraison & Flotte',
+    table: 'Tables : stock_livraison, tournées, commissions',
+    titre: 'Dispatcher, suivre & clôturer une livraison',
+    icone: '🛵',
+    badge: 'Terrain',
+    contenu:
+      'Affectez les articles aux livreurs depuis le stock, suivez les commandes en temps réel, puis clôturez la tournée : le système génère les rapports automatiques, les rapports de stock et calcule salaires et commissions.'
+  },
+  {
+    id: 'tontine-epargne',
+    module: 'Tontine & Épargne',
+    table: 'Tables : caisses, membres, cotisations',
+    titre: 'Piloter une tontine et l’épargne',
+    icone: '🤝',
+    badge: 'Communauté',
+    contenu:
+      'Créez la caisse, rattachez les membres, saisissez chaque cotisation ou dépôt d’épargne avec sa date et vérifiez l’ordre des levées pour garder une transparence totale.'
+  },
+  {
+    id: 'electorat-war-room',
+    module: 'Électorat',
+    table: 'Tables : partis, bureaux_vote, scrutateurs, pv_elections',
+    titre: 'Organiser un scrutin & saisir les PV',
+    icone: '🗳️',
+    badge: 'War Room QG',
+    contenu:
+      'Enregistrez les partis politiques, ouvrez les bureaux de vote et assignez les scrutateurs. À la fermeture, saisissez les rapports et PV pour consolider les tendances en direct dans la War Room QG.'
+  },
+  {
+    id: 'modules-bientot',
+    module: 'Logistique & Immobilier',
+    table: 'Tables prévues : parcs_logistiques, immeubles_appartements',
+    titre: 'Ce qui arrive : Parcs logistiques & Immobilier',
+    icone: '🏗️',
+    badge: 'Bientôt',
+    contenu:
+      'Le module Logistique couvrira l’organisation des parcs logistiques, tandis que le module Immobilier centralisera la gestion des logements au sein des immeubles et appartements.'
+  }
+];
+
 export default function MenuExplorer({
   entrepriseId = '4TS-290136',
   modeClientScan = false,
@@ -119,15 +267,18 @@ export default function MenuExplorer({
   const [modalChatbotOuvert, setModalChatbotOuvert] = useState(false);
   const [estEnPause, setEstEnPause] = useState(false);
 
-  // --- ÉTATS POUR LA JOLIE MODALE DE NOTIFICATION ET CONFIRMATION ---
+  // État du guide de formation interactif en cartes 3D (fond blanc)
+  const [carteGuideIndex, setCarteGuideIndex] = useState(0);
+  const [directionSwipeGuide, setDirectionSwipeGuide] = useState(0); // -1 gauche, 1 droite, 0 repos
+  const [dragOffsetGuide, setDragOffsetGuide] = useState(0);
+  const guideDragStartX = useRef(null);
+
   const [modalAlerteMessage, setModalAlerteMessage] = useState(null);
   const [modalConfirmationSuppression, setModalConfirmationSuppression] = useState(null);
 
-  // --- ÉTATS POUR LE GLISSER / SWIPE DES ANNONCES ---
   const touchStartX = useRef(0);
   const touchEndX = useRef(0);
 
-  // --- ÉTATS POUR LE CENTRE CADEAUX (NAVIGATION PAR PAGES INTERNES) ---
   const [modeChat, setModeChat] = useState('ACCUEIL');
   const [etapeSondage, setEtapeSondage] = useState(0);
   const [resultatsSondage, setResultatsSondage] = useState({});
@@ -143,7 +294,7 @@ export default function MenuExplorer({
 
   const [saisieMessage, setSaisieMessage] = useState('');
   const [messagesSupport, setMessagesSupport] = useState([
-    { expediteur: 'bot', texte: '👋 Bonjour ! Posez votre question sur nos services (Tarifs, Boutique, Livraison, Billetterie). Nous vous répondons instantanément.' }
+    { expediteur: 'bot', texte: '👋 Bonjour ! Posez votre question sur nos services (Tarifs, Boutique, Livraison, Billetterie, Tontine, Électorat). Nous vous répondons instantanément.' }
   ]);
   const chatFinRef = useRef(null);
 
@@ -151,7 +302,7 @@ export default function MenuExplorer({
     { id: 'pays', question: '🌍 1/5. Dans quel pays vous situez-vous ?', type: 'CHOIX', options: ['Cameroun', 'Côte d’Ivoire', 'Sénégal', 'France', 'Autre'] },
     { id: 'ville', question: '🏙️ 2/5. Dans quelle ville résidez-vous ?', type: 'LIBRE' },
     { id: 'activite', question: '💼 3/5. Quel est votre type d’activité ?', type: 'CHOIX', options: ['Commerce', 'Livraison & Logistique', 'Services', 'Autre'] },
-    { id: 'module_prefere', question: '⭐ 4/5. Quel module préférez-vous ?', type: 'CHOIX', options: ['Boutique & Caisse', 'Livraison & Flotte', 'Billetterie & Pass', 'Tontine'] },
+    { id: 'module_prefere', question: '⭐ 4/5. Quel module préférez-vous ?', type: 'CHOIX', options: ['Boutique & Caisse', 'Livraison & Flotte', 'Billetterie & Pass', 'Tontine & Épargne', 'Électorat'] },
     { id: 'amelioration_libre', question: '💡 5/5. Une suggestion d’amélioration ?', type: 'LIBRE' }
   ];
 
@@ -162,19 +313,47 @@ export default function MenuExplorer({
     { id: 'plat', question: '🍲 4/4. Quel est votre plat favori ?', type: 'LIBRE' }
   ];
 
+  const balayerCarteGuide = (direction) => {
+    const total = CARTES_GUIDE_FORMATION_3D.length;
+    setDirectionSwipeGuide(direction);
+    setDragOffsetGuide(0);
+    setTimeout(() => {
+      setCarteGuideIndex((prev) => (prev + direction + total) % total);
+      setDirectionSwipeGuide(0);
+    }, 180);
+  };
+
+  const handleGuidePointerDown = (e) => {
+    guideDragStartX.current = e.clientX ?? e.touches?.[0]?.clientX ?? null;
+  };
+
+  const handleGuidePointerMove = (e) => {
+    if (guideDragStartX.current === null) return;
+    const currentX = e.clientX ?? e.touches?.[0]?.clientX ?? guideDragStartX.current;
+    setDragOffsetGuide(currentX - guideDragStartX.current);
+  };
+
+  const handleGuidePointerUp = () => {
+    if (guideDragStartX.current === null) return;
+    const delta = dragOffsetGuide;
+    guideDragStartX.current = null;
+    if (delta < -55) {
+      balayerCarteGuide(1);
+    } else if (delta > 55) {
+      balayerCarteGuide(-1);
+    } else {
+      setDragOffsetGuide(0);
+    }
+  };
+
   useEffect(() => {
     if (modalChatbotOuvert && modeChat === 'SUPPORT') {
       chatFinRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messagesSupport, modalChatbotOuvert, modeChat]);
 
-  const retournerAccueilChat = () => {
-    setModeChat('ACCUEIL');
-  };
-
-  const lancerModeAstuces = () => {
-    setModeChat('ASTUCES');
-  };
+  const retournerAccueilChat = () => setModeChat('ACCUEIL');
+  const lancerModeAstuces = () => setModeChat('ASTUCES');
 
   const lancerModeSondage = () => {
     setModeChat('SONDAGE');
@@ -188,16 +367,19 @@ export default function MenuExplorer({
     setResultatsDivertissement({});
   };
 
-  const lancerModeSupport = () => {
-    setModeChat('SUPPORT');
-  };
+  const lancerModeSupport = () => setModeChat('SUPPORT');
+  const lancerModeNumerosUtiles = () => setModeChat('NUMEROS_UTILES');
+  const lancerModeCartographie = () => setModeChat('CARTOGRAPHIE');
 
-  const lancerModeNumerosUtiles = () => {
-    setModeChat('NUMEROS_UTILES');
-  };
-
-  const lancerModeCartographie = () => {
-    setModeChat('CARTOGRAPHIE');
+  const ouvrirCadeauSecretSurRubrique = (rubriqueId = 'ACCUEIL') => {
+    setModalChatbotOuvert(true);
+    if (rubriqueId === 'SONDAGE') return lancerModeSondage();
+    if (rubriqueId === 'DIVERTISSEMENT') return lancerModeDivertissement();
+    if (rubriqueId === 'ASTUCES') return lancerModeAstuces();
+    if (rubriqueId === 'SUPPORT') return lancerModeSupport();
+    if (rubriqueId === 'NUMEROS_UTILES') return lancerModeNumerosUtiles();
+    if (rubriqueId === 'CARTOGRAPHIE') return lancerModeCartographie();
+    setModeChat('ACCUEIL');
   };
 
   const soumettreReponseSondage = (valeur) => {
@@ -232,7 +414,7 @@ export default function MenuExplorer({
       if (texteMin.includes('billet') || texteMin.includes('pass') || texteMin.includes('ticket')) {
         reponseBot = "🎟️ **Billetterie & Pass :** Retrouvez notre hub dédié juste sous la bannière pour accéder à la billetterie et aux prochains services.";
       } else if (texteMin.includes('module') || texteMin.includes('service')) {
-        reponseBot = "📦 **Nos modules :**\n1. Module Boutique & Caisse (✅)\n2. Module Livraison & Flotte (✅)\n3. Hub Billetterie & Services (🎟️)\n4. Module Tontine & Épargne (En développement 🔒)\n5. Module Logistique (En développement 🔒)";
+        reponseBot = "📦 **Nos modules :**\n1. Boutique & Caisse (✅)\n2. Livraison & Flotte (✅)\n3. Tontine & Épargne (✅)\n4. Électorat (✅)\n5. Logistique / Parcs logistiques (Bientôt)\n6. Immobilier / Logements (Bientôt)";
       } else if (texteMin.includes('prix') || texteMin.includes('tarif')) {
         reponseBot = "💰 Les options de diffusion publicitaire débutent à 300 XAF/jour.";
       }
@@ -245,9 +427,8 @@ export default function MenuExplorer({
       onOuvrirBilletterie();
       return;
     }
-    const serviceBilletterie = SERVICES_HUB_PAR_DEFAUT.find((s) => s.id === 'billetterie');
     if (typeof onSelectionnerServiceHub === 'function') {
-      onSelectionnerServiceHub(serviceBilletterie);
+      onSelectionnerServiceHub(SERVICE_BILLETTERIE_ACTIF);
       return;
     }
     if (typeof window !== 'undefined') {
@@ -272,7 +453,6 @@ export default function MenuExplorer({
     setServiceHubSelectionne(service);
   };
 
-  // Jamais pré-rempli avec l'email Super Admin par défaut : uniquement si explicitement connecté
   const [emailConnecte, setEmailConnecte] = useState('');
   const [roleUtilisateurConnecte, setRoleUtilisateurConnecte] = useState('');
   const [entrepriseActiveId, setEntrepriseActiveId] = useState(entrepriseId || '4TS-290136');
@@ -349,7 +529,6 @@ export default function MenuExplorer({
     };
   }, [emailConnecte, entrepriseActiveId, modeClientScan]);
 
-  // Seul le compte Super Administrateur peut voir et utiliser « Configurer Liens »
   const emailActuel = String(emailConnecte || '').toLowerCase().trim();
   const roleActuelNorm = String(roleUtilisateurConnecte || '').toUpperCase().trim();
   const estSuperAdmin = !modeClientScan && emailActuel === SUPER_ADMIN_EMAIL;
@@ -364,7 +543,6 @@ export default function MenuExplorer({
 
   const [liensReseauxSociaux, setLiensReseauxSociaux] = useState(LIENS_PAR_DEFAUT);
 
-  // Chargement en dur : priorité au cache local figé puis à Supabase (sans écraser par des valeurs vides)
   useEffect(() => {
     let actif = true;
 
@@ -582,10 +760,7 @@ export default function MenuExplorer({
       }
 
       const { data: deletedRows, error } = await requeteDelete.select();
-
-      if (error) {
-        throw error;
-      }
+      if (error) throw error;
 
       if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
         throw new Error(
@@ -642,10 +817,10 @@ export default function MenuExplorer({
 
   const calculerTarifAnnonce = () => {
     const heures = parseInt(dureeOption);
-    let tarifBaseParJour = 300;
+    const tarifBaseParJour = 300;
     let jours = heures / 24;
     if (jours < 1) jours = 1;
-    let totalBrut = jours * tarifBaseParJour;
+    const totalBrut = jours * tarifBaseParJour;
     let reduction = 0;
     if (jours >= 30) reduction = 0.10;
     else if (jours >= 7) reduction = 0.05;
@@ -669,7 +844,7 @@ export default function MenuExplorer({
     type: 'ECOSYSTEME',
     entreprise_id: null,
     titre: '🚀 4TS SUITE MANAGER : VOTRE ÉCOSYSTÈME GLOBAL',
-    description: 'Pilotez l’ensemble de vos activités grâce à une suite complète : Module Boutique, Module Livraison, Module Logistique et Module Tontine intégrés.',
+    description: 'Pilotez l’ensemble de vos activités grâce à une suite complète : Module Boutique, Module Livraison, Module Tontine, Module Électorat et bientôt Logistique & Immobilier.',
     couleur: 'from-slate-900 via-red-950 to-slate-950',
     badge: 'PROMO OFFICIELLE'
   };
@@ -841,10 +1016,7 @@ export default function MenuExplorer({
         }
 
         const { data: updatedData, error } = await requeteUpdate.select();
-
-        if (error) {
-          throw error;
-        }
+        if (error) throw error;
 
         if (Array.isArray(updatedData) && updatedData.length > 0) {
           const ligneConfirmee = updatedData[0];
@@ -854,7 +1026,6 @@ export default function MenuExplorer({
             )
           );
         }
-
         return;
       }
 
@@ -893,9 +1064,7 @@ export default function MenuExplorer({
         .insert([nouvelleAnnonceDB])
         .select();
 
-      if (error) {
-        throw error;
-      }
+      if (error) throw error;
 
       const annonceInseree = Array.isArray(insertedData) ? insertedData[0] : insertedData;
       if (annonceInseree && annonceInseree.id) {
@@ -936,41 +1105,6 @@ export default function MenuExplorer({
     }
   };
 
-  const modulesFormation = [
-    {
-      id: 'boutique',
-      nom: 'Module Boutique & Caisse',
-      icone: '🛍️',
-      statut: 'DISPONIBLE',
-      description: 'Enregistrez vos ventes, gérez vos tickets de caisse, vos stocks et encaissez vos clients.',
-      tutorielTexte: `1. Accédez au menu Ventes / Boutique.\n2. Sélectionnez vos articles dans le catalogue ou scannez-les.\n3. Validez le mode de règlement et éditez le ticket.`
-    },
-    {
-      id: 'livraison',
-      nom: 'Module Livraison & Flotte',
-      icone: '🛵',
-      statut: 'DISPONIBLE',
-      description: 'Gérez vos livreurs, planifiez les tournées, suivez les colis en route.',
-      tutorielTexte: `1. Créez vos tournées de livraison et affectez les livreurs.\n2. Suivez les encaissements terrain en temps réel.`
-    },
-    {
-      id: 'tontine',
-      nom: 'Module Tontine & Épargne',
-      icone: '🤝',
-      statut: 'EN_DEVELOPPEMENT',
-      description: 'Gestion des cotisations, tours de rôle et suivi de caisses d’épargne communautaires.',
-      tutorielTexte: `Ce module fait l'objet d'un développement approfondi pour garantir une sécurité irréprochable. Bientôt disponible !`
-    },
-    {
-      id: 'logistique',
-      nom: 'Module Logistique Avancée',
-      icone: '🚛',
-      statut: 'EN_DEVELOPPEMENT',
-      description: 'Optimisation des entrainements logistiques, transits inter-villes et gestion de flotte.',
-      tutorielTexte: `Le module Logistique Avancée intègre des algorithmes de routage et de gestion d'entrepôt complexes. Sortie prochaine.`
-    }
-  ];
-
   const banniereActuelle = bannières[banniereIndex] || bannières[0];
   const estBanniereParDefaut = Boolean(
     banniereActuelle && banniereActuelle.id === 'default-ecosysteme'
@@ -991,11 +1125,15 @@ export default function MenuExplorer({
     (estSuperAdmin || (peutGererAnnonces && estProprietaireAnnonce))
   );
 
+  const carteGuideCourante = CARTES_GUIDE_FORMATION_3D[carteGuideIndex];
+  const carteGuideSuivante =
+    CARTES_GUIDE_FORMATION_3D[(carteGuideIndex + 1) % CARTES_GUIDE_FORMATION_3D.length];
+
   return (
     <div className="space-y-4 font-sans text-xs pb-16">
 
-      {/* ================= 1. NOUS CONTACTER ================= */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-950 border border-blue-900/50 rounded-2xl p-4 sm:p-5 shadow-xl text-white flex flex-col sm:flex-row items-center justify-between gap-4">
+      {/* ================= 1A. BANDE DÉDIÉE : NOUS CONTACTER ================= */}
+      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-950 border border-blue-900/60 rounded-2xl p-4 sm:p-5 shadow-xl text-white flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3 w-full sm:w-auto">
           <div className="w-11 h-11 rounded-2xl bg-blue-600/30 border border-blue-400/40 flex items-center justify-center text-xl shrink-0 shadow-inner">
             🎧
@@ -1012,7 +1150,7 @@ export default function MenuExplorer({
             target="_blank"
             rel="noopener noreferrer"
             title="WhatsApp"
-            className="w-10 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl flex items-center justify-center shadow-lg transition transform hover:scale-110 shrink-0"
+            className="w-10 h-10 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl flex items-center justify-center shadow-[0_3px_0_#065f46] active:translate-y-[2px] transition transform hover:scale-105 shrink-0"
           >
             <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
               <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.21 4.79 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01C17.18 3.03 14.69 2 12.04 2zM12.04 20.12c-1.42 0-2.8-.38-4.02-1.11l-.29-.17-3.03.8.81-2.95-.19-.31c-.79-1.25-1.21-2.71-1.21-4.22 0-4.41 3.59-8 8-8s8 3.59 8 8c0 2.14-.83 4.15-2.34 5.66-1.51 1.51-3.52 2.34-5.63 2.34zm4.41-5.96c-.24-.12-1.42-.7-1.64-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.01-.37-1.93-1.19-.71-.63-1.19-1.42-1.33-1.66-.14-.24-.01-.37.1-.49.1-.1.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.31-.74-1.8-.2-.48-.4-.42-.54-.42h-.46c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.31.98 2.47c.12.16 1.69 2.58 4.1 3.62.58.25 1.03.4 1.38.51.58.18 1.11.16 1.53.1.47-.07 1.42-.58 1.62-1.14.2-.56.2-1.04.14-1.14-.06-.1-.22-.16-.46-.28z"/>
@@ -1022,7 +1160,7 @@ export default function MenuExplorer({
           <a
             href={`tel:${telephoneAppelHref}`}
             title="Appeler"
-            className="w-10 h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl flex items-center justify-center shadow-lg transition transform hover:scale-110 shrink-0"
+            className="w-10 h-10 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl flex items-center justify-center shadow-[0_3px_0_#065f46] active:translate-y-[2px] transition transform hover:scale-105 shrink-0"
           >
             <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
               <path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/>
@@ -1030,11 +1168,59 @@ export default function MenuExplorer({
           </a>
 
           <button
-            onClick={() => { setModalChatbotOuvert(true); setModeChat('ACCUEIL'); }}
-            className="bg-gradient-to-r from-amber-500 via-red-600 to-pink-600 hover:from-amber-600 hover:to-pink-700 text-white font-black px-4 py-3 rounded-xl text-[10.5px] uppercase shadow-2xl transition transform hover:scale-105 flex items-center gap-2 shrink-0 animate-bounce border-2 border-yellow-300"
+            type="button"
+            onClick={() => ouvrirCadeauSecretSurRubrique('SUPPORT')}
+            className="h-10 px-3.5 rounded-xl bg-cyan-950/90 hover:bg-cyan-900 text-cyan-200 border border-cyan-400/40 font-black text-[10px] uppercase tracking-wider shadow-md transition flex items-center gap-1.5 cursor-pointer shrink-0"
           >
-            <span className="text-base">🎁</span>
-            <span>Ouvre Ton Cadeau Secret ! ✨</span>
+            <span>💬</span>
+            <span>Chatbot</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ================= 1B. CARTE 3D ÉPURÉE : COFFRE BONUS GRATUIT ================= */}
+      <div className="w-full [perspective:1100px]">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => ouvrirCadeauSecretSurRubrique('ACCUEIL')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              ouvrirCadeauSecretSurRubrique('ACCUEIL');
+            }
+          }}
+          className="group relative w-full overflow-hidden rounded-2xl border border-amber-400/60 hover:border-amber-300 bg-gradient-to-r from-[#2c1228] via-[#1c1338] to-[#0d1630] p-4 sm:p-5 text-white shadow-[0_6px_0_rgba(120,53,15,0.85),0_14px_26px_rgba(245,158,11,0.16)] hover:-translate-y-0.5 active:translate-y-[3px] active:shadow-[0_2px_0_rgba(120,53,15,0.85)] transition-all duration-200 cursor-pointer select-none flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-gradient-to-tr from-amber-400 via-orange-500 to-rose-500 text-slate-950 flex items-center justify-center text-2xl shrink-0 shadow-[0_4px_0_rgba(124,45,18,0.85)] group-hover:scale-105 transition">
+              🎁
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="bg-amber-300 text-slate-950 text-[8.5px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
+                  Accès libre
+                </span>
+                <h3 className="text-sm sm:text-base font-black uppercase tracking-wide text-amber-200">
+                  Coffre bonus gratuit
+                </h3>
+              </div>
+              <p className="text-[11px] text-slate-200 font-medium leading-snug">
+                À l&apos;intérieur : jeux, quiz, astuces beauté, cartes 237, sondages et numéros d&apos;urgence.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              ouvrirCadeauSecretSurRubrique('ACCUEIL');
+            }}
+            className="self-start sm:self-center shrink-0 bg-gradient-to-r from-amber-400 via-orange-500 to-amber-400 hover:brightness-110 text-slate-950 font-black px-4 py-2.5 rounded-xl text-[10.5px] uppercase tracking-wider shadow-[0_4px_0_rgba(124,45,18,0.85)] active:translate-y-[2px] flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <span>Ouvrir</span>
+            <span>→</span>
           </button>
         </div>
       </div>
@@ -1160,10 +1346,9 @@ export default function MenuExplorer({
         </div>
       </div>
 
-      {/* ================= 2B. BANDE HUB BILLETTERIE & SERVICES ÉVOLUTIFS ================= */}
+      {/* ================= 2B. BANDE HUB BILLETTERIE (1 CARTE ACTIVE + 1 CARTE EN PRODUCTION) ================= */}
       <div className="relative overflow-hidden rounded-2xl border border-indigo-400/35 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 p-4 sm:p-5 text-white shadow-xl space-y-3.5">
         <div className="pointer-events-none absolute -right-14 -top-14 h-40 w-40 rounded-full bg-amber-400/15 blur-2xl" />
-        <div className="pointer-events-none absolute -bottom-16 left-12 h-36 w-36 rounded-full bg-emerald-400/15 blur-2xl" />
 
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3">
@@ -1176,14 +1361,14 @@ export default function MenuExplorer({
                   Nouveau Hub
                 </span>
                 <span className="text-[9px] text-indigo-200 font-bold uppercase tracking-wide">
-                  {SERVICES_HUB_PAR_DEFAUT.length} services connectés & évolutifs
+                  Billetterie active &amp; {SERVICES_EN_PRODUCTION.length} services en préparation
                 </span>
               </div>
               <h3 className="text-sm sm:text-base font-black uppercase tracking-wide text-white">
-                Billetterie & Services Exclusifs 4TS
+                Billetterie &amp; Services Exclusifs 4TS
               </h3>
               <p className="text-[10.5px] text-slate-200 font-medium leading-snug">
-                Réservez vos billets dès maintenant et explorez l’espace dédié aux futurs services événementiels et express.
+                Réservez vos billets dès maintenant et consultez la liste des modules en cours de déploiement.
               </p>
             </div>
           </div>
@@ -1199,43 +1384,60 @@ export default function MenuExplorer({
           </button>
         </div>
 
-        <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {SERVICES_HUB_PAR_DEFAUT.map((service) => {
-            const estActif = service.badge === 'ACTIF';
-            return (
-              <button
-                key={service.id}
-                type="button"
-                onClick={() => declencherServiceHub(service)}
-                className={`text-left rounded-xl p-3 border transition flex flex-col justify-between gap-2 cursor-pointer group ${
-                  estActif
-                    ? 'bg-white/12 hover:bg-white/20 border-amber-300/60 shadow-md'
-                    : 'bg-white/5 hover:bg-white/12 border-white/15'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="text-xl">{service.icone}</span>
-                  <span
-                    className={`text-[8px] font-black px-2 py-0.5 rounded-full uppercase ${
-                      estActif
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-indigo-900/90 text-indigo-200 border border-indigo-400/30'
-                    }`}
-                  >
-                    {service.badge}
-                  </span>
+        <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => declencherServiceHub(SERVICE_BILLETTERIE_ACTIF)}
+            className="text-left rounded-xl p-3.5 border bg-white/12 hover:bg-white/20 border-amber-300/60 shadow-md transition flex flex-col justify-between gap-2 cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-2xl shrink-0">{SERVICE_BILLETTERIE_ACTIF.icone}</span>
+                <div className="font-black text-xs uppercase text-white group-hover:text-amber-300 transition truncate">
+                  {SERVICE_BILLETTERIE_ACTIF.titre}
                 </div>
-                <div className="space-y-0.5">
-                  <div className="font-black text-[11px] uppercase text-white group-hover:text-amber-300 transition truncate">
-                    {service.titre}
+              </div>
+              <span className="text-[8.5px] font-black px-2 py-0.5 rounded-full uppercase bg-emerald-400 text-slate-950 shrink-0">
+                {SERVICE_BILLETTERIE_ACTIF.badge}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-200 leading-snug">
+              {SERVICE_BILLETTERIE_ACTIF.accroche}
+            </p>
+          </button>
+
+          <div className="rounded-xl p-3.5 border bg-white/5 border-white/15 flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-black text-[10.5px] uppercase tracking-wide text-indigo-200 flex items-center gap-1.5">
+                <span>🛠️</span>
+                <span>En production / Bientôt disponibles</span>
+              </div>
+              <span className="text-[8px] font-black px-2 py-0.5 rounded-full uppercase bg-indigo-900/90 text-indigo-200 border border-indigo-400/30">
+                {SERVICES_EN_PRODUCTION.length} modules
+              </span>
+            </div>
+
+            <div className="divide-y divide-white/10">
+              {SERVICES_EN_PRODUCTION.map((service) => (
+                <button
+                  key={service.id}
+                  type="button"
+                  onClick={() => declencherServiceHub(service)}
+                  className="w-full py-1.5 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-2 hover:text-amber-300 transition cursor-pointer group"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-sm shrink-0">{service.icone}</span>
+                    <span className="text-[10.5px] font-bold text-white group-hover:text-amber-300 truncate">
+                      {service.titre}
+                    </span>
                   </div>
-                  <p className="text-[9px] text-slate-300 leading-snug line-clamp-2">
-                    {service.accroche}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+                  <span className="text-[8px] font-black uppercase text-indigo-300 shrink-0">
+                    {service.badge} →
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1250,7 +1452,6 @@ export default function MenuExplorer({
             </div>
           </div>
 
-          {/* BOUTON CONFIGURER LIENS : EXCLUSIVEMENT SUPER ADMIN */}
           {estSuperAdmin && (
             <button
               type="button"
@@ -1287,6 +1488,125 @@ export default function MenuExplorer({
         </div>
       </div>
 
+      {/* ================= 3B. BANDE 3D FOND BLANC : GUIDE D'UTILISATION & FORMATION ================= */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-[0_8px_0_#e2e8f0,0_18px_32px_rgba(15,23,42,0.08)] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-300 flex items-center justify-center text-xl shadow-[0_3px_0_#cbd5e1] shrink-0">
+              📘
+            </div>
+            <div>
+              <h3 className="font-black text-slate-900 uppercase text-xs sm:text-sm">
+                Guide d&apos;utilisation &amp; Formation
+              </h3>
+              <p className="text-[10px] text-slate-500 font-bold">
+                Balayez les cartes en 3D pour découvrir chaque table et procédure (ex. créer un article).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
+            <button
+              type="button"
+              onClick={() => balayerCarteGuide(-1)}
+              className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-black text-[10px] uppercase shadow-[0_3px_0_#cbd5e1] active:translate-y-[2px] cursor-pointer transition"
+            >
+              ← Préc.
+            </button>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-black text-[10px]">
+              {carteGuideIndex + 1} / {CARTES_GUIDE_FORMATION_3D.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => balayerCarteGuide(1)}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-[10px] uppercase shadow-[0_3px_0_#475569] active:translate-y-[2px] cursor-pointer transition"
+            >
+              Balayer →
+            </button>
+          </div>
+        </div>
+
+        <div className="relative [perspective:1200px] min-h-[195px] sm:min-h-[175px] select-none">
+          {/* Carte arrière empilée pour l'effet 3D */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-3 top-2.5 bottom-0 rounded-2xl bg-slate-50 border border-slate-200 shadow-sm pointer-events-none transition-transform duration-300"
+            style={{
+              transform: 'translateY(8px) scale(0.96) rotateX(3deg)'
+            }}
+          >
+            <div className="p-4 opacity-55 flex items-center justify-between text-[10px] font-bold text-slate-500">
+              <span>{carteGuideSuivante.icone} {carteGuideSuivante.titre}</span>
+              <span className="uppercase text-[8.5px]">{carteGuideSuivante.badge}</span>
+            </div>
+          </div>
+
+          {/* Carte active balayable en 3D */}
+          <div
+            onMouseDown={handleGuidePointerDown}
+            onMouseMove={handleGuidePointerMove}
+            onMouseUp={handleGuidePointerUp}
+            onMouseLeave={handleGuidePointerUp}
+            onTouchStart={handleGuidePointerDown}
+            onTouchMove={handleGuidePointerMove}
+            onTouchEnd={handleGuidePointerUp}
+            className="relative z-10 rounded-2xl bg-white border-2 border-slate-200 hover:border-slate-300 p-4 sm:p-5 shadow-[0_7px_0_#cbd5e1,0_16px_28px_rgba(15,23,42,0.12)] cursor-grab active:cursor-grabbing transition-all duration-200 space-y-3"
+            style={{
+              transform:
+                directionSwipeGuide !== 0
+                  ? `translateX(${directionSwipeGuide * 120}%) rotateY(${directionSwipeGuide * -24}deg) rotateZ(${directionSwipeGuide * 8}deg)`
+                  : `translateX(${dragOffsetGuide}px) rotateY(${dragOffsetGuide * 0.08}deg) rotateZ(${dragOffsetGuide * 0.025}deg)`,
+              opacity: directionSwipeGuide !== 0 ? 0 : 1
+            }}
+          >
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-xl shadow-[0_3px_0_#fde68a] shrink-0">
+                  {carteGuideCourante.icone}
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-900 text-amber-300">
+                      {carteGuideCourante.module}
+                    </span>
+                    <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                      {carteGuideCourante.badge}
+                    </span>
+                  </div>
+                  <h4 className="font-black text-slate-900 text-xs sm:text-sm uppercase mt-1">
+                    {carteGuideCourante.titre}
+                  </h4>
+                </div>
+              </div>
+              <span className="text-[9px] font-mono font-bold text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
+                {carteGuideCourante.table}
+              </span>
+            </div>
+
+            <p className="text-[11px] text-slate-700 font-medium leading-relaxed">
+              {carteGuideCourante.contenu}
+            </p>
+
+            <div className="pt-1 flex items-center justify-between gap-2 text-[9.5px] text-slate-500 font-bold">
+              <span>↔ Glissez gauche/droite pour passer à la fiche suivante</span>
+              <div className="flex items-center gap-1">
+                {CARTES_GUIDE_FORMATION_3D.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setCarteGuideIndex(idx)}
+                    aria-label={`Carte ${idx + 1}`}
+                    className={`h-2 rounded-full transition-all cursor-pointer ${
+                      idx === carteGuideIndex ? 'w-5 bg-slate-900' : 'w-2 bg-slate-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* ================= 4. DÉCOUVREZ NOS MODULES ================= */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -1296,45 +1616,34 @@ export default function MenuExplorer({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {modulesFormation.map((mod) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {MODULES_CATALOGUE.map((mod) => {
             const estVerrouille = mod.statut === 'EN_DEVELOPPEMENT';
             return (
               <div
                 key={mod.id}
-                onClick={() => {
-                  if (estVerrouille) {
-                    setModalAlerteMessage({
-                      titre: 'MODULE EN DÉVELOPPEMENT',
-                      texte: `🔒 Le module "${mod.nom}" est actuellement en développement.`,
-                      succes: false
-                    });
-                  } else {
-                    setModuleSelectionne(mod);
-                  }
-                }}
-                className={`p-3.5 rounded-xl border transition flex flex-col justify-between shadow-2xs relative overflow-hidden ${
+                onClick={() => setModuleSelectionne(mod)}
+                className={`p-3.5 rounded-xl border transition flex flex-col justify-between shadow-2xs relative overflow-hidden cursor-pointer ${
                   estVerrouille
-                    ? 'bg-slate-100 border-slate-300 opacity-80 cursor-not-allowed'
-                    : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/30 cursor-pointer group'
+                    ? 'bg-slate-50 border-slate-200 hover:border-amber-400'
+                    : 'bg-white border-slate-200 hover:border-orange-500 hover:bg-orange-50/30 group'
                 }`}
               >
-                {estVerrouille && (
-                  <div className="absolute top-2 right-2 bg-amber-500 text-white text-[7.5px] font-black px-2 py-0.5 rounded-full uppercase shadow-xs">
-                    🔒 Bientôt
-                  </div>
-                )}
                 <div className="space-y-2">
-                  <div className="flex justify-between items-center">
+                  <div className="flex justify-between items-center gap-2">
                     <span className="text-2xl">{mod.icone}</span>
-                    {!estVerrouille && (
-                      <span className="text-[8px] bg-slate-100 text-slate-700 font-extrabold px-2 py-0.5 rounded-full group-hover:bg-orange-600 group-hover:text-white transition">
-                        Guide →
+                    {estVerrouille ? (
+                      <span className="bg-amber-500 text-white text-[8px] font-black px-2 py-0.5 rounded-full uppercase shadow-xs">
+                        🔒 Bientôt
+                      </span>
+                    ) : (
+                      <span className="text-[8.5px] bg-emerald-100 text-emerald-800 font-black px-2 py-0.5 rounded-full uppercase group-hover:bg-orange-600 group-hover:text-white transition">
+                        Disponible • Aperçu →
                       </span>
                     )}
                   </div>
                   <h4 className="font-black text-slate-900 uppercase text-xs">{mod.nom}</h4>
-                  <p className="text-[9px] text-slate-600 leading-relaxed font-medium">{mod.description}</p>
+                  <p className="text-[9.5px] text-slate-600 leading-relaxed font-medium">{mod.resume}</p>
                 </div>
               </div>
             );
@@ -1347,7 +1656,7 @@ export default function MenuExplorer({
         <div className="flex items-center gap-2">
           <span className="text-base">🛡️</span>
           <div>
-            <h4 className="font-black text-slate-900 uppercase text-xs">Politique & Conditions Générales d’Utilisation</h4>
+            <h4 className="font-black text-slate-900 uppercase text-xs">Politique &amp; Conditions Générales d’Utilisation</h4>
             <p className="text-[9px] text-slate-500 font-bold">Consultez les règles d’utilisation de 4TS.</p>
           </div>
         </div>
@@ -1479,7 +1788,7 @@ export default function MenuExplorer({
 
               {!annonceEnEdition && (
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
-                  <label className="block font-bold text-slate-700">⏱️ Durée de diffusion & Tarifs :</label>
+                  <label className="block font-bold text-slate-700">⏱️ Durée de diffusion &amp; Tarifs :</label>
                   <select
                     value={dureeOption}
                     onChange={(e) => setDureeOption(e.target.value)}
@@ -1522,14 +1831,13 @@ export default function MenuExplorer({
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4">
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col h-[92vh] sm:h-[88vh]">
 
-            {/* EN-TÊTE DE LA MODALE */}
             <div className="bg-slate-900 text-white p-4 flex justify-between items-center shrink-0 shadow-md">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-red-600 flex items-center justify-center text-xl shadow-lg">
                   🎁
                 </div>
                 <div>
-                  <h4 className="font-black uppercase text-xs sm:text-sm tracking-wide text-amber-300">Cadeaux & Astuces Secrètes</h4>
+                  <h4 className="font-black uppercase text-xs sm:text-sm tracking-wide text-amber-300">Cadeaux &amp; Astuces Secrètes</h4>
                   <p className="text-[9px] text-slate-300 font-bold">Espace exclusif 4TS Suite Manager</p>
                 </div>
               </div>
@@ -1546,7 +1854,6 @@ export default function MenuExplorer({
               </div>
             </div>
 
-            {/* CORPS DE LA PAGE / NAVIGATION DYNAMIQUE */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 text-xs">
 
               {modeChat === 'ACCUEIL' && (
@@ -1555,7 +1862,7 @@ export default function MenuExplorer({
                     <span className="text-2xl">✨</span>
                     <h3 className="font-black text-slate-900 uppercase text-sm">Bienvenue dans votre espace secret !</h3>
                     <p className="text-[11px] text-slate-700 font-medium leading-relaxed">
-                      Sélectionnez une rubrique ci-dessous pour découvrir nos astuces, participer aux sondages et quiz, consulter la cartographie ou les numéros d'urgence :
+                      Sélectionnez une rubrique ci-dessous pour découvrir nos astuces, participer aux sondages et quiz, consulter la cartographie ou les numéros d&apos;urgence :
                     </p>
                   </div>
 
@@ -1585,7 +1892,7 @@ export default function MenuExplorer({
                       className="p-3 bg-white hover:bg-slate-900 hover:text-white text-slate-900 border border-slate-200 rounded-2xl shadow-sm transition transform hover:scale-105 flex flex-col items-center text-center gap-1.5 group"
                     >
                       <span className="text-2xl">🎮</span>
-                      <span className="font-black uppercase text-[10px] group-hover:text-amber-400 leading-tight">Quiz & Jeux</span>
+                      <span className="font-black uppercase text-[10px] group-hover:text-amber-400 leading-tight">Quiz &amp; Jeux</span>
                       <span className="text-[8px] text-slate-500 group-hover:text-slate-300">Détente</span>
                     </button>
 
@@ -1651,7 +1958,7 @@ export default function MenuExplorer({
                 <div className="space-y-4 max-w-md mx-auto pt-2">
                   <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1 mb-3">
                     <h3 className="font-black text-slate-900 uppercase text-xs flex items-center gap-2">
-                      <span>🇨🇲</span> Numéros d'Urgence & Utiles au Cameroun
+                      <span>🇨🇲</span> Numéros d&apos;Urgence &amp; Utiles au Cameroun
                     </h3>
                     <p className="text-[10px] text-slate-600 font-medium">Appelez directement en cas de besoin urgent :</p>
                   </div>
@@ -1748,7 +2055,7 @@ export default function MenuExplorer({
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
                     <div className="flex justify-between items-center text-[10px] text-slate-500 font-bold uppercase border-b pb-2">
                       <span>Question {etapeDivertissement + 1} sur {questionsDivertissement.length}</span>
-                      <span>🎮 Quiz & Détente</span>
+                      <span>🎮 Quiz &amp; Détente</span>
                     </div>
 
                     <h3 className="font-black text-slate-900 text-sm leading-snug">
@@ -1801,7 +2108,7 @@ export default function MenuExplorer({
                 <div className="space-y-4 max-w-sm mx-auto text-center pt-10">
                   <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto text-3xl shadow-md">🌟</div>
                   <h3 className="font-black text-slate-900 uppercase text-base">Quiz terminé avec brio !</h3>
-                  <p className="text-xs text-slate-700 font-medium leading-relaxed">Félicitations pour avoir complété ce quiz exclusif. Vous débloquez l'accès à nos astuces professionnelles !</p>
+                  <p className="text-xs text-slate-700 font-medium leading-relaxed">Félicitations pour avoir complété ce quiz exclusif. Vous débloquez l&apos;accès à nos astuces professionnelles !</p>
                   <button
                     onClick={lancerModeAstuces}
                     className="w-full bg-amber-600 hover:bg-amber-700 text-white font-black py-3 rounded-xl uppercase text-xs shadow-md transition mt-4"
@@ -1859,7 +2166,7 @@ export default function MenuExplorer({
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4 max-h-[90vh] flex flex-col">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <h4 className="font-black text-slate-900 uppercase text-xs">⚙️ CONFIGURATION DES CONTACTS & RÉSEAUX</h4>
+              <h4 className="font-black text-slate-900 uppercase text-xs">⚙️ CONFIGURATION DES CONTACTS &amp; RÉSEAUX</h4>
               <button type="button" onClick={() => setModalAdminReseauxOuvert(false)} className="text-slate-400 font-bold">✕</button>
             </div>
 
@@ -1887,7 +2194,7 @@ export default function MenuExplorer({
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button type="button" onClick={() => setModalAdminReseauxOuvert(false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl font-bold">Annuler</button>
-                <button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white font-black px-4 py-2 rounded-xl uppercase shadow-md">Enregistrer & Figer</button>
+                <button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white font-black px-4 py-2 rounded-xl uppercase shadow-md">Enregistrer &amp; Figer</button>
               </div>
             </form>
           </div>
@@ -1972,22 +2279,50 @@ export default function MenuExplorer({
         </div>
       )}
 
-      {/* Modale Guide Modules */}
+      {/* Modale Aperçu / Guide Modules */}
       {moduleSelectionne && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg p-5 space-y-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <span className="text-2xl">{moduleSelectionne.icone}</span>
-                <h4 className="font-black text-slate-900 uppercase text-xs">Guide : {moduleSelectionne.nom}</h4>
+                <div>
+                  <h4 className="font-black text-slate-900 uppercase text-xs">{moduleSelectionne.nom}</h4>
+                  <span className={`text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full ${
+                    moduleSelectionne.statut === 'DISPONIBLE'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}>
+                    {moduleSelectionne.statut === 'DISPONIBLE' ? 'Disponible' : 'Bientôt disponible'}
+                  </span>
+                </div>
               </div>
               <button onClick={() => setModuleSelectionne(null)} className="text-slate-400 font-bold">✕</button>
             </div>
-            <div className="space-y-3 text-[10px]">
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <p className="font-bold text-slate-700 whitespace-pre-line leading-relaxed">{moduleSelectionne.tutorielTexte}</p>
+
+            <div className="space-y-3 text-[10.5px]">
+              <p className="text-slate-700 font-semibold leading-relaxed">
+                {moduleSelectionne.resume}
+              </p>
+
+              {Array.isArray(moduleSelectionne.pointsForts) && moduleSelectionne.pointsForts.length > 0 && (
+                <ul className="space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-slate-800 font-medium">
+                  {moduleSelectionne.pointsForts.map((point, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="text-emerald-600 font-black shrink-0">•</span>
+                      <span>{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80">
+                <p className="font-bold text-slate-700 whitespace-pre-line leading-relaxed text-[10px]">
+                  {moduleSelectionne.tutorielTexte}
+                </p>
               </div>
             </div>
+
             <div className="pt-2 flex justify-end">
               <button onClick={() => setModuleSelectionne(null)} className="bg-slate-900 text-white font-black px-4 py-2 rounded-xl text-[10px] uppercase shadow-md">Fermer</button>
             </div>
@@ -2004,7 +2339,7 @@ export default function MenuExplorer({
               <button onClick={() => setModalCguOuvert(false)} className="text-slate-400 font-bold">✕</button>
             </div>
             <div className="space-y-3 text-[10px] text-slate-700 overflow-y-auto pr-2 leading-relaxed font-medium">
-              <p>4TS Suite Manager est une solution logicielle modulaire conçue pour la gestion commerciale, la comptabilité, le suivi des stocks, la caisse boutique, la logistique, la tontine et la gestion des flottes de livraison.</p>
+              <p>4TS Suite Manager est une solution logicielle modulaire conçue pour la gestion commerciale, la comptabilité, le suivi des stocks, la caisse boutique, la logistique, la tontine, l’électorat, l’immobilier et la gestion des flottes de livraison.</p>
             </div>
             <div className="pt-3 border-t border-slate-100 flex justify-end">
               <button onClick={() => setModalCguOuvert(false)} className="bg-slate-900 text-white font-black px-4 py-2 rounded-xl text-[10px] uppercase shadow-md">Fermer</button>

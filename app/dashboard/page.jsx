@@ -72,6 +72,60 @@ const CLE_NOUVELLE_CONNEXION = '4ts_nouvelle_connexion';
 
 const MODULES_SUPER_ADMIN_UNIQUEMENT = new Set(['super_admin_panel']);
 
+const CARTES_3D_COMPTABILITE = [
+  {
+    clePermission: 'ventes_historiques',
+    moduleId: 'journal',
+    nomAffichage: 'Saisie des Opérations',
+    icone: '📝',
+    badge: 'Journal',
+    titre: 'Saisie des Opérations',
+    description: 'Entrées, dépenses multi-lignes et pièces auto.',
+    darkStyle:
+      'from-cyan-950/90 via-[#0d1c38] to-[#081022] border-cyan-500/45 shadow-[0_6px_0_rgba(8,145,178,0.45)] hover:border-cyan-300',
+    lightStyle:
+      'from-white via-cyan-50/50 to-sky-100/70 border-cyan-700/25 shadow-[0_6px_0_rgba(14,116,144,0.2)] hover:border-cyan-600',
+    badgeDark: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/35',
+    badgeLight: 'bg-cyan-700/10 text-cyan-800 border-cyan-700/25',
+    iconBoxDark: 'bg-cyan-950/80 border-cyan-400/30 shadow-inner',
+    iconBoxLight: 'bg-white border-cyan-200 shadow-sm',
+  },
+  {
+    clePermission: 'ventes_historiques',
+    moduleId: 'plan_comptable',
+    nomAffichage: 'Plan Comptable',
+    icone: '📚',
+    badge: 'OHADA',
+    titre: 'Plan Comptable',
+    description: 'Gestion et consultation du plan comptable.',
+    darkStyle:
+      'from-indigo-950/90 via-[#151d42] to-[#090f24] border-indigo-400/45 shadow-[0_6px_0_rgba(79,70,229,0.45)] hover:border-indigo-300',
+    lightStyle:
+      'from-white via-indigo-50/50 to-violet-100/70 border-indigo-700/25 shadow-[0_6px_0_rgba(67,56,202,0.2)] hover:border-indigo-600',
+    badgeDark: 'bg-indigo-500/15 text-indigo-300 border-indigo-400/35',
+    badgeLight: 'bg-indigo-700/10 text-indigo-800 border-indigo-700/25',
+    iconBoxDark: 'bg-indigo-950/80 border-indigo-400/30 shadow-inner',
+    iconBoxLight: 'bg-white border-indigo-200 shadow-sm',
+  },
+  {
+    clePermission: 'caisses',
+    moduleId: 'caisses',
+    nomAffichage: 'Gestion Caisses',
+    icone: '🏧',
+    badge: 'Trésorerie',
+    titre: 'Création Caisse',
+    description: "Gestion et création des caisses de l'entreprise.",
+    darkStyle:
+      'from-emerald-950/90 via-[#0d2b2b] to-[#07161d] border-emerald-400/45 shadow-[0_6px_0_rgba(5,150,105,0.45)] hover:border-emerald-300',
+    lightStyle:
+      'from-white via-emerald-50/50 to-teal-100/70 border-emerald-700/25 shadow-[0_6px_0_rgba(4,120,87,0.2)] hover:border-emerald-600',
+    badgeDark: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35',
+    badgeLight: 'bg-emerald-700/10 text-emerald-800 border-emerald-700/25',
+    iconBoxDark: 'bg-emerald-950/80 border-emerald-400/30 shadow-inner',
+    iconBoxLight: 'bg-white border-emerald-200 shadow-sm',
+  },
+];
+
 const GUIDE_PARTENAIRE_LIVRAISON = [
   {
     id: 'appli',
@@ -1923,9 +1977,11 @@ function DashboardContent() {
     ? 'bg-cyan-950/60 border-cyan-500/40'
     : 'bg-slate-100 border-slate-300 shadow-2xs';
   const subTextClass = isDarkMode ? 'text-cyan-300' : 'text-blue-600 font-bold';
+
+  // ✅ Cartes d'accueil en 3D (conserve taille, grille, padding et libellés d'origine)
   const cardClass = isDarkMode
-    ? 'bg-[#0b1329] hover:bg-[#0f1d3e] border-cyan-900/50 hover:border-cyan-400 text-slate-100 shadow-sm'
-    : 'bg-white hover:bg-blue-50/50 border-blue-600/30 hover:border-blue-500 text-slate-900 shadow-2xs';
+    ? 'relative overflow-hidden bg-gradient-to-br from-[#101c3a] via-[#0b1329] to-[#060c1b] hover:from-[#162752] hover:via-[#0f1d3e] hover:to-[#081229] border border-cyan-400/30 hover:border-cyan-300/80 text-slate-100 shadow-[0_5px_0_rgba(2,6,23,0.95),0_10px_18px_rgba(6,182,212,0.12)] hover:-translate-y-0.5 active:translate-y-[3px] active:shadow-[0_2px_0_rgba(2,6,23,0.95)] before:content-[""] before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-[1px] before:bg-gradient-to-r before:from-transparent before:via-cyan-300/45 before:to-transparent'
+    : 'relative overflow-hidden bg-gradient-to-br from-white via-slate-50 to-blue-50/70 hover:from-white hover:via-blue-50/60 hover:to-sky-100/70 border border-blue-600/30 hover:border-blue-500 text-slate-900 shadow-[0_5px_0_rgba(30,64,175,0.16),0_10px_16px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 active:translate-y-[3px] active:shadow-[0_2px_0_rgba(30,64,175,0.16)] before:content-[""] before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-[1px] before:bg-gradient-to-r before:from-transparent before:via-white before:to-transparent';
 
   const ongletEffectif = modeExplorerPublic ? 'explorer' : ongletNavigation;
   const moduleEffectif = modeExplorerPublic && moduleActif !== 'billetterie' ? null : moduleActif;
@@ -2213,56 +2269,97 @@ function DashboardContent() {
             />
           </div>
         ) : ongletEffectif === 'rapports' && !moduleEffectif && !estModeElectorat && !estPartenaireConnecte ? (
-          <div className="space-y-2.5 w-full">
-            <h2
-              className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${
-                isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'
-              }`}
-            >
-              COMPTABILITÉ
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 w-full">
-              {autoriserLecture('ventes_historiques') && (
-                <div
-                  onClick={() => tenterAccesModule('journal', 'Saisie des Opérations')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex items-center space-x-3 group`}
+          <div className="space-y-4 w-full [perspective:1000px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 border-slate-700/40 px-0.5">
+              <div>
+                <h2
+                  className={`text-xs sm:text-sm font-black uppercase tracking-wider flex items-center gap-2 ${
+                    isDarkMode ? 'text-cyan-300' : 'text-[#0d2347]'
+                  }`}
                 >
-                  <span className="text-2xl group-hover:scale-110 transition">📝</span>
-                  <div>
-                    <h3 className="font-extrabold text-xs sm:text-sm">Saisie des Opérations</h3>
-                    <p className={`text-[10px] mt-0.5 ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
-                      Entrées, dépenses multi-lignes et pièces auto.
-                    </p>
-                  </div>
-                </div>
-              )}
-              {autoriserLecture('ventes_historiques') && (
-                <div
-                  onClick={() => tenterAccesModule('plan_comptable', 'Plan Comptable')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex items-center space-x-3 group`}
-                >
-                  <span className="text-2xl group-hover:scale-110 transition">📚</span>
-                  <div>
-                    <h3 className="font-extrabold text-xs sm:text-sm">Plan Comptable</h3>
-                    <p className={`text-[10px] mt-0.5 ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
-                      Gestion et consultation du plan comptable.
-                    </p>
-                  </div>
-                </div>
-              )}
-              {autoriserLecture('caisses') && (
-                <div
-                  onClick={() => tenterAccesModule('caisses', 'Gestion Caisses')}
-                  className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex items-center space-x-3 group`}
-                >
-                  <span className="text-2xl group-hover:scale-110 transition">🏧</span>
-                  <div>
-                    <h3 className="font-extrabold text-xs sm:text-sm">Création Caisse</h3>
-                    <p className={`text-[10px] mt-0.5 ${isDarkMode ? 'text-cyan-200/70' : 'text-slate-500'}`}>
-                      Gestion et création des caisses de l&apos;entreprise.
-                    </p>
-                  </div>
-                </div>
+                  <span>📊</span> COMPTABILITÉ &amp; TRÉSORERIE
+                </h2>
+                <p className={`text-[10px] sm:text-[11px] font-medium ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Sélectionnez un module comptable pour ouvrir son espace de travail.
+                </p>
+              </div>
+              <span
+                className={`text-[9px] font-black uppercase px-2.5 py-1 rounded-full border ${
+                  isDarkMode
+                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                    : 'bg-[#0d2347]/10 text-[#0d2347] border-[#0d2347]/25'
+                }`}
+              >
+                3 Modules 3D
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
+              {CARTES_3D_COMPTABILITE.filter((carte) => autoriserLecture(carte.clePermission)).map(
+                (carte) => {
+                  const surface3D = isDarkMode ? carte.darkStyle : carte.lightStyle;
+                  const badgeStyle = isDarkMode ? carte.badgeDark : carte.badgeLight;
+                  const iconBoxStyle = isDarkMode ? carte.iconBoxDark : carte.iconBoxLight;
+
+                  return (
+                    <div
+                      key={carte.moduleId}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => tenterAccesModule(carte.moduleId, carte.nomAffichage)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          tenterAccesModule(carte.moduleId, carte.nomAffichage);
+                        }
+                      }}
+                      className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br p-4 sm:p-5 cursor-pointer transition-all duration-200 hover:-translate-y-1 active:translate-y-[5px] active:shadow-none flex flex-col justify-between gap-4 select-none ${surface3D}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div
+                          className={`w-12 h-12 rounded-xl border flex items-center justify-center text-2xl shrink-0 transition-transform duration-200 group-hover:scale-105 ${iconBoxStyle}`}
+                        >
+                          <span>{carte.icone}</span>
+                        </div>
+                        <span
+                          className={`text-[9px] font-black uppercase px-2.5 py-0.5 rounded-full border tracking-wide shrink-0 ${badgeStyle}`}
+                        >
+                          {carte.badge}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <h3
+                          className={`font-black text-sm sm:text-[15px] tracking-tight ${
+                            isDarkMode ? 'text-white' : 'text-[#0d2347]'
+                          }`}
+                        >
+                          {carte.titre}
+                        </h3>
+                        <p
+                          className={`text-[11px] leading-snug font-medium ${
+                            isDarkMode ? 'text-slate-300/85' : 'text-slate-600'
+                          }`}
+                        >
+                          {carte.description}
+                        </p>
+                      </div>
+
+                      <div
+                        className={`flex items-center justify-between pt-2 border-t text-[10px] font-black uppercase tracking-wider ${
+                          isDarkMode
+                            ? 'border-white/10 text-cyan-300/90'
+                            : 'border-slate-900/10 text-[#0d2347]'
+                        }`}
+                      >
+                        <span>Ouvrir le module</span>
+                        <span className="transition-transform duration-200 group-hover:translate-x-1">
+                          ➔
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
               )}
             </div>
           </div>
@@ -2342,51 +2439,51 @@ function DashboardContent() {
             {rendreModuleActif()}
           </div>
         ) : !moduleEffectif && moduleCourant === 'TONTINE' ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full [perspective:1000px]">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE TONTINE
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 w-full">
               {autoriserLecture('tontine_cycles') && (
-                <div onClick={() => setModuleActif('tontine_cycles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">🔄</span>
+                <div onClick={() => setModuleActif('tontine_cycles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🔄</span>
                   <span className="font-bold text-xs leading-tight">Cycles & Sessions</span>
                 </div>
               )}
               {autoriserLecture('tontine_participants') && (
-                <div onClick={() => setModuleActif('tontine_participants')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">👥</span>
+                <div onClick={() => setModuleActif('tontine_participants')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">👥</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Participants</span>
                 </div>
               )}
               {autoriserLecture('tontine_cotisations') && (
-                <div onClick={() => setModuleActif('tontine_cotisations')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">💰</span>
+                <div onClick={() => setModuleActif('tontine_cotisations')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">💰</span>
                   <span className="font-bold text-xs leading-tight">Suivi des Cotisations</span>
                 </div>
               )}
               {autoriserLecture('tontine_emprunts') && (
-                <div onClick={() => setModuleActif('tontine_emprunts')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">💳</span>
+                <div onClick={() => setModuleActif('tontine_emprunts')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">💳</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Emprunts</span>
                 </div>
               )}
               {autoriserLecture('tontine_elections') && (
-                <div onClick={() => setModuleActif('tontine_elections')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
+                <div onClick={() => setModuleActif('tontine_elections')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏛️</span>
                   <span className="font-bold text-xs leading-tight">Élections du Bureau</span>
                 </div>
               )}
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🛡️</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
             </div>
           </div>
         ) : !moduleEffectif && moduleCourant === 'LIVRAISON' ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full [perspective:1000px]">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
                 ACCUEIL - MODULE LIVRAISON
@@ -2395,7 +2492,7 @@ function DashboardContent() {
                 <button
                   type="button"
                   onClick={() => setVueDirigeantActive(true)}
-                  className="rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 text-[10px] uppercase cursor-pointer"
+                  className="rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 text-[10px] uppercase cursor-pointer shadow-[0_3px_0_rgba(124,45,18,0.9)] active:translate-y-[2px]"
                 >
                   Dashboard Directeur
                 </button>
@@ -2403,125 +2500,125 @@ function DashboardContent() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 w-full">
               {autoriserLecture('commandes_livraison') && (
-                <div onClick={() => tenterAccesModule('commandes_livraison', 'Commandes & Livraisons')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">📦</span>
+                <div onClick={() => tenterAccesModule('commandes_livraison', 'Commandes & Livraisons')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📦</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Commandes & Livraisons</span>
                 </div>
               )}
               {autoriserLecture('articles_stock') && (
-                <div onClick={() => tenterAccesModule('articles', 'Stock Articles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">📦</span>
+                <div onClick={() => tenterAccesModule('articles', 'Stock Articles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📦</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Stock Articles</span>
                 </div>
               )}
               {autoriserLecture('grille_tarifaire') && (
-                <div onClick={() => tenterAccesModule('grille_tarifaire', 'Grille Tarifaire')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🗺️</span>
+                <div onClick={() => tenterAccesModule('grille_tarifaire', 'Grille Tarifaire')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🗺️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Grille Tarifaire</span>
                 </div>
               )}
               {autoriserLecture('emplacements_stock') && (
-                <div onClick={() => tenterAccesModule('emplacements', 'Emplacements Livreurs')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">📍</span>
+                <div onClick={() => tenterAccesModule('emplacements', 'Emplacements Livreurs')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📍</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Emplacements Livreurs</span>
                 </div>
               )}
               {autoriserLecture('depots_stock') && (
-                <div onClick={() => tenterAccesModule('depots', 'Dépôts de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏢</span>
+                <div onClick={() => tenterAccesModule('depots', 'Dépôts de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏢</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Dépôts de stock</span>
                 </div>
               )}
               {autoriserLecture('familles_articles') && (
-                <div onClick={() => tenterAccesModule('familles', "Familles d'Articles")} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🗂️</span>
+                <div onClick={() => tenterAccesModule('familles', "Familles d'Articles")} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🗂️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Familles d&apos;Articles</span>
                 </div>
               )}
               {autoriserLecture('challenges_commerciaux') && (
-                <div onClick={() => tenterAccesModule('challenges_commerciaux', 'Challenges Commerciaux')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏆</span>
+                <div onClick={() => tenterAccesModule('challenges_commerciaux', 'Challenges Commerciaux')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏆</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Challenges Commerciaux</span>
                 </div>
               )}
               {autoriserLecture('mouvements_stock') && (
-                <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🔄</span>
+                <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🔄</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
                 </div>
               )}
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🛡️</span>
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🛡️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
               {autoriserLecture('fournisseurs') && (
-                <div onClick={() => tenterAccesModule('fournisseurs', 'Gestion Partenaire')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🤝</span>
+                <div onClick={() => tenterAccesModule('fournisseurs', 'Gestion Partenaire')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🤝</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion Partenaire</span>
                 </div>
               )}
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🔑</span>
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🔑</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion du Personnel</span>
                 </div>
               )}
               {autoriserLecture('taxes_ristournes') && (
-                <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
+                <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏷️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Taxes & Promos</span>
                 </div>
               )}
             </div>
           </div>
         ) : !moduleEffectif && moduleCourant === 'ELECTORAT' ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full [perspective:1000px]">
             <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider px-0.5 ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
               ACCUEIL - MODULE ELECTORAT (SURVEILLANCE DES SCRUTINS)
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 w-full">
-              <div onClick={() => setModuleActif('electorat_scrutins')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">🗳️</span>
+              <div onClick={() => setModuleActif('electorat_scrutins')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🗳️</span>
                 <span className="font-bold text-xs leading-tight">Organisation des Élections</span>
               </div>
-              <div onClick={() => setModuleActif('electorat_bureaux')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">📍</span>
+              <div onClick={() => setModuleActif('electorat_bureaux')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📍</span>
                 <span className="font-bold text-xs leading-tight">Bureaux de Vote</span>
               </div>
-              <div onClick={() => setModuleActif('electorat_partis')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">🏳️</span>
+              <div onClick={() => setModuleActif('electorat_partis')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏳️</span>
                 <span className="font-bold text-xs leading-tight">Listes & Partis</span>
               </div>
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion des Scrutateurs')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">🔑</span>
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion des Scrutateurs')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🔑</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Scrutateurs</span>
                 </div>
               )}
-              <div onClick={() => setModuleActif('electorat_terrain')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">📱</span>
+              <div onClick={() => setModuleActif('electorat_terrain')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📱</span>
                 <span className="font-bold text-xs leading-tight">Saisie Terrain & Scan PV</span>
               </div>
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                  <span className="text-3xl group-hover:scale-110 transition">🛡️</span>
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                  <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🛡️</span>
                   <span className="font-bold text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
-              <div onClick={() => setModuleActif('electorat_qg')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">🏛️</span>
+              <div onClick={() => setModuleActif('electorat_qg')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏛️</span>
                 <span className="font-bold text-xs leading-tight">War Room QG & Compilation</span>
               </div>
-              <div onClick={() => setModuleActif('electorat_cartographie')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-2 group`}>
-                <span className="text-3xl group-hover:scale-110 transition">🗺️</span>
+              <div onClick={() => setModuleActif('electorat_cartographie')} className={`${cardClass} p-4 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-2 group select-none`}>
+                <span className="text-3xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🗺️</span>
                 <span className="font-bold text-xs leading-tight">Cartographie Cameroun</span>
               </div>
             </div>
           </div>
         ) : !moduleEffectif ? (
-          <div className="space-y-2.5 w-full">
+          <div className="space-y-2.5 w-full [perspective:1000px]">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <h2 className={`text-[10px] sm:text-xs font-black uppercase tracking-wider ${isDarkMode ? 'text-cyan-400/80' : 'text-slate-600'}`}>
                 ACCUEIL - BOUTIQUE {baseActive === 'ANCIENNE' ? ' (MODE ARCHIVE)' : ''}
@@ -2530,7 +2627,7 @@ function DashboardContent() {
                 <button
                   type="button"
                   onClick={() => setVueDirigeantActive(true)}
-                  className="rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 text-[10px] uppercase cursor-pointer"
+                  className="rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-black px-2.5 py-1 text-[10px] uppercase cursor-pointer shadow-[0_3px_0_rgba(124,45,18,0.9)] active:translate-y-[2px]"
                 >
                   Dashboard Directeur
                 </button>
@@ -2538,103 +2635,103 @@ function DashboardContent() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 w-full">
               {autoriserLecture('commandes_clients_qr') && (
-                <div onClick={() => setModuleActif('commandes_clients_qr')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-orange-500/50 relative`}>
+                <div onClick={() => setModuleActif('commandes_clients_qr')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group border-2 border-orange-500/75 hover:border-orange-400 shadow-[0_5px_0_rgba(154,52,18,0.85),0_10px_18px_rgba(249,115,22,0.2)] active:shadow-[0_2px_0_rgba(154,52,18,0.85)] relative select-none`}>
                   {nombreCommandesEnAttente > 0 && (
-                    <span className="absolute -top-2 -right-2 bg-red-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-lg ring-2 ring-white animate-bounce">
+                    <span className="absolute -top-2 -right-2 bg-red-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-lg ring-2 ring-white animate-bounce z-10">
                       {nombreCommandesEnAttente}
                     </span>
                   )}
-                  <span className="text-2xl group-hover:scale-110 transition">📱</span>
-                  <span className="font-black text-[11px] sm:text-xs leading-tight text-orange-600">Commandes QR Code</span>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📱</span>
+                  <span className="font-black text-[11px] sm:text-xs leading-tight text-orange-500">Commandes QR Code</span>
                 </div>
               )}
               {autoriserLecture('caisse') && (
-                <div onClick={() => tenterAccesModule('ventes', 'Caisse & Ventes')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🛒</span>
+                <div onClick={() => tenterAccesModule('ventes', 'Caisse & Ventes')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🛒</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Caisse & Ventes</span>
                 </div>
               )}
               {autoriserLecture('articles_stock') && (
-                <div onClick={() => tenterAccesModule('articles', 'Articles & Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">📦</span>
+                <div onClick={() => tenterAccesModule('articles', 'Articles & Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📦</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Stock Articles</span>
                 </div>
               )}
               {autoriserLecture('tarifs_articles_caisses') && (
-                <div onClick={() => tenterAccesModule('tarifs_caisses', 'Tarifs par Caisse')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-emerald-500/50`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
+                <div onClick={() => tenterAccesModule('tarifs_caisses', 'Tarifs par Caisse')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group border-2 border-emerald-500/70 hover:border-emerald-400 shadow-[0_5px_0_rgba(6,95,70,0.85),0_10px_18px_rgba(16,185,129,0.18)] active:shadow-[0_2px_0_rgba(6,95,70,0.85)] select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏷️</span>
                   <span className="font-black text-[11px] sm:text-xs leading-tight text-emerald-500">Tarifs par Caisse</span>
                 </div>
               )}
               {autoriserLecture('gestion_tables') && (
-                <div onClick={() => tenterAccesModule('gestion_tables', 'Gestion des Tables')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group border-2 border-amber-500/50`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🪑</span>
+                <div onClick={() => tenterAccesModule('gestion_tables', 'Gestion des Tables')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group border-2 border-amber-500/70 hover:border-amber-400 shadow-[0_5px_0_rgba(146,64,14,0.85),0_10px_18px_rgba(245,158,11,0.18)] active:shadow-[0_2px_0_rgba(146,64,14,0.85)] select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🪑</span>
                   <span className="font-black text-[11px] sm:text-xs leading-tight text-amber-500">Gestion des Tables</span>
                 </div>
               )}
               {autoriserLecture('mouvements_stock') && (
-                <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🔄</span>
+                <div onClick={() => tenterAccesModule('mouvements', 'Approvisionnement et Mouvement de stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🔄</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Approvisionnement et Mouvement de stock</span>
                 </div>
               )}
               {autoriserLecture('gestion_production') && (
-                <div onClick={() => tenterAccesModule('production', 'Gestion de la Production')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏭</span>
+                <div onClick={() => tenterAccesModule('production', 'Gestion de la Production')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏭</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Production</span>
                 </div>
               )}
               {autoriserLecture('emplacements_stock') && (
-                <div onClick={() => tenterAccesModule('emplacements', 'Emplacements Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">📍</span>
+                <div onClick={() => tenterAccesModule('emplacements', 'Emplacements Stock')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">📍</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Emplacements Stock</span>
                 </div>
               )}
               {autoriserLecture('depots_stock') && (
-                <div onClick={() => tenterAccesModule('depots', 'Dépôts & Magasins')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏢</span>
+                <div onClick={() => tenterAccesModule('depots', 'Dépôts & Magasins')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏢</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Dépôts de stock</span>
                 </div>
               )}
               {autoriserLecture('familles_articles') && (
-                <div onClick={() => tenterAccesModule('familles', 'Familles & Catégories')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🗂️</span>
+                <div onClick={() => tenterAccesModule('familles', 'Familles & Catégories')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🗂️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Familles d&apos;Articles</span>
                 </div>
               )}
               {autoriserLecture('categories_clients') && (
-                <div onClick={() => tenterAccesModule('categories', 'Catégories Clients')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
+                <div onClick={() => tenterAccesModule('categories', 'Catégories Clients')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏷️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Catégories Clients</span>
                 </div>
               )}
               {autoriserLecture('clients') && (
-                <div onClick={() => tenterAccesModule('clients', 'Fichier Clients')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">👥</span>
+                <div onClick={() => tenterAccesModule('clients', 'Fichier Clients')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">👥</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Clients</span>
                 </div>
               )}
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🛡️</span>
+                <div onClick={() => tenterAccesModule('roles', 'Gestion des Rôles')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🛡️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Rôles</span>
                 </div>
               )}
               {autoriserLecture('fournisseurs') && (
-                <div onClick={() => tenterAccesModule('fournisseurs', 'Fournisseurs')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🤝</span>
+                <div onClick={() => tenterAccesModule('fournisseurs', 'Fournisseurs')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🤝</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion des Fournisseurs</span>
                 </div>
               )}
               {autoriserLecture('roles_utilisateurs') && (
-                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🔑</span>
+                <div onClick={() => tenterAccesModule('utilisateurs', 'Gestion du Personnel')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🔑</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Gestion du Personnel</span>
                 </div>
               )}
               {autoriserLecture('taxes_ristournes') && (
-                <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition flex flex-col items-center text-center space-y-1.5 group`}>
-                  <span className="text-2xl group-hover:scale-110 transition">🏷️</span>
+                <div onClick={() => tenterAccesModule('taxes_ristournes', 'Taxes & Promos')} className={`${cardClass} p-3 rounded-xl cursor-pointer transition-all duration-150 flex flex-col items-center text-center space-y-1.5 group select-none`}>
+                  <span className="text-2xl group-hover:scale-110 transition drop-shadow-[0_3px_4px_rgba(0,0,0,0.45)]">🏷️</span>
                   <span className="font-bold text-[11px] sm:text-xs leading-tight">Taxes & Promos</span>
                 </div>
               )}

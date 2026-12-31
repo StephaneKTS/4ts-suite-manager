@@ -22,6 +22,89 @@ const CONFIG_ALERTE_DEFAUT = {
   }
 };
 
+const CARTES_3D_SUPER_ADMIN = [
+  {
+    id: 'paiements',
+    icone: '💳',
+    titre: 'Paiements',
+    sousTitre: 'CinetPay & contournement',
+    badge: 'Passerelle',
+    accentDark: 'from-cyan-950/90 to-slate-900 border-cyan-500/40 shadow-[0_6px_0_rgba(8,145,178,0.45)] hover:border-cyan-400',
+    accentLight: 'from-white to-cyan-50/70 border-cyan-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-cyan-700/50',
+    badgeClass: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30'
+  },
+  {
+    id: 'tarifs',
+    icone: '🏷️',
+    titre: 'Tarifs',
+    sousTitre: 'Grilles & paliers remises',
+    badge: 'Facturation',
+    accentDark: 'from-amber-950/80 to-slate-900 border-amber-500/40 shadow-[0_6px_0_rgba(217,119,6,0.42)] hover:border-amber-400',
+    accentLight: 'from-white to-amber-50/70 border-amber-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-amber-700/50',
+    badgeClass: 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+  },
+  {
+    id: 'entreprises',
+    icone: '🏢',
+    titre: 'Entreprises',
+    sousTitre: 'Comptes, accès & licences',
+    badge: 'Écosystème',
+    accentDark: 'from-emerald-950/80 to-slate-900 border-emerald-500/40 shadow-[0_6px_0_rgba(5,150,105,0.42)] hover:border-emerald-400',
+    accentLight: 'from-white to-emerald-50/70 border-emerald-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-emerald-700/50',
+    badgeClass: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+  },
+  {
+    id: 'notifications',
+    icone: '📢',
+    titre: 'Notifications',
+    sousTitre: 'Diffusion globale & alertes',
+    badge: 'Broadcast',
+    accentDark: 'from-indigo-950/85 to-slate-900 border-indigo-500/40 shadow-[0_6px_0_rgba(79,70,229,0.42)] hover:border-indigo-400',
+    accentLight: 'from-white to-indigo-50/70 border-indigo-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-indigo-700/50',
+    badgeClass: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+  },
+  {
+    id: 'modules',
+    icone: '🧩',
+    titre: 'Modules',
+    sousTitre: 'Visibilité & souscriptions',
+    badge: 'Espaces',
+    accentDark: 'from-violet-950/80 to-slate-900 border-violet-500/40 shadow-[0_6px_0_rgba(124,58,237,0.42)] hover:border-violet-400',
+    accentLight: 'from-white to-violet-50/70 border-violet-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-violet-700/50',
+    badgeClass: 'bg-violet-500/15 text-violet-400 border-violet-500/30'
+  },
+  {
+    id: 'maintenance',
+    icone: '⚙️',
+    titre: 'Maintenance',
+    sousTitre: 'Purges, cache & journaux',
+    badge: 'Système',
+    accentDark: 'from-slate-800 to-slate-900 border-slate-500/50 shadow-[0_6px_0_rgba(51,65,85,0.65)] hover:border-slate-300',
+    accentLight: 'from-white to-slate-100 border-slate-400/50 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-slate-600',
+    badgeClass: 'bg-slate-500/20 text-slate-300 border-slate-500/30'
+  },
+  {
+    id: 'tableaux',
+    icone: '📋',
+    titre: 'Tableaux Dynamiques',
+    sousTitre: 'Structures & exports live',
+    badge: 'Données',
+    accentDark: 'from-sky-950/80 to-slate-900 border-sky-500/40 shadow-[0_6px_0_rgba(2,132,199,0.42)] hover:border-sky-400',
+    accentLight: 'from-white to-sky-50/70 border-sky-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-sky-700/50',
+    badgeClass: 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+  },
+  {
+    id: 'compteur_alerte',
+    icone: '⏱️',
+    titre: 'Compteur Licences',
+    sousTitre: 'Seuils & règle de trois',
+    badge: 'Expiration',
+    accentDark: 'from-rose-950/75 to-slate-900 border-rose-500/40 shadow-[0_6px_0_rgba(225,29,72,0.4)] hover:border-rose-400',
+    accentLight: 'from-white to-rose-50/70 border-rose-900/25 shadow-[0_6px_0_rgba(13,35,71,0.18)] hover:border-rose-700/50',
+    badgeClass: 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+  }
+];
+
 function normaliserConfigAlerte(raw) {
   let parsed = raw;
   if (typeof parsed === 'string') {
@@ -88,11 +171,21 @@ function formaterDateExpirationEntreprise(ent) {
   return dateExp.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+function estRoleSuperAdmin(valeur) {
+  const norm = String(valeur || '').trim().toUpperCase();
+  return (
+    norm === 'SUPER_ADMIN' ||
+    norm === 'SUPER ADMINISTRATEUR' ||
+    norm === 'SUPER-ADMIN' ||
+    norm.includes('SUPER_ADMIN') ||
+    norm.includes('SUPER ADMINISTRATEUR')
+  );
+}
+
 export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const router = useRouter();
   const [modalActive, setModalActive] = useState(null);
 
-  // Persistance initiale immédiate via localStorage pour éviter le reset au chargement
   const [modeContournement, setModeContournement] = useState(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('4ts_contournement_cinetpay');
@@ -103,7 +196,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     return false;
   });
 
-  // Compteur d'alerte d'expiration des licences (modifiable sans toucher à la BD)
   const [configAlerte, setConfigAlerte] = useState(() => {
     if (typeof window !== 'undefined') {
       const savedAlerte = localStorage.getItem(CLE_CONFIG_ALERTE_LICENCE);
@@ -169,7 +261,17 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const [donneesEdition, setDonneesEdition] = useState(null);
   const [initialEditionJson, setInitialEditionJson] = useState('');
   const [chargementActionEntreprise, setChargementActionEntreprise] = useState(false);
+
+  // Sécurisation renforcée de la suppression d'entreprise (anti-autofill + auth Super Admin)
   const [confirmSuppressionModal, setConfirmSuppressionModal] = useState(false);
+  const [emailSuperAdminSuppression, setEmailSuperAdminSuppression] = useState('');
+  const [motDePasseSuperAdminSuppression, setMotDePasseSuperAdminSuppression] = useState('');
+  const [afficherMdpSuppression, setAfficherMdpSuppression] = useState(false);
+  const [erreurSuppressionAuth, setErreurSuppressionAuth] = useState('');
+  const [verificationSuppressionEnCours, setVerificationSuppressionEnCours] = useState(false);
+  const [champEmailDebloque, setChampEmailDebloque] = useState(false);
+  const [champMdpDebloque, setChampMdpDebloque] = useState(false);
+  const [nonceAntiAutofill, setNonceAntiAutofill] = useState('init');
 
   const [tarifsConfig, setTarifsConfig] = useState({
     Boutique: { installation: 25000, mensuelPerUser: 5000 },
@@ -225,6 +327,28 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
 
   const afficherMessageModal = (titre, message, type = 'succes') => {
     setModalInfo({ ouverte: true, titre, message, type });
+  };
+
+  const ouvrirModaleSuppressionEntreprise = () => {
+    setEmailSuperAdminSuppression('');
+    setMotDePasseSuperAdminSuppression('');
+    setAfficherMdpSuppression(false);
+    setErreurSuppressionAuth('');
+    setChampEmailDebloque(false);
+    setChampMdpDebloque(false);
+    setNonceAntiAutofill(`${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    setConfirmSuppressionModal(true);
+  };
+
+  const fermerModaleSuppressionEntreprise = () => {
+    setConfirmSuppressionModal(false);
+    setEmailSuperAdminSuppression('');
+    setMotDePasseSuperAdminSuppression('');
+    setAfficherMdpSuppression(false);
+    setErreurSuppressionAuth('');
+    setVerificationSuppressionEnCours(false);
+    setChampEmailDebloque(false);
+    setChampMdpDebloque(false);
   };
 
   useEffect(() => {
@@ -675,7 +799,6 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     if (!moduleActifCible) moduleActifCible = 'LIVRAISON';
 
     if (typeof window !== 'undefined') {
-      // Prépare la fenêtre de grâce avant navigation pleine page pour éviter un faux logout
       preparerRechargementSession();
 
       localStorage.setItem('entreprise_id', String(idEnt));
@@ -867,12 +990,82 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
     }
   };
 
-  const executerSuppressionEntreprise = async () => {
+  const verifierIdentifiantsSuperAdminSuppression = async (emailSaisi, mdpSaisi) => {
+    const emailNettoye = String(emailSaisi || '').trim().toLowerCase();
+    const mdpNettoye = String(mdpSaisi || '');
+
+    if (!emailNettoye || !emailNettoye.includes('@')) {
+      return { ok: false, message: "Saisissez manuellement l'adresse e-mail du Super Administrateur." };
+    }
+    if (!mdpNettoye || mdpNettoye.length < 4) {
+      return { ok: false, message: "Saisissez manuellement le mot de passe du Super Administrateur." };
+    }
+
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email: emailNettoye,
+      password: mdpNettoye
+    });
+
+    if (authError || !authData?.user) {
+      return { ok: false, message: "Identifiants Super Administrateur invalides. Suppression bloquée." };
+    }
+
+    const userMetaRole =
+      authData.user.app_metadata?.role ||
+      authData.user.app_metadata?.roles ||
+      authData.user.user_metadata?.role ||
+      '';
+
+    let estSuperAdminConfirmé = estRoleSuperAdmin(userMetaRole);
+
+    if (!estSuperAdminConfirmé) {
+      const { data: profilUser } = await supabase
+        .from('utilisateurs')
+        .select('role, nom_role')
+        .eq('email', emailNettoye)
+        .limit(5);
+
+      if (Array.isArray(profilUser) && profilUser.length > 0) {
+        estSuperAdminConfirmé = profilUser.some(
+          (row) => estRoleSuperAdmin(row.role) || estRoleSuperAdmin(row.nom_role)
+        );
+      }
+    }
+
+    if (!estSuperAdminConfirmé) {
+      return {
+        ok: false,
+        message: "Ce compte n'a pas les privilèges de Super Administrateur. Suppression refusée."
+      };
+    }
+
+    return { ok: true };
+  };
+
+  const executerSuppressionEntreprise = async (e) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
     if (!entrepriseSelectionnee) return;
-    setConfirmSuppressionModal(false);
-    setChargementActionEntreprise(true);
+
+    setErreurSuppressionAuth('');
+    setVerificationSuppressionEnCours(true);
 
     try {
+      const verif = await verifierIdentifiantsSuperAdminSuppression(
+        emailSuperAdminSuppression,
+        motDePasseSuperAdminSuppression
+      );
+
+      if (!verif.ok) {
+        setErreurSuppressionAuth(verif.message);
+        setVerificationSuppressionEnCours(false);
+        return;
+      }
+
+      fermerModaleSuppressionEntreprise();
+      setChargementActionEntreprise(true);
+
       const idEnt = entrepriseSelectionnee.id_entreprise || entrepriseSelectionnee.id;
       const primaryKeyCol = entrepriseSelectionnee.id_entreprise ? 'id_entreprise' : 'id';
 
@@ -895,11 +1088,12 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
       setDonneesEdition(null);
       setUtilisateursEntrepriseSelectionnee([]);
       setRolesEntrepriseSelectionnee([]);
-      setListeEntreprises(prev => prev.filter(e => (e.id_entreprise || e.id) !== idEnt));
+      setListeEntreprises(prev => prev.filter(eItem => (eItem.id_entreprise || eItem.id) !== idEnt));
     } catch (err) {
       console.error("Erreur suppression entreprise :", err);
       afficherMessageModal("Erreur", "Impossible de supprimer l'entreprise : " + err.message, "erreur");
     } finally {
+      setVerificationSuppressionEnCours(false);
       setChargementActionEntreprise(false);
     }
   };
@@ -1044,9 +1238,16 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
   const accentBtnBg = isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700' : 'bg-[#0d2347] hover:bg-[#133265] text-white';
   const secondaryBtnBg = isDarkMode ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' : 'bg-slate-200 hover:bg-slate-300 text-[#0d2347] font-bold border border-slate-300';
 
-  const menuButtonClass = isDarkMode
-    ? 'py-3 px-2 rounded-xl font-black uppercase text-[10px] transition border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 shadow-sm cursor-pointer flex items-center justify-center text-center gap-1.5'
-    : 'py-3 px-2 rounded-xl font-black uppercase text-[10px] transition border border-[#0d2347]/30 bg-white hover:bg-slate-50 text-[#0d2347] shadow-sm cursor-pointer flex items-center justify-center text-center gap-1.5';
+  const gererClicCarteSuperAdmin = (idCarte) => {
+    setModalActive(idCarte);
+    if (idCarte === 'entreprises') {
+      chargerListeEntreprises();
+    } else if (idCarte === 'modules') {
+      chargerModulesSupabase();
+    } else if (idCarte === 'tableaux') {
+      setSousVueTableau('creer');
+    }
+  };
 
   return (
     <div className={`w-full min-w-full space-y-4 px-2 sm:px-4 py-3 text-xs font-sans box-border overflow-x-hidden ${mainBg}`} style={{ width: '100%', maxWidth: '100%' }}>
@@ -1071,43 +1272,37 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
-        <button onClick={() => setModalActive('paiements')} className={menuButtonClass}>
-          <span>💳</span> Paiements
-        </button>
-        <button onClick={() => setModalActive('tarifs')} className={menuButtonClass}>
-          <span>🏷️</span> Tarifs
-        </button>
-        <button
-          onClick={() => {
-            setModalActive('entreprises');
-            chargerListeEntreprises();
-          }}
-          className={menuButtonClass}
-        >
-          <span>🏢</span> Entreprises
-        </button>
-        <button onClick={() => setModalActive('notifications')} className={menuButtonClass}>
-          <span>📢</span> Notifications
-        </button>
-        <button
-          onClick={() => {
-            setModalActive('modules');
-            chargerModulesSupabase();
-          }}
-          className={menuButtonClass}
-        >
-          <span>🧩</span> Modules
-        </button>
-        <button onClick={() => setModalActive('maintenance')} className={menuButtonClass}>
-          <span>⚙️</span> Maintenance
-        </button>
-        <button onClick={() => { setModalActive('tableaux'); setSousVueTableau('creer'); }} className={menuButtonClass}>
-          <span>📋</span> Tableaux Dynamiques
-        </button>
-        <button onClick={() => setModalActive('compteur_alerte')} className={menuButtonClass}>
-          <span>⏱️</span> Compteur Licences
-        </button>
+      {/* Cartes 3D modulées du Panneau Super Administrateur */}
+      <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 w-full [perspective:1000px]">
+        {CARTES_3D_SUPER_ADMIN.map((carte) => {
+          const surface3D = isDarkMode ? carte.accentDark : carte.accentLight;
+          return (
+            <button
+              key={carte.id}
+              type="button"
+              onClick={() => gererClicCarteSuperAdmin(carte.id)}
+              className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br p-4 text-left transition-all duration-200 cursor-pointer hover:-translate-y-1 active:translate-y-[5px] active:shadow-none ${surface3D}`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-xl border transition-transform duration-200 group-hover:scale-105 ${isDarkMode ? 'bg-slate-950/70 border-white/10 shadow-inner' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <span>{carte.icone}</span>
+                </div>
+                <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full border tracking-wide ${carte.badgeClass}`}>
+                  {carte.badge}
+                </span>
+              </div>
+
+              <div className="mt-3.5 space-y-0.5">
+                <div className={`font-black uppercase text-xs sm:text-[13px] tracking-wide ${titleColor}`}>
+                  {carte.titre}
+                </div>
+                <p className={`text-[10px] font-medium leading-snug ${subTitleColor}`}>
+                  {carte.sousTitre}
+                </p>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {modalActive === 'compteur_alerte' && (
@@ -2273,7 +2468,7 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setConfirmSuppressionModal(true)}
+                onClick={ouvrirModaleSuppressionEntreprise}
                 disabled={chargementActionEntreprise}
                 className="py-2 px-3 rounded-xl font-black text-xs uppercase bg-rose-600 hover:bg-rose-700 text-white transition shadow-md cursor-pointer"
               >
@@ -2349,15 +2544,130 @@ export default function PanneauSuperAdmin({ isDarkMode = false }) {
         </div>
       )}
 
+      {/* Modale de suppression d'entreprise verrouillée par identifiants Super Admin (anti-autofill) */}
       {confirmSuppressionModal && (
-        <div className="fixed inset-0 bg-slate-950/80 flex items-center justify-center z-50 p-4">
-          <div className={`w-full max-w-sm rounded-2xl p-5 space-y-4 text-center shadow-2xl border ${cardBg}`}>
-            <h4 className="font-black text-sm uppercase text-rose-600">Confirmation de suppression</h4>
-            <p className="text-[11px] font-bold">Voulez-vous vraiment supprimer définitivement cette entreprise ?</p>
-            <div className="grid grid-cols-2 gap-2 pt-2">
-              <button onClick={() => setConfirmSuppressionModal(false)} className={`py-2 px-3 rounded-xl font-black text-xs uppercase ${secondaryBtnBg}`}>Annuler</button>
-              <button onClick={executerSuppressionEntreprise} className="py-2 px-3 rounded-xl font-black text-xs uppercase bg-rose-600 text-white">Supprimer</button>
+        <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className={`w-full max-w-md rounded-2xl p-5 space-y-4 shadow-2xl border border-rose-500/40 ${cardBg}`}>
+            <div className="text-center space-y-1">
+              <span className="text-2xl">🔐</span>
+              <h4 className="font-black text-sm uppercase text-rose-600">
+                Suppression critique d'entreprise
+              </h4>
+              <p className="text-[11px] font-bold">
+                Cible : <span className="uppercase text-rose-400">{entrepriseSelectionnee?.nom_entreprise || idEntEdition}</span>
+              </p>
+              <p className={`text-[10px] font-medium ${subTitleColor}`}>
+                Saisie manuelle obligatoire de l'e-mail et du mot de passe Super Admin (remplissage automatique désactivé).
+              </p>
             </div>
+
+            <form
+              onSubmit={executerSuppressionEntreprise}
+              autoComplete="off"
+              data-form-type="other"
+              className="space-y-3"
+            >
+              {/* Piège anti-autofill invisible pour navigateurs/gestionnaires */}
+              <input type="text" name="fake_sa_user" autoComplete="username" tabIndex={-1} className="hidden" aria-hidden="true" />
+              <input type="password" name="fake_sa_pass" autoComplete="current-password" tabIndex={-1} className="hidden" aria-hidden="true" />
+
+              <div className="text-left">
+                <label className={`block text-[9.5px] uppercase font-black mb-1 ${titleColor}`}>
+                  Adresse e-mail Super Administrateur
+                </label>
+                <input
+                  type="email"
+                  name={`sa_mail_${nonceAntiAutofill}`}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  readOnly={!champEmailDebloque}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  value={emailSuperAdminSuppression}
+                  onFocus={() => setChampEmailDebloque(true)}
+                  onChange={(e) => {
+                    setErreurSuppressionAuth('');
+                    setEmailSuperAdminSuppression(e.target.value);
+                  }}
+                  placeholder="Saisir l'e-mail manuellement..."
+                  className={`w-full border rounded-xl px-3 py-2 text-xs ${inputBg}`}
+                />
+              </div>
+
+              <div className="text-left">
+                <label className={`block text-[9.5px] uppercase font-black mb-1 ${titleColor}`}>
+                  Mot de passe Super Administrateur
+                </label>
+                <div className="relative">
+                  <input
+                    type={afficherMdpSuppression ? 'text' : 'password'}
+                    name={`sa_secret_${nonceAntiAutofill}`}
+                    autoComplete="new-password"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    readOnly={!champMdpDebloque}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    value={motDePasseSuperAdminSuppression}
+                    onFocus={() => setChampMdpDebloque(true)}
+                    onPaste={(e) => e.preventDefault()}
+                    onDrop={(e) => e.preventDefault()}
+                    onChange={(e) => {
+                      setErreurSuppressionAuth('');
+                      setMotDePasseSuperAdminSuppression(e.target.value);
+                    }}
+                    placeholder="Saisir le mot de passe manuellement..."
+                    className={`w-full border rounded-xl px-3 py-2 pr-14 text-xs ${inputBg}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAfficherMdpSuppression((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-black uppercase px-2 py-0.5 rounded bg-slate-700 text-white cursor-pointer"
+                  >
+                    {afficherMdpSuppression ? 'Masquer' : 'Voir'}
+                  </button>
+                </div>
+              </div>
+
+              {erreurSuppressionAuth && (
+                <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 text-[10.5px] font-bold text-center">
+                  ⚠️ {erreurSuppressionAuth}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={verificationSuppressionEnCours}
+                  onClick={fermerModaleSuppressionEntreprise}
+                  className={`py-2 px-3 rounded-xl font-black text-xs uppercase cursor-pointer ${secondaryBtnBg}`}
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    verificationSuppressionEnCours ||
+                    !emailSuperAdminSuppression.trim() ||
+                    !motDePasseSuperAdminSuppression.trim()
+                  }
+                  className={`py-2 px-3 rounded-xl font-black text-xs uppercase text-white ${
+                    verificationSuppressionEnCours ||
+                    !emailSuperAdminSuppression.trim() ||
+                    !motDePasseSuperAdminSuppression.trim()
+                      ? 'bg-rose-950/60 text-rose-300/60 cursor-not-allowed'
+                      : 'bg-rose-600 hover:bg-rose-700 cursor-pointer'
+                  }`}
+                >
+                  {verificationSuppressionEnCours ? 'Vérification...' : 'Confirmer suppression'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
