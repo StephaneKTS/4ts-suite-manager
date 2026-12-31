@@ -661,7 +661,25 @@ const [documentImpressionMode, setDocumentImpressionMode] = useState('TICKET'); 
 const aCaisseAttribuee =
     caissesAutoriseesIds.length > 0 || Boolean(caisseDefautUserId);
   const peutVoirTousLesCaissiers = estSuperOuAdmin || !aCaisseAttribuee;
-  const verrouillerCaisseFiltres =
+const caissesAutoriseesUtilisateur = (() => {
+    if (!Array.isArray(caissesList) || caissesList.length === 0) return [];
+    if (caissesAutoriseesIds.length > 0) {
+      const setAutorisees = new Set(caissesAutoriseesIds.map(String));
+      const filtrées = caissesList.filter((c) => setAutorisees.has(String(c.id)));
+      return filtrées.length > 0 ? filtrées : estSuperOuAdmin ? caissesList : [];
+    }
+    if (estSuperOuAdmin) {
+      return caissesList;
+    }
+    if (caisseDefautUserId) {
+      return caissesList.filter((c) => String(c.id) === String(caisseDefautUserId));
+    }
+    return caissesList;
+  })();
+
+  const aUneSeuleCaisseAutorisee =
+    !estSuperOuAdmin && caissesAutoriseesUtilisateur.length === 1;  
+const verrouillerCaisseFiltres =
     !estSuperOuAdmin && (aUneSeuleCaisseAutorisee || (aCaisseAttribuee && Boolean(caisseId)));
 const entrepriseActive = (() => {
   if (typeof window === 'undefined') return null;
@@ -706,26 +724,7 @@ const entrepriseActive = (() => {
   return { id: entrepriseId, nom: 'ENTREPRISE' };
 })();
 
-  const caissesAutoriseesUtilisateur = (() => {
-    if (!Array.isArray(caissesList) || caissesList.length === 0) return [];
-    if (caissesAutoriseesIds.length > 0) {
-      const setAutorisees = new Set(caissesAutoriseesIds.map(String));
-      const filtrées = caissesList.filter((c) => setAutorisees.has(String(c.id)));
-      return filtrées.length > 0 ? filtrées : estSuperOuAdmin ? caissesList : [];
-    }
-    if (estSuperOuAdmin) {
-      return caissesList;
-    }
-    if (caisseDefautUserId) {
-      return caissesList.filter((c) => String(c.id) === String(caisseDefautUserId));
-    }
-    return caissesList;
-  })();
-
-  const aUneSeuleCaisseAutorisee =
-    !estSuperOuAdmin && caissesAutoriseesUtilisateur.length === 1;
-
-  const peutChangerDeCaisse =
+    const peutChangerDeCaisse =
     !enTrainDeSauvegarder && !aUneSeuleCaisseAutorisee && caissesAutoriseesUtilisateur.length > 0;
 
   const getDepotIdVal = (d) => (d ? String(d.id ?? d.ID ?? '').trim() : '');
