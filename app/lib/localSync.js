@@ -11,6 +11,9 @@ const DUREE_CACHE_MS = 10 * 60 * 1000; // 10 minutes par défaut
 const MAX_RETRIES = 5;
 const VERROU_TTL_MS = 60 * 1000; // Sécurité anti-blocage si un onglet se ferme brutalement
 
+// Tables obsolètes remplacées par mouvements_stock (type ENTREE / APPROVISIONNEMENT)
+const TABLES_OBSOLETES_SYNC = new Set(['approvisionnements']);
+
 // Miroir résilient pour le coffre d'authentification hors ligne (localStorage + IndexedDB)
 const DB_COFFRE_AUTH = '4ts_auth_db_v1';
 const STORE_COFFRE_AUTH = 'vault';
@@ -37,6 +40,9 @@ const cleVerrou = (idEntreprise = null) => `${PREFIXE_VERROU}${normaliserEntrepr
 
 const genererOperationId = () =>
   `op_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+const estTableObsolète = (nomTable) =>
+  TABLES_OBSOLETES_SYNC.has(String(nomTable || '').trim().toLowerCase());
 
 const extraireEntrepriseDepuisPayload = (payload) => {
   if (!payload) return null;
@@ -89,7 +95,8 @@ const lireQueueBrute = (idEntreprise = null) => {
   if (typeof window === 'undefined') return [];
   try {
     const queue = JSON.parse(localStorage.getItem(cleQueue(idEntreprise)) || '[]');
-    return Array.isArray(queue) ? queue : [];
+    if (!Array.isArray(queue)) return [];
+    return queue.filter((op) => !estTableObsolète(op?.table));
   } catch {
     return [];
   }
@@ -207,6 +214,10 @@ export const localSync = {
   ) => {
     if (!supabaseClient || !nomTable) {
       throw new Error('Client Supabase ou nom de table manquant pour recupererTout');
+    }
+
+    if (estTableObsolète(nomTable)) {
+      return [];
     }
 
     const toutesLesLignes = [];
@@ -501,12 +512,17 @@ export const localSync = {
   // 3. Ajouter une opération à la file d'attente hors-ligne (isolée par entreprise)
   ajouterFileAttente: (action, table, payload, options = {}) => {
     if (typeof window === 'undefined') return;
+    if (estTableObsolète(table)) return;
+
     const idEntreprise =
       options?.idEntreprise || extraireEntrepriseDepuisPayload(payload) || null;
     const cle = cleQueue(idEntreprise);
 
     try {
-      const queue = JSON.parse(localStorage.getItem(cle) || '[]');
+      const queueBrute = JSON.parse(localStorage.getItem(cle) || '[]');
+      const queue = Array.isArray(queueBrute)
+        ? queueBrute.filter((op) => !estTableObsolète(op?.table))
+        : [];
       const nouvelleOp = {
         operationId: genererOperationId(),
         action,
@@ -677,11 +693,21 @@ export const localSync = {
         return;
       }
 
+      // Purger les opérations obsolètes (ex: approvisionnements) sans les rejouer
+      const queueFiltrée = rawQueue.filter((item) => !estTableObsolète(item?.table));
+      if (queueFiltrée.length === 0) {
+        localStorage.removeItem(cleQ);
+        return;
+      }
+
       // Tri chronologique strict pour préserver l'ordre réel des opérations (ex: mouvements, inventaires)
-      const queueTriee = [...rawQueue].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+      const queueTriee = [...queueFiltrée].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
       const nouvelleQueue = [];
-      const erreursIsoles = JSON.parse(localStorage.getItem(cleErr) || '[]');
+      const erreursIsolesBrutes = JSON.parse(localStorage.getItem(cleErr) || '[]');
+      const erreursIsoles = Array.isArray(erreursIsolesBrutes)
+        ? erreursIsolesBrutes.filter((e) => !estTableObsolète(e?.table))
+        : [];
 
       const estCleRelationTemporaire = (cle) =>
         typeof cle === 'string' && (cle === 'id' || cle.startsWith('id_') || cle.endsWith('_id'));
@@ -690,8 +716,20 @@ export const localSync = {
         if (!obj || typeof obj !== 'object') return obj;
         const propre = { ...obj };
 
+        // Supprimer les marqueurs internes UI/cache (ex: _horsLigne) qui n'existent pas en base
+        Object.keys(propre).forEach((key) => {
+          if (key.startsWith('_')) {
+            delete propre[key];
+          }
+        });
+
         if (tableCourante === 'mouvements_stock' && 'prix_unitaire' in propre) {
           delete propre.prix_unitaire;
+        }
+
+        // Retirer les colonnes absentes du schéma sur commandes_livraison_en_tete (ex: email_utilisateur)
+        if (tableCourante === 'commandes_livraison_en_tete' && 'email_utilisateur' in propre) {
+          delete propre.email_utilisateur;
         }
 
         Object.keys(propre).forEach((key) => {
@@ -712,6 +750,10 @@ export const localSync = {
 
       for (const item of queueTriee) {
         const { table, action, payload } = item;
+
+        if (estTableObsolète(table)) {
+          continue;
+        }
 
         if (item.nextRetryAt && item.nextRetryAt > Date.now()) {
           nouvelleQueue.push(item);
@@ -756,9 +798,26 @@ export const localSync = {
             aExpire = Boolean(res?.timeout);
             error = res?.error || null;
           } else {
-            const payloadFinal = Array.isArray(payload)
+            let payloadFinal = Array.isArray(payload)
               ? payload.map((itemTab) => nettoyerPayload(table, itemTab))
               : nettoyerPayload(table, payload);
+
+            // Garde ciblée : filtrer les lignes orphelines sur commandes_livraison_lignes
+            if (table === 'commandes_livraison_lignes') {
+              const lignes = Array.isArray(payloadFinal) ? payloadFinal : [payloadFinal];
+              const lignesValides = lignes.filter((l) => {
+                const idCmd = l?.id_commande;
+                return (
+                  idCmd &&
+                  !String(idCmd).startsWith('local_') &&
+                  !String(idCmd).startsWith('temp_')
+                );
+              });
+              if (lignesValides.length === 0) {
+                continue;
+              }
+              payloadFinal = Array.isArray(payloadFinal) ? lignesValides : lignesValides[0];
+            }
 
             const conflitEffectif =
               table === 'mouvements_stock' && extraireCleIdempotencePayload(payloadFinal)
@@ -802,7 +861,14 @@ export const localSync = {
             errCode === '42501' ||
             /row-level security policy|permission denied for table/i.test(errMessage);
           if (estErreurRlsNonRejouable) {
-            console.error(`⛔ Erreur RLS non rejouable (${table}) :`, errMessage);
+            if (table === 'commandes_livraison_lignes') {
+              console.warn(
+                '⚠️ RLS ignorée sur commandes_livraison_lignes (déjà gérée ou orpheline) :',
+                errMessage
+              );
+            } else {
+              console.error(`⛔ Erreur RLS non rejouable (${table}) :`, errMessage);
+            }
             erreursIsoles.push({
               ...item,
               retries: MAX_RETRIES,
@@ -861,6 +927,8 @@ export const localSync = {
 
       if (erreursIsoles.length > 0) {
         localStorage.setItem(cleErr, JSON.stringify(erreursIsoles.slice(-100)));
+      } else {
+        localStorage.removeItem(cleErr);
       }
 
       if (nouvelleQueue.length > 0) {

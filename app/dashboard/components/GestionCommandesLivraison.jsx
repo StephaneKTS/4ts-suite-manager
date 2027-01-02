@@ -786,7 +786,7 @@ if (Array.isArray(cloturesLocales) && cloturesLocales.length > 0) setCloturesEff
         recupererToutSansLimite(() => supabase.from('roles').select('*')),
         recupererToutSansLimite(() => supabase.from('grille_tarifaire_livraison').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel)),
         recupererToutSansLimite(() => supabase.from('mouvements_stock').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: true })),
-        recupererToutSansLimite(() => supabase.from('approvisionnements').select('*').eq('id_entreprise', currentEntId).order('created_at', { ascending: true })),
+recupererToutSansLimite(() => supabase.from('mouvements_stock').select('*').eq('id_entreprise', currentEntId).in('type_mouvement', ['ENTREE', 'ENTREE_STOCK', 'APPROVISIONNEMENT']).order('created_at', { ascending: true })),
         recupererToutSansLimite(() => supabase.from('caisses').select('*').eq('id_entreprise', currentEntId)),
         recupererToutSansLimite(() => supabase.from('comptes_comptables').select('*').eq('id_entreprise', currentEntId)),
         recupererToutSansLimite(() => supabase.from('clotures_caisses').select('*').eq('id_entreprise', currentEntId).eq('module', moduleActuel).order('created_at', { ascending: false }))
@@ -957,7 +957,12 @@ if (commandesFusionnees.length > 0 || !fileAttenteActive) {
       rafraichirCompteurNonSynchro(currentEntId);
       const cmdsCache = localSync.recupererDonneesLocales(`commandes_livraison_${currentEntId}`, { ignorerExpiration: true });
       if (Array.isArray(cmdsCache) && cmdsCache.length > 0) {
-        setCommandes(cmdsCache.filter(c => !commandesSupprimeesIdsRef.current.has(String(c.id))));
+        const cmdsFiltrees = filtrerListePartenaire(
+          cmdsCache.filter(c => !commandesSupprimeesIdsRef.current.has(String(c.id))),
+          partenaireScope,
+          'id_partenaire'
+        );
+        setCommandes(cmdsFiltrees);
       }
     };
 
@@ -1277,6 +1282,7 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
         p_entreprise_id: currentEntId,
         p_depot_id: depotCibleEffectif || null,
         p_emplacement_id: empIdCible || null,
+        p_module: 'LIVRAISON',
       }),
       4000
     );
@@ -1307,6 +1313,153 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
 
   return stocksArticlesCache[cleCache] ?? stockLocal;
   };
+const notifierStockArticles = (entId, listeMouvements, payload = {}) => {
+  if (typeof window === 'undefined') return;
+
+  const opts =
+    entId && typeof entId === 'object' && !Array.isArray(entId)
+      ? entId
+      : payload && typeof payload === 'object'
+        ? payload
+        : {};
+
+  const idEntrepriseFinal = String(
+    (entId && typeof entId === 'object' && !Array.isArray(entId) ? opts.idEntreprise : entId) ||
+      entrepriseId ||
+      propEntrepriseId ||
+      '4TS-234321'
+  ).trim();
+  if (!idEntrepriseFinal) return;
+
+  const moduleFinal = String(opts.module || moduleActuel || 'LIVRAISON')
+    .trim()
+    .toUpperCase();
+
+  const mouvementsFinal = Array.isArray(listeMouvements)
+    ? listeMouvements
+    : Array.isArray(opts.mouvements)
+      ? opts.mouvements
+      : null;
+
+  const cleMouvModule = `mouvements_stock_${idEntrepriseFinal}_${moduleFinal}`;
+  const cleArticlesCache = `articles_${idEntrepriseFinal}_${moduleFinal}`;
+  const cleArticlesStockCache = `articles_stock_${idEntrepriseFinal}_${moduleFinal}`;
+  const canalSync = `sync-stock-articles-${idEntrepriseFinal}-${moduleFinal}`;
+
+  if (mouvementsFinal) {
+    try {
+      localStorage.setItem(
+        cleMouvModule,
+        JSON.stringify({ data: mouvementsFinal, ts: Date.now() })
+      );
+    } catch (e) {}
+  }
+
+  const lignes = Array.isArray(opts.lignes) ? opts.lignes : [];
+  const statut = opts.statut ?? null;
+  const idsCibles = new Set(
+    (Array.isArray(opts.articleIds) ? opts.articleIds : [])
+      .concat(lignes.map((l) => l && (l.id_article ?? l.article_id ?? l.id)))
+      .filter(Boolean)
+      .map((v) => String(v))
+  );
+
+  let articlesMaj = null;
+  try {
+    const brutArticles =
+      localStorage.getItem(cleArticlesStockCache) || localStorage.getItem(cleArticlesCache);
+    const parsedArticles = brutArticles ? JSON.parse(brutArticles) : null;
+    const listeArticles = Array.isArray(parsedArticles)
+      ? parsedArticles
+      : parsedArticles && Array.isArray(parsedArticles.data)
+        ? parsedArticles.data
+        : null;
+
+    if (
+      listeArticles &&
+      lignes.length > 0 &&
+      String(statut || '').toUpperCase() === 'LIVRÉ'
+    ) {
+      const deltaParArticle = new Map();
+      lignes.forEach((l) => {
+        const aid = String((l && (l.id_article ?? l.article_id ?? l.id)) || '').trim();
+        const qte = Number((l && (l.quantite ?? l.qte)) || 0);
+        if (aid && !Number.isNaN(qte) && qte > 0) {
+          deltaParArticle.set(aid, (deltaParArticle.get(aid) || 0) + qte);
+        }
+      });
+
+      articlesMaj = listeArticles.map((art) => {
+        const aid = String((art && (art.id_article ?? art.id)) || '').trim();
+        const delta = deltaParArticle.get(aid);
+        if (!delta) return art;
+        const stockActuel = Number((art && (art.Quantite_Stock ?? art.quantite_stock)) || 0);
+        const nouveauStock = Math.max(0, stockActuel - delta);
+        const maj = Object.assign({}, art);
+        if ('Quantite_Stock' in maj || !('quantite_stock' in maj)) {
+          maj.Quantite_Stock = nouveauStock;
+        }
+        if ('quantite_stock' in maj || !('Quantite_Stock' in maj)) {
+          maj.quantite_stock = nouveauStock;
+        }
+        return maj;
+      });
+
+      localStorage.setItem(cleArticlesCache, JSON.stringify(articlesMaj));
+      localStorage.setItem(cleArticlesStockCache, JSON.stringify(articlesMaj));
+    }
+  } catch (e) {}
+
+  const detailEvent = Object.assign({}, opts, {
+    idEntreprise: idEntrepriseFinal,
+    module: moduleFinal,
+    articleIds: Array.from(idsCibles),
+    ts: Date.now(),
+  });
+
+  try {
+    localStorage.setItem(
+      `dernier_sync_stock_${idEntrepriseFinal}_${moduleFinal}`,
+      JSON.stringify(detailEvent)
+    );
+    window.dispatchEvent(
+      new CustomEvent('4ts:commande-livraison-updated', { detail: detailEvent })
+    );
+
+    if (articlesMaj) {
+      const payloadArticles = {
+        type: 'ARTICLES_STOCK_UPDATED',
+        entrepriseId: idEntrepriseFinal,
+        module: moduleFinal,
+        articles: articlesMaj,
+        articleIds: Array.from(idsCibles),
+        ts: Date.now(),
+      };
+      window.dispatchEvent(
+        new CustomEvent('articles-stock-updated', { detail: payloadArticles })
+      );
+      window.dispatchEvent(
+        new CustomEvent('mouvement-stock-mis-a-jour', { detail: payloadArticles })
+      );
+    }
+  } catch (e) {}
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const bc = new BroadcastChannel(canalSync);
+      bc.postMessage({
+        type: 'ARTICLES_STOCK_UPDATED',
+        entrepriseId: idEntrepriseFinal,
+        module: moduleFinal,
+        articles: articlesMaj || undefined,
+        commande: detailEvent,
+        articleIds: Array.from(idsCibles),
+        ts: Date.now(),
+      });
+      bc.close();
+    } catch (e) {}
+  }
+};
 
   const executerChangementStatutRapide = async (cmd, nouveauStatut) => {
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
@@ -1353,7 +1506,12 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
       const payloadStatut = { id: cmd.id, id_entreprise: currentEntId, statut: nouveauStatut, statut_commande: nouveauStatut };
       let syncDifferee = !estEnLigne;
 
-      if (estEnLigne) {
+      const estIdLocalCmd =
+        !cmd?.id ||
+        String(cmd.id).startsWith('local_') ||
+        String(cmd.id).startsWith('temp_');
+
+      if (estEnLigne && !estIdLocalCmd) {
         const resUp = await localSync.avecTimeout(
           supabase
             .from('commandes_livraison_en_tete')
@@ -1361,11 +1519,20 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
             .eq('id', cmd.id),
           6000
         );
+        console.warn('[DIAG_STATUT_RAPIDE]', {
+          cmdId: cmd.id,
+          currentEntId,
+          nouveauStatut,
+          timeout: Boolean(resUp?.timeout),
+          error: resUp?.error || null,
+          status: resUp?.status ?? null,
+        });
         if (resUp?.timeout || resUp?.error) {
           syncDifferee = true;
           localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', payloadStatut, { idEntreprise: currentEntId });
         }
       } else {
+        syncDifferee = true;
         localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', payloadStatut, { idEntreprise: currentEntId });
       }
 
@@ -1375,98 +1542,130 @@ const cleCache = `${String(articleId || '').trim()}|${depotCibleEffectif || ''}|
 
       let nouveauxMouvements = [...mouvements];
 
-      if (!estSansStockage && etaitDejaLivre && !estLivreVerif && cmd.numero_commande) {
-        const motifLivraison = `LIVRAISON EFFECTIVE ${cmd.numero_commande}`;
+     if (!estSansStockage && etaitDejaLivre && !estLivreVerif) {
+    nouveauxMouvements = nouveauxMouvements.filter((m) => {
+      const memeModule = !m.module || String(m.module).toUpperCase() === moduleActuel;
+      const estSortieLiee =
+        String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
+        !estIdLocalCmd &&
+        String(m.id_commande || '') === String(cmd.id);
+      return !(memeModule && estSortieLiee);
+    });
 
-        nouveauxMouvements = nouveauxMouvements.filter((m) => {
-          const memeModule = !m.module || String(m.module).toUpperCase() === moduleActuel;
-          const estSortieLiee =
-            String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
-            String(m.motif_remarque || '').includes(motifLivraison);
-          return !(memeModule && estSortieLiee);
-        });
+    if (estEnLigne && !estIdLocalCmd) {
+      const resDel = await localSync.avecTimeout(
+        supabase
+          .from('mouvements_stock')
+          .delete()
+          .eq('id_entreprise', currentEntId)
+          .eq('module', moduleActuel)
+          .eq('id_commande', cmd.id)
+          .eq('type_mouvement', 'SORTIE'),
+        6000
+      );
+      if (resDel?.timeout || resDel?.error) {
+        syncDifferee = true;
+        localSync.ajouterFileAttente(
+          'DELETE_SORTIE_COMMANDE',
+          'mouvements_stock',
+          { id_entreprise: currentEntId, module: moduleActuel, id_commande: cmd.id },
+          { idEntreprise: currentEntId }
+        );
+      }
+    } else if (!estIdLocalCmd) {
+      syncDifferee = true;
+      localSync.ajouterFileAttente(
+        'DELETE_SORTIE_COMMANDE',
+        'mouvements_stock',
+        { id_entreprise: currentEntId, module: moduleActuel, id_commande: cmd.id },
+        { idEntreprise: currentEntId }
+      );
+    }
+  }
 
-        if (estEnLigne) {
-          const resDel = await localSync.avecTimeout(
+      if (!estSansStockage && estLivreVerif && !etaitDejaLivre) {
+    const estSuperviseurCmd = estUnSuperviseur(cmd.vendeur_livreur);
+    const empIdTrouve = estSuperviseurCmd ? null : trouverIdEmplacementLivreur(cmd.vendeur_livreur);
+    const depotSourceMvt = cmd.id_depot || (depotId !== 'AUCUN_DEPOT' ? depotId : (partObj?.id_depot || (depots[0]?.id || null)));
+    const estIdCmdLocal =
+      !cmd?.id ||
+      String(cmd.id).startsWith('local_') ||
+      String(cmd.id).startsWith('temp_');
+
+    for (const item of lignesCmd) {
+      const itemArtId = String(item.id_article ?? item.article_id ?? '').trim();
+      const articleConcerne = articles.find(a => String(a.id_article ?? a.id) === itemArtId);
+      const estSuiviArticle = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
+
+      if (estSuiviArticle !== false && estSuiviArticle !== 0) {
+        const payloadMouvement = {
+          id_entreprise: currentEntId,
+          id_commande: estIdCmdLocal ? null : cmd.id,
+          id_partenaire: cmd.id_partenaire || null,
+          module: moduleActuel,
+          type_mouvement: 'SORTIE',
+          id_depot_source: depotSourceMvt,
+          id_emplacement_source: empIdTrouve,
+          id_depot_destination: null,
+          id_article: itemArtId,
+          quantite: Math.abs(Math.round(Number(item.quantite || 0))),
+          reference: cmd.numero_commande || null,
+          motif_remarque: `LIVRAISON EFFECTIVE ${cmd.numero_commande} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
+          created_at: `${dateCmdNorm}T12:00:00`,
+        };
+
+        if (estEnLigne && !estIdCmdLocal) {
+          await localSync.avecTimeout(
             supabase
               .from('mouvements_stock')
               .delete()
               .eq('id_entreprise', currentEntId)
               .eq('module', moduleActuel)
-              .eq('type_mouvement', 'SORTIE')
-              .ilike('motif_remarque', `${motifLivraison}%`),
+              .eq('id_commande', cmd.id)
+              .eq('id_article', itemArtId)
+              .eq('type_mouvement', 'SORTIE'),
             6000
           );
-          if (resDel?.timeout || resDel?.error) {
+
+          const resIns = await localSync.avecTimeout(
+            supabase
+              .from('mouvements_stock')
+              .insert(payloadMouvement)
+              .select()
+              .single(),
+            6000
+          );
+
+          if (resIns?.data) {
+            nouveauxMouvements.push(resIns.data);
+          } else {
             syncDifferee = true;
-            localSync.ajouterFileAttente(
-              'DELETE_SORTIE_COMMANDE',
-              'mouvements_stock',
-              { id_entreprise: currentEntId, module: moduleActuel, motif_prefix: motifLivraison },
-              { idEntreprise: currentEntId }
-            );
+            localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', {
+              id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              ...payloadMouvement,
+            }, { idEntreprise: currentEntId });
           }
         } else {
-          localSync.ajouterFileAttente(
-            'DELETE_SORTIE_COMMANDE',
-            'mouvements_stock',
-            { id_entreprise: currentEntId, module: moduleActuel, motif_prefix: motifLivraison },
-            { idEntreprise: currentEntId }
-          );
+          const mvtLocal = {
+            id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            ...payloadMouvement,
+          };
+          nouveauxMouvements.push(mvtLocal);
+          localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', mvtLocal, { idEntreprise: currentEntId });
         }
       }
-
-      if (!estSansStockage && estLivreVerif && !etaitDejaLivre) {
-        const estSuperviseurCmd = estUnSuperviseur(cmd.vendeur_livreur);
-        const empIdTrouve = estSuperviseurCmd ? null : trouverIdEmplacementLivreur(cmd.vendeur_livreur);
-        const depotSourceMvt = cmd.id_depot || (depotId !== 'AUCUN_DEPOT' ? depotId : (partObj?.id_depot || (depots[0]?.id || null)));
-
-        for (const item of lignesCmd) {
-          const itemArtId = String(item.id_article ?? item.article_id ?? '').trim();
-          const articleConcerne = articles.find(a => String(a.id_article ?? a.id) === itemArtId);
-          const estSuiviArticle = articleConcerne ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true) : true;
-
-          if (estSuiviArticle !== false && estSuiviArticle !== 0) {
-            const estIdCmdLocal =
-  String(cmd.id || '').startsWith('local_') ||
-  String(cmd.id || '').startsWith('temp_');
-
-const payloadMouvement = {
-  id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-  id_entreprise: currentEntId,
-  id_commande: estIdCmdLocal ? null : cmd.id,
-  module: moduleActuel,
-  type_mouvement: 'SORTIE',
-  id_depot_source: depotSourceMvt,
-  id_emplacement_source: empIdTrouve,
-  id_depot_destination: null,
-  id_article: itemArtId,
-  quantite: Math.round(Number(item.quantite || 0)),
-  motif_remarque: `LIVRAISON EFFECTIVE ${cmd.numero_commande} (${partObj ? (partObj.nom_fournisseur || partObj.nom) : ''})`,
-  created_at: `${dateCmdNorm}T12:00:00`,
-};
-
-            nouveauxMouvements.push(payloadMouvement);
-
-            if (!syncDifferee && estEnLigne) {
-              const resMvt = await localSync.avecTimeout(
-                supabase.from('mouvements_stock').insert([payloadMouvement]),
-                6000
-              );
-              if (resMvt?.timeout || resMvt?.error) {
-                syncDifferee = true;
-                localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', payloadMouvement, { idEntreprise: currentEntId });
-              }
-            } else {
-              localSync.ajouterFileAttente('UPSERT', 'mouvements_stock', payloadMouvement, { idEntreprise: currentEntId });
-            }
-          }
-        }
-      }
+    }
+  }
 
       setMouvements(nouveauxMouvements);
       localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, nouveauxMouvements);
       rafraichirCompteurNonSynchro(currentEntId);
+setStocksArticlesCache({});
+      notifierStockArticles(currentEntId, nouveauxMouvements, {
+        source: 'changement-statut-rapide',
+        commandeId: cmd.id,
+        statut: nouveauStatut,
+      });
 
       if (syncDifferee) {
         setModalDoublonMessage(`Statut mis à jour en local (${nouveauStatut}). La synchronisation cloud s'effectuera automatiquement dès le rétablissement du réseau.`);
@@ -1736,12 +1935,13 @@ const payloadMouvement = {
     ''
   ).trim().toUpperCase();
 
-  const estPartenaireConnecte = Boolean(
+  const estPartenaireActif = Boolean(
+    estPartenaireConnecte ||
     permissions?.est_partenaire ||
     roleEffectif === 'PARTENAIRE'
   );
 
-  if (!estPartenaireConnecte && !livreurEstRenseigne) {
+  if (!estPartenaireActif && !livreurEstRenseigne) {
     setModalDoublonMessage('La sélection du livreur est obligatoire avant de continuer.');
     return;
   }
@@ -2030,7 +2230,11 @@ stockDisp = await recupererStockReelRPC(idArt, livreurPourStock, idPartenaire, d
       });
       setMouvements(mouvementsMaj);
       localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, mouvementsMaj);
-
+setStocksArticlesCache({});
+      notifierStockArticles(currentEntId, mouvementsMaj, {
+        source: 'suppression-commande',
+        commandeId: cmdId,
+      });
       const estIdLocal = String(cmdId).startsWith('local_') || String(cmdId).startsWith('temp_');
       let erreurServeur = null;
 
@@ -2314,59 +2518,29 @@ stockDisp = await recupererStockReelRPC(idArt, livreurPourStock, idPartenaire, d
           }
         } else {
           rpcReussie = true;
-          const estSuperviseurCmd = estUnSuperviseur(livreurAssigne);
-          const empIdLivreur = estSuperviseurCmd ? null : trouverIdEmplacementLivreur(livreurAssigne);
-          const nomPartenaire = partObj ? (partObj.nom_fournisseur || partObj.nom || '') : '';
-          const motifLivraison = `LIVRAISON EFFECTIVE ${numeroComplet} (${nomPartenaire})`;
+const idCommandePersiste =
+  resRpc?.data?.id ||
+  (commandeEnEdition &&
+  !String(commandeEnEdition.id || '').startsWith('local_') &&
+  !String(commandeEnEdition.id || '').startsWith('temp_')
+    ? commandeEnEdition.id
+    : null);
 
-          const mouvementsMaj = mouvements.filter((m) => {
-            const memeModule = !m.module || String(m.module).toUpperCase() === moduleActuel;
-            const motifActuel = String(m.motif_remarque || '');
-            const lieeCmd =
-              String(m.type_mouvement || '').toUpperCase() === 'SORTIE' &&
-              (motifActuel.includes(numeroComplet) ||
-                motifActuel.includes(`LIVRAISON EFFECTIVE ${numeroComplet}`));
-            return !(memeModule && lieeCmd);
-          });
-
-          if (!partenaireSansStockage && estLivreVerif) {
-            for (const item of lignesSaisies) {
-              const itemArtId = String(item.id_article ?? item.article_id ?? '').trim();
-              const articleConcerne = articles.find(
-                (a) => String(a.id_article ?? a.id) === itemArtId
-              );
-              const estSuiviArticle = articleConcerne
-                ? (articleConcerne.suivi_stock ?? articleConcerne.Suivi_Stock ?? true)
-                : true;
-
-              if (estSuiviArticle !== false && estSuiviArticle !== 0) {
-                mouvementsMaj.push({
-                  id: `local_mvt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                  id_entreprise: currentEntId,
-                  module: moduleActuel,
-                  type_mouvement: 'SORTIE',
-                  id_depot_source: depotSourceMvt,
-                  id_emplacement_source: empIdLivreur,
-                  id_depot_destination: null,
-                  id_article: itemArtId,
-                  quantite: Math.round(Number(item.quantite || 0)),
-                  motif_remarque: motifLivraison,
-                  vendeur_livreur: livreurAssigne,
-                  created_at: `${dateNormalisee}T12:00:00`,
-                });
-              }
-            }
-          }
-
-          setMouvements(mouvementsMaj);
-          localSync.sauvegarderDonneesLocales(`mouvements_stock_${currentEntId}`, mouvementsMaj);
-        }
-      } else {
-        localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', commandeLocaleObj, { idEntreprise: currentEntId });
-        if (payloadLignes.length > 0) {
-          localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_lignes', lignesMapMaj[idCommandeEffectif], { idEntreprise: currentEntId });
-        }
+setStocksArticlesCache({});
+await chargerDonnees(nombreMaxServeur);
+notifierStockArticles(currentEntId, null, {
+  source: 'sauvegarde-commande',
+  commandeId: idCommandePersiste,
+  numeroCommande: numeroComplet,
+  statut: statutCommandeSaisi,
+});
       }
+    } else {
+      localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_en_tete', commandeLocaleObj, { idEntreprise: currentEntId });
+      if (payloadLignes.length > 0) {
+        localSync.ajouterFileAttente('UPSERT', 'commandes_livraison_lignes', lignesMapMaj[idCommandeEffectif], { idEntreprise: currentEntId });
+      }
+    }
 
       if (dateNormalisee < filtreDateDebut) {
         setFiltreDateDebut(dateNormalisee);
@@ -2940,7 +3114,7 @@ stockDisp = await recupererStockReelRPC(idArt, livreurPourStock, idPartenaire, d
     if (!clotureEnEdition || sauvegardeEnCours) return;
     setSauvegardeEnCours(true);
     const currentEntId = entrepriseId || propEntrepriseId || '4TS-234321';
-    const estEnLigne = typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true;
+    const estEnLigne = await verifierConnexionSupabase(currentEntId);
 
     try {
       const nouveauVerse = parseFloat(verseModifieCloture) || 0;

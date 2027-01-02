@@ -9,6 +9,70 @@ const TAILLE_PAGE_SUPABASE = 1000;
 const MAX_PAGES_SUPABASE = 2000;
 const DUREE_FRAICHEUR_FLUX_MS = 2 * 60 * 1000;
 
+const CLE_EVENEMENTS_COMMANDE_STOCK = [
+  '4ts:commande-validee',
+  '4ts:commande-annulee',
+  '4ts:commande-livraison-updated',
+  '4ts:livraison-statut-updated',
+];
+
+const normaliserStatutCommande = (statut) =>
+  String(statut || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const cleDeduplicationMouvement = (m) => {
+  if (!m) return '';
+  if (m.id !== undefined && m.id !== null && String(m.id).trim() !== '') {
+    return `id:${String(m.id).trim()}`;
+  }
+  return [
+    String(m.id_entreprise || '').trim(),
+    String(m.id_commande || '').trim(),
+    String(m.id_article || '').trim(),
+    String(m.type_mouvement || '').trim().toUpperCase(),
+    String(m.reference || m.motif_remarque || '').trim(),
+    String(Math.abs(Number(m.quantite || 0))),
+  ].join('|');
+};
+
+const fusionnerMouvementsDedoublonnes = (listeExistante = [], nouveauxMouvements = []) => {
+  const map = new Map();
+
+  for (const m of listeExistante) {
+    const cle = cleDeduplicationMouvement(m);
+    if (cle) map.set(cle, m);
+  }
+
+  for (const m of nouveauxMouvements) {
+    const cle = cleDeduplicationMouvement(m);
+    if (!cle) continue;
+
+    if (m.id !== undefined && m.id !== null && m.id_commande && m.id_article) {
+      for (const [k, val] of map.entries()) {
+        if (
+          !k.startsWith('id:') &&
+          String(val.id_commande || '') === String(m.id_commande) &&
+          String(val.id_article || '') === String(m.id_article) &&
+          String(val.type_mouvement || '').toUpperCase() === String(m.type_mouvement || '').toUpperCase()
+        ) {
+          map.delete(k);
+        }
+      }
+    }
+
+    map.set(cle, { ...(map.get(cle) || {}), ...m });
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    const da = new Date(a.created_at || 0).getTime();
+    const db = new Date(b.created_at || 0).getTime();
+    return da - db;
+  });
+};
+
 export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMode = false }) {
   const [articles, setArticles] = useState([]);
   const [depots, setDepots] = useState([]);
@@ -16,7 +80,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
   const [utilisateurs, setUtilisateurs] = useState([]);
   const [familles, setFamilles] = useState([]);
   const [mouvements, setMouvements] = useState([]);
-  const [approvisionnements, setApprovisionnements] = useState([]);
   const [entrepriseInfo, setInfosEntreprise] = useState(null);
 
   // 📄 États de pagination UI
@@ -31,7 +94,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     ouverte: false,
     titre: '',
     message: '',
-    type: 'info', // 'confirmation', 'succes', 'erreur'
+    type: 'info',
     onConfirmer: null,
   });
 
@@ -54,7 +117,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
   const obtenirModuleActuel = () => {
     if (typeof window !== 'undefined') {
-      return (localStorage.getItem('module_actif') || 'BOUTIQUE').toUpperCase();
+      const brut = String(localStorage.getItem('module_actif') || 'BOUTIQUE').trim().toUpperCase();
+      return brut === 'LIVRAISON' ? 'LIVRAISON' : 'BOUTIQUE';
     }
     return 'BOUTIQUE';
   };
@@ -261,7 +325,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     suivi_stock: true,
   });
 
-  // 🧩 Helpers tolérants pour le rattachement Dépôt / Partenaire sur les mouvements
   const obtenirPartenaireMouvement = (m) =>
     String(m?.id_partenaire ?? m?.partenaire_id ?? '').trim();
 
@@ -274,7 +337,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return src === cible || dst === cible || part === cible;
   };
 
-  // 🔄 Chargement paginé complet sur Supabase (contourne la limite par défaut de 1000 lignes)
   const chargerToutesLesPagesSupabase = async (construireRequete) => {
     let toutesLesLignes = [];
     let page = 0;
@@ -300,7 +362,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return { data: toutesLesLignes, error: null };
   };
 
-  // Nettoyage des éléments obsolètes dans la file d'attente locale
   const nettoyerFileAttenteSync = () => {
     if (typeof window === 'undefined') return;
     try {
@@ -325,30 +386,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           localStorage.setItem(cle, JSON.stringify(listeNettoyee));
         }
       }
-    } catch {
-      // Ignorer silencieusement les erreurs de parsing
-    }
+    } catch {}
   };
-
-  // Pré-parsing mémoïsé des détails JSON d'approvisionnements pour accélérer les calculs
-  const approvisionnementsParsed = useMemo(() => {
-    return approvisionnements.map((app) => {
-      let listArt = [];
-      if (typeof app.details_articles === 'string') {
-        try {
-          listArt = JSON.parse(app.details_articles);
-        } catch {
-          listArt = [];
-        }
-      } else if (Array.isArray(app.details_articles)) {
-        listArt = app.details_articles;
-      }
-      return {
-        ...app,
-        _parsedArticles: Array.isArray(listArt) ? listArt : [],
-      };
-    });
-  }, [approvisionnements]);
 
   const toutesLesSuggestionsArticles = useMemo(() => {
     return Array.from(
@@ -414,7 +453,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return '-';
   };
 
-  // 🛡️ Requête sécurisée sur la table `entreprises` (résout définitivement l'erreur 400 UUID vs Texte)
   const recupererInfosEntrepriseSecurise = async (idCible) => {
     if (!idCible) return null;
     const estUuid =
@@ -436,7 +474,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           .select('*')
           .eq('id_entreprise', idCible)
           .maybeSingle();
-
         if (!errCodeEntreprise && dataCodeEntreprise) return dataCodeEntreprise;
 
         const { data: dataCode, error: errCode } = await supabase
@@ -444,7 +481,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           .select('*')
           .eq('code_entreprise', idCible)
           .maybeSingle();
-
         if (!errCode && dataCode) return dataCode;
 
         const { data: dataIdText, error: errIdText } = await supabase
@@ -452,12 +488,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           .select('*')
           .eq('id', idCible)
           .maybeSingle();
-
         if (!errIdText && dataIdText) return dataIdText;
       }
-    } catch {
-      // Tolérance silencieuse
-    }
+    } catch {}
     return null;
   };
 
@@ -468,7 +501,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const cleEmp = `emplacements_stock_${entrepriseId}_${moduleActuel}`;
       const cleUsers = `utilisateurs_${entrepriseId}`;
       const cleMouv = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
-      const cleAppro = `approvisionnements_${entrepriseId}_${moduleActuel}`;
       const cleEnt = `entreprise_info_${entrepriseId}`;
 
       const familleLocale = localSync.recupererDonneesLocales(cleFam, {
@@ -491,10 +523,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         ignorerExpiration: true,
         idEntreprise: entrepriseId,
       });
-      const approvisionnementsLocaux = localSync.recupererDonneesLocales(cleAppro, {
-        ignorerExpiration: true,
-        idEntreprise: entrepriseId,
-      });
       const entrepriseLocale = localSync.recupererDonneesLocales(cleEnt, {
         ignorerExpiration: true,
         idEntreprise: entrepriseId,
@@ -514,7 +542,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       if (emplacementsLocaux) setEmplacements(emplacementsLocaux);
       if (utilisateursLocaux) setUtilisateurs(utilisateursLocaux);
       if (mouvementsLocaux) setMouvements(mouvementsLocaux);
-      if (approvisionnementsLocaux) setApprovisionnements(approvisionnementsLocaux);
       if (entrepriseLocale) setInfosEntreprise(entrepriseLocale);
 
       if (typeof window !== 'undefined' && !navigator.onLine) {
@@ -525,12 +552,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         !forcerReseau &&
         typeof localSync.estCacheFrais === 'function' &&
         localSync.estCacheFrais(cleMouv, DUREE_FRAICHEUR_FLUX_MS, entrepriseId) &&
-        localSync.estCacheFrais(cleAppro, DUREE_FRAICHEUR_FLUX_MS, entrepriseId) &&
         Array.isArray(mouvementsLocaux) &&
         mouvementsLocaux.length > 0;
 
       try {
-        const [dataEnt, resFam, resDep, resEmp, resUsers, resMouv, resAppro] = await Promise.all([
+        const [dataEnt, resFam, resDep, resEmp, resUsers, resMouv] = await Promise.all([
           recupererInfosEntrepriseSecurise(entrepriseId),
           supabase
             .from('familles_articles')
@@ -557,21 +583,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             : chargerToutesLesPagesSupabase((debut, fin) =>
                 supabase
                   .from('mouvements_stock')
-                  .select('*')
-                  .eq('id_entreprise', entrepriseId)
-                  .eq('module', moduleActuel)
-                  .order('created_at', { ascending: true })
-                  .range(debut, fin)
-              ),
-          fluxFrais
-            ? Promise.resolve({
-                data: approvisionnementsLocaux,
-                error: null,
-                ignoreCacheWrite: true,
-              })
-            : chargerToutesLesPagesSupabase((debut, fin) =>
-                supabase
-                  .from('approvisionnements')
                   .select('*')
                   .eq('id_entreprise', entrepriseId)
                   .eq('module', moduleActuel)
@@ -624,14 +635,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             localSync.sauvegarderDonneesLocales(cleMouv, listeMouv, 1000, entrepriseId);
           }
         }
-
-        if (!resAppro.error) {
-          const listeAppro = resAppro.data || [];
-          setApprovisionnements(listeAppro);
-          if (!resAppro.ignoreCacheWrite) {
-            localSync.sauvegarderDonneesLocales(cleAppro, listeAppro, 1000, entrepriseId);
-          }
-        }
       } catch (err) {
         console.warn('Mode hors-ligne ou échec réseau sur les références :', err.message);
       }
@@ -639,8 +642,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     [entrepriseId, moduleActuel]
   );
 
-  const chargerArticles = useCallback(async () => {
-    setChargement(true);
+  const chargerArticles = useCallback(async ({ silencieux = false } = {}) => {
+    if (!silencieux) {
+      setChargement(true);
+    }
+
     const articlesLocaux = localSync.recupererDonneesLocales(cleCacheArticles, {
       ignorerExpiration: true,
       idEntreprise: entrepriseId,
@@ -650,7 +656,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
 
     if (typeof window !== 'undefined' && !navigator.onLine) {
-      setChargement(false);
+      if (!silencieux) {
+        setChargement(false);
+      }
       return;
     }
 
@@ -673,7 +681,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     } catch (err) {
       console.warn('Mode hors-ligne ou échec réseau :', err.message);
     } finally {
-      setChargement(false);
+      if (!silencieux) {
+        setChargement(false);
+      }
     }
   }, [cleCacheArticles, entrepriseId, moduleActuel, fusionnerArticlesAvecFileAttente]);
 
@@ -739,7 +749,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     viderFileAttenteArticlesStock,
   ]);
 
-  // 📡 Écoute directe de cleCacheArticles, BroadcastChannel (ARTICLES_STOCK_UPDATED), événements même-onglet et file d'attente locale
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -756,21 +765,96 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       }
     };
 
+    const appliquerPayloadCommandeOptimiste = (detail = {}) => {
+      const cmd = detail.commande || detail.data?.commande || null;
+      const idCmd = cmd?.id ?? detail.idCommande ?? detail.id_commande ?? null;
+      const lignes = Array.isArray(detail.lignes)
+        ? detail.lignes
+        : Array.isArray(cmd?.lignes)
+          ? cmd.lignes
+          : [];
+
+      const statutBrut = detail.statut ?? cmd?.statut ?? cmd?.statut_commande ?? '';
+      const statutNorm = normaliserStatutCommande(statutBrut);
+      const estSuppression =
+        detail.action === 'DELETE' ||
+        detail.supprimee === true ||
+        statutNorm === 'SUPPRIME' ||
+        statutNorm === 'ANNULE';
+
+      if (!idCmd && lignes.length === 0) return;
+
+      const idPartenaire = String(
+        cmd?.id_partenaire ?? cmd?.partenaire_id ?? detail.idPartenaire ?? ''
+      ).trim();
+      const idDepotSource = String(
+        cmd?.id_depot_source ?? cmd?.depot_id ?? detail.idDepotSource ?? ''
+      ).trim();
+      const idEmplacementSource = String(
+        cmd?.id_emplacement_source ?? cmd?.emplacement_id ?? ''
+      ).trim();
+      const idLivreur = String(cmd?.id_livreur ?? cmd?.livreur_id ?? '').trim();
+      const moduleCmd = String(cmd?.module || detail.module || moduleActuel).trim().toUpperCase();
+
+      setMouvements((prev) => {
+        const base = Array.isArray(prev) ? prev : [];
+        const sansAnciennesSorties = idCmd
+          ? base.filter(
+              (m) =>
+                !(
+                  String(m.id_commande || '') === String(idCmd) &&
+                  String(m.type_mouvement || '').toUpperCase() === 'SORTIE'
+                )
+            )
+          : base;
+
+        if (estSuppression || (statutNorm && statutNorm !== 'LIVRE')) {
+          return fusionnerMouvementsDedoublonnes([], sansAnciennesSorties);
+        }
+
+        if (lignes.length === 0) {
+          return sansAnciennesSorties;
+        }
+
+        const sortiesOptimistes = lignes
+          .filter((l) => l && (l.id_article || l.article_id) && Number(l.quantite || 0) > 0)
+          .map((l) => ({
+            id_entreprise: entrepriseId,
+            id_commande: idCmd,
+            id_article: String(l.id_article ?? l.article_id),
+            type_mouvement: 'SORTIE',
+            quantite: Math.abs(Number(l.quantite)),
+            module: moduleCmd,
+            id_partenaire: idPartenaire || null,
+            partenaire_id: idPartenaire || null,
+            id_depot_source: idDepotSource || null,
+            id_emplacement_source: idEmplacementSource || null,
+            id_livreur: idLivreur || null,
+            reference: cmd?.numero_commande || detail.numeroCommande || 'CMD',
+            created_at: new Date().toISOString(),
+          }));
+
+        return fusionnerMouvementsDedoublonnes(sansAnciennesSorties, sortiesOptimistes);
+      });
+    };
+
     const declencherResyncComplete = (event) => {
       if (!actif) return;
       const detail = event?.detail || {};
-      const detailTenant = detail.idEntreprise ?? detail.entrepriseId;
+      const detailTenant = detail.idEntreprise ?? detail.entrepriseId ?? detail.id_entreprise;
       if (detailTenant && String(detailTenant) !== String(entrepriseId)) return;
 
       if (Array.isArray(detail.articles) && detail.articles.length > 0) {
         appliquerArticlesDistants(detail.articles);
       }
 
+      appliquerPayloadCommandeOptimiste(detail);
+
       if (timerSynchroLocale) clearTimeout(timerSynchroLocale);
       timerSynchroLocale = setTimeout(() => {
         if (!actif) return;
         chargerDonneesReference({ forcerReseau: true });
-        chargerArticles();
+        chargerArticles({ silencieux: true });
       }, 120);
     };
 
@@ -792,7 +876,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     const gererStorageExterne = (e) => {
       if (!e || !e.key) return;
       const cleMouvCourante = `mouvements_stock_${entrepriseId}_${moduleActuel}`;
-      const cleApproCourante = `approvisionnements_${entrepriseId}_${moduleActuel}`;
 
       if (e.key === cleCacheArticles) {
         const maj =
@@ -826,7 +909,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         const reFusion = fusionnerArticlesAvecFileAttente(articlesRef.current || []);
         articlesRef.current = reFusion;
         setArticles(reFusion);
-      } else if (e.key === cleMouvCourante || e.key === cleApproCourante) {
+      } else if (e.key === cleMouvCourante) {
         chargerDonneesReference({ forcerReseau: true });
       }
     };
@@ -851,14 +934,18 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       '4ts:mouvements-updated',
       '4ts:vente-validee',
       '4ts:facturation-updated',
-      '4ts:approvisionnements-updated',
     ];
 
     window.addEventListener('storage', gererStorageExterne);
     window.addEventListener('online', gererRetourConnexionQueue);
     window.addEventListener('focus', gererVisibiliteOuFocus);
     document.addEventListener('visibilitychange', gererVisibiliteOuFocus);
-    for (const evtName of evenementsStockLocaux) {
+    const tousEvenementsStock = [
+      ...evenementsStockLocaux,
+      ...CLE_EVENEMENTS_COMMANDE_STOCK,
+    ];
+
+    for (const evtName of tousEvenementsStock) {
       window.addEventListener(evtName, declencherResyncComplete);
     }
 
@@ -869,7 +956,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       window.removeEventListener('online', gererRetourConnexionQueue);
       window.removeEventListener('focus', gererVisibiliteOuFocus);
       document.removeEventListener('visibilitychange', gererVisibiliteOuFocus);
-      for (const evtName of evenementsStockLocaux) {
+      for (const evtName of tousEvenementsStock) {
         window.removeEventListener(evtName, declencherResyncComplete);
       }
       if (bc) bc.close();
@@ -886,27 +973,36 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     chargerArticles,
   ]);
 
-  // 🔄 Synchronisation temps réel (Supabase postgres_changes) + écoute de fin de synchro hors-ligne
   useEffect(() => {
     if (typeof window === 'undefined' || !entrepriseId) return;
 
     let actif = true;
     let timerRealtime = null;
 
-    const rafraichirDepuisRealtime = () => {
+    const rafraichirDepuisRealtime = (payload) => {
       if (!actif) return;
+
+      if (payload?.table === 'mouvements_stock') {
+        if (payload.eventType === 'DELETE' && payload.old?.id) {
+          setMouvements((prev) =>
+            (prev || []).filter((m) => String(m.id) !== String(payload.old.id))
+          );
+        } else if (payload.new) {
+          setMouvements((prev) => fusionnerMouvementsDedoublonnes(prev, [payload.new]));
+        }
+      }
+
       if (timerRealtime) clearTimeout(timerRealtime);
       timerRealtime = setTimeout(() => {
         if (!actif) return;
-        chargerArticles();
+        chargerArticles({ silencieux: true });
         chargerDonneesReference({ forcerReseau: true });
-      }, 200);
+      }, 120);
     };
 
     const tablesSurveillees = [
       'articles_stock',
       'mouvements_stock',
-      'approvisionnements',
       'familles_articles',
       'depots_stock',
       'emplacements_stock',
@@ -928,7 +1024,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           table,
           filter: `id_entreprise=eq.${entrepriseId}`,
         },
-        rafraichirDepuisRealtime
+        (payload) => rafraichirDepuisRealtime({ ...payload, table })
       );
     }
 
@@ -963,7 +1059,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     };
   }, [entrepriseId, moduleActuel, chargerArticles, chargerDonneesReference]);
 
-  // Remise à la page 1 dès que la recherche, un filtre, le tri ou la taille de page change
   useEffect(() => {
     setPageActuelle(1);
   }, [
@@ -1049,7 +1144,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     setAfficherModalOptions(false);
   };
 
-  // 🔄 Migration des images existantes vers Cloudinary et mise à jour de articles_stock.Photo
   const migrerImagesExistantesVersCloudinary = async () => {
     if (!permissions.modification) {
       setEtatModale({
@@ -1138,11 +1232,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               localSync.ajouterFileAttente(
                 'UPDATE',
                 'articles_stock',
-                {
-                  id: artId,
-                  id_entreprise: entrepriseId,
-                  Photo: dataCloud.secure_url,
-                },
+                { id: artId, id_entreprise: entrepriseId, Photo: dataCloud.secure_url },
                 { idEntreprise: entrepriseId }
               );
               const fileActuelle = lireFileAttenteArticlesStock();
@@ -1415,25 +1505,22 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     return false;
   };
 
-  const articleAeuMouvementChezPartenaire = (articleId, depotId) => {
+  const articleAeuMouvementChezPartenaire = (articleId, depotId, commandesIdsPartenaire = null) => {
     if (!depotId || depotId === 'TOUS') return true;
 
-    const aMouvement = mouvements.some((m) => {
-      if (String(m.id_article) !== String(articleId)) return false;
-      return correspondAuDepotOuPartenaire(m, depotId);
+    return (mouvements || []).some((m) => {
+      if (String(m?.id_article ?? '') !== String(articleId)) return false;
+      if (correspondAuDepotOuPartenaire(m, depotId)) return true;
+      if (
+        String(moduleActuel || '').toUpperCase() === 'LIVRAISON' &&
+        commandesIdsPartenaire &&
+        m?.id_commande &&
+        commandesIdsPartenaire.has(String(m.id_commande))
+      ) {
+        return true;
+      }
+      return false;
     });
-
-    if (aMouvement) return true;
-
-    const aAppro = approvisionnementsParsed.some((app) => {
-      const depApp = String(app.id_depot_destination || app.id_depot || '').trim();
-      if (depApp !== String(depotId).trim()) return false;
-      return app._parsedArticles.some(
-        (item) => String(item.id_article || item.article_id) === String(articleId)
-      );
-    });
-
-    return aAppro;
   };
 
   const calculerLigneRapportStockPourDepot = (articleId, dCible) => {
@@ -1462,36 +1549,20 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
       if (typeMvt === 'INVENTAIRE') {
         stockInitial = qte;
-      } else {
-        if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES') {
-          if (dCible === 'TOUS' || estSource || matchPartenaireSeul || matchPartenaire) {
-            sorties += qte;
-          }
-        } else if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
-          entrees += qte;
-        } else if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
-          if (memeDepotInterne) {
-            // Neutre
-          } else if (dCible !== 'TOUS') {
-            if (estSource) sorties += qte;
-            if (estDestination) entrees += qte;
-          }
-        } else {
-          entrees += qte;
+      } else if (typeMvt === 'SORTIE' || typeMvt === 'AVARIES') {
+        if (dCible === 'TOUS' || estSource || matchPartenaireSeul || matchPartenaire) {
+          sorties += qte;
         }
+      } else if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
+        entrees += qte;
+      } else if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
+        if (!memeDepotInterne && dCible !== 'TOUS') {
+          if (estSource) sorties += qte;
+          if (estDestination) entrees += qte;
+        }
+      } else {
+        entrees += qte;
       }
-    });
-
-    approvisionnementsParsed.forEach((app) => {
-      const matchDepot =
-        dCible === 'TOUS' ||
-        String(app.id_depot_destination || app.id_depot || '').trim() === cibleTrim;
-      if (!matchDepot) return;
-
-      app._parsedArticles.forEach((item) => {
-        if (String(item.id_article || item.article_id) !== String(articleId)) return;
-        entrees += parseInt(item.quantite || 0, 10);
-      });
     });
 
     stockInitial = Math.max(0, stockInitial);
@@ -1504,7 +1575,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       let stockEmp = 0;
       mouvements.forEach((m) => {
         if (String(m.id_article) !== String(articleId)) return;
-
         if (!correspondAuDepotOuPartenaire(m, depotCible)) return;
 
         const qte = parseInt(m.quantite || 0, 10);
@@ -1599,9 +1669,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     ) {
       const matchNum =
         texteGlobal.match(/(?:CMD[-#\s]*|#)(\d+)/i) || texteGlobal.match(/QR\s*#?(\d+)/i);
-      if (matchNum) {
-        return `CMD #${matchNum[1]}`;
-      }
+      if (matchNum) return `CMD #${matchNum[1]}`;
       const matchSub = texteGlobal.match(/([A-Z0-9]+-\d+)(?:\s|$)/);
       if (matchSub) return matchSub[1];
     }
@@ -1609,9 +1677,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     if (texteGlobal.includes('TICKET')) {
       const matchTicket =
         texteGlobal.match(/TICKET\s+([A-Z0-9-]+)/i) || texteGlobal.match(/(C\d+-\d+)/i);
-      if (matchTicket) {
-        return `TICKET ${matchTicket[1]}`;
-      }
+      if (matchTicket) return `TICKET ${matchTicket[1]}`;
       return 'TICKET';
     }
 
@@ -1639,40 +1705,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     const dCibleTrim = String(dCible || '').trim();
 
     if (eCible === 'TOUS') {
-      approvisionnementsParsed.forEach((app) => {
-        const matchDepot =
-          dCible === 'TOUS' ||
-          String(app.id_depot_destination || app.id_depot || '').trim() === dCibleTrim;
-        if (!matchDepot) return;
-
-        app._parsedArticles.forEach((item) => {
-          if (String(item.id_article || item.article_id) === String(articleId)) {
-            const motifRef = (app.reference || app.motif || app.motif_remarque || '').trim();
-            const estLivraison =
-              (app.type_mouvement || '').toUpperCase() === 'LIVRAISON' ||
-              motifRef.toUpperCase().includes('LIVRAISON');
-            const motifAffichage = estLivraison
-              ? 'LIVRAISON'
-              : motifRef !== ''
-                ? motifRef
-                : 'APPROVISIONNEMENT';
-            const qteItem = parseInt(item.quantite || 0, 10);
-
-            evenements.push({
-              date: app.created_at || '',
-              typeAbr: 'APP',
-              motifLigne: motifAffichage,
-              emplacementDest: obtenirNomDestinationParMvt(app),
-              quantiteMouvementee: qteItem,
-              impactStock: qteItem,
-              prioriteOrdre: 0,
-              estTypeInventaire: false,
-              valeurInventaire: 0,
-            });
-          }
-        });
-      });
-
       mouvements.forEach((m) => {
         if (String(m.id_article) !== String(articleId)) return;
 
@@ -1739,6 +1771,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         }
 
         evenements.push({
+          id: m.id,
           date: m.created_at || '',
           typeAbr,
           motifLigne: motifAffichage,
@@ -1751,44 +1784,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         });
       });
     } else {
-      approvisionnementsParsed.forEach((app) => {
-        const matchDepot =
-          dCible === 'TOUS' ||
-          String(app.id_depot_destination || app.id_depot || '').trim() === dCibleTrim;
-        if (!matchDepot) return;
-
-        const matchEmpApp =
-          String(app.id_emplacement_destination || app.id_emplacement || '') === String(eCible);
-        if (!matchEmpApp) return;
-
-        app._parsedArticles.forEach((item) => {
-          if (String(item.id_article || item.article_id) === String(articleId)) {
-            const motifRef = (app.reference || app.motif || app.motif_remarque || '').trim();
-            const estLivraison =
-              (app.type_mouvement || '').toUpperCase() === 'LIVRAISON' ||
-              motifRef.toUpperCase().includes('LIVRAISON');
-            const motifAffichage = estLivraison
-              ? 'LIVRAISON'
-              : motifRef !== ''
-                ? motifRef
-                : 'APPROVISIONNEMENT';
-            const qteItem = parseInt(item.quantite || 0, 10);
-
-            evenements.push({
-              date: app.created_at || '',
-              typeAbr: 'APP',
-              motifLigne: motifAffichage,
-              emplacementDest: obtenirNomDestinationParMvt(app),
-              quantiteMouvementee: qteItem,
-              impactStock: qteItem,
-              prioriteOrdre: 0,
-              estTypeInventaire: false,
-              valeurInventaire: 0,
-            });
-          }
-        });
-      });
-
       mouvements.forEach((m) => {
         if (String(m.id_article) !== String(articleId)) return;
 
@@ -1852,6 +1847,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         }
 
         evenements.push({
+          id: m.id,
           date: m.created_at || '',
           typeAbr,
           motifLigne: motifAffichage,
@@ -1937,10 +1933,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               const compressedFile = new File(
                 [blob],
                 file.name.replace(/\.[^/.]+$/, '') + '.jpg',
-                {
-                  type: 'image/jpeg',
-                  lastModified: Date.now(),
-                }
+                { type: 'image/jpeg', lastModified: Date.now() }
               );
               resolve(compressedFile);
             },
@@ -2107,10 +2100,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           localSync.ajouterFileAttente(
             'UPDATE',
             'articles_stock',
-            {
-              ...payloadArticle,
-              id: targetId,
-            },
+            { ...payloadArticle, id: targetId },
             { idEntreprise: entrepriseId }
           );
           const fileActuelle = lireFileAttenteArticlesStock();
@@ -2255,13 +2245,13 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     }
 
     const artId = articleEnEdition.id_article || articleEnEdition.id;
-    const stockGlobalActuel = calculerStockReelDirect(artId, depotFiltre, emplacementFiltre);
+    const stockGlobalActuel = calculerStockReelDirect(artId, 'TOUS', 'TOUS');
 
     if (stockGlobalActuel > 0) {
       setEtatModale({
         ouverte: true,
         titre: 'Suppression bloquée',
-        message: `Impossible de supprimer ! L'article possède encore un stock de ${stockGlobalActuel} unité(s).`,
+        message: `Impossible de supprimer ! L'article possède encore un stock global de ${stockGlobalActuel} unité(s).`,
         type: 'erreur',
         onConfirmer: null,
       });
@@ -2362,14 +2352,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
       return articleAeuMouvementChezPartenaire(artId, depotFiltre);
     });
-  }, [
-    articles,
-    rechercheArticleInput,
-    familleFiltre,
-    depotFiltre,
-    mouvements,
-    approvisionnementsParsed,
-  ]);
+  }, [articles, rechercheArticleInput, familleFiltre, depotFiltre, mouvements]);
 
   const articlesRapportFiltres = useMemo(() => {
     const rechercheNorm = rechercheRapportInput.trim().toLowerCase();
@@ -2383,7 +2366,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
       return articleAeuMouvementChezPartenaire(artId, depotRapportFiltre);
     });
-  }, [articles, rechercheRapportInput, depotRapportFiltre, mouvements, approvisionnementsParsed]);
+  }, [articles, rechercheRapportInput, depotRapportFiltre, mouvements]);
 
   const gererTri = (colonne) => {
     if (enTrainDeSauvegarder) return;
@@ -2439,7 +2422,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
     });
   }, [articlesRapportFiltres, colonneTriRapport, ordreTriRapport]);
 
-  // 📄 Calculs de pagination UI pour le tableau stock
   const totalPages = Math.max(1, Math.ceil(articlesTries.length / taillePage));
   const pageSecurisee = Math.min(Math.max(1, pageActuelle), totalPages);
   const indexDebut = (pageSecurisee - 1) * taillePage;
@@ -2612,9 +2594,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         } else if (typeMvt === 'ENTREE' || typeMvt === 'APPROVISIONNEMENT') {
           entrees += qte;
         } else if (typeMvt === 'TRANSFERT' || typeMvt === 'TR') {
-          if (memeDepotInterne) {
-            // Neutre
-          } else if (dCible !== 'TOUS') {
+          if (!memeDepotInterne && dCible !== 'TOUS') {
             if (estSource) sorties += qte;
             if (estDestination) entrees += qte;
           }
@@ -2622,28 +2602,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           entrees += qte;
         }
       }
-    });
-
-    approvisionnementsParsed.forEach((app) => {
-      const dateApp = (app.created_at || '').split('T')[0];
-      const matchDepot =
-        dCible === 'TOUS' ||
-        String(app.id_depot_destination || app.id_depot || '').trim() === cibleTrim;
-      if (!matchDepot) return;
-
-      app._parsedArticles.forEach((item) => {
-        if (String(item.id_article || item.article_id) !== String(articleId)) return;
-        const qte = parseInt(item.quantite || 0, 10);
-
-        if (dateDebutRapport && dateApp && dateApp < dateDebutRapport) {
-          stockInitial += qte;
-        } else if (
-          (!dateDebutRapport || !dateApp || dateApp >= dateDebutRapport) &&
-          (!dateFinRapport || !dateApp || dateApp <= dateFinRapport)
-        ) {
-          entrees += qte;
-        }
-      });
     });
 
     stockInitial = Math.max(0, stockInitial);
@@ -2678,7 +2636,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
       const famObj = familles.find((f) => String(f.id) === String(familleFiltre));
       const depObj = depots.find((d) => String(d.id) === String(depotFiltre));
       const empObj = emplacements.find((e) => String(e.id) === String(emplacementFiltre));
-
       const nomDepotPartenaire = depObj ? depObj.nom_depot || depObj.Nom_Depot : 'Tous';
 
       infosFiltresHtml = `
@@ -2697,7 +2654,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
           ? 'Tous les partenaires'
           : 'Tous les dépôts';
       const nomLivreurEmplacement = empObj ? empObj.nom_emplacement : 'Tous';
-
       const periodeTexte =
         dateDebutStat && dateFinStat
           ? `Du ${formatIsoDateFr(dateDebutStat)} au ${formatIsoDateFr(dateFinStat)}`
@@ -2717,7 +2673,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         : moduleActuel === 'LIVRAISON'
           ? 'Tous les partenaires'
           : 'Tous les dépôts';
-
       const periodeTexte =
         dateDebutRapport && dateFinRapport
           ? `Du ${formatIsoDateFr(dateDebutRapport)} au ${formatIsoDateFr(dateFinRapport)}`
@@ -2790,7 +2745,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
   return (
     <div className="space-y-1.5 font-sans text-[10px]">
-      {/* Barre supérieure épurée sur une seule ligne */}
+      {/* Barre supérieure */}
       <div className={`flex justify-between items-center px-2.5 py-1.5 gap-2 flex-nowrap ${cardStyle}`}>
         <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
           <span className="font-extrabold uppercase text-slate-900 text-[10px] truncate">
@@ -2905,12 +2860,13 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </button>
       </div>
 
+      {/* Vue Catalogue */}
       {modeVue === 'catalogue' && (
         <div className="space-y-1.5">
           <div className={`p-2 space-y-1.5 border-2 border-orange-500/40 ${cardStyle}`}>
             <div className="flex justify-between items-center gap-2 pb-1 border-b border-slate-100">
               <span className="font-extrabold text-[9px] uppercase text-orange-600 shrink-0">
-                🔍 RECHERCHE 
+                🔍 RECHERCHE
               </span>
 
               <div className="relative flex-1 max-w-[340px]">
@@ -2955,52 +2911,46 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             </div>
 
             <div className="grid grid-cols-3 gap-1 pt-0.5">
-              <div>
-                <div
-                  onClick={() => {
-                    if (enTrainDeSauvegarder) return;
-                    setRechercheModalFamilleCat('');
-                    setAfficherModalFamilleCat(true);
-                  }}
-                  className={selectTriggerStyle}
-                >
-                  <span className="truncate uppercase text-orange-600">
-                    Famille: {obtenirNomFamilleParId(familleFiltre)}
-                  </span>
-                  <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                </div>
+              <div
+                onClick={() => {
+                  if (enTrainDeSauvegarder) return;
+                  setRechercheModalFamilleCat('');
+                  setAfficherModalFamilleCat(true);
+                }}
+                className={selectTriggerStyle}
+              >
+                <span className="truncate uppercase text-orange-600">
+                  Famille: {obtenirNomFamilleParId(familleFiltre)}
+                </span>
+                <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
               </div>
 
-              <div>
-                <div
-                  onClick={() => {
-                    if (enTrainDeSauvegarder) return;
-                    setRechercheModalDepotCat('');
-                    setAfficherModalDepotCat(true);
-                  }}
-                  className={selectTriggerStyle}
-                >
-                  <span className="truncate uppercase text-orange-600">
-                    {libelleDepotPartenaire}: {obtenirNomDepotParId(depotFiltre)}
-                  </span>
-                  <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                </div>
+              <div
+                onClick={() => {
+                  if (enTrainDeSauvegarder) return;
+                  setRechercheModalDepotCat('');
+                  setAfficherModalDepotCat(true);
+                }}
+                className={selectTriggerStyle}
+              >
+                <span className="truncate uppercase text-orange-600">
+                  {libelleDepotPartenaire}: {obtenirNomDepotParId(depotFiltre)}
+                </span>
+                <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
               </div>
 
-              <div>
-                <div
-                  onClick={() => {
-                    if (enTrainDeSauvegarder) return;
-                    setRechercheModalEmpCat('');
-                    setAfficherModalEmpCat(true);
-                  }}
-                  className={selectTriggerStyle}
-                >
-                  <span className="truncate uppercase text-slate-800">
-                    {libelleLivreurOuEmplacement}: {obtenirNomEmplacementParId(emplacementFiltre)}
-                  </span>
-                  <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                </div>
+              <div
+                onClick={() => {
+                  if (enTrainDeSauvegarder) return;
+                  setRechercheModalEmpCat('');
+                  setAfficherModalEmpCat(true);
+                }}
+                className={selectTriggerStyle}
+              >
+                <span className="truncate uppercase text-slate-800">
+                  {libelleLivreurOuEmplacement}: {obtenirNomEmplacementParId(emplacementFiltre)}
+                </span>
+                <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
               </div>
             </div>
           </div>
@@ -3053,13 +3003,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                       Désignation {colonneTri === 'Designation' && (ordreTri === 'asc' ? '▲' : '▼')}
                     </th>
                     <th className="p-2 text-center whitespace-nowrap">STOCK</th>
-
                     {emplacementsTableau.map((emp) => (
                       <th key={emp.id} className="p-2 text-center whitespace-nowrap">
                         📍 {emp.nom_emplacement || emp.code_emplacement}
                       </th>
                     ))}
-
                     {moduleActuel !== 'LIVRAISON' && (
                       <th
                         onClick={() => !enTrainDeSauvegarder && gererTri('Prix_Achat')}
@@ -3068,7 +3016,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                         PA {colonneTri === 'Prix_Achat' && (ordreTri === 'asc' ? '▲' : '▼')}
                       </th>
                     )}
-
                     <th
                       onClick={() => !enTrainDeSauvegarder && gererTri('Prix_Vente')}
                       className="p-2 text-right cursor-pointer hover:text-orange-600 select-none whitespace-nowrap"
@@ -3080,30 +3027,20 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 <tbody className="divide-y divide-slate-100 text-slate-900 bg-white">
                   {chargement && articles.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={colSpanTotal}
-                        className="p-4 text-center text-slate-400 italic font-bold"
-                      >
+                      <td colSpan={colSpanTotal} className="p-4 text-center text-slate-400 italic font-bold">
                         Chargement instantané...
                       </td>
                     </tr>
                   ) : articlesAffiches.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={colSpanTotal}
-                        className="p-4 text-center text-slate-400 italic font-bold"
-                      >
+                      <td colSpan={colSpanTotal} className="p-4 text-center text-slate-400 italic font-bold">
                         Aucun article enregistré pour le module {moduleActuel}.
                       </td>
                     </tr>
                   ) : (
                     articlesAffiches.map((art) => {
                       const artId = art.id_article || art.id;
-                      const stockCalculé = calculerStockReelDirect(
-                        artId,
-                        depotFiltre,
-                        emplacementFiltre
-                      );
+                      const stockCalcule = calculerStockReelDirect(artId, depotFiltre, emplacementFiltre);
                       const prixAchatValeur = art.Prix_Achat || art.prix_achat || 0;
                       const suiviStockActif = art.suivi_stock ?? true;
 
@@ -3116,8 +3053,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                               setEtatModale({
                                 ouverte: true,
                                 titre: 'Action non autorisée',
-                                message:
-                                  'Vous n’avez pas le droit de modifier les articles.',
+                                message: 'Vous n’avez pas le droit de modifier les articles.',
                                 type: 'erreur',
                                 onConfirmer: null,
                               });
@@ -3126,9 +3062,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                             ouvrirEdition(art);
                           }}
                           className={`transition select-none ${
-                            permissions.modification
-                              ? 'hover:bg-orange-50/70 cursor-pointer'
-                              : 'cursor-default'
+                            permissions.modification ? 'hover:bg-orange-50/70 cursor-pointer' : 'cursor-default'
                           }`}
                         >
                           <td className="p-2 font-extrabold text-[9.5px] whitespace-nowrap uppercase flex items-center gap-1.5 text-slate-900">
@@ -3142,7 +3076,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                           <td className="p-2 text-center whitespace-nowrap">
                             {suiviStockActif ? (
                               <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                {stockCalculé}
+                                {stockCalcule}
                               </span>
                             ) : (
                               <span className="px-1.5 py-0.5 rounded text-[8.5px] font-bold bg-slate-100 text-slate-500 italic">
@@ -3150,7 +3084,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                               </span>
                             )}
                           </td>
-
                           {emplacementsTableau.map((emp) => {
                             const stockEmp = calculerStockReelDirect(artId, depotFiltre, emp.id);
                             return (
@@ -3171,7 +3104,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                               </td>
                             );
                           })}
-
                           {moduleActuel !== 'LIVRAISON' && (
                             <td className="p-2 text-right font-bold text-[9.5px] whitespace-nowrap text-slate-700">
                               {prixAchatValeur}
@@ -3195,7 +3127,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   <strong className="text-slate-900">{indexFin}</strong> sur{' '}
                   <strong className="text-slate-900">{articlesTries.length}</strong> article(s)
                 </span>
-
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -3213,11 +3144,9 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   >
                     ◀ Préc.
                   </button>
-
                   <span className="px-2.5 py-1 rounded-lg font-black bg-orange-600 text-white">
                     Page {pageSecurisee} / {totalPages}
                   </span>
-
                   <button
                     type="button"
                     disabled={pageSecurisee >= totalPages || enTrainDeSauvegarder}
@@ -3241,6 +3170,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
+      {/* Vue Statistiques */}
       {modeVue === 'statistiques' &&
         (() => {
           const artObj = articleStatObjet;
@@ -3249,9 +3179,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             ? obtenirHistoriqueChronologiqueStat(artObj.id_article || artObj.id)
             : { lignes: [], stockFinal: 0 };
 
-          const nomDepotActuel = obtenirNomDepotParId(depotStatFiltre);
-          const nomEmpActuel = obtenirNomEmplacementParId(emplacementStatFiltre);
-
           return (
             <div className="space-y-1.5">
               <div className={`p-2 space-y-1.5 border-2 border-orange-500/40 ${cardStyle}`}>
@@ -3259,7 +3186,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   <span className="font-extrabold text-[9px] uppercase text-orange-600 shrink-0">
                     📈 STAT
                   </span>
-
                   <div className="flex items-center gap-1.5 flex-1 justify-end">
                     <div className="flex items-center gap-1">
                       <span className="text-[7px] font-bold text-slate-500 uppercase">Du</span>
@@ -3285,52 +3211,46 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 </div>
 
                 <div className="grid grid-cols-3 gap-1 pt-0.5">
-                  <div>
-                    <div
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setRechercheModalDepot('');
-                        setAfficherModalSelectionDepot(true);
-                      }}
-                      className={selectTriggerStyle}
-                    >
-                      <span className="truncate uppercase text-orange-600">
-                        {libelleDepotPartenaire}: {nomDepotActuel}
-                      </span>
-                      <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                    </div>
+                  <div
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setRechercheModalDepot('');
+                      setAfficherModalSelectionDepot(true);
+                    }}
+                    className={selectTriggerStyle}
+                  >
+                    <span className="truncate uppercase text-orange-600">
+                      {libelleDepotPartenaire}: {obtenirNomDepotParId(depotStatFiltre)}
+                    </span>
+                    <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
                   </div>
 
-                  <div>
-                    <div
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setRechercheModalEmp('');
-                        setAfficherModalSelectionEmp(true);
-                      }}
-                      className={selectTriggerStyle}
-                    >
-                      <span className="truncate uppercase text-slate-800">
-                        {libelleLivreurOuEmplacement}: {nomEmpActuel}
-                      </span>
-                      <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                    </div>
+                  <div
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setRechercheModalEmp('');
+                      setAfficherModalSelectionEmp(true);
+                    }}
+                    className={selectTriggerStyle}
+                  >
+                    <span className="truncate uppercase text-slate-800">
+                      {libelleLivreurOuEmplacement}: {obtenirNomEmplacementParId(emplacementStatFiltre)}
+                    </span>
+                    <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
                   </div>
 
-                  <div>
-                    <div
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setRechercheModalArticle('');
-                        setAfficherModalSelectionArticle(true);
-                      }}
-                      className={selectTriggerStyle}
-                    >
-                      <span className="truncate uppercase text-orange-600">
-                        Article: {artObj ? nomArticle : 'Sélectionner...'}
-                      </span>
-                      <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                    </div>
+                  <div
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setRechercheModalArticle('');
+                      setAfficherModalSelectionArticle(true);
+                    }}
+                    className={selectTriggerStyle}
+                  >
+                    <span className="truncate uppercase text-orange-600">
+                      Article: {artObj ? nomArticle : 'Sélectionner...'}
+                    </span>
+                    <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
                   </div>
                 </div>
               </div>
@@ -3366,20 +3286,15 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                       <tbody className="divide-y divide-slate-100 text-[9.5px] text-slate-900 bg-white">
                         {stats.lignes.length === 0 ? (
                           <tr>
-                            <td
-                              colSpan="6"
-                              className="p-4 text-center italic font-bold text-slate-400"
-                            >
+                            <td colSpan="6" className="p-4 text-center italic font-bold text-slate-400">
                               Aucun mouvement enregistré sur cette période.
                             </td>
                           </tr>
                         ) : (
                           stats.lignes.map((ligne, idx) => (
-                            <tr key={idx} className="transition hover:bg-orange-50/70">
+                            <tr key={ligne.id ?? `${ligne.date}-${idx}`} className="transition hover:bg-orange-50/70">
                               <td className="p-2 font-mono font-bold text-slate-800 whitespace-nowrap">
-                                {ligne.date
-                                  ? new Date(ligne.date).toLocaleDateString('fr-FR')
-                                  : '-'}
+                                {ligne.date ? new Date(ligne.date).toLocaleDateString('fr-FR') : '-'}
                               </td>
                               <td className="p-2 font-extrabold uppercase text-slate-900">
                                 {ligne.motifLigne || '-'}
@@ -3428,17 +3343,15 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   </div>
                 </div>
               ) : (
-                <div
-                  className={`p-6 text-center text-slate-400 font-bold italic text-[9.5px] ${cardStyle}`}
-                >
-                  👆 Veuillez cliquer sur le champ &quot;Article&quot; ci-dessus pour sélectionner
-                  un article et afficher ses statistiques.
+                <div className={`p-6 text-center text-slate-400 font-bold italic text-[9.5px] ${cardStyle}`}>
+                  👆 Veuillez cliquer sur le champ &quot;Article&quot; ci-dessus pour sélectionner un article et afficher ses statistiques.
                 </div>
               )}
             </div>
           );
         })()}
 
+      {/* Vue Rapport Stock */}
       {modeVue === 'rapport' && (
         <div className="space-y-1.5">
           <div className={`p-2 space-y-1.5 border-2 border-orange-500/40 ${cardStyle}`}>
@@ -3446,7 +3359,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               <span className="font-extrabold text-[8.5px] uppercase text-orange-600 shrink-0">
                 RAPPORT
               </span>
-
               <div className="flex items-center gap-1 flex-1 justify-end">
                 <div className="flex items-center gap-0.5">
                   <span className="text-[7px] font-bold text-slate-500 uppercase">Du</span>
@@ -3472,44 +3384,40 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
             </div>
 
             <div className="grid grid-cols-2 gap-1 pt-0.5">
-              <div>
-                <div
-                  onClick={() => {
-                    if (enTrainDeSauvegarder) return;
-                    setRechercheModalDepotRapport('');
-                    setAfficherModalSelectionDepotRapport(true);
-                  }}
-                  className={selectTriggerStyle}
-                >
-                  <span className="truncate uppercase text-orange-600">
-                    {libelleDepotPartenaire}: {obtenirNomDepotParId(depotRapportFiltre)}
-                  </span>
-                  <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
-                </div>
+              <div
+                onClick={() => {
+                  if (enTrainDeSauvegarder) return;
+                  setRechercheModalDepotRapport('');
+                  setAfficherModalSelectionDepotRapport(true);
+                }}
+                className={selectTriggerStyle}
+              >
+                <span className="truncate uppercase text-orange-600">
+                  {libelleDepotPartenaire}: {obtenirNomDepotParId(depotRapportFiltre)}
+                </span>
+                <span className="text-[8px] text-slate-400 shrink-0 ml-0.5">🔍</span>
               </div>
 
-              <div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    disabled={enTrainDeSauvegarder}
-                    value={rechercheRapportInput}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => setRechercheRapportInput(e.target.value)}
-                    placeholder="SAISIR UN ARTICLE..."
-                    className={`${inputStyle} pl-5 py-1 text-[9px]`}
-                  />
-                  <span className="absolute left-1.5 top-1 text-slate-400 text-[8px]">🔍</span>
-                  {rechercheRapportInput && (
-                    <button
-                      type="button"
-                      onClick={() => setRechercheRapportInput('')}
-                      className="absolute right-1.5 top-0.5 text-slate-400 hover:text-slate-700 font-black text-[9px]"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  disabled={enTrainDeSauvegarder}
+                  value={rechercheRapportInput}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRechercheRapportInput(e.target.value)}
+                  placeholder="SAISIR UN ARTICLE..."
+                  className={`${inputStyle} pl-5 py-1 text-[9px]`}
+                />
+                <span className="absolute left-1.5 top-1 text-slate-400 text-[8px]">🔍</span>
+                {rechercheRapportInput && (
+                  <button
+                    type="button"
+                    onClick={() => setRechercheRapportInput('')}
+                    className="absolute right-1.5 top-0.5 text-slate-400 hover:text-slate-700 font-black text-[9px]"
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -3555,10 +3463,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 <tbody className="divide-y divide-slate-100 text-[9.5px] text-slate-900 bg-white">
                   {articlesRapportTries.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan="6"
-                        className="p-4 text-center italic font-bold text-slate-400"
-                      >
+                      <td colSpan="6" className="p-4 text-center italic font-bold text-slate-400">
                         Aucun article ne correspond à votre recherche.
                       </td>
                     </tr>
@@ -3598,7 +3503,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
         </div>
       )}
 
-      {/* Modales inchangées */}
+      {/* Modales (identiques à l'original) */}
       {afficherModalOptions && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden flex flex-col p-5 space-y-4 text-slate-900">
@@ -3614,12 +3519,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <p className="text-[11px] font-semibold text-slate-600 leading-relaxed">
               Sélectionnez une option pour gérer l&apos;importation, l&apos;exportation ou la
               migration de vos images d&apos;articles.
             </p>
-
             <div className="grid grid-cols-1 gap-2.5 pt-1">
               <button
                 type="button"
@@ -3634,12 +3537,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     1. Télécharger le modèle
                   </span>
                   <span className="text-[9.5px] font-bold text-orange-700">
-                    Modèle à télécharger pour remplir vos différents articles et les réimporter
-                    ensuite.
+                    Modèle à télécharger pour remplir vos différents articles et les réimporter ensuite.
                   </span>
                 </div>
               </button>
-
               <label className="p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 hover:bg-slate-100 transition flex items-center gap-3 text-left cursor-pointer group">
                 <span className="text-xl p-2 bg-white rounded-lg shadow-2xs border border-slate-200 group-hover:scale-105 transition">
                   📂
@@ -3661,7 +3562,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   disabled={enTrainDeSauvegarder}
                 />
               </label>
-
               <button
                 type="button"
                 onClick={exporterCatalogueExcel}
@@ -3675,12 +3575,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     3. Exporter le catalogue existant
                   </span>
                   <span className="text-[9.5px] font-bold text-slate-500">
-                    Téléchargez la liste de vos articles actuels pour les analyser ou les modifier
-                    sur Excel.
+                    Téléchargez la liste de vos articles actuels pour les analyser ou les modifier sur Excel.
                   </span>
                 </div>
               </button>
-
               {permissions.modification && (
                 <button
                   type="button"
@@ -3702,7 +3600,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 </button>
               )}
             </div>
-
             <div className="pt-2 border-t border-slate-100 flex justify-end">
               <button
                 type="button"
@@ -3744,15 +3641,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               </button>
             </div>
 
-            <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-200 text-[9px] font-bold text-amber-900 flex flex-wrap items-center justify-between gap-2">
-              <span>
-                💡 Le rattachement s’effectue automatiquement via l&apos;ID de la famille (Colonne B).
-              </span>
-              <span className="bg-white px-2 py-0.5 rounded border border-amber-300 font-black">
-                Total : {donneesImportees.length} lignes
-              </span>
-            </div>
-
             <div className="overflow-auto flex-1">
               <table className="w-full text-left text-[9.5px] border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 uppercase text-[8.5px] font-extrabold border-b border-slate-200">
@@ -3773,9 +3661,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     const p = item.payload;
                     return (
                       <tr key={item._tempId} className="hover:bg-orange-50/50 transition">
-                        <td className="p-2 text-center font-mono font-bold text-slate-400">
-                          {idx + 1}
-                        </td>
+                        <td className="p-2 text-center font-mono font-bold text-slate-400">{idx + 1}</td>
                         <td className="p-2 font-black uppercase text-slate-900">{p.Designation}</td>
                         <td className="p-2">
                           <span
@@ -3788,17 +3674,11 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                             ID: {p.Famille} ({item._familleNomAffichee})
                           </span>
                         </td>
-                        <td className="p-2 text-right font-black text-emerald-600">
-                          {p.Prix_Vente}
-                        </td>
+                        <td className="p-2 text-right font-black text-emerald-600">{p.Prix_Vente}</td>
                         {moduleActuel !== 'LIVRAISON' && (
-                          <td className="p-2 text-right font-bold text-slate-700">
-                            {p.Prix_Achat}
-                          </td>
+                          <td className="p-2 text-right font-bold text-slate-700">{p.Prix_Achat}</td>
                         )}
-                        <td className="p-2 text-center font-bold text-slate-700">
-                          {p.Seuil_Alerte}
-                        </td>
+                        <td className="p-2 text-center font-bold text-slate-700">{p.Seuil_Alerte}</td>
                         <td className="p-2 font-mono text-slate-600">{p.Code_Barre || '-'}</td>
                         <td className="p-2 text-center">
                           <span
@@ -3816,7 +3696,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                             type="button"
                             disabled={enTrainDeSauvegarder}
                             onClick={() => retirerLigneImport(item._tempId)}
-                            title="Retirer cette ligne de l'importation"
                             className="text-rose-500 hover:text-rose-700 font-black px-1.5 py-0.5 rounded hover:bg-rose-50 transition cursor-pointer"
                           >
                             ✕
@@ -3841,7 +3720,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               >
                 Annuler
               </button>
-
               <button
                 type="button"
                 disabled={enTrainDeSauvegarder || donneesImportees.length === 0}
@@ -3880,24 +3758,17 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               </button>
             </div>
 
-            <form
-              onSubmit={preparerEnregistrementArticle}
-              className="p-4 space-y-3 overflow-y-auto text-[10px]"
-            >
+            <form onSubmit={preparerEnregistrementArticle} className="p-4 space-y-3 overflow-y-auto text-[10px]">
               <div className="grid grid-cols-[4fr_7fr] gap-2">
                 <div>
-                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                    Famille *
-                  </label>
+                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">Famille *</label>
                   <select
                     required
                     disabled={enTrainDeSauvegarder}
                     value={nouveauArticle.Famille || (familles.length > 0 ? familles[0].id : '')}
                     onChange={(e) => {
                       const famIdChoisie = e.target.value;
-                      const famObjTrouvee = familles.find(
-                        (f) => String(f.id) === String(famIdChoisie)
-                      );
+                      const famObjTrouvee = familles.find((f) => String(f.id) === String(famIdChoisie));
                       setNouveauArticle({
                         ...nouveauArticle,
                         Famille: famIdChoisie,
@@ -3922,11 +3793,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     ))}
                   </select>
                 </div>
-
                 <div>
-                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                    Désignation *
-                  </label>
+                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">Désignation *</label>
                   <input
                     ref={designationInputRef}
                     autoFocus
@@ -3937,10 +3805,7 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     value={nouveauArticle.Designation}
                     onFocus={(e) => e.target.select()}
                     onChange={(e) =>
-                      setNouveauArticle({
-                        ...nouveauArticle,
-                        Designation: e.target.value.toUpperCase(),
-                      })
+                      setNouveauArticle({ ...nouveauArticle, Designation: e.target.value.toUpperCase() })
                     }
                     placeholder="EX: JUS 250ML"
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-black text-slate-900 uppercase focus:outline-none focus:ring-2 focus:ring-orange-500"
@@ -3956,52 +3821,39 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               {moduleActuel !== 'LIVRAISON' ? (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                      PA
-                    </label>
+                    <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">PA</label>
                     <input
                       type="number"
                       disabled={enTrainDeSauvegarder}
                       value={nouveauArticle.Prix_Achat}
                       onFocus={(e) => e.target.select()}
-                      onChange={(e) =>
-                        setNouveauArticle({ ...nouveauArticle, Prix_Achat: e.target.value })
-                      }
+                      onChange={(e) => setNouveauArticle({ ...nouveauArticle, Prix_Achat: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-black text-slate-900"
                     />
                   </div>
-
                   <div>
-                    <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                      PV *
-                    </label>
+                    <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">PV *</label>
                     <input
                       type="number"
                       required
                       disabled={enTrainDeSauvegarder}
                       value={nouveauArticle.Prix_Vente}
                       onFocus={(e) => e.target.select()}
-                      onChange={(e) =>
-                        setNouveauArticle({ ...nouveauArticle, Prix_Vente: e.target.value })
-                      }
+                      onChange={(e) => setNouveauArticle({ ...nouveauArticle, Prix_Vente: e.target.value })}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-black text-emerald-600"
                     />
                   </div>
                 </div>
               ) : (
                 <div>
-                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                    PV *
-                  </label>
+                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">PV *</label>
                   <input
                     type="number"
                     required
                     disabled={enTrainDeSauvegarder}
                     value={nouveauArticle.Prix_Vente}
                     onFocus={(e) => e.target.select()}
-                    onChange={(e) =>
-                      setNouveauArticle({ ...nouveauArticle, Prix_Vente: e.target.value })
-                    }
+                    onChange={(e) => setNouveauArticle({ ...nouveauArticle, Prix_Vente: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-black text-emerald-600"
                   />
                 </div>
@@ -4009,36 +3861,24 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                    S.ALERTE
-                  </label>
+                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">S.ALERTE</label>
                   <input
                     type="number"
                     disabled={enTrainDeSauvegarder}
                     value={nouveauArticle.Seuil_Alerte}
                     onFocus={(e) => e.target.select()}
-                    onChange={(e) =>
-                      setNouveauArticle({ ...nouveauArticle, Seuil_Alerte: e.target.value })
-                    }
+                    onChange={(e) => setNouveauArticle({ ...nouveauArticle, Seuil_Alerte: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-black text-slate-900"
                   />
                 </div>
-
                 <div>
-                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                    CODE-BARRES
-                  </label>
+                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">CODE-BARRES</label>
                   <input
                     type="text"
                     disabled={enTrainDeSauvegarder}
                     value={nouveauArticle.Code_Barre}
                     onFocus={(e) => e.target.select()}
-                    onChange={(e) =>
-                      setNouveauArticle({
-                        ...nouveauArticle,
-                        Code_Barre: e.target.value.toUpperCase(),
-                      })
-                    }
+                    onChange={(e) => setNouveauArticle({ ...nouveauArticle, Code_Barre: e.target.value.toUpperCase() })}
                     placeholder="600123"
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-bold font-mono text-slate-900 uppercase"
                   />
@@ -4047,16 +3887,12 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
               {isGestionPerissablesActive() && (
                 <div>
-                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">
-                    Date Péremption
-                  </label>
+                  <label className="block font-bold text-[8px] text-slate-600 uppercase mb-1">Date Péremption</label>
                   <input
                     type="date"
                     disabled={enTrainDeSauvegarder}
                     value={nouveauArticle.date_peremption}
-                    onChange={(e) =>
-                      setNouveauArticle({ ...nouveauArticle, date_peremption: e.target.value })
-                    }
+                    onChange={(e) => setNouveauArticle({ ...nouveauArticle, date_peremption: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-mono font-bold text-slate-900"
                   />
                 </div>
@@ -4064,21 +3900,15 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
 
               <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
                 <div>
-                  <span className="block font-black text-[9.5px] uppercase text-slate-900">
-                    Suivi de stock (Article)
-                  </span>
-                  <span className="text-[8.5px] font-semibold text-slate-500">
-                    Hérité de la famille, modifiable pour cet article.
-                  </span>
+                  <span className="block font-black text-[9.5px] uppercase text-slate-900">Suivi de stock (Article)</span>
+                  <span className="text-[8.5px] font-semibold text-slate-500">Hérité de la famille, modifiable pour cet article.</span>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
                   <input
                     type="checkbox"
                     disabled={enTrainDeSauvegarder}
                     checked={nouveauArticle.suivi_stock}
-                    onChange={(e) =>
-                      setNouveauArticle({ ...nouveauArticle, suivi_stock: e.target.checked })
-                    }
+                    onChange={(e) => setNouveauArticle({ ...nouveauArticle, suivi_stock: e.target.checked })}
                     className="sr-only peer"
                   />
                   <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-orange-600"></div>
@@ -4086,23 +3916,17 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               </div>
 
               <div className="space-y-1">
-                <label className="block font-bold text-[8px] text-slate-600 uppercase">
-                  Photo de l&apos;article
-                </label>
-
+                <label className="block font-bold text-[8px] text-slate-600 uppercase">Photo de l&apos;article</label>
                 {nouveauArticle.Photo ? (
                   <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
-                    <div className="shrink-0">
-                      <img
-                        src={nouveauArticle.Photo}
-                        alt="Photo de l'article"
-                        className="w-14 h-14 object-cover rounded-xl border border-slate-200 shadow-2xs"
-                        onError={(e) => {
-                          e.target.style.display = 'none';
-                        }}
-                      />
-                    </div>
-
+                    <img
+                      src={nouveauArticle.Photo}
+                      alt="Photo de l'article"
+                      className="w-14 h-14 object-cover rounded-xl border border-slate-200 shadow-2xs shrink-0"
+                      onError={(e) => {
+                        e.target.style.display = 'none';
+                      }}
+                    />
                     <div className="flex flex-col gap-1.5 shrink-0">
                       <div className="relative">
                         <button
@@ -4113,7 +3937,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                         >
                           <span>📷 {uploadingPhoto ? 'Envoi...' : 'Modifier'} ▾</span>
                         </button>
-
                         {afficherMenuPhoto && (
                           <div className="absolute right-0 bottom-full mb-1 w-44 bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 overflow-hidden">
                             <button
@@ -4139,7 +3962,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                           </div>
                         )}
                       </div>
-
                       <button
                         type="button"
                         disabled={enTrainDeSauvegarder}
@@ -4161,7 +3983,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                       placeholder="https://lien-image.com/photo.jpg"
                       className="flex-1 bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-bold text-slate-900 truncate"
                     />
-
                     <div className="relative shrink-0">
                       <button
                         type="button"
@@ -4171,7 +3992,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                       >
                         <span>📷 {uploadingPhoto ? 'Envoi...' : 'Filmer / Joindre'} ▾</span>
                       </button>
-
                       {afficherMenuPhoto && (
                         <div className="absolute right-0 bottom-full mb-1 w-44 bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 overflow-hidden">
                           <button
@@ -4199,22 +4019,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     </div>
                   </div>
                 )}
-
-                <input
-                  ref={galerieInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={gererUploadImage}
-                  className="hidden"
-                />
-                <input
-                  ref={cameraInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={gererUploadImage}
-                  className="hidden"
-                />
+                <input ref={galerieInputRef} type="file" accept="image/*" onChange={gererUploadImage} className="hidden" />
+                <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={gererUploadImage} className="hidden" />
               </div>
 
               <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center space-x-2">
@@ -4223,15 +4029,10 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   id="qrCheck"
                   disabled={enTrainDeSauvegarder}
                   checked={nouveauArticle.Disponible_Menu_QR}
-                  onChange={(e) =>
-                    setNouveauArticle({ ...nouveauArticle, Disponible_Menu_QR: e.target.checked })
-                  }
+                  onChange={(e) => setNouveauArticle({ ...nouveauArticle, Disponible_Menu_QR: e.target.checked })}
                   className="w-4 h-4 text-orange-600 rounded border-slate-300 focus:ring-orange-500 cursor-pointer"
                 />
-                <label
-                  htmlFor="qrCheck"
-                  className="text-[10px] font-black cursor-pointer select-none leading-tight text-slate-900"
-                >
+                <label htmlFor="qrCheck" className="text-[10px] font-black cursor-pointer select-none leading-tight text-slate-900">
                   📱 Visible au Scan Code QR par les clients
                 </label>
               </div>
@@ -4249,7 +4050,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ) : (
                   <div />
                 )}
-
                 <div className="flex gap-2 ml-auto">
                   <button
                     type="button"
@@ -4262,7 +4062,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                   >
                     Annuler
                   </button>
-
                   {permissions.modification && (
                     <button
                       type="submit"
@@ -4291,22 +4090,12 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                     : 'bg-rose-50 text-rose-600 border-rose-200'
               }`}
             >
-              {etatModale.type === 'confirmation'
-                ? '❓'
-                : etatModale.type === 'succes'
-                  ? '✓'
-                  : '⚠️'}
+              {etatModale.type === 'confirmation' ? '❓' : etatModale.type === 'succes' ? '✓' : '⚠️'}
             </div>
-
             <div className="space-y-1">
-              <h4 className="font-black text-xs uppercase tracking-wider text-slate-900">
-                {etatModale.titre}
-              </h4>
-              <p className="text-[11px] font-semibold leading-relaxed text-slate-600">
-                {etatModale.message}
-              </p>
+              <h4 className="font-black text-xs uppercase tracking-wider text-slate-900">{etatModale.titre}</h4>
+              <p className="text-[11px] font-semibold leading-relaxed text-slate-600">{etatModale.message}</p>
             </div>
-
             <div className="flex gap-2 pt-2">
               {etatModale.type === 'confirmation' ? (
                 <>
@@ -4364,7 +4153,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <div className="relative shrink-0">
               <input
                 type="text"
@@ -4386,7 +4174,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 </button>
               )}
             </div>
-
             <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
               {articlesModalFiltres.length === 0 ? (
                 <div className="col-span-full py-8 text-center text-slate-400 font-bold italic text-xs">
@@ -4413,12 +4200,8 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                           : 'border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 bg-white text-slate-900'
                       }`}
                     >
-                      <span className="font-black text-xs uppercase break-words leading-snug">
-                        {nomArt}
-                      </span>
-                      {estActif && (
-                        <span className="text-[9px] font-black text-orange-600 shrink-0">✓</span>
-                      )}
+                      <span className="font-black text-xs uppercase break-words leading-snug">{nomArt}</span>
+                      {estActif && <span className="text-[9px] font-black text-orange-600 shrink-0">✓</span>}
                     </button>
                   );
                 })
@@ -4443,7 +4226,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <input
               type="text"
               autoFocus
@@ -4454,41 +4236,28 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               placeholder="RECHERCHER..."
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {depotsModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                  Aucun résultat.
-                </div>
-              ) : (
-                depotsModalFiltres.map((dep) => {
-                  const idD = String(dep.id);
-                  const nomD = dep.nom_depot || dep.Nom_Depot || '';
-
-                  return (
-                    <div
-                      key={idD}
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setDepotStatFiltre(idD);
-                        setEmplacementStatFiltre('TOUS');
-                        setAfficherModalSelectionDepot(false);
-                      }}
-                      className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-                        idD === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`font-black text-xs uppercase truncate ${
-                          idD === 'TOUS' ? 'text-slate-500' : 'text-slate-900'
-                        }`}
-                      >
-                        {nomD}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+              {depotsModalFiltres.map((dep) => {
+                const idD = String(dep.id);
+                return (
+                  <div
+                    key={idD}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setDepotStatFiltre(idD);
+                      setEmplacementStatFiltre('TOUS');
+                      setAfficherModalSelectionDepot(false);
+                    }}
+                    className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+                      idD === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
+                    }`}
+                  >
+                    <span className={`font-black text-xs uppercase truncate ${idD === 'TOUS' ? 'text-slate-500' : 'text-slate-900'}`}>
+                      {dep.nom_depot || dep.Nom_Depot || ''}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -4509,7 +4278,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <input
               type="text"
               autoFocus
@@ -4520,40 +4288,27 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               placeholder="RECHERCHER..."
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {depotsRapportModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                  Aucun résultat.
-                </div>
-              ) : (
-                depotsRapportModalFiltres.map((dep) => {
-                  const idD = String(dep.id);
-                  const nomD = dep.nom_depot || dep.Nom_Depot || '';
-
-                  return (
-                    <div
-                      key={idD}
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setDepotRapportFiltre(idD);
-                        setAfficherModalSelectionDepotRapport(false);
-                      }}
-                      className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-                        idD === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`font-black text-xs uppercase truncate ${
-                          idD === 'TOUS' ? 'text-slate-500' : 'text-slate-900'
-                        }`}
-                      >
-                        {nomD}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+              {depotsRapportModalFiltres.map((dep) => {
+                const idD = String(dep.id);
+                return (
+                  <div
+                    key={idD}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setDepotRapportFiltre(idD);
+                      setAfficherModalSelectionDepotRapport(false);
+                    }}
+                    className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+                      idD === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
+                    }`}
+                  >
+                    <span className={`font-black text-xs uppercase truncate ${idD === 'TOUS' ? 'text-slate-500' : 'text-slate-900'}`}>
+                      {dep.nom_depot || dep.Nom_Depot || ''}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -4574,7 +4329,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <input
               type="text"
               autoFocus
@@ -4585,40 +4339,27 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               placeholder="RECHERCHER..."
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {emplacementsModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                  Aucun résultat.
-                </div>
-              ) : (
-                emplacementsModalFiltres.map((emp) => {
-                  const idE = String(emp.id);
-                  const nomE = emp.nom_emplacement || '';
-
-                  return (
-                    <div
-                      key={idE}
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setEmplacementStatFiltre(idE);
-                        setAfficherModalSelectionEmp(false);
-                      }}
-                      className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-                        idE === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`font-black text-xs uppercase truncate ${
-                          idE === 'TOUS' ? 'text-slate-500' : 'text-slate-900'
-                        }`}
-                      >
-                        {nomE}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+              {emplacementsModalFiltres.map((emp) => {
+                const idE = String(emp.id);
+                return (
+                  <div
+                    key={idE}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setEmplacementStatFiltre(idE);
+                      setAfficherModalSelectionEmp(false);
+                    }}
+                    className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+                      idE === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
+                    }`}
+                  >
+                    <span className={`font-black text-xs uppercase truncate ${idE === 'TOUS' ? 'text-slate-500' : 'text-slate-900'}`}>
+                      {emp.nom_emplacement || ''}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -4639,7 +4380,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <input
               type="text"
               autoFocus
@@ -4650,40 +4390,27 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               placeholder="RECHERCHER..."
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {famillesCatModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                  Aucun résultat.
-                </div>
-              ) : (
-                famillesCatModalFiltres.map((fam) => {
-                  const idF = String(fam.id);
-                  const nomF = fam.nom_famille || fam.Nom_Famille || 'Toutes';
-
-                  return (
-                    <div
-                      key={idF}
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setFamilleFiltre(idF);
-                        setAfficherModalFamilleCat(false);
-                      }}
-                      className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-                        idF === 'TOUTES' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`font-black text-xs uppercase truncate ${
-                          idF === 'TOUTES' ? 'text-slate-500' : 'text-slate-900'
-                        }`}
-                      >
-                        {nomF}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+              {famillesCatModalFiltres.map((fam) => {
+                const idF = String(fam.id);
+                return (
+                  <div
+                    key={idF}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setFamilleFiltre(idF);
+                      setAfficherModalFamilleCat(false);
+                    }}
+                    className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+                      idF === 'TOUTES' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
+                    }`}
+                  >
+                    <span className={`font-black text-xs uppercase truncate ${idF === 'TOUTES' ? 'text-slate-500' : 'text-slate-900'}`}>
+                      {fam.nom_famille || fam.Nom_Famille || 'Toutes'}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -4704,7 +4431,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <input
               type="text"
               autoFocus
@@ -4715,41 +4441,28 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               placeholder="RECHERCHER..."
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {depotsCatModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                  Aucun résultat.
-                </div>
-              ) : (
-                depotsCatModalFiltres.map((dep) => {
-                  const idD = String(dep.id);
-                  const nomD = dep.nom_depot || dep.Nom_Depot || '';
-
-                  return (
-                    <div
-                      key={idD}
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setDepotFiltre(idD);
-                        setEmplacementFiltre('TOUS');
-                        setAfficherModalDepotCat(false);
-                      }}
-                      className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-                        idD === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`font-black text-xs uppercase truncate ${
-                          idD === 'TOUS' ? 'text-slate-500' : 'text-slate-900'
-                        }`}
-                      >
-                        {nomD}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+              {depotsCatModalFiltres.map((dep) => {
+                const idD = String(dep.id);
+                return (
+                  <div
+                    key={idD}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setDepotFiltre(idD);
+                      setEmplacementFiltre('TOUS');
+                      setAfficherModalDepotCat(false);
+                    }}
+                    className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+                      idD === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
+                    }`}
+                  >
+                    <span className={`font-black text-xs uppercase truncate ${idD === 'TOUS' ? 'text-slate-500' : 'text-slate-900'}`}>
+                      {dep.nom_depot || dep.Nom_Depot || ''}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -4770,7 +4483,6 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
                 ✕
               </button>
             </div>
-
             <input
               type="text"
               autoFocus
@@ -4781,40 +4493,27 @@ export default function GestionArticles({ entrepriseId = '4TS-234321', isDarkMod
               placeholder="RECHERCHER..."
               className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 font-black text-slate-900 uppercase text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-
             <div className="max-h-[350px] overflow-y-auto grid grid-cols-2 gap-2 pr-1">
-              {emplacementsCatModalFiltres.length === 0 ? (
-                <div className="col-span-2 py-6 text-center text-slate-400 font-bold italic text-xs">
-                  Aucun résultat.
-                </div>
-              ) : (
-                emplacementsCatModalFiltres.map((emp) => {
-                  const idE = String(emp.id);
-                  const nomE = emp.nom_emplacement || '';
-
-                  return (
-                    <div
-                      key={idE}
-                      onClick={() => {
-                        if (enTrainDeSauvegarder) return;
-                        setEmplacementFiltre(idE);
-                        setAfficherModalEmpCat(false);
-                      }}
-                      className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
-                        idE === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
-                      }`}
-                    >
-                      <span
-                        className={`font-black text-xs uppercase truncate ${
-                          idE === 'TOUS' ? 'text-slate-500' : 'text-slate-900'
-                        }`}
-                      >
-                        {nomE}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
+              {emplacementsCatModalFiltres.map((emp) => {
+                const idE = String(emp.id);
+                return (
+                  <div
+                    key={idE}
+                    onClick={() => {
+                      if (enTrainDeSauvegarder) return;
+                      setEmplacementFiltre(idE);
+                      setAfficherModalEmpCat(false);
+                    }}
+                    className={`p-3 rounded-xl border border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition cursor-pointer flex flex-col justify-between shadow-2xs ${
+                      idE === 'TOUS' ? 'col-span-2 bg-slate-50 text-center' : 'bg-white'
+                    }`}
+                  >
+                    <span className={`font-black text-xs uppercase truncate ${idE === 'TOUS' ? 'text-slate-500' : 'text-slate-900'}`}>
+                      {emp.nom_emplacement || ''}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
